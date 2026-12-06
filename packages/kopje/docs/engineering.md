@@ -19,16 +19,18 @@ protocol-visible data is a departure from Mastodon, decided as [mastodon-deviati
   no other family, and only a Store refusal ends the round.
 - **Each item of a round runs in its own savepoint, and a failure or a stall is recorded on the item** (the retry
   state of `src/domain/job-attempts.ts`, RES-5; inbound jobs: `runJobBatch` in `src/domain/inbox.ts`; every other
-  family: `runJobItem`): a batch that throws or leaves work without moving its durable state (a progress write that
-  changed a row, a cursor that advanced) counts an attempt; the item backs off and parks after its last, so it holds
-  back no other item, and a progress write never rewrites unchanged state to look like progress. A family whose every
-  batch moves a cursor, a phase or a row on, or ends its item, counts failures only. A family's selection takes a due
-  retry first, and its pending answer comes from the same seeks, so a round with only parked or backing-off items asks
-  for none. A request's first batch is such an item too: its failure leaves the request's own writes committed. A
-  write that establishes a visibility or safety boundary (a hide, a mark, a block) is committed outside the item's
-  savepoint, so a failed or parked item cannot undo it, and a new decision on an existing item resets its retry state
-  with its generation, while a duplicate that changes nothing does not. A step without retry state (an unlock
-  acceptance) isolates the part that can fail and keeps its cursor's advance outside it.
+  family: `runJobItem`).
+  - A batch that throws or leaves work without moving its durable state (a progress write that changed a row, a cursor
+    that advanced) counts an attempt; the item backs off and parks after its last, so it holds back no other item, and
+    a progress write never rewrites unchanged state to look like progress. A family whose every batch moves a cursor, a
+    phase or a row on, or ends its item, counts failures only.
+  - A family's selection takes a due retry first, and its pending answer comes from the same seeks, so a round with only
+    parked or backing-off items asks for none. A request's first batch is such an item too: its failure leaves the
+    request's own writes committed.
+  - A write that establishes a visibility or safety boundary (a hide, a mark, a block) is committed outside the item's
+    savepoint, so a failed or parked item cannot undo it, and a new decision on an existing item resets its retry state
+    with its generation, while a duplicate that changes nothing does not. A step without retry state (an unlock
+    acceptance) isolates the part that can fail and keeps its cursor's advance outside it.
 - **An operation may isolate a step in a savepoint** (`Db.savepoint`, `isolated` in `src/domain/job-attempts.ts`): a
   nested `transactionSync` inside the operation's transaction, so a step that throws rolls back alone and the operation
   goes on. The rollback does not reduce `total_changes()`, so a step's row budget is created inside the step. After an
@@ -98,20 +100,22 @@ protocol-visible data is a departure from Mastodon, decided as [mastodon-deviati
 
 - **A query bound is shown by `EXPLAIN QUERY PLAN` of the production SQL** at saturation with stale statistics
   (`ANALYZE` taken before the data grew), and a regression witness crosses the real cap. A query joining a large table
-  pins its join order (`CROSS JOIN`, `INDEXED BY`) wherever stale statistics could choose a scan (RES-7). The Workers
-  suites audit every statement the domain code runs in them (`test/sql-depth-setup.ts`, `test/plan-audit.ts`): planned
-  under singleton statistics with up to three samples of the parameters the domain code passed, a plan that reads a
-  whole table or index (a scan, an automatic index, a Bloom filter, a skip-scan) fails its suite unless
-  `test/plan-audit-entries.ts` lists that scan of that statement. A reviewed fragment allowance
-  (`test/plan-audit-allowances.ts`) stands for the entries of every statement that includes one shared fragment, with
-  a witness that the fragment's read stays flat as its table grows; `sampleViolations` in `test/plan-audit.ts` decides
-  when a scan is the fragment's. The attribution assumes the fragment is used as a predicate: a
-  statement where the fragment's text is also a name (an implicit column name, a `NATURAL JOIN` or `USING` over it), or
-  that forces the fragment's index with `INDEXED BY`, is outside what it proves. A listed scan a suite did not show is
-  only reported, since another suite may pass the value that scans: a change that fixes listed
-  statements removes their entries and shows the audit passes without them. The audit sees no prefix or range walk
-  that EQP shows as a search, nor a plan only a value the suites never pass would choose (a partial index's
-  condition); those keep a witness that grows under the same key. The domain SQL binds no LIKE or GLOB pattern.
+  pins its join order (`CROSS JOIN`, `INDEXED BY`) wherever stale statistics could choose a scan (RES-7).
+  - The Workers suites audit every statement the domain code runs in them (`test/sql-depth-setup.ts`,
+    `test/plan-audit.ts`): planned under singleton statistics with up to three samples of the parameters the domain
+    code passed, a plan that reads a whole table or index (a scan, an automatic index, a Bloom filter, a skip-scan)
+    fails its suite unless `test/plan-audit-entries.ts` lists that scan of that statement. A listed scan a suite did not
+    show is only reported, since another suite may pass the value that scans: a change that fixes listed statements
+    removes their entries and shows the audit passes without them.
+  - A reviewed fragment allowance (`test/plan-audit-allowances.ts`) stands for the entries of every statement that
+    includes one shared fragment, with a witness that the fragment's read stays flat as its table grows;
+    `sampleViolations` in `test/plan-audit.ts` decides when a scan is the fragment's. The attribution assumes the
+    fragment is used as a predicate: a statement where the fragment's text is also a name (an implicit column name, a
+    `NATURAL JOIN` or `USING` over it), or that forces the fragment's index with `INDEXED BY`, is outside what it
+    proves.
+  - The audit sees no prefix or range walk that EQP shows as a search, nor a plan only a value the suites never pass
+    would choose (a partial index's condition); those keep a witness that grows under the same key. The domain SQL
+    binds no LIKE or GLOB pattern.
 - **A cap counts raw candidates before any residual predicate**: an inner stage reads the candidates by the walk's
   index and the predicate is applied outside it (paged reads: [visibility.md](visibility.md), "Read bounds"). Where
   passing the cap must be detected (a refusal or a cut past it), the inner stage reads cap + 1.

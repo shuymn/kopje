@@ -30,65 +30,46 @@ Export every table except the full-text index (`search_fts` and its shadow table
 `wrangler d1 export <db> --remote --table <table> --output <table>.sql`. `d1_migrations` must be among them. The
 converter takes either a directory of such files (every `*.sql` file in it) or one file of them concatenated, as the
 legacy backup job writes it. A `sqlite_sequence` export is optional; when present, the notification counter continues
-from it instead of from the largest notification id. `wrangler d1 export --table sqlite_sequence` writes no
-`CREATE TABLE` for it, but a `DELETE FROM sqlite_sequence;` before its rows; that statement is accepted as it is
-(below), so the file needs no editing.
+from it, and the file needs no editing.
 
-The export is only read, by a strict grammar, and nothing from it runs:
+The export is only read, by a strict grammar (`cli/lib/cutover/sql-script.js`), and nothing from it runs:
 
-- `PRAGMA foreign_keys`/`defer_foreign_keys` is accepted and ignored, as are index, trigger, view and virtual table
-  definitions.
-- `CREATE TABLE <name> (<definition>) [WITHOUT ROWID | STRICT]` is validated (no `AS SELECT`, no subquery, nothing after
-  the definition). Before it runs, its `DEFAULT`, `CHECK` and generated-column expressions must equal the canonical ones
-  for the detected level; only then does it run, in an empty scratch database that never receives a row, to fingerprint
-  the columns. Bookkeeping tables (`d1_migrations`, `sqlite_*`, `_cf_*`) never get the export's DDL: their rows are read
-  by column name into a fixed schema of the converter's own.
+- `PRAGMA foreign_keys`/`defer_foreign_keys`, and index, trigger, view and virtual table definitions, are ignored.
+- `CREATE TABLE` is accepted only when its `DEFAULT`, `CHECK` and generated-column expressions equal the canonical
+  ones for the detected level; it then runs in an empty scratch database to fingerprint the columns. Bookkeeping tables
+  (`d1_migrations`, `sqlite_*`, `_cf_*`) are read by column name into a fixed schema of the converter's own.
 - `DELETE FROM sqlite_sequence`, exactly as D1 writes it, is accepted once, before any `sqlite_sequence` row, and does
-  nothing (the converter reads the counter rows into a fixed schema of its own). Written any other way, a second time
-  or after a counter row, it stops the conversion (`unexpected-statement`).
-- `INSERT INTO <name> [(<columns>)] VALUES (<literal>, ...)[, (...)]` is accepted with literals only: `NULL`, `TRUE`,
-  `FALSE`, numbers, strings, blobs, and the `replace('<text>', '<marker>', char(<n>, ...))` form SQLite's `.dump` writes
-  for control characters, nested at most twice (`replace(replace('<text>','\r',char(13)),'\n',char(10))` is the most
-  it writes). The values are decoded and bound as parameters. An expansion is sized before it is built: one decoded
-  literal may hold at most 16 Mi UTF-16 units and all literals of one pass over the export at most 1 Gi
+  nothing.
+- `INSERT INTO <name> [(<columns>)] VALUES (...)` is accepted with literals only, including the
+  `replace('<text>', '<marker>', char(<n>, ...))` form SQLite's `.dump` writes for control characters, nested at most
+  twice. One decoded literal may hold at most 16 Mi UTF-16 units and all literals of one pass at most 1 Gi
   (`decoded-data-too-large`).
-- Anything else (`INSERT ... SELECT`, a function or expression in `VALUES`, `UPDATE`, any other `DELETE`, `DROP`,
-  `ATTACH`, other pragmas) stops the conversion with a fixed code (`invalid-insert`, `invalid-literal`,
-  `invalid-create-table`, `unexpected-statement`).
+- Anything else stops the conversion with a fixed code (`invalid-insert`, `invalid-literal`, `invalid-create-table`,
+  `unexpected-statement`).
 
-**Limits.** One file may hold at most 512 MiB (a JavaScript string's limit) and the whole export 1 GiB. The converter
-reads one file at a time, twice (schema, then rows), and keeps the legacy and the Kopje databases in memory, about three
-times the export at peak. Larger exports stop with `export-too-large`; they are far past what a single-user or small
-legacy instance reaches.
+**Limits.** One file may hold at most 512 MiB (a JavaScript string's limit) and the whole export 1 GiB
+(`export-too-large`). The converter keeps the legacy and the Kopje databases in memory, about three times the export at
+peak.
 
 ## Steps
 
 1. **Level.** `d1_migrations` gives the level; the schema fingerprint (every exported table's columns, types,
-   defaults and keys) must equal the canonical schema at that level. The canonical legacy migrations ship with the CLI
-   (`cli/legacy-migrations`, a frozen copy of legacy Wildebeest's migrations 0000 to 0039, pinned by digest in
-   `test-node/cutover-load.test.ts`). Columns are matched by name, not position, and each must have the canonical type,
-   default, primary key position, generated kind and `DEFAULT`, `CHECK` and generated expressions; table constraint
-   expressions must match in order, and a missing or an extra table or column is a mismatch (`schema-mismatch`). One
-   variance is accepted: a column that is nullable in the export where the canonical one is `NOT NULL`, as long as no
-   row of the export holds `NULL` in it (or leaves it to a `NULL` default); one that does stops the conversion
-   (`null-in-not-null-column`). The manifest lists such columns (`source.nullableInExport`). A T1 instance that ran
-   an earlier form of 0020 has this variance in `actors.type` (a plain nullable column after `mastodon_id`). The rows
-   are always loaded by column name into the canonical schema, so the bridge starts from the canonical column order and
-   constraints whatever the export's.
-2. **Bridge.** The rows are loaded into a local database with the canonical schema at that level, and the remaining
-   canonical migrations bring it to 0039, one at a time. `randomblob()` is replaced by a fixed stream, and rows a bridge
-   migration creates with the current time (0010's web UI client) get the base time, so the result is the same on every
-   run. Before the bridge runs, the addressing of every object and outbox row is captured as exported (below). Some
-   migrations remove rows (0007 drops push subscriptions, 0017 keeps one reblog per outbox row, 0021 removes duplicate
-   remote objects, 0034 duplicate favourites, 0038 duplicate reply links). Every removal is counted per migration and
-   table, and the converter stops unless `--accept-deletions` is given.
+   defaults, keys and constraint expressions, matched by name) must equal the canonical schema at that level
+   (`schema-mismatch`). The canonical legacy migrations 0000 to 0039 ship with the CLI (`cli/legacy-migrations`,
+   pinned by digest in `test-node/cutover-load.test.ts`). One variance is accepted: a column nullable in the export
+   where the canonical one is `NOT NULL`, as long as no row holds `NULL` in it (`null-in-not-null-column`); the
+   manifest lists such columns (`source.nullableInExport`). A T1 instance that ran an earlier form of 0020 has it in
+   `actors.type`.
+2. **Bridge.** The rows are loaded by column name into the canonical schema at that level, and the remaining canonical
+   migrations bring it to 0039, deterministically (`randomblob()` and the current time are replaced by fixed values).
+   Some migrations remove rows (0007 push subscriptions, 0017 extra reblogs per outbox row, 0021 duplicate remote
+   objects, 0034 duplicate favourites, 0038 duplicate reply links); every removal is counted, and the converter stops
+   unless `--accept-deletions` is given.
 3. **Convert** into a local database with the Store schema (below).
 4. **Check keys.** One KEK must unwrap every local user's key (DATA-14).
-5. **Write** `<out>/kopje.dump` and `<out>/manifest.json`. Each is written under a fresh temporary name created
-   exclusively with mode 0600 and published with `link(2)`, which refuses an existing name: an existing file or
-   symbolic link at either name, or an output directory that is a link, makes the converter refuse (`output-exists`,
-   `output-not-a-directory`) without touching it. With `--images`, `<out>/originals/` (a new directory) receives the
-   original of every mapped image, each file created exclusively with mode 0600 ("Media" below).
+5. **Write** `<out>/kopje.dump` and `<out>/manifest.json`, mode 0600, never over an existing file or through a link
+   (`output-exists`, `output-not-a-directory`). With `--images`, `<out>/originals/` (a new directory) receives the
+   original of every mapped image ("Media" below).
 
 ```
 kopje-admin images-export <export> --images-account <hash> --out <images dir> [--account-id <id>]
@@ -111,187 +92,110 @@ kopje-admin verify-conversion <export> <dump file> [--accept-deletions] [--accep
 - The KEK candidates come from the environment: the empty KEK always, and the values of `userKEK` and `USER_KEY` (the
   legacy secret names) when they are set. The values are never printed.
 - `--images` maps the references to the operator's Cloudflare Images account to local media, from what `images-export`
-  wrote to that directory. Without it, every image URL stays as it is, the legacy instance's Cloudflare Images
-  included: `--images` is needed to stop depending on Cloudflare Images. `--accept-missing-images` carries on although
-  images `images-export` could not download leave their references out; without it, `convert` stops and
-  `verify-conversion` fails on them (both counted). Pass the same `--images` to `verify-conversion`.
+  wrote to that directory ("Media" below). `--accept-missing-images` carries on although images `images-export` could
+  not download leave their references out; without it, `convert` stops and `verify-conversion` fails on them (both
+  counted). Pass the same `--images` to `verify-conversion`.
 - Exit codes: `convert` 0 when the dump is written, 3 when it stopped for a decision (the manifest says why), 2 on a
   usage error; `verify-conversion` 0 on PASS, 1 on FAIL; `images-export` 0 when every image is downloaded, 3 when one
   is missing or it refuses (a fixed code), 1 when Cloudflare answers with an error (rerun it to continue).
 
 ## What the conversion does
 
-**Kopje's own functions.** Where a value is one Kopje derives itself, such as sanitized HTML (bios, status content and
-earlier versions), the search text of accounts and statuses, hashtag names, an object's language, the domain of a domain
-block, a remote account's domain (its actor id's host without a port or trailing dots, `hostDomain`), every status's
-thread and the conversations of the direct statuses, the converter derives it with Kopje's code, through
-`cli/lib/cutover/kopje-runtime.js`, so a converted row is the row Kopje would have written; the image export checks an
-image's signature the same way. A new derived value follows the same rule: its module joins `kopje-runtime.js` and its
-function is exported from `src/maintenance-render.ts` (for the npm package, which ships no sources), rather than a
-second version being written in the converter. `verify-conversion` derives the values it compares by its own code,
-sharing only the HTML sanitizer (see Verification); it does not compare search text.
+**Kopje's own functions.** A value Kopje derives itself (sanitized HTML, search text, hashtag names, an object's
+language, a domain block's or a remote account's domain, threads and conversations) is derived with Kopje's code
+through `cli/lib/cutover/kopje-runtime.js`, so a converted row is the row Kopje would have written. A new derived value
+follows the same rule: its module joins `kopje-runtime.js` and its function is exported from
+`src/maintenance-render.ts` (the npm package ships no sources); no second version is written in the converter.
 
 **Ids.** Accounts, statuses, media and lists get 18-digit TEXT ids. A legacy API id that already has 18 digits stays
-the id; all of them are reserved before any new id is drawn, so a drawn id never takes one. Any other (a UUID) becomes
-`legacy_id`, which the API and `/@user/<id>` resolve, and the row gets a new id: local rows from their creation time,
-remote rows from `published` truncated to the second plus 0 to 999 ms; the low bits come from the base time and the
-row's URI, never from a random source. Account ids that 0020 generated during the bridge, and acct-shaped ids of the
-upstream era, are not kept as legacy ids. A local status whose URL still ends with the UUID it was created with keeps
-that UUID as `legacy_id`. Notifications keep their INTEGER ids; duplicates by (recipient, type, sender, status) keep the
-smallest. The counter continues past the larger of the exported `sqlite_sequence` value and the largest id, as an exact
-integer.
+the id; any other (a UUID) becomes `legacy_id`, which the API and `/@user/<id>` resolve, and the row gets a new id
+from its creation or `published` time, with low bits from the base time and the row's URI, never from a random source.
+Notifications keep their INTEGER ids (duplicates by recipient, type, sender and status keep the smallest), and the
+counter continues past the larger of the exported `sqlite_sequence` value and the largest id.
 
 **URIs.** Local actors and statuses keep their URIs (`https://<domain>/ap/users/<name>`, `/ap/o/<uuid>`). A remote
-status takes its original URI, and the uuid of its legacy proxy id `/ap/o/<uuid>` is kept in `statuses.legacy_ap_o`. A
-remote status that lost its original URI keeps the proxy as its URI (counted). A local image keeps the uuid of its
-`/ap/o/<uuid>` in `media_attachments.legacy_ap_o`. These federation URLs keep answering after the import: a remote
-proxy moves (301) to its original while the status is public and the original is https; a local image is its Image
-document to ActivityPub clients while its status is public or unlisted; anything else is the same 404 as an unknown id.
+status takes its original URI and keeps its legacy proxy uuid in `statuses.legacy_ap_o`; one that lost its original
+keeps the proxy as its URI (counted). A local image keeps its uuid in `media_attachments.legacy_ap_o`. After the
+import, a remote proxy moves (301) to its original while the status is public and the original is https; a local image
+is its Image document while its status is public or unlisted; anything else is the same 404 as an unknown id.
 
-**Content.** Status content, earlier versions and bios go through Kopje's HTML sanitizer, so the Store holds only HTML
-it would have stored itself (HTML-1). Source text, spoilers, sensitivity, hashtags, mentions and edit history carry
-over; hashtags are named as Kopje names them (`normalizeTag`, the Hashtags rules of
-[mastodon-deviations.md](mastodon-deviations.md)), from a `Hashtag` tag's name and a `note_hashtags` value alike; and a
-status's language is read as Kopje reads a remote object's (the primary subtag of the first language in `contentMap`,
-else `nameMap`, `summaryMap`, when it is two or three letters); remote statuses and actors keep the legacy JSON as
-`raw`, byte for byte. A lone surrogate in carried text (half of a character outside the Basic Multilingual Plane, as a
-cut string leaves it in legacy JSON) cannot be stored as UTF-8, so it becomes U+FFFD, counted as
-`text:lone-surrogate-replaced`; `raw` keeps the escaped original. Every other value is stored as the Worker stores it
-(`src/platform/stored-bounds.ts`, RES-2): U+0000 is removed from text, display names and media descriptions are cut at
-2,048 and 10,000 code points, and a profile, status or media URL past its bound is dropped; each change is counted as
-`stored:<table>.<column>`.
+**Content.** Status content, earlier versions and bios go through Kopje's HTML sanitizer (HTML-1). Source text,
+spoilers, sensitivity, hashtags (named by `normalizeTag`), mentions and edit history carry over, and a status's
+language is read as Kopje reads a remote object's. Remote statuses and actors keep the legacy JSON as `raw`, byte for
+byte. A lone surrogate in carried text becomes U+FFFD (`text:lone-surrogate-replaced`). Every other value is stored as
+the Worker stores it (`src/platform/stored-bounds.ts`, RES-2), each change counted as `stored:<table>.<column>`.
 
-**The audience never widens (DATA-15).** Who may read a status is what legacy allowed (its `isVisible`): it reads the
-object's own `to` and `cc` and the followers collection of its stored author (`objects.original_actor_id`). All three
-are captured as exported, before any bridge migration runs: 0002 gives every outbox row Public by default, which 0016
-turns into its `to`, and 0021 rewrites the stored author from `attributedTo`, so bridged values are never an audience. A
-non-public object whose author a bridge migration changed stops the conversion (`statuses:author-changed-audience`).
+**The audience never widens (DATA-15).** Who may read a status is what legacy allowed (its `isVisible`): the object's
+own `to` and `cc` and the followers collection of its stored author, all captured as exported, before any bridge
+migration rewrites them (0002, 0016, 0021). A non-public object whose author a bridge migration changed stops the
+conversion (`statuses:author-changed-audience`).
 
-- Addresses are read by legacy's rule (its `getApId`): a string is parsed as a URL and compared in its normalized form,
-  and an object stands for its `id`, recursively. An address legacy could not read (an object with only `href`, null, a
-  number, a relative URL), or a missing followers collection where it is needed, made legacy fail on the object; such a
-  status stops the conversion (`statuses:addressing-legacy-could-not-read`) rather than being guessed. The converter is
-  stricter than legacy in one way: an unreadable address anywhere in `to` or `cc` stops it, also where legacy's search
-  would have ended earlier.
-- The author's followers collection is compared as legacy compares it: `actorFromRow` keeps the stored `followers`
-  property as spelled (and builds `<actor id>/followers` only when it is missing), and `detectVisibility` matches that
-  string literally against the normalized addresses. Where the literal and the normalized comparison would disagree (a
-  stored value with an upper-case host or `:443`, say), the conversion stops (`statuses:followers-spelling-ambiguous`)
-  rather than choose between a direct and a followers-only audience.
-
-- Visibility is legacy's: public with Public in `to`; with the author's followers in `to`, unlisted when Public is also
-  in `cc`, else followers-only; otherwise direct. Only the full Public URI counts, as in legacy.
+- Addresses are read by legacy's rule (its `getApId`). An address legacy could not read, or a missing followers
+  collection where it is needed, stops the conversion (`statuses:addressing-legacy-could-not-read`), anywhere in `to`
+  or `cc`. Where legacy's literal followers comparison and the normalized one disagree, the conversion stops
+  (`statuses:followers-spelling-ambiguous`) rather than choose between a direct and a followers-only audience.
+- Visibility is legacy's: public with the full Public URI in `to`; with the author's followers in `to`, unlisted when
+  Public is also in `cc`, else followers-only; otherwise direct.
 - Recipients (`status_mentions`): for public and unlisted statuses, the tagged known accounts, and the other addressed
-  known accounts as silent ones. For a followers-only status, none: legacy let a follower read it only while the follow
-  was accepted, and a recipient row would be a grant that outlives an unfollow, so in Kopje only an accepted follow,
-  checked when the status is read, lets anyone read it. The API therefore shows no mentions on a migrated followers-only
-  status (they stay in `raw`). For a direct status, exactly the known accounts in `to` (silent unless tagged; a direct
-  status with a silent recipient is stored as `limited`, the same audience). A Mention tag or `cc` entry outside that
-  set is no recipient: it stays in `raw` and is counted as `mentionsNotRecipients`.
-- A local status whose exported outbox row disagrees with its own addressing (`statuses:addressing-conflict`), and a
-  boost whose outbox row has no exported audience (levels below 0002, `reblogs:audience-unknown`), stop the conversion
-  instead of being guessed. An outbox row written before 0016 was applied (by `d1_migrations.applied_at`) holds only
-  the single target it was written with, which 0016 copied into `to` with an empty `cc`, so it agrees when that target
-  is within the status's own `to` or `cc`; the status keeps its own audience either way. Without a usable `applied_at`
-  for 0016, every row is compared as written. A boost's visibility is its outbox row's, by the same rule; a boost has
-  recipients only when it is direct (the known accounts in its `to`).
-- A local status that addresses more than `MAX_LOCAL_ADDRESSED` (1,000) accounts that are not silent stops the
-  conversion as `statuses:local-addressing-over-bound:<object id>`; no recipient is dropped. Edit or delete the status
-  in legacy, then export again. `src/platform/identity-bounds.ts` (`MAX_LOCAL_ADDRESSED`, RES-3) says why its Create
-  then fits an outbox page.
+  known accounts as silent ones. For a followers-only status, none: a recipient row would be a grant that outlives an
+  unfollow, so only an accepted follow, checked when the status is read, lets anyone read it, and the API shows no
+  mentions on it (they stay in `raw`). For a direct status, exactly the known accounts in `to` (stored as `limited`
+  when one is silent). Any other Mention tag or `cc` entry is no recipient and is counted as `mentionsNotRecipients`.
+- A local status whose outbox row disagrees with its own addressing (`statuses:addressing-conflict`), and a boost whose
+  outbox row has no exported audience (`reblogs:audience-unknown`), stop the conversion. An outbox row written before
+  0016 (by `d1_migrations.applied_at`) agrees when its single target is within the status's own `to` or `cc`. A boost's
+  visibility is its outbox row's; it has recipients only when direct.
+- A local status that addresses more than `MAX_LOCAL_ADDRESSED` accounts that are not silent stops the conversion as
+  `statuses:local-addressing-over-bound:<object id>` (RES-3); edit or delete it in legacy, then export again.
 
 **Media.** Legacy stored local images (avatars, headers, attachments) in Cloudflare Images and wrote their delivery
-URLs, `https://imagedelivery.net/<account hash>/<image id>/<variant>`, into actor properties, statuses, earlier
-versions of edited statuses and activities. Without `--images`, attachments, avatars and headers keep these URLs and
-nothing is downloaded: the media keeps working only while the images stay in Cloudflare Images. Unattached local images
-are kept without a status either way. A legacy `focalPoint` is not carried: every media row holds no focus (`focus_x`
-and `focus_y` 0, `focus_given` 0) and no earlier version shows one, whatever the legacy object held. To move the images
-into Kopje's own media (R2):
+URLs, `https://imagedelivery.net/<account hash>/<image id>/<variant>`, into actors, statuses, earlier versions and
+activities. Without `--images`, those URLs stay and the media works only while the images stay in Cloudflare Images. A
+legacy `focalPoint` is not carried: every media row holds no focus. To move the images into Kopje's own media (R2):
 
-1. `kopje-admin images-export <export> --images-account <hash> --out <images dir>` reads the export and collects every
-   image id under the operator's account hash (the `<hash>` in the URLs above) from actor and object properties and
-   the earlier versions of edited statuses: the columns whose URLs reach Kopje. Activities are not read; the converter
-   keeps only Follow and Like ids from them. It downloads each image once, the original through the Images API
-   (`GET /accounts/<account id>/images/v1/<image id>/blob`) when `--account-id` is given with an API token that can
-   read Images in `CF_IMAGES_TOKEN`, and otherwise the variant URL found in the data, which may be resized; it asks for
-   any type, so Images serves the stored format rather than converting it to WebP or AVIF. The token
-   is read from the environment only, sent only to the API, never with a redirect, and redacted from what is printed.
-   Each file is checked as Kopje checks an upload: its type from its signature (JPEG, PNG, GIF or WebP; AVIF, SVG and
-   HEIC are refused), at most 16 MiB and 33,177,600 pixels, with dimensions read from its header. It is written to
-   `<images dir>/originals/<image id>` with mode 0600, and `<images dir>/images.json` records, per image id, its
-   SHA-256, type, size and source, and a secret (32 random bytes, base64url, as Kopje makes file tokens) from which the
-   converter derives the file token of every media row that shows the image. An image Cloudflare answers 404 for, or one
-   that fails a check, is recorded as `missing` with its reason. A rerun, on the same or a later export of the same
-   instance, keeps every image whose file still has its digest and fetches only the rest; an image keeps its secret
-   through every state, so one that comes back after being missing gets the same URLs. `images.json` is refused when it
-   was written for another account hash or domain (`images-file-differs`). Any other error answer stops the run
-   (`images-fetch-failed`, exit 1) after saving what it downloaded. It prints counts only.
-2. `convert --images <images dir>` maps each local reference under the operator's account (profiles of local accounts,
-   attachments of local statuses and of their earlier versions, unattached local images) to local media as Kopje's
-   upload path makes it: a media row with a file token of its own, the served type (PNG stays PNG; JPEG, GIF and WebP
-   become WebP), `url` and `preview_url` at `https://<domain>/media/<token>/{full,small}.<png|webp>`, and `meta` with
-   the full size (within 3840 pixels) and the preview size (within 640) computed as the upload path sizes them. An
-   avatar or header becomes the account's profile image: an unattached row with no `gc_at`, whose full URL
-   `avatar_url` or `header_url` holds; its sizes are an attachment's until step 4. An image that only earlier versions
-   of a status show gets a row of that status that it does not show (`shown` 0, as an edit that drops media leaves it),
-   one per status, so its files are kept and go with the status. An earlier version that shows an image the status still
-   shows names that row's files, with the description that version had. Every row, also when several show the same
-   image, has its own token, files and original, so Kopje's per-row lifecycle (the sweep after a deletion, backups, the
-   rebuild) needs nothing else. The token is HMAC-SHA256 under the image's secret of the row's key, base64url (43
-   characters, the shape of Kopje's tokens): `profile\n<actor URI>\n<avatar|header>`,
-   `attachment\n<status URI>\n<position>`, `image\n<Image object id>` for an unattached image,
-   `edit\n<status URI>\n<image id>`. A token so depends only on
-   `images.json` and the legacy data, and cannot be derived from public URIs without the secret. A local profile image
-   that is one of legacy's defaults, an image under cloudflare/wildebeest's default account
-   (`NkfPDviynOyTAOI79ar_GQ`) or Mastodon's `missing.png` that legacy hotlinked as its default avatar, becomes `NULL`,
-   so Kopje's own default applies (counted as `upstream`). URLs of other accounts stay as they are (`foreign`), and so
-   does everything of remote accounts. A `missing` image's reference is left out: the avatar or header becomes `NULL`,
-   the attachment is removed. A URL under the operator's account that `images.json` does not map stops the conversion
-   (`images-unmapped`): run `images-export` on this export first. The ids depend only on the base time and the tokens
-   on `images.json`, so the same inputs give the same dump.
-3. The originals go to R2 under the key Kopje keeps an original at, `originals/<media id>`: `convert` writes one per
-   row to `<out>/originals/<media id>` (`images.originals` in the manifest counts them), checking each against its
-   digest (`images-original-mismatch` when one changed), and the operator puts them into the media bucket with
-   Wrangler, as a backup restore does ([backup.md](backup.md)), before the import is published. The runbook's loop
-   stops at the first failed put and checks the count.
-4. The served files (`files/<token>/full` and `small` in R2) are made from the originals by Kopje's own re-encoding.
-   That step is `kopje-admin media-rebuild`, run after the import and before publication (runbook step 8); until it has
-   run, the mapped URLs answer 404. It also corrects each row's sizes, which the conversion took from the image header
-   (EXIF rotation ignored). A row a local account names as its avatar or header is made in that image's shape (an
-   avatar 400×400, a header past 750,000 pixels scaled down), and once its files are written the account's
-   `avatar_static` or `header_static` is set for an animated one.
-5. Other servers keep the old avatar and header URLs in their copy of each local actor until they fetch it again. The
-   conversion lists the local accounts whose avatar or header it changed (mapped, or made `NULL`) in the dump, as the
-   `kopje_state` row `profile_updates` (a JSON array of account ids; [dump-format.md](dump-format.md)), and writes no
-   such row when nothing changed or without `--images`. Publication records the list in one transaction, so more than
-   100 changed local profiles stop the conversion (`profile-updates-over-limit`), and the importer refuses a list with
-   a repeated id or more than 100. `kopje-admin publish --yes` records, in the transaction that makes the Store
-   writable, the `Update(Person)` a profile edit sends for each listed account that is not suspended, and deletes the
-   row in the same transaction, so a repeated `publish` records nothing more. `publish` reports the count as
-   `profileUpdates`, and is refused while a dump holds its freeze (`dump-in-progress`).
+1. `kopje-admin images-export <export> --images-account <hash> --out <images dir>` downloads every image under the
+   operator's account hash that actor and object properties and earlier versions reference: the original through the
+   Images API when `--account-id` is given with a token that can read Images in `CF_IMAGES_TOKEN` (read from the
+   environment only, never printed), otherwise the variant URL, which may be resized. Each file is checked as an upload
+   is (JPEG, PNG, GIF or WebP, at most 16 MiB and 33,177,600 pixels) and written to `<images dir>/originals/<image id>`;
+   `<images dir>/images.json` records each image's digest, type, size, source and a secret from which the converter
+   derives its file tokens. An image Cloudflare answers 404 for, or that fails a check, is recorded as `missing`. A
+   rerun keeps every image whose file still matches and fetches the rest; an image keeps its secret, so its URLs do not
+   change. `images.json` for another account hash or domain is refused (`images-file-differs`); any other error answer
+   stops the run (`images-fetch-failed`, exit 1) after saving what it downloaded.
+2. `convert --images <images dir>` maps each local reference under the operator's account to a media row as Kopje's
+   upload path makes it, with its own file token (derived in `convert.js`, so the same inputs give the same dump and
+   tokens cannot be derived from public URIs), its served type and `url` at
+   `https://<domain>/media/<token>/{full,small}.<png|webp>`. An avatar or header becomes the account's profile image.
+   An image only earlier versions show gets an unshown row of that status. A local profile image that is one of
+   legacy's defaults becomes `NULL` (`upstream`); URLs of other accounts and of remote accounts stay (`foreign`). A
+   `missing` image's reference is left out. A URL under the operator's account that `images.json` does not map stops
+   the conversion (`images-unmapped`).
+3. `convert` writes one original per row to `<out>/originals/<media id>`, checked against its digest
+   (`images-original-mismatch`), and the operator puts them into the media bucket at `originals/<media id>` with
+   Wrangler, as a backup restore does ([backup.md](backup.md)), before the import is published.
+4. `kopje-admin media-rebuild`, run after the import and before publication (runbook step 8), makes the served files
+   and corrects each row's sizes; until it has run, the mapped URLs answer 404.
+5. Other servers keep the old avatar and header URLs until they fetch each local actor again. The dump lists the local
+   accounts whose avatar or header changed as the `kopje_state` row `profile_updates`
+   ([dump-format.md](dump-format.md)); `kopje-admin publish --yes` records an `Update(Person)` for each that is not
+   suspended and deletes the row in the same transaction, and reports the count as `profileUpdates`. More than 100
+   changed local profiles stop the conversion (`profile-updates-over-limit`), since publication records them in one
+   transaction.
 
-**Relationships.** Follows, favourites, boosts, bookmarks, blocks, mutes, domain blocks and lists carry over. A
-remote account's favourite keeps no Like id, so it tracks none (`favourite_likes`, [dump-format.md](dump-format.md)):
-an Undo naming its status removes it. A follow's `uri` is its legacy value, or for a local follower the id of its
-latest Follow activity; an accepted follow with no Follow record keeps `uri` NULL and is counted. Self-follows, self-blocks and self-mutes cannot exist in Kopje
-and are left out (counted). A list member that is neither the list's owner nor an account the owner follows or has
-asked to follow is left out too (counted, `list_accounts:not-followed-left-out`): legacy kept members whatever the
-follows, while a Kopje list, as a Mastodon one, holds an account only while its owner follows it. Counters are
-recomputed. Legacy never wrote its conversation tables (a row there stops the conversion); the conversations of the
-direct statuses carried are made by the backfill of migration `0009_conversations`, Kopje's own, which first gives
-every status carried its thread: each local author's direct statuses, and each direct status a local account holds a
-mention notification of. `verify-conversion` works the threads and conversations out on its own from the legacy
-records. Legacy never wrote its `account_notes` and
-`endorsements` tables either (a row there stops the conversion), so a converted Store starts without private notes or
-endorsements.
+**Relationships.** Follows, favourites, boosts, bookmarks, blocks, mutes, domain blocks and lists carry over, and
+counters are recomputed. A remote account's favourite keeps no Like id (`favourite_likes`,
+[dump-format.md](dump-format.md)). An accepted follow with no Follow record keeps `uri` NULL (counted). Self-follows,
+self-blocks and self-mutes are left out (counted). A list member the owner neither follows nor has asked to follow is
+left out (`list_accounts:not-followed-left-out`), since a Kopje list, as a Mastodon one, holds an account only while
+its owner follows it. Conversations of the direct statuses are made by migration `0009_conversations`'s backfill. A row
+in a table legacy never wrote (its conversation tables, `account_notes`, `endorsements`) stops the conversion.
 
 **Clients and settings.** OAuth clients keep their id, secret and scopes. Legacy settings take Kopje's names:
-`server name` becomes `title` and `server description` becomes `description` (both shown by `/api/v1/instance`);
-`extended description` and `privacy policy` become `extended_description` and `privacy_policy`, served sanitized by
-`/api/v1/instance/extended_description` and `/api/v1/instance/privacy_policy` and on `/about` and `/privacy-policy`,
-with `updated_at: null` until an admin edits them (`kopje-admin instance`, see [setup.md](setup.md)). Rules become
-`rules`. Any other setting name stops the conversion (`settings:unknown-name`), since it could collide with Kopje's
-own settings. Each setting is stored as the Worker stores it (`INSTANCE_SETTING_BOUNDS` in
+`server name` becomes `title`, `server description` `description`, `extended description` and `privacy policy`
+`extended_description` and `privacy_policy` (with `updated_at: null` until an admin edits them, see
+[setup.md](setup.md)), and rules `rules`. Any other setting name stops the conversion (`settings:unknown-name`), since
+it could collide with Kopje's own settings. Each setting is stored as the Worker stores it (`INSTANCE_SETTING_BOUNDS` in
 `src/platform/stored-bounds.ts`), in this order:
 
 - a blank value (only spaces, tabs, line feeds, vertical tabs, form feeds and carriage returns) is dropped, counted
@@ -304,25 +208,19 @@ own settings. Each setting is stored as the Worker stores it (`INSTANCE_SETTING_
   `settings:<name>-no-text`.
 
 `verify-conversion` expects the same values, and expects each dropped setting to be absent from the dump.
-Access tokens, push subscriptions, app credentials, the outbox and inbox queues and the full-text index are not carried
-over: users sign in again and clients register push again. Legacy never wrote its filter tables (`filters`,
-`filter_keywords`, `filter_statuses`), so a converted Store starts without filters. Legacy has no follow suggestions,
-so a converted Store starts without dismissed ones (`follow_recommendation_mutes`). Trends are not carried: the cron
-works them out again from the carried statuses, and a converted Store starts with no review (legacy `tags.trendable`
-defaults to 1 and was never reviewed, so it is not read). Legacy has no link cards (`status_cards`, with the columns
-of `0069_card_embeds`, `0070_card_images` and `0071_link_trends` defaulted), card images (`card_images`), oEmbed
-endpoint cache (`card_oembed_endpoints`) or link trends (`trend_links`, `link_trend_reviews`,
-`link_provider_reviews`): a carried status gets no card, the cache starts empty, and links trend only from cards
-recorded after the cutover, once the Access admin reviews them.
+
+Not carried: access tokens, push subscriptions, app credentials, the outbox and inbox queues and the full-text index
+(users sign in again and clients register push again), and trends, which the cron works out again. Legacy never wrote
+filters, follow suggestions, link cards, card images, the oEmbed endpoint cache or link trends, so a converted Store
+starts without them.
 
 **Stops.** The converter writes no dump when it finds rows it cannot carry over (`conversion.problems`: rows in tables
-the legacy code never wrote, unknown object types, statuses whose author is not local where it must be, duplicate URIs,
-a remote actor id that is not an http or https URL or is longer than 2,048 bytes, a status or boost URI longer than
-4,096 bytes (in UTF-8) or a remote username outside Mastodon's remote format, which the Worker never stores and which
-are identities that cannot be cut, a local account whose username is the instance domain in any case
-(`accounts:local-username-is-domain`, which would hold the instance actor's WebFinger handle; rename it in legacy
-first), lists without 18-digit ids, and the like), when rows reference accounts or statuses that do not exist and
-`--accept-deletions` is not given (`conversion.dropped`), or when no single KEK candidate unwraps every key.
+legacy never wrote, unknown object types, duplicate URIs, identities the Worker would never store, such as a remote
+actor id that is not an http or https URL or is longer than 2,048 bytes, a status or boost URI longer than 4,096 bytes
+or a remote username outside Mastodon's remote format, a local account whose username is the instance domain
+(`accounts:local-username-is-domain`; rename it in legacy first), and the like), when rows reference accounts or
+statuses that do not exist and `--accept-deletions` is not given (`conversion.dropped`), or when no single KEK
+candidate unwraps every key.
 
 **What `--accept-deletions` drops.** Besides the rows bridge migrations remove (Steps), `conversion.dropped` counts rows
 the conversion leaves out because legacy never showed them, or showed them only through what is also left out:
@@ -340,12 +238,10 @@ Read `conversion.dropped` in the manifest before passing the flag: every code th
 ## Verification
 
 `verify-conversion` computes expected records from the legacy data by its own code path, which shares no mapping with
-the converter, taking every audience from the addressing captured before the bridge, and reads actual records from a
-dump. Both sides call the Worker's runtime (`kopje-runtime.js`) for the HTML sanitizers, the normalization of stored
-values (bounds, cuts, times and blank settings), the identity checks and the media URL form, so where one of those
-helpers gives a wrong value and both records hold it, the record comparison misses the defect.
-`test-node/kopje-runtime.test.ts` pins some of their output by hand: the sanitizer's and an instance setting's bound.
-Records are keyed by AP URIs, never by assigned ids, and compared as exact values:
+the converter (`cli/lib/cutover/verify-expect.js`), and reads actual records from a dump. Both sides call the Worker's
+runtime (`kopje-runtime.js`) for the HTML sanitizers, stored-value normalization, identity checks and the media URL
+form, so a defect in one of those helpers is not caught by the comparison; `test-node/kopje-runtime.test.ts` pins some
+of their output by hand. Records are keyed by AP URIs, never by assigned ids, and compared as exact values:
 
 | Category                                                                                                                                                           | Record                                                                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -364,28 +260,24 @@ Records are keyed by AP URIs, never by assigned ids, and compared as exact value
 | `bookmarks`, `blocks` (Block record or NULL), `mutes`, `domain_blocks`, `lists` (policy, exclusive), `list_accounts`, `notifications`, `clients` (scopes, website) | by URI or kept id                                                                                                                                                                                               |
 | `legacy_ids`, `settings`                                                                                                                                           | each expected key must resolve to the same value (extra keys allowed)                                                                                                                                           |
 
-Any missing, extra or changed record FAILs: missing content, content rewritten to the same length, a dropped
-relationship, a recipient removed or added, a widened visibility, a dropped reply link and a count difference all do
-(DATA-12). Content over the sanitizer's limit fails too unless `--accept-truncation` is given (`truncation.overLimit`).
-An earlier version's attachments (`status_edits.media_json`) fail `edits` unless they are exactly what the conversion
-writes (text that a JSON parser reads as an array of objects and that equals `JSON.stringify(JSON.parse(text))`, holding
-only the keys the conversion writes, in `meta` too), since the history reads them with SQLite's JSON functions, which
-can read any other form otherwise than the check does. A domain block whose value is no domain name and a notification a
-remote account owns, which the conversion drops, fail too unless `--accept-deletions` is given (`dropped`). Run it twice
-in a cutover: on the converted dump before importing, and on a `kopje-admin dump` of the Store after the import. The
-check needs the conversion's base time, at which a status whose `published` and `cdate` are both outside the writers'
-form (unreadable, or outside years 0 to 9999) is stored: it reads it from a converted dump's `createdAt`, and a dump of
-the Store, which records its own time there, needs `--base-time` with the manifest's `baseTime` (without it the check
-stops with `base-time-required`).
+Any missing, extra or changed record FAILs: missing or rewritten content, a dropped relationship, a recipient removed
+or added, a widened visibility, a dropped reply link and a count difference all do (DATA-12). Content over the
+sanitizer's limit fails unless `--accept-truncation` is given (`truncation.overLimit`), and rows the conversion drops
+fail unless `--accept-deletions` is given (`dropped`). An earlier version's attachments (`status_edits.media_json`)
+fail `edits` unless they are in exactly the canonical JSON form the conversion writes, since the history reads them
+with SQLite's JSON functions.
+
+Run it twice in a cutover: on the converted dump before importing, and on a `kopje-admin dump` of the Store after the
+import. The second needs `--base-time` with the manifest's `baseTime` (`base-time-required`), since a dump of the
+Store records its own time.
 
 **Remote domains with a port or trailing dots.** The converter stores a remote account's domain as the Worker does,
-without the port or any trailing dot of its actor id's host, so ids whose hosts differ only by those are one address:
-the later row's username becomes the reserved `! <id>` and its refresh is requested, as for any shared address.
-`verify-conversion` works the domain out on its own and compares the stored column as it is. A Store converted by an
-earlier release, or restored from such a Store's dump, may keep such domains, which address lookup, the
-one-account-per-address rule and the filters by domain read apart from the account's handle (domain blocks still cover
-such an account). Nothing stored tells a converted row from an imported one, so they are not rewritten; this read-only
-query, which reads every account, lists the first 100 by id:
+without the port or trailing dots of its actor id's host; ids that differ only by those are one address, and the later
+row's username becomes the reserved `! <id>` with a refresh requested. A Store converted by an earlier release, or
+restored from such a Store's dump, may keep such domains, which address lookup, the one-account-per-address rule and
+the filters by domain read apart from the account's handle (domain blocks still cover it). They are not rewritten,
+since nothing stored tells a converted row from an imported one; this read-only query, which reads every account,
+lists the first 100 by id:
 
 ```sh
 kopje-admin sql "SELECT id, uri, domain FROM accounts WHERE domain IS NOT NULL AND (instr(domain, ':') > 0 OR substr(domain, -1) = '.') ORDER BY id LIMIT 100"
@@ -395,15 +287,15 @@ Each such row heals when a refresh that WebFinger confirms rewrites its domain, 
 (`resolve=true`) starts.
 
 With `--images`, the expected avatars, headers, attachments, old image URLs and `media_files` come from `images.json`
-and the instance origin alone, by code that does not share the converter's mapping: a URL, a token, a served type or a
-size that differs fails. So does a URL under the operator's account that `images.json` does not map, and a missing
-image unless `--accept-missing-images` is given (`images.unmapped`, `images.missing`).
+and the instance origin alone: a URL, a token, a served type or a size that differs fails. So does a URL under the
+operator's account that `images.json` does not map, and a missing image unless `--accept-missing-images` is given
+(`images.unmapped`, `images.missing`).
 
 ## Reporting format
 
-Everything printed and the manifest are safe to paste, on success and on failure alike. They never contain rows, URIs,
-emails, keys, KEK values or the domain (only its SHA-256). Failures carry fixed codes; an untrusted name (a table, an
-object type) appears only as a 12-hex-digit SHA-256 prefix, and a parser or database error only as its class name.
+Everything printed and the manifest are safe to paste (DATA-13): never rows, URIs, emails, keys, KEK values or the
+domain (only its SHA-256). Failures carry fixed codes; an untrusted name appears only as a 12-hex-digit SHA-256 prefix,
+and a parser or database error only as its class name.
 
 `manifest.json` (also printed by `convert`):
 
@@ -422,6 +314,6 @@ object type) appears only as a 12-hex-digit SHA-256 prefix, and a parser or data
 
 `verify-conversion` prints `{ "result": "PASS" | "FAIL", "categories": { <name>: { expected, actual, missing, extra,
 changed, expectedSha256, actualSha256 } }, "emojis": { accounts, statuses, status_edits }, "truncation": { overLimit,
-accepted }, "dropped": { <code>: count, accepted } }`. `emojis` counts the rows holding a custom emoji snapshot, boosts included; legacy has none, so any is a FAIL (the
-category `emojis`). The digests are SHA-256 over the sorted records of each side, so two runs can be compared without
-seeing any record.
+accepted }, "dropped": { <code>: count, accepted } }`. `emojis` counts the rows holding a custom emoji snapshot, boosts
+included; legacy has none, so any is a FAIL (the category `emojis`). The digests are SHA-256 over the sorted records of
+each side, so two runs can be compared without seeing any record.
