@@ -179,24 +179,20 @@ import { forgetStatusTrend } from "./trends";
 import { notifyEdited } from "./update-fan-out";
 import { edgeRangeSql, readWindow, singleWindow, statusCursor, windowJson, windowPage } from "./windows";
 
-// Statuses: posting, editing and deleting local statuses, the per-status reads, and favourite, reblog and
-// bookmark. Every read goes through the audience rule (audience.ts); every write recomputes the account and status
-// counters it changes (recountStatuses, recountStatus) from the rows, except a delete and an unboost, which subtract
-// 1 on purpose (what the recount would give after the hide, without reading the rows: deleteStatus, removeReblog);
-// each writes its notifications and records its outbound intent (activities.ts), all in its transaction.
+// Statuses: posting, editing and deleting local statuses, the per-status reads, and favourite, reblog and bookmark.
+// A delete and an unboost subtract 1 from the counters on purpose, giving what the recount would after the hide
+// without reading the rows.
 
 export type Viewed<T> = { status: "ok"; value: T } | { status: "not_found" };
 
 export type Acted<T> = Viewed<T> | { status: "forbidden" } | { status: "invalid"; error: string };
 
-// StatusLengthValidator's error. The Worker checks the counted length of a text that is not blank; the Store counts a
-// blank one's, whose warning may become the text (convertedPost, editStatus), and re-checks the raw bound so no caller
-// can make it parse more.
+// StatusLengthValidator's error. The Store counts a blank text's length (its warning may become the text) and
+// re-checks the raw bound, so no caller can make it parse more.
 export const TOO_LONG = `Validation failed: Text character limit of ${MAX_STATUS_CHARACTERS} exceeded`;
 
-// RES-2: a local status's content and content warning stay within the bounds a presented status has (status-bounds.ts),
-// as a remote one's do. Text within MAX_RAW_LENGTH renders past STATUS_CONTENT_BYTES only through hundreds of
-// mentions of accounts with long profile URLs; such a post is refused as too long.
+// RES-2. Text within MAX_RAW_LENGTH renders past STATUS_CONTENT_BYTES only through hundreds of long mentions; such a
+// post is refused as too long.
 function exceedsStatusBounds(content: string, spoilerText: string): boolean {
   return jsonStringBytes(content) > STATUS_CONTENT_BYTES || jsonStringBytes(spoilerText) > SPOILER_BYTES;
 }
@@ -209,7 +205,6 @@ function viewed<T>(value: T | null): Viewed<T> {
   return value === null ? { status: "not_found" } : { status: "ok", value };
 }
 
-// The status `id`, if it is the viewer's own, as the response to their write about it.
 function presentOwn(db: Db, viewerId: string, id: string, options: PresentOwnOptions): Status | null {
   const own = ownStatusId(db, viewerId, id);
   return own === null ? null : presentOwnStatus(db, own, options);
@@ -225,7 +220,7 @@ type Author = {
   default_quote_policy: QuotePolicyName;
 };
 
-// A status and its author, each by its key (RES-7).
+// RES-7.
 const STATUS_AUTHOR = `statuses s INDEXED BY ${STATUSES_ID_INDEX}
 	CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = s.account_id`;
 
@@ -245,11 +240,8 @@ function localAuthor(db: Db, accountId: string): Author {
 
 type ResolvedMention = { id: string; uri: string; url: string | null; username: string; domain: string | null };
 
-// Mentions are resolved against accounts stored when the write composes; nothing is fetched here (an unknown address of
-// a post or an edit was resolved and its account stored before, mention-addresses.ts). A mention of the instance's own
-// host is a local mention. Suspended local accounts, and accounts the author blocks or whose domain it blocks, are not mentioned
-// (their mention stays text, as Mastodon's ProcessMentionsService drops it). Each handle is sought through
-// accounts_domain_username (RES-7).
+// Nothing is fetched here: an unknown address was resolved and stored before (mention-addresses.ts). Accounts the
+// author may not mention stay text, as Mastodon's ProcessMentionsService drops them (RES-7 for each handle).
 function resolveMentions(
   db: Db,
   refs: readonly MentionRef[],
@@ -283,11 +275,9 @@ type Composed = {
   tags: string[];
 };
 
-// The status a quote's RE: line links (TextFormatter#add_quote_fallback): its url (a local status's web page), and its
-// uri, which the text may link instead.
+// TextFormatter#add_quote_fallback's RE: line, which may link the url or the uri.
 type QuoteLink = { url: string; uri: string };
 
-// `quoted`: the status the post quotes, while it is there (fallback line: status-text.ts quoteFallbackHtml, linksAny).
 // Links are on the author's origin, never the request's: the content is stored and federated (ID-5).
 function compose(db: Db, text: string, author: Author, quoted: QuoteLink | null = null): Composed {
   const parsed = parseStatusText(text);
@@ -308,7 +298,7 @@ function compose(db: Db, text: string, author: Author, quoted: QuoteLink | null 
   return { content, source: text, mentions: [...unique.values()], tags: parsed.tags };
 }
 
-// The web page of the status `id` (Mastodon's url_for): a local status's /@user/<id>, a remote one's url or uri.
+// Mastodon's url_for.
 function quoteLink(db: Db, id: string): QuoteLink | null {
   const row = db.first<{
     uri: string;
@@ -333,20 +323,8 @@ function quoteLink(db: Db, id: string): QuoteLink | null {
 const IMAGES_AND_VIDEO = "Cannot attach a video to a post that already contains images";
 const NOT_READY = "Cannot attach files that have not finished processing. Try again in a moment!";
 
-// The media a post or an edit attaches, in the order given, each once (MEDIA-1): own media already attached to
-// `statusId` (shown, or dropped by an earlier edit, as Mastodon's `status_id: [nil, @status.id]`), or unattached,
-// processed and not doomed. Media a scheduled status holds is attachable only by that scheduled status's publication
-// (`scheduledId`). Anything else, another account's media, media past its grace period, a reservation never staged and
-// an upload still staging included, refuses the whole request as PostStatusService#validate_media! does, with one
-// message for every reason: each id is read as Ruby's to_i reads it (requestedId), and every one not found is listed in
-// the order sent, repeats included. Then, for a new set, a video or audio file among two or more media refuses it, and
-// an own unattached upload still processing or failed (its processing row past staging, media-processing.ts) refuses
-// it with not_ready, in Mastodon's order.
-// Which set is new (#1828 decision C9) follows from the ids given: a post or a scheduled post (neither id) attaches a
-// new set; an edit (`statusId`) a new set unless it shows the status's media unchanged; a scheduled status's
-// publication (`scheduledId`) keeps the rules it was scheduled under. A set that is not new keeps today's outcome, so
-// a status the cutover converted with a video among images is edited and published as before, and an upload still
-// processing is not found there, as it was.
+// MEDIA-1, with one message for every reason as PostStatusService#validate_media! has. A set that is not new keeps the
+// earlier rules, so a status the cutover converted with a video among images is edited and published as before.
 export function mediaToAttach(
   db: Db,
   accountId: string,
@@ -359,8 +337,6 @@ export function mediaToAttach(
     return [];
   }
   const requested = mediaIds.map(requestedId);
-  // Each id is looked up by its stored form (storedIdOf), one primary-key probe each, and its processing row by its
-  // key. `ready` is 0 for an upload still processing, which only a set that may be new finds.
   const rows = db.all<{ i: number; id: string | null; type: string | null; ready: number | null }>(
     `SELECT j.key AS i, m.id, m.type, m.processed AS ready FROM json_each(?1) j
 		LEFT JOIN media_attachments m INDEXED BY ${MEDIA_ID_INDEX} ON m.id = j.value AND m.account_id = ?2
@@ -394,18 +370,15 @@ export function mediaToAttach(
   return ids;
 }
 
-// Whether `ids` are the media the status `statusId` shows, whatever their order: an edit that keeps its set. The set
-// is the presenter's (status-rows.ts shownMediaSql: the first MAX_STATUS_MEDIA shown rows by position), so a status
-// the cutover left with more shown rows keeps the ones its readers see.
+// The presenter's set (status-rows.ts shownMediaSql), so a status the cutover left with more shown rows keeps the ones
+// its readers see.
 function showsUnchanged(db: Db, statusId: string, ids: readonly string[]): boolean {
   const shown = db.all<{ id: string }>(shownMediaSql("?"), statusId);
   return shown.length === ids.length && shown.every((row) => ids.includes(row.id));
 }
 
-// Attaches `mediaIds` in order (from a scheduled status too). Media the status stops using stays attached but no
-// longer shown (migration 0015_media_shown), as Mastodon keeps it attached and leaves it out of
-// ordered_media_attachment_ids: earlier versions still show it, and a later edit may show it again. Each given upload
-// is sought by its id, never found by a scan of the uploads (RES-7).
+// Media the status stops using stays attached but no longer shown, as Mastodon leaves it out of
+// ordered_media_attachment_ids: earlier versions still show it (RES-7 for each upload).
 function attachMedia(db: Db, statusId: string, mediaIds: readonly string[]): void {
   db.run(
     `UPDATE media_attachments SET shown = 0
@@ -423,8 +396,7 @@ function attachMedia(db: Db, statusId: string, mediaIds: readonly string[]): voi
   );
 }
 
-// statuses_count counts what Mastodon counts: everything but direct (and limited) statuses, boosts included. Remote
-// accounts keep the count their outbox reports (remote-collections.ts completeCollectionRead).
+// What Mastodon counts: everything but direct (and limited) statuses, boosts included.
 export function recountStatuses(db: Db, accountId: string): void {
   db.run(
     `UPDATE accounts SET statuses_count = (SELECT COUNT(*) FROM statuses
@@ -434,20 +406,15 @@ export function recountStatuses(db: Db, accountId: string): void {
   );
 }
 
-// A remote status's untrusted count (migration 0114_untrusted_counts) moved as its own count moves from `own` to
-// `counted`, as Mastodon's increment_count! and decrement_count! move both (status.rb:324-341): floored at 0 and capped
-// at MAX_UNTRUSTED_COUNT (StatusStat's clamp on save). None stays none (min and max of a NULL are NULL), and an own
-// count that is not an integer (an import's) moves it by nothing, since how far it moved is unknown.
+// Mastodon's increment_count! and decrement_count! (status.rb:324-341), clamped as StatusStat's save. An own count that
+// is not an integer (an import's) moves it by nothing, since how far it moved is unknown.
 function movedUntrustedSql(untrusted: string, own: string, counted: string): string {
   return `CASE WHEN typeof(${own}) <> 'integer' THEN ${untrusted}
 		ELSE min(max(${untrusted} + ${counted} - ${own}, 0), ${MAX_UNTRUSTED_COUNT}) END`;
 }
 
-// replies_count counts public and unlisted replies, as Mastodon does; reblogs_count the boosts not withdrawn (a
-// withdrawn one is gone for everyone, as its unboost counted it off: removeReblog), read through statuses_reblog: the
-// withdrawal filter would let stale statistics walk the kept boosts' index whole (RES-7). The untrusted counts move with
-// the own ones in the same write (movedUntrustedSql): one assignment of the row, so each COUNT runs once and each SET
-// term reads the row as it was.
+// As Mastodon counts. reblogs_count reads statuses_reblog: the withdrawal filter would let stale statistics walk the
+// kept boosts' index whole (RES-7). One assignment of the row, so each SET term reads the row as it was.
 export function recountStatus(db: Db, statusId: string | null): void {
   if (statusId === null) {
     return;
@@ -471,10 +438,6 @@ function searchText(text: string, spoilerText: string): string {
   return normalizeSearchText(`${spoilerText} ${text}`);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Posting
-// ---------------------------------------------------------------------------------------------------------------
-
 export type MediaAttributes = {
   id: string;
   description?: string | undefined;
@@ -489,16 +452,11 @@ export type CreateStatusInput = {
   inReplyToId?: string | undefined;
   language?: string | undefined;
   mediaIds: string[];
-  // A poll the Worker checked (polls.ts, checkPoll); it ends its duration after the post is written.
   poll?: PollInput;
-  // quote_approval_policy; none is the author's default_quote_policy.
   quotePolicy?: QuotePolicyName | undefined;
-  // quoted_status_id: the status the post quotes (a boost stands for its original).
   quotedStatusId?: string | undefined;
-  // allowed_mentions[]: the ids of the accounts the post may mention, as sent; none is no check.
   allowedMentions?: string[] | undefined;
   idempotencyKey?: string | undefined;
-  // The local object id (uuid) of the new status's URI, generated by the caller.
   objectId: string;
   now: number;
   present: PresentInput;
@@ -511,12 +469,8 @@ export type CreateStatusResult =
   | { status: "invalid"; error: string }
   | { status: "unexpected_mentions"; accounts: Account[] };
 
-// A post as the poster sent it, checked and ready to write: by an immediate post, a scheduled one when it is
-// scheduled (scheduled-statuses.ts), and its publication.
 export type PostInput = Omit<CreateStatusInput, "present" | "idempotencyKey" | "objectId">;
 
-// visibility: as the post is written, a quote's rule applied (quoting a private status makes a public or unlisted
-// post private).
 export type PreparedPost = {
   author: Author;
   parent: ReplyParent | null;
@@ -525,7 +479,6 @@ export type PreparedPost = {
   quoted: Quotable | null;
 };
 
-// unexpected_mentions: the accounts the post would mention that allowed_mentions does not list, in mention order.
 export type Prepared =
   | PreparedPost
   | { status: "reply_not_found" }
@@ -533,22 +486,16 @@ export type Prepared =
   | { status: "invalid"; error: string }
   | { status: "unexpected_mentions"; accountIds: string[] };
 
-// Mastodon's statuses.errors.quoted_user_not_mentioned, as ActiveRecord::RecordInvalid words it.
 const QUOTED_USER_NOT_MENTIONED = "Validation failed: Cannot quote a non-mentioned user in a Private Mention post.";
 
-// Status#prepare_contents: a local status's text or warning as it is stored (storedText), stripped as Ruby's
-// String#strip strips it.
+// Status#prepare_contents, stripped as Ruby's String#strip strips it.
 export function preparedText(value: string): string {
   return rubyStrip(storedText(value));
 }
 
-// PostStatusService#preprocess_attributes! on a post as sent, once the pair as sent is within MAX_RAW_LENGTH (RES-1,
-// checked before blankText reads it or anything moves: preparePost checks only the pair it is given, whose sum drops a
-// blank text): a blank text with a warning that is not blank, quoting nothing, takes the warning as its text, with no
-// warning, and is sensitive (Mastodon computes @sensitive before the move). It applies when a post is made or
-// scheduled, never at publication, so a post an earlier release scheduled publishes as it was stored. Then the counted
-// length of a blank text, which the Worker leaves to the Store, on the pair to be written, as StatusLengthValidator
-// validates the status. null: too long.
+// PostStatusService#preprocess_attributes!, after the RES-1 raw bound (Mastodon computes @sensitive before the move).
+// Applied when a post is made or scheduled, never at publication, so an earlier release's scheduled post publishes as
+// stored.
 export function convertedPost<T extends Pick<PostInput, "text" | "spoilerText" | "quotedStatusId">>(
   input: T,
 ): T | null {
@@ -567,13 +514,9 @@ export function convertedPost<T extends Pick<PostInput, "text" | "spoilerText" |
   return statusLength(rubyStrip(post.text), rubyStrip(post.spoilerText)) > MAX_STATUS_CHARACTERS ? null : post;
 }
 
-// PostStatusService's checks, before writing the status, including the raw bound; a quote permits blank text. `scheduledId` is
-// the scheduled status being published, whose media it attaches (null: none). R36 is checked in the writing
-// transaction at posting, scheduling and publication (test/quote-authoring.test.ts concurrency table, row 1).
-// `storeNow`: the Store's time, at which the media are judged live (media.ts liveMediaSql). `resolved`: the accounts
-// the request resolved for the text's unknown addresses (mention-addresses.ts), stored after the media check and before
-// the mentions are counted, so allowed_mentions and the direct quote check judge them, and kept when a later check
-// refuses the post, as Mastodon keeps them; `doorbell` is rung when their stores leave a collection sync waiting.
+// PostStatusService's checks. R36 is checked in the writing transaction at posting, scheduling and publication. The
+// accounts `resolved` are stored before the mentions are counted and kept when a later check refuses, as Mastodon
+// keeps them.
 export function preparePost(
   db: Db,
   accountId: string,
@@ -583,7 +526,6 @@ export function preparePost(
   resolved: readonly ResolvedAddress[] = [],
   doorbell: Doorbell = { syncWaiting: false },
 ): Prepared {
-  // Checked as writePost stores them, so text of only U+0000 is blank, as an edit's is.
   if (exceedsRawLength(storedText(input.text), storedText(input.spoilerText))) {
     return { status: "invalid", error: TOO_LONG };
   }
@@ -598,11 +540,8 @@ export function preparePost(
   if (!Array.isArray(media)) {
     return media;
   }
-  // Stored whatever the doorbell holds.
   storeMentioned(db, text, resolved, new URL(author.uri).origin, storeNow, doorbell);
-  // A stored actor may have taken another handle or domain, so the status replied to and the status quoted, whose
-  // judgments read their authors' accounts (canView, R36), are judged again on the accounts as now stored and answered
-  // as they are above.
+  // A stored actor may have taken another handle or domain, so the targets are judged again (canView, R36).
   if (resolved.length > 0) {
     targets = postTargetRows(db, accountId, input);
     if ("status" in targets) {
@@ -614,10 +553,8 @@ export function preparePost(
   // PostStatusService#preprocess_attributes!: a quote of a private status (the poster's own: R36) is private.
   const visibility =
     quoted?.visibility === "private" && (requested === "public" || requested === "unlisted") ? "private" : requested;
-  // The accounts the post mentions, as writePost writes them (resolveMentions), each once in the order of the text.
   const mentioned = mentionedIds(db, text, author);
-  // PostStatusService#safeguard_mentions!: every mentioned account must be listed. Both sides are read as Ruby's to_i
-  // reads them (an imported id keeps leading zeros) and compared as text.
+  // PostStatusService#safeguard_mentions!, both sides read as Ruby's to_i (an imported id keeps leading zeros).
   if (input.allowedMentions !== undefined) {
     const allowed = new Set(input.allowedMentions.map(requestedId));
     const unexpected = mentioned.filter((id) => !allowed.has(requestedId(id)));
@@ -625,7 +562,7 @@ export function preparePost(
       return { status: "unexpected_mentions", accountIds: unexpected };
     }
   }
-  // PostStatusService#safeguard_private_mention_quote!: a direct quote of someone else's status names its author.
+  // PostStatusService#safeguard_private_mention_quote!.
   if (
     quoted !== null &&
     visibility === "direct" &&
@@ -648,8 +585,6 @@ type PostTargets = { inReplyToId?: string | undefined; quotedStatusId?: string |
 
 type PostTargetsFound = "ok" | "reply_not_found" | "quote_not_found";
 
-// The status replied to and the status quoted, each null when the post names none, or the refusal of the first the
-// poster may not see (canView) or quote (R36).
 function postTargetRows(
   db: Db,
   accountId: string,
@@ -666,25 +601,22 @@ function postTargetRows(
   return { parent, quoted };
 }
 
-// StatusesController#set_thread then #set_quoted_status: a status replied to or quoted that the poster may not see or
-// quote answers 404 before the create action validates anything and before PostStatusService looks up the
-// Idempotency-Key. preparePost rechecks both where it writes, and alone authorizes.
+// StatusesController#set_thread then #set_quoted_status answer 404 before the create action validates anything and
+// before PostStatusService looks up the Idempotency-Key. preparePost rechecks both where it writes and alone
+// authorizes.
 export function postTargetsOf(db: Db, accountId: string, input: PostTargets): PostTargetsFound {
   const targets = postTargetRows(db, accountId, input);
   return "status" in targets ? targets.status : "ok";
 }
 
-// postTargetsOf as a read, for a post the Worker refuses: its 404 comes before the Worker's 422, also in readonly
-// maintenance, where postStatus is refused.
+// A read, so its 404 comes before the Worker's 422, also in readonly maintenance.
 export const postTargets = userReadOperation<PostTargets, PostTargetsFound>((db, input, { accountId }) =>
   postTargetsOf(db, accountId, input),
 );
 
-// A status a post may quote, as R36 found it.
 type Quotable = QuotedForPost & { visibility: Visibility };
 
-// The status `id` quotes (a boost stands for its original, Status#proper), if R36 lets the poster quote it
-// (mayQuoteSql); null otherwise, which the poster is told as a status that does not exist.
+// Status#proper; refused as a status that does not exist (R36).
 function quotable(db: Db, accountId: string, id: string): Quotable | null {
   const resolved = resolveStatusId(db, id);
   if (resolved === null) {
@@ -703,8 +635,6 @@ function quotable(db: Db, accountId: string, id: string): Quotable | null {
   );
 }
 
-// The ids of the accounts `text` mentions (as mentions the post would write, not silent ones), each once, in the order
-// of their first mention in the text.
 function mentionedIds(db: Db, text: string, author: Author): string[] {
   const refs = parseStatusText(text).mentions;
   const resolved = resolveMentions(db, refs, new URL(author.uri).host, author.id);
@@ -719,25 +649,20 @@ export function isPrepared(prepared: Prepared): prepared is PreparedPost {
   return "author" in prepared;
 }
 
-// The texts a local status's emoji snapshot reads (custom-emojis.ts localEmojiSnapshot), as Mastodon's
-// Status#emojis: the content warning, the text and the poll's choices (app/models/status.rb:279-286).
+// Mastodon's Status#emojis (app/models/status.rb:279-286).
 function emojiTexts(spoilerText: string, source: string, poll: PollInput | undefined): string[] {
   return [spoilerText, source, ...(poll?.options ?? [])];
 }
 
-// What writePost writes from: the post, its Idempotency-Key, the id of its object and its app.
 type WritePostInput = PostInput & {
   idempotencyKey?: string | undefined;
   objectId: string;
   applicationId: string | null;
 };
 
-// What writeNoteRows wrote: the new status's id, its composed text, language and reply target.
 type NoteRows = { id: string; composed: Composed; language: string | null; replyTarget: string | null };
 
-// The rows of a prepared post that its Note reads (activities.ts statusFacts): the status with its emoji snapshot, its
-// mentions, its quote (writeQuote), hashtags, media, poll and tagged collections. writePost writes them, and a
-// scheduled status's trial (trialPost) writes them to measure its activities, so the two build the same Note.
+// writePost and a scheduled status's trial both write these, so the two build the same Note.
 function writeNoteRows(
   db: Db,
   accountId: string,
@@ -752,7 +677,7 @@ function writeNoteRows(
   const sensitive = (input.sensitive ?? author.default_sensitive === 1) || !railsBlank(input.spoilerText);
   const language = input.language ?? author.default_language;
   const quotePolicy = storedQuotePolicy(input.quotePolicy ?? author.default_quote_policy, visibility);
-  // Status#carried_over_reply_to_account_id: continuing one's own reply keeps the conversation partner.
+  // Status#carried_over_reply_to_account_id.
   const replyTarget =
     parent === null
       ? null
@@ -793,13 +718,12 @@ function writeNoteRows(
   if (input.poll !== undefined) {
     writePoll(db, id, input.poll, input.now);
   }
-  // ProcessLinksService: the collections the text links (collections.ts), before the Create reads them.
+  // ProcessLinksService, before the Create reads them.
   writeTaggedCollections(db, id, linkedCollections(db, composed.source));
   return { id, composed, language, replyTarget };
 }
 
-// The activities a new status sends, built from its rows: its Create and, for a quote of a remote status, the
-// QuoteRequest that follows it, to the quoted author alone (PostStatusService#postprocess_status!).
+// PostStatusService#postprocess_status!.
 function postActivities(db: Db, id: string, quoted: Quotable | null): OutboundEnvelope[] {
   const facts = statusFacts(db, id, noteQuote);
   if (facts === null) {
@@ -811,28 +735,21 @@ function postActivities(db: Db, id: string, quoted: Quotable | null): OutboundEn
     : [create, quoteRequestActivity(facts, { uri: quoted.uri, authorId: quoted.account_id })];
 }
 
-// RES-3's admission of what the author starts: whether the activity's largest copy to an addressee within
-// ACTOR_URI_LIMIT (deliveries.ts deliveredBytes) is within DELIVERY_BYTES.
+// RES-3.
 function withinDeliveryBound(envelope: OutboundEnvelope): boolean {
   return deliveredBytes(envelope.activity, envelope.immutable === true) <= DELIVERY_BYTES;
 }
 
-// Thrown inside a write's savepoint to roll it back when an activity it would send passes DELIVERY_BYTES.
 class PastDeliveryBound extends Error {}
 
-// Ends a trial's savepoint, carrying its outcome.
 class TrialOutcome extends Error {
   constructor(readonly within: boolean) {
     super("trial");
   }
 }
 
-// RES-3's admission of a scheduled post (AC1): whether its Create and QuoteRequest, as a publication now would send
-// them, are within DELIVERY_BYTES (withinDeliveryBound). The rows its Note reads are written as writePost writes them
-// (writeNoteRows), in a savepoint that always rolls back, with whatever they write on their own (a quote's notification,
-// the featured-tag counters); nothing is recorded or sent (no recordOutbound). It judges the author's defaults and the
-// accounts as stored now: what changes after it is not judged again, and the publication is best effort
-// (scheduled-statuses.ts publish).
+// RES-3's admission of a scheduled post (AC1), in a savepoint that always rolls back. What changes after it is not
+// judged again: the publication is best effort.
 export function trialPost(db: Db, accountId: string, input: WritePostInput, prepared: PreparedPost): boolean {
   try {
     return db.savepoint<never>(() => {
@@ -847,13 +764,8 @@ export function trialPost(db: Db, accountId: string, input: WritePostInput, prep
   }
 }
 
-// Writes a prepared post: the status, its mentions, tags and media and its notifications, all in the caller's
-// transaction; the new status's id, and the activities it sends (postActivities: its Create, and a QuoteRequest), which
-// the caller records (activities.ts recordOutbound): a post the author makes now once all are within DELIVERY_BYTES
-// (postNow, RES-3), a scheduled status's publication, which no author is present to be told of, whatever their size
-// (the delivery logs what passes the bound, deliveries.ts insertIntent). applicationId: the app it is posted through
-// (AUTH-6: the credential's client, or the scheduled status's), as storedApplicationId keeps it; never from the request
-// body.
+// A scheduled status's publication records its activities whatever their size: no author is present to be told.
+// applicationId is never from the request body (AUTH-6).
 export function writePost(
   db: Db,
   accountId: string,
@@ -871,11 +783,9 @@ export function writePost(
   for (const mention of composed.mentions) {
     notify(db, { recipientId: mention.id, type: "mention", fromId: accountId, statusId: id, now: input.now });
   }
-  // FanOutOnWriteService#deliver_to_conversation!: the author's own direct status joins their conversation.
+  // FanOutOnWriteService#deliver_to_conversation!.
   addToConversation(db, accountId, id);
-  // FeedInsertWorker#notify?: followers who asked to be notified hear of a post that is not a reply to someone else
-  // (or to an unknown partner) and that their home would show (the follow's languages); notify() applies the audience
-  // rule.
+  // FeedInsertWorker#notify?.
   if (parent === null || replyTarget === accountId) {
     const subscribers = db.all<{ account_id: string }>(
       `SELECT account_id FROM follows INDEXED BY follows_target
@@ -897,8 +807,7 @@ export function writePost(
   return { id, activities: postActivities(db, id, quoted) };
 }
 
-// PostStatusService#attach_quote!: the row (quotes.ts recordLocalQuote), silent access (ensureQuotedAccess), and for
-// an accepted quote of someone else's status its `quote` notification (FanOutOnWriteService#notify_quoted_account!).
+// PostStatusService#attach_quote! and FanOutOnWriteService#notify_quoted_account!.
 function writeQuote(
   db: Db,
   quoting: { id: string; uri: string; authorId: string },
@@ -914,12 +823,10 @@ function writeQuote(
   }
 }
 
-// An Idempotency-Key answers for an hour after the post it made (PostStatusService: `redis.setex(key, 3_600, ...)`).
+// PostStatusService: `redis.setex(key, 3_600, ...)`.
 const IDEMPOTENCY_MS = 60 * 60 * 1000;
 
-// Whether the row's `createdAt` is within the key's hour before the time whose cutoff `cutoff` binds (keyCutoff). The
-// time is read as the ISO form Kopje writes (isoTimeSql), so an imported value that is not one, SQLite's 'now'
-// included, has expired.
+// An imported time that is not Kopje's ISO form, SQLite's 'now' included, has expired.
 export function keyFreshSql(createdAt: string, cutoff: string): string {
   return `${isoTimeSql(createdAt)} > ${cutoff}`;
 }
@@ -928,7 +835,6 @@ export function keyCutoff(now: number): string {
   return iso(now - IDEMPOTENCY_MS);
 }
 
-// The status the Idempotency-Key `key` made for the account within its hour, as its own: a repeat answers with it.
 export function ownStatusByKey(
   db: Db,
   viewer: UserContext,
@@ -940,8 +846,7 @@ export function ownStatusByKey(
   return id === null ? null : presentOwn(db, viewer.accountId, id, { ...present, viewer });
 }
 
-// The id of the status the key made within its hour, unless it is withdrawn (which ownStatusByKey cannot present, R2):
-// a repeat of the key answers it.
+// Unless withdrawn, which ownStatusByKey cannot present (R2).
 export function keyedStatusId(db: Db, accountId: string, key: string, now: number): string | null {
   return (
     db.first<{ id: string }>(
@@ -954,9 +859,7 @@ export function keyedStatusId(db: Db, accountId: string, key: string, now: numbe
   );
 }
 
-// The answer to a post its checks refused. Unexpected mentions are answered with the accounts, as
-// StatusesController#create's UnexpectedMentionsError answers them: within ANSWER_BYTES with the error, in mention
-// order, the first always (docs/response-inventory.md).
+// StatusesController#create's UnexpectedMentionsError, within ANSWER_BYTES (docs/response-inventory.md).
 export function refusedPost(
   db: Db,
   refused: Exclude<Prepared, PreparedPost>,
@@ -970,10 +873,8 @@ export function refusedPost(
   return { status: "unexpected_mentions", accounts: accounts.items };
 }
 
-// Mastodon's UnexpectedMentionsError message.
 export const UNEXPECTED_MENTIONS = "Post would be sent to unexpected accounts";
 
-// Posts at once through the app `applicationId` (writePost): the checks, then the write, answered with the new status.
 export function postNow(
   db: Db,
   viewer: UserContext,
@@ -990,8 +891,7 @@ export function postNow(
   }
   let id: string;
   try {
-    // RES-3: written in a savepoint, and refused with nothing of it kept when an activity passes DELIVERY_BYTES,
-    // each measured before any is recorded.
+    // RES-3: every activity is measured before any is recorded.
     id = db.savepoint(() => {
       const post = writePost(db, accountId, { ...input, applicationId }, prepared);
       if (!post.activities.every(withinDeliveryBound)) {
@@ -1023,7 +923,6 @@ type ReplyParent = {
   in_reply_to_account_id: string | null;
 };
 
-// The status replied to: visible to the poster; a boost stands for its original.
 function replyParent(db: Db, viewerId: string, id: string): ReplyParent | null {
   const resolved = resolveStatusId(db, id);
   if (resolved === null || !canView(db, viewerId, resolved)) {
@@ -1039,9 +938,8 @@ function replyParent(db: Db, viewerId: string, id: string): ReplyParent | null {
   );
 }
 
-// Writes the mention set of a status. Mentions that disappear from the text stay as silent mentions (Mastodon's
-// ProcessMentionsService): whoever could see the status keeps seeing it. An edit notifies every active mention without
-// a notification (notifyEdited).
+// Mentions that disappear from the text stay silent, as Mastodon's ProcessMentionsService: whoever could see the
+// status keeps seeing it.
 function writeMentions(db: Db, statusId: string, mentions: readonly ResolvedMention[]): void {
   const current = JSON.stringify(mentions.map((m) => m.id));
   db.run(
@@ -1058,7 +956,6 @@ function writeMentions(db: Db, statusId: string, mentions: readonly ResolvedMent
   );
 }
 
-// The status's hashtags, and the counts of its author's featured hashtags that it gains or loses (featured-tags.ts).
 export function writeTags(db: Db, statusId: string, tags: readonly string[]): void {
   const featured = featuredOfStatus(db, statusId);
   db.run("DELETE FROM status_tags WHERE status_id = ?", statusId);
@@ -1071,10 +968,6 @@ export function writeTags(db: Db, statusId: string, tags: readonly string[]): vo
   countFeaturedTags(db, statusId, featured);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Editing
-// ---------------------------------------------------------------------------------------------------------------
-
 export type EditStatusInput = {
   id: string;
   text: string;
@@ -1082,22 +975,16 @@ export type EditStatusInput = {
   sensitive?: boolean | undefined;
   language?: string | undefined;
   mediaIds: string[];
-  // media_attributes[]: new descriptions and focal points of attached media, as UpdateStatusService applies them.
-  // Entries for media the edit does not attach are ignored.
+  // As UpdateStatusService applies them; entries for media the edit does not attach are ignored.
   mediaAttributes: MediaAttributes[];
-  // The poll the edit leaves on the status (checked by the Worker); none removes the status's poll.
   poll?: PollInput;
-  // quote_approval_policy, only when the request sent one: none keeps the status's policy.
   quotePolicy?: QuotePolicyName | undefined;
-  // The accounts the request resolved for the text's unknown addresses (editMentionGate); the first
-  // MENTION_ADDRESSES_PER_POST are stored before the edit composes.
   resolved?: ResolvedAddress[] | undefined;
   now: number;
   present: PresentInput;
 };
 
-// Edit history is bounded when it is written: a status keeps at most this many versions (the original and 99
-// edits); a further edit is refused. Mastodon has no limit; this one keeps /history bounded (RES-3).
+// Mastodon has no limit; this one keeps /history bounded (RES-3).
 export const MAX_STATUS_EDITS = 100;
 
 type OwnStatus = {
@@ -1114,9 +1001,7 @@ type OwnStatus = {
   published_at: string;
 };
 
-// The viewer's own status `id`, unless it is withdrawn (R2: its author no longer sees it): what an edit, a delete and
-// a write on an own status find (ownStatusId's rule). The warning is read through its byte cut (spoilerReadSql); an
-// edit that keeps it copies the stored value in SQL.
+// R2: a withdrawn status is not its author's any more. An edit that keeps the warning copies the stored value in SQL.
 function ownStatus(db: Db, accountId: string, id: string): OwnStatus | null {
   const resolved = resolveStatusId(db, id);
   if (resolved === null) {
@@ -1134,18 +1019,9 @@ function ownStatus(db: Db, accountId: string, id: string): OwnStatus | null {
   );
 }
 
-// An edit's media as presented: the snapshot as editMediaSql projects its bytes, with each URL, the description and the
-// blurhash judged again as decoded, as live media are (presentedMediaUrl, presentedMediaDescription, storedBlurhash):
-// an imported snapshot may hold any text. A playable one's preview_url is judged again too (playablePreview, with
-// VIDEO_POSTER on `origin`): a snapshot recorded by an earlier release gave a video or audio file without a preview
-// image the file itself as its preview. #1560: an entry is withheld (withheldMedia) while a domain block's reject_media
-// rules its owner. Only an id editMediaSql kept whole (proxy_id 1) names its owner, the current attachment's of that id
-// (`owners`: its verdict, null for the author's own); a cut id may name one it is not, and any other entry is the
-// author's (`authorRejected`). A withheld entry without a remote_url (a converted version's,
-// cli/lib/cutover/convert.js) takes its stored http(s) url for it, with the instance's origin known, unless that url is
-// on the instance's own domain (hostDomain, whatever its spelling). proxy_id is never presented. `page`: the
-// instance's origin when a page presents the history without one (web-pages/status.ts pageHistory), which marks a
-// withheld entry for the page and names the instance's domain.
+// An imported snapshot may hold any text, so each part is judged again as decoded. A withheld entry (#1560: a domain
+// block's reject_media rules its owner) is decided by the current attachment only for an id kept whole (proxy_id 1);
+// a cut id may name one it is not. proxy_id is never presented.
 function snapshotMedia(
   json: string,
   origin: string | null,
@@ -1188,12 +1064,8 @@ function mediaSnapshot(db: Db, statusId: string): MediaAttachment[] {
     .map((row) => presentMedia(row));
 }
 
-// Records the status as it is now as a history entry and returns the entry's id (unique per edit; the Update
-// activity is named after it).
 export function recordEdit(db: Db, statusId: string, at: string): string {
-  // The poll's choices are copied as P projects them (pollOptionsSql) inside SQLite: read into the Worker and bound
-  // again, a lone surrogate stored by an earlier version would come back as three U+FFFD (RES-2). The emoji snapshot
-  // is copied as stored: both columns have the same bound (EMOJI_COLUMNS).
+  // Copied inside SQLite: a lone surrogate an earlier version stored would come back as three U+FFFD (RES-2).
   const row = db.all<{ id: string }>(
     `INSERT INTO status_edits (status_id, content, spoiler_text, sensitive, media_json, poll_options, created_at, emojis)
 		SELECT id, content, spoiler_text, sensitive, ?2,
@@ -1210,30 +1082,15 @@ export function recordEdit(db: Db, statusId: string, at: string): string {
   return row.id;
 }
 
-// Api::V1::StatusesController#update finds the status among the caller's own (a boost of theirs included, which
-// StatusPolicy#update? lets its owner through) before UpdateStatusService validates anything: ownStatus as a read, for
-// an edit the Worker refuses, so its 404 comes before the Worker's 422, also in readonly maintenance, where editStatus
-// is refused. editStatus finds it again where it writes, and alone authorizes.
+// Api::V1::StatusesController#update finds the status among the caller's own before UpdateStatusService validates
+// anything: a read, so its 404 comes before the Worker's 422. editStatus alone authorizes.
 export const editTarget = userReadOperation<{ id: string }, "ok" | "not_found">((db, { id }, { accountId }) =>
   ownStatus(db, accountId, id) === null ? "not_found" : "ok",
 );
 
-// PUT /statuses/:id replaces the text, the spoiler, the sensitive flag, the media and their descriptions as Mastodon's
-// UpdateStatusService does (absent media_ids removes the media); an absent language keeps the current one.
-// Visibility cannot change. An edit that changes nothing is not recorded. The first edit also records the original
-// as the first history entry. A quote policy sent with the edit is stored (Mastodon 4.5.5: only when one is sent),
-// nobody for a status that is not public or unlisted. Where Kopje differs from Mastodon, which counts a changed policy
-// as an edit: the policy is not part of the history, so a change of the policy alone is stored as
-// PUT .../interaction_policy stores it, with an Update but no history entry or edited_at (setQuotePolicy); it notifies
-// as an edit does (notifyEdited) and sends `status.update` as an edit does (journalStatusUpdate), where the interaction
-// policy endpoint notifies no one and sends it to no one through a mention.
-//
-// Deliberate difference from Mastodon: the audience of a private, direct or limited status never widens. A mention
-// added by an edit is linked in the text but adds no recipient, notification or delivery, so neither the status nor
-// its history reaches anyone who could not see the original. Public and unlisted statuses follow Mastodon: a new
-// mention is a mention and is notified. Either way, a mention removed by an edit stays as a silent mention.
-// The stores of the accounts the edit mentions ring for a jobs round (withDoorbell), an edit refused after them
-// included.
+// As Mastodon's UpdateStatusService, but for two departures. A policy change alone is stored as the interaction policy
+// endpoint stores it (setQuotePolicy), with no history entry, yet notifies and streams as an edit. The audience of a
+// private, direct or limited status never widens: a mention an edit adds is linked but reaches no one new.
 export const editStatus = userWriteOperation.atStoreTime("storeNow")<
   EditStatusInput & { storeNow: number },
   Acted<Status> & { jobsPending?: true }
@@ -1256,13 +1113,11 @@ function edited(
   // UpdateStatusService#update_immediate_attributes!: the warning as sent, by Rails' present?.
   const sensitive = (input.sensitive ?? false) || (!keepsWarning && !railsBlank(input.spoilerText));
   const language = input.language ?? current.language;
-  // focus_x is NULL where the attachment shows no focus.
   const currentMedia = db.all<{ id: string; description: string; focus_x: number | null; focus_y: number }>(
     `SELECT m.id, m.description, ${MEDIA_COLUMN_MAP.focus_x} AS focus_x, m.focus_y FROM media_attachments m
 			WHERE m.status_id = ? AND m.shown = 1 ORDER BY m.position, m.id`,
     current.id,
   );
-  // Only attributes of media this edit attaches (own media, checked by mediaToAttach) are applied.
   const attributes = input.mediaAttributes.filter((a) => media.includes(a.id));
   const before = new Map(currentMedia.map((m) => [m.id, m]));
   const changesMedia = (a: MediaAttributes): boolean => {
@@ -1270,8 +1125,7 @@ function edited(
     return (
       old === undefined ||
       (a.description !== undefined && a.description !== old.description) ||
-      // A focus given where none is shown (focus_x NULL) changes the attachment's meta, 0,0 included
-      // (file_meta_previously_changed?).
+      // A focus given where none is shown changes the attachment's meta, 0,0 included (file_meta_previously_changed?).
       (a.focus !== undefined && (a.focus.x !== old.focus_x || a.focus.y !== old.focus_y))
     );
   };
@@ -1282,7 +1136,7 @@ function edited(
     language === current.language &&
     JSON.stringify(media) === JSON.stringify(currentMedia.map((m) => m.id)) &&
     !attributes.some(changesMedia) &&
-    // A poll sent always moves its end (expires_in counts from the edit), so it always changes the status.
+    // A poll sent always moves its end (expires_in counts from the edit).
     input.poll === undefined &&
     pollOptionsJson(db, current.id) === null;
   const status = (): Acted<Status> => {
@@ -1290,9 +1144,8 @@ function edited(
   };
   const policy = input.quotePolicy === undefined ? null : storedQuotePolicy(input.quotePolicy, current.visibility);
   if (unchanged) {
-    // UpdateStatusService counts a changed policy as a change (update_status_service.rb:121, :174-176 in v4.7.5), so
-    // the edit broadcasts (:37, :143-146): the update's notifications, and `status.update`, which the edited_at trigger
-    // does not journal here.
+    // UpdateStatusService counts a changed policy as a change (update_status_service.rb:121, :174-176, v4.7.5), so the
+    // edit broadcasts (:37, :143-146); the edited_at trigger does not journal `status.update` here.
     if (policy !== null && setQuotePolicy(db, accountId, current.id, policy, input.now)) {
       notifyEdited(db, current.id, accountId, input.now);
       journalStatusUpdate(db, current.id, input.now, { mentions: true });
@@ -1311,8 +1164,7 @@ function edited(
     return { status: "invalid", error: TOO_LONG };
   }
   const editedAt = iso(input.now);
-  // RES-3: the edit is written in a savepoint, and refused with nothing of it kept when its Update passes
-  // DELIVERY_BYTES (withinDeliveryBound); the accounts the request resolved stay stored (storeMentioned above).
+  // RES-3; the accounts the request resolved stay stored.
   try {
     db.savepoint(() => {
       if (versions === 0) {
@@ -1326,7 +1178,6 @@ function edited(
 		WHERE id = ?`,
         composed.content,
         composed.source,
-        // A kept warning stays as stored, copied in SQL.
         keepsWarning ? null : spoilerText,
         sensitive ? 1 : 0,
         language,
@@ -1370,7 +1221,7 @@ function edited(
       if (text !== (current.source_text ?? "")) {
         enqueueCard(db, current.id, localCardLink(composed.source, new URL(author.uri).host), input.now);
       }
-      // ProcessLinksService again: the set the edited text links, before the Update reads it.
+      // ProcessLinksService again, before the Update reads it.
       writeTaggedCollections(db, current.id, linkedCollections(db, composed.source));
       const editId = recordEdit(db, current.id, editedAt);
       // UpdateStatusService#broadcast_updates!.
@@ -1393,16 +1244,9 @@ function edited(
   return status();
 }
 
-// The pair an edit writes, or its refusal (too long, or blank), with the status's quote: an edit keeps it (Mastodon
-// takes no quoted_status_id on an edit), and its RE: line while the quoted status is there.
-// UpdateStatusService#update_immediate_attributes!: a blank text, on a status that quotes nothing, takes the warning
-// sent (or "") as its text, whether a warning was sent or not; the warning sent is then not applied, so the status
-// keeps its own, and sensitive is the value sent or false. A status stored with a blank text and a warning is converted
-// so by such an edit, as Mastodon converts its own. Every later step uses the pair written. `assignedText` and
-// `assignedSpoiler`: the pair as update_immediate_attributes! assigns it, on which significant_changes? judges whether
-// the edit changes the status; Status#prepare_contents strips it only as it is saved, so the pair written (`text`,
-// `spoilerText`) is stripped. A kept warning is the stored one, compared, counted and written as stored (an imported one
-// is not rewritten). `sentText` and `sentSpoiler` as stored (storedText), within the raw bound.
+// UpdateStatusService#update_immediate_attributes!: a blank text quoting nothing takes the warning sent as its text,
+// and the warning sent is not applied. significant_changes? judges the pair as assigned (`assigned*`); the pair
+// written is stripped, as Status#prepare_contents strips it only on save.
 type EditedPair = {
   quote: ReturnType<typeof localQuoteOf>;
   keepsWarning: boolean;
@@ -1426,8 +1270,7 @@ function editedPair(
   const assignedSpoiler = keepsWarning ? current.spoiler_text : sentSpoiler;
   const text = rubyStrip(assignedText);
   const spoilerText = keepsWarning ? current.spoiler_text : rubyStrip(sentSpoiler);
-  // The counted length of a blank text, which the Worker leaves to the Store, and the raw bound (RES-1), on the pair
-  // written: a kept warning is the stored one.
+  // RES-1.
   if (blankSent && (exceedsRawLength(text, spoilerText) || statusLength(text, spoilerText) > MAX_STATUS_CHARACTERS)) {
     return { status: "invalid", error: TOO_LONG };
   }
@@ -1439,9 +1282,7 @@ function editedPair(
 
 type EditRefusal = { status: "not_found" } | { status: "invalid"; error: string };
 
-// The checks an edit makes before it judges whether it changes anything, in UpdateStatusService's order, at `now`: the
-// status the viewer's own and not a boost, the raw bound, the media (before the "unchanged" test: UpdateStatusService
-// validates them before NoChangesSubmittedError), then the pair written (editedPair).
+// In UpdateStatusService's order: the media are validated before NoChangesSubmittedError.
 function checkedEdit(
   db: Db,
   accountId: string,
@@ -1465,20 +1306,16 @@ function checkedEdit(
   return "status" in pair ? pair : { current, media, pair };
 }
 
-// The versions the status's history holds.
 function editCount(db: Db, statusId: string): number {
   return db.first<{ n: number }>("SELECT COUNT(*) AS n FROM status_edits WHERE status_id = ?", statusId)?.n ?? 0;
 }
 
-// Whether one more edit would pass MAX_STATUS_EDITS (the first also records the original).
 function editLimitReached(versions: number): boolean {
   return versions + (versions === 0 ? 2 : 1) > MAX_STATUS_EDITS;
 }
 
-// The edit's step before any network work (mention-addresses.ts mentionGateOperation): the addresses of the pair the
-// edit would write, none when checkedEdit or the edit limit refuses. Advisory: editStatus judges them again where it
-// writes. Whether the edit changes anything is left to that write, which compares the whole status: an unchanged edit
-// may fetch and store nothing (docs/mastodon-deviations.md, Posting).
+// Advisory: editStatus judges again where it writes, so an unchanged edit may fetch and store nothing
+// (docs/mastodon-deviations.md, Posting).
 export const editMentionGate = mentionGateOperation<
   MentionGateInput & { id: string; text: string; spoilerText: string; mediaIds: string[] }
 >((db, input, { accountId }, domain) => {
@@ -1489,9 +1326,7 @@ export const editMentionGate = mentionGateOperation<
   return selectAddresses(db, checked.pair.text, accountId, domain);
 });
 
-// A policy-only change sends an Update without a history entry or edited_at; receivers apply it as an implicit update
-// (Notes carry the policy: activities.ts noteOf). Each Update snapshots its commit and supersedes waiting ones. Answers
-// whether the stored policy changed.
+// Receivers apply a policy-only Update as an implicit update (Notes carry the policy).
 function setQuotePolicy(db: Db, accountId: string, id: string, policy: number, now: number): boolean {
   if (db.run("UPDATE statuses SET quote_policy = ?1 WHERE id = ?2 AND quote_policy <> ?1", policy, id) === 0) {
     return false;
@@ -1503,20 +1338,15 @@ function setQuotePolicy(db: Db, accountId: string, id: string, policy: number, n
   return true;
 }
 
-// quotePolicy: the policy sent; none is the author's default, and 'invalid' one the Worker could not read.
 export type InteractionPolicyInput = {
   id: string;
   quotePolicy?: QuotePolicyName | "invalid" | undefined;
   present: PresentInput;
 };
 
-// PUT and PATCH /api/v1/statuses/:id/interaction_policy (Statuses::InteractionPoliciesController#update): the status
-// must be one the viewer may see by itself (R3, else not found) and their own (else forbidden), then the policy must be
-// one of the three (else "Record invalid"). The policy sent, or the author's default_quote_policy when none is, is
-// stored as on posting (storedQuotePolicy). A boost has no policy of its own (its original's is shown): it is answered
-// unchanged. A change writes no history entry and leaves edited_at, and sends an Update (setQuotePolicy); it notifies
-// no one and sends `status.update` but not through a mention (a quiet edit), as the controller broadcasts with
-// skip_notifications (interaction_policies_controller.rb:13, :24-26 in v4.7.5).
+// Statuses::InteractionPoliciesController#update: R3, else not found; the viewer's own, else forbidden. A boost has no
+// policy of its own and is answered unchanged. The controller broadcasts with skip_notifications
+// (interaction_policies_controller.rb:13, :24-26, v4.7.5).
 export const updateInteractionPolicy = userWriteOperation<InteractionPolicyInput, Acted<Status>>(
   (db, input, { accountId }, viewer) => {
     const visible = viewable(db, accountId, input.id);
@@ -1547,41 +1377,22 @@ export const updateInteractionPolicy = userWriteOperation<InteractionPolicyInput
   },
 );
 
-// ---------------------------------------------------------------------------------------------------------------
-// Deleting
-// ---------------------------------------------------------------------------------------------------------------
-
-// Takes the hashtags of the status ?1 off the tag index (status_tags.public) among its first ?2 by name, whatever their
-// flag, so an imported status's non-public hashtags cost the window only (RES-7): a status's hide (deleteStatus, and a
-// remote status's in inbox.ts deleteStatusBatch), the rest by the batches after it, whose deletes of its hashtags from
-// the front move the window on.
+// Whatever their flag, so an imported status's non-public hashtags cost the window only (RES-7).
 export const UNTAG_WINDOW_SQL = `UPDATE status_tags SET public = 0 WHERE status_id = ?1 AND public = 1
 	AND name IN (SELECT name FROM status_tags WHERE status_id = ?1 ORDER BY name LIMIT ?2)`;
 
-// The most earlier activities about a status its DELETE supersedes in the request (deliveries.ts supersedeEarlier, two
-// rows each, and a third for one still staging, which only an import holds: outbound_activities_staging_ended); its
-// job supersedes the rest (inbox.ts deleteStatusBatch).
 export const DELETE_SUPERSEDES = 32;
 
-// The accounts a status's Delete names in its to and cc (activities.ts deleteActivity): its first mentions that are not
-// silent, by account id, as many as its Note names (statusFacts' Mention tags). Any other mention gets a copy of its
-// own when the Delete is staged, as a silent one does (deliveries.ts).
 export const MAX_DELETE_NAMED = MAX_STATUS_MENTION_ROWS;
 
 type Deleted = { status: "ok"; value: Status; jobsPending: boolean } | { status: "not_found" };
 
-// stale: the signed Delete is not the one the Store builds now (deleteStatus); the Worker prepares again.
 type DeleteResult = Deleted | { status: "stale" };
 
-// What the Worker signs before a DELETE is recorded (prepareDelete): the Delete of a public or unlisted original, to
-// sign with its author's key, or null when the status's Delete is recorded unsigned. unsignable: it must be signed but
-// its author has no key to sign it with.
 export type DeletePreparation =
   | { sign: { activity: Record<string, unknown>; keyId: string; key: StoredKey } | null }
   | { sign: null; unsignable: true };
 
-// The status a DELETE removes, as deleteStatus finds it: not found unless it is the viewer's own and not withdrawn, and
-// for a boost, its original's removal not begun (unboostableId).
 function deletable(db: Db, accountId: string, id: string): OwnStatus | null {
   const current = ownStatus(db, accountId, id);
   if (current === null || (current.reblog_of_id !== null && unboostableId(db, current.id) === null)) {
@@ -1590,10 +1401,7 @@ function deletable(db: Db, accountId: string, id: string): OwnStatus | null {
   return current;
 }
 
-// The first step of a DELETE, a read: for an original whose Delete is signed (activities.ts deleteSigning),
-// that Delete and the author's wrapped key, which the Worker LD-signs with (federation/ld-sign.ts) before deleteStatus
-// records it. Signing once, before recording, keeps the Store free of keys (DATA-1) and gives every destination one
-// body. not_found exactly where deleteStatus answers it.
+// Signing once, before recording, keeps the Store free of keys (DATA-1) and gives every destination one body.
 export const prepareDelete = userReadOperation<{ id: string }, Acted<DeletePreparation>>(
   (db, { id }, { accountId }) => {
     const current = deletable(db, accountId, id);
@@ -1616,29 +1424,8 @@ export const prepareDelete = userReadOperation<{ id: string }, Acted<DeletePrepa
   },
 );
 
-// DELETE /api/v1/statuses/:id (StatusesController#destroy, RemoveStatusService): deletes an own status or boost and
-// answers with it as it was, source text included, for redrafting; only the deleted status itself carries its source,
-// and a boost's original is shown only if the viewer may still see it (presentOwnStatus). A boost is withdrawn as an
-// unboost withdraws it (removeReblog). Before anything is written, a public or unlisted original's Delete signed by
-// the Worker (`signed`, prepareDelete) must be the one its snapshot makes now (signedAs), and any other status takes
-// none; otherwise the answer is stale and the Worker prepares again. An original is withdrawn in this transaction, each
-// write bounded (RES-6):
-//   - its Delete is recorded first (signed, or deleteActivity, over a snapshot read before anything changes the
-//     status), after DELETE_SUPERSEDES earlier activities about it are superseded;
-//   - it is hidden in one compare-and-set (statuses.withdrawn, R2: nobody sees it, its author included, and a second
-//     DELETE is not found), its content, source and audience cleared;
-//   - what it alone shows goes by key: its card, trend row and review, its author's pin, its poll's due rounds, its
-//     own quote (accepted or pending: an Accept of it is refused from then on), its first MAX_STATUS_TAGS hashtags by
-//     name off the tag index, whatever their flag (an imported status's rest in its job), and one off its author's
-//     statuses_count and its parent's replies_count (what recountStatuses and recountStatus would count after the
-//     hide);
-//   - the media the answer shows is detached (as Mastodon nullifies the status's media), so a redraft can attach it
-//     again within the grace period; with deleteMedia it is doomed at once and the media sweep deletes it and its R2
-//     objects (the Worker starts a sweep after the call);
-//   - its job (inbox.ts deleteStatusBatch) removes the rest in bounded batches: it stages the Delete's targets while
-//     the status's mentions, boosts, quotes, votes and receipts are kept, withdraws its local boosts, then deletes its
-//     children and the status. The job's bound is the deadline of the media, which the job gives what the answer did
-//     not show. jobsPending asks the Worker for a round of jobs.
+// StatusesController#destroy and RemoveStatusService, each write bounded (RES-6); its job (inbox.ts deleteStatusBatch)
+// removes the rest. The media the answer shows is detached, as Mastodon nullifies it, so a redraft can attach it again.
 export const deleteStatus = userMediaDeleteOperation.atStoreTime("storeNow")<
   {
     id: string;
@@ -1650,8 +1437,7 @@ export const deleteStatus = userMediaDeleteOperation.atStoreTime("storeNow")<
   },
   DeleteResult
 >((db, input, { accountId }, viewer) => {
-  // A boost of an original whose removal has begun: its Undo is that removal's (inbox.ts withdrawLocalBoosts), so the
-  // boost is not found, as unreblog answers (unboostableId), before anything is written.
+  // A boost of an original whose removal has begun is not found: its Undo is that removal's.
   const current = deletable(db, accountId, input.id);
   if (current === null) {
     return { status: "not_found" };
@@ -1662,8 +1448,7 @@ export const deleteStatus = userMediaDeleteOperation.atStoreTime("storeNow")<
   }
   const deleted = current.reblog_of_id === null ? deletedStatus(db, current) : null;
   const signing = deleted === null ? null : deleteSigning(deleted);
-  // The signed Delete is recorded only if it is the one this snapshot makes (prepareDelete), checked before anything
-  // is written: a returned answer does not roll the transaction back.
+  // Checked before anything is written: a returned answer does not roll the transaction back.
   if (
     signing?.kind !== "signed"
       ? input.signed !== null
@@ -1671,27 +1456,23 @@ export const deleteStatus = userMediaDeleteOperation.atStoreTime("storeNow")<
   ) {
     return { status: "stale" };
   }
-  // R32: the streaming delete is captured before anything changes the status's audience.
+  // R32: captured before anything changes the status's audience.
   streamDelete(db, current.id, input.now);
   if (current.reblog_of_id !== null) {
     removeReblog(db, accountId, current.id, current.reblog_of_id, input.now);
     return { status: "ok", value, jobsPending: true };
   }
-  // The Delete reaches every inbox with delivery evidence of the status when its job stages it (receipts, and the rows
-  // of earlier activities, only marked superseded), and the reach rows (boosts, quotes, mentions, votes) that exist
-  // when the staging reads them; one removed meanwhile (a remote Undo of a boost, a purge) is not reached unless other
-  // evidence names its inbox, an accepted gap: Mastodon's RemovalWorker computes its reach late too, though over the
-  // boosts its request discarded, so its race is narrower (VIS-3).
+  // Accepted gap (VIS-3): a reach row removed before the job stages the Delete is not reached unless other evidence
+  // names its inbox. Mastodon's RemovalWorker computes its reach late too, over a narrower race.
   if (deleted !== null) {
     supersedeEarlier(db, accountId, deleted.uri, DELETE_SUPERSEDES);
-    // DATA-5: the reason alone, no identity. A public or unlisted status whose imported identity cannot be signed.
+    // DATA-5: the reason alone, no identity.
     if (signing?.kind === "identity") {
       console.warn({ event: "kopje.delivery.delete_unsigned", reason: signing.reason });
     }
     const envelope = input.signed === null ? deleteActivity(deleted) : signedDeleteEnvelope(deleted, input.signed);
     beginRetraction(db, accountId, envelope, input.now, 1, "bounded");
   }
-  // The hide, once: the trigger of migration 0074_last_status_lookup moves the account's last status back.
   const hidden = db.run(
     `UPDATE statuses SET withdrawn = 1, visibility = 'direct', content = '', spoiler_text = '', source_text = NULL,
 			search_text = NULL, filter_text_units = NULL
@@ -1708,7 +1489,7 @@ export const deleteStatus = userMediaDeleteOperation.atStoreTime("storeNow")<
   db.run("UPDATE polls SET ended = 1, update_due_at = NULL WHERE status_id = ?", current.id);
   retireQuoteOf(db, current.id, input.now, true);
   db.run(UNTAG_WINDOW_SQL, current.id, MAX_STATUS_TAGS);
-  // The media's gc_at is a stored media time, so it is the Store's (media.ts liveMediaSql).
+  // A stored media time, so it is the Store's.
   const bound = input.deleteMedia ? DOOMED_AT : iso(input.storeNow + DETACHED_GRACE_MS);
   db.run(
     `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX} SET status_id = NULL, position = 0, shown = 1, ${gcAtSet("?3")}
@@ -1733,11 +1514,8 @@ export const deleteStatus = userMediaDeleteOperation.atStoreTime("storeNow")<
   return { status: "ok", value, jobsPending: true };
 });
 
-// The status as its Delete is recorded (activities.ts DeletedStatus), read before its hide. Null when its uri or its
-// author's actor id is past its bound (identity-bounds.ts, in UTF-8 bytes raw and JSON-escaped; a stored one may be,
-// as an import keeps it): no Delete of it is recorded, so the envelope stays within its bound, and a server that
-// received the status under such an id keeps it (VIS-3). A mention whose actor id is past ACTOR_URI_LIMIT is not
-// named: it gets a copy of its own when the Delete is staged.
+// Null past an identity bound (an import may hold one): no Delete is recorded, so the envelope stays within its bound,
+// and a server that received the status under such an id keeps it (VIS-3).
 function deletedStatus(db: Db, current: OwnStatus): DeletedStatus | null {
   const identity = deletedIdentity(db, current);
   if (identity === null) {
@@ -1759,8 +1537,6 @@ function usableIdentity(value: string, limit: number): boolean {
   return value !== "" && withinIdentityBound(value, limit);
 }
 
-// What a Delete of the status says of it but its named mentions (deletedStatus): its id, uri, author's actor id,
-// visibility and whether it has a poll; null as deletedStatus is. All a signature needs (prepareDelete).
 function deletedIdentity(db: Db, current: OwnStatus): Omit<DeletedStatus, "named"> | null {
   const row = db.first<{ uri: string; actor_uri: string; poll: number }>(
     `SELECT ${statusUriSql("s.uri")} AS uri, ${actorUriSql("a.uri")} AS actor_uri,
@@ -1784,11 +1560,6 @@ function deletedIdentity(db: Db, current: OwnStatus): Omit<DeletedStatus, "named
   };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Per-status reads
-// ---------------------------------------------------------------------------------------------------------------
-
-// The status `id` if the viewer may see it.
 export function viewable(db: Db, viewerId: string | null, id: string) {
   const resolved = resolveStatusId(db, id);
   return resolved === null ? null : viewableStatusId(db, viewerId, resolved);
@@ -1801,15 +1572,10 @@ export const getStatus = optionalUserReadOperation<{ id: string; present: Presen
   },
 );
 
-// GET /api/v1/statuses?id[]= takes at most this many distinct ids (Api::V1::StatusesController#check_statuses_limit,
-// DEFAULT_STATUSES_LIMIT); more answer 422.
+// Api::V1::StatusesController#check_statuses_limit, DEFAULT_STATUSES_LIMIT.
 export const MAX_STATUSES_BY_ID = 20;
 
-// GET /api/v1/statuses?id[]= (StatusesController#index, Status.permitted_statuses_from_ids): of the statuses with the
-// ids, those the list rule passes for the viewer (R8, StatusFilter: viewable, and the viewer filters neither the
-// author nor a boosted original's), each as getStatus shows it, in one read, in the order of the ids; an id with no
-// status, or with one the rule refuses, is left out. Within STATUS_ANSWER_BYTES (RES-3), the ids past the first
-// status that does not fit are left out as unknown ones are.
+// StatusesController#index, Status.permitted_statuses_from_ids (R8), within STATUS_ANSWER_BYTES (RES-3).
 export const getStatuses = optionalUserReadOperation<{ ids: readonly string[]; present: PresentInput }, Status[]>(
   (db, { ids, present }, viewer) => {
     const resolved = [...new Set(ids.slice(0, MAX_STATUSES_BY_ID).flatMap((id) => resolveStatusId(db, id) ?? []))];
@@ -1832,8 +1598,7 @@ export const getStatuses = optionalUserReadOperation<{ ids: readonly string[]; p
   },
 );
 
-// traversal bounds the reply-tree rows read before the list rule and the order apply, not only the rows returned:
-// a broad tree is cut, breadth first, after that many replies.
+// traversal bounds the reply-tree rows read before the list rule applies, not only the rows returned.
 const CONTEXT_LIMITS = {
   anonymous: { ancestors: 40, descendants: 60, depth: 20, traversal: 240 },
   user: { ancestors: 4096, descendants: 4096, depth: 4096, traversal: 8192 },
@@ -1841,21 +1606,12 @@ const CONTEXT_LIMITS = {
 
 type Context = { ancestors: Status[]; descendants: Status[] };
 
-// A context read's answer: the context, the refresh of the status's replies while it runs, which every answer names
-// (Mastodon's add_async_refresh_header), and whether a signed-in viewer's read starts one (advisory: the start decides
-// again, domain/reply-walks.ts startRepliesRefresh).
+// Mastodon's add_async_refresh_header. refreshDue is advisory: the start decides again.
 export type ContextRead = Context & { refresh: Refresh | null; refreshDue: boolean };
 
-// The JSON of an empty context: each list's items are counted with a separator, one more than they take.
 const CONTEXT_FRAME_BYTES = jsonBytes({ ancestors: [], descendants: [] } satisfies Context);
 
-// Ancestors oldest first and descendants depth first, as Mastodon orders them. Every member passes the list rule
-// (visible, and not filtered by the viewer's blocks, mutes and domain blocks); the thread continues past members
-// that do not. One answer within STATUS_ANSWER_BYTES (RES-3), under one presentation: the ancestors take half of it,
-// nearest first, and the descendants the rest with what the ancestors left, in their order; each list keeps its order,
-// and the farthest ancestors and the last descendants past it are left out (no paging, as Mastodon's context has none).
-// Each member is sought by id from the traversal (RES-7). The refresh of its replies (reply-walk-reads.ts) is read at
-// the viewer's time.
+// RES-3: no paging, as Mastodon's context has none. Each member is sought by id from the traversal (RES-7).
 export const statusContext = optionalUserReadOperation<{ id: string; present: PresentInput }, Viewed<ContextRead>>(
   (db, { id, present }, viewer) => {
     const { accountId: viewerId, now } = viewer;
@@ -1898,10 +1654,7 @@ export const statusContext = optionalUserReadOperation<{ id: string; present: Pr
   },
 );
 
-// The ancestors of the status `id` that the list rule passes for the viewer, oldest first, as the context lists them
-// (Mastodon's StatusFilter): the walk up through in_reply_to_id visits at most the viewer's ancestor limit of statuses
-// (CONTEXT_LIMITS, 40 for an anonymous viewer), each by its key, whatever the rule hides among them, and goes on past
-// those it hides; it stops at a parent Kopje does not hold. The status page's thread reads them the same way.
+// Mastodon's StatusFilter.
 export function contextAncestors(db: Db, viewer: ViewerContext, id: VisibleStatusId) {
   const limit = viewer.accountId === null ? CONTEXT_LIMITS.anonymous.ancestors : CONTEXT_LIMITS.user.ancestors;
   return statusReads(viewer, { viewer: "?1", now: "?4" })
@@ -1927,10 +1680,8 @@ export function contextAncestors(db: Db, viewer: ViewerContext, id: VisibleStatu
     .map((row) => row.id);
 }
 
-// The replies under `rootId`, depth first with siblings in id order, read level by level: each level fetches the
-// children of the current frontier through the in_reply_to index with LIMIT set to the budget that remains, so the
-// rows read stay within the budget however wide or deep the tree is (a recursive CTE would queue every child before
-// its LIMIT applies). Only the bounded result is ordered. A cycle in remote data is cut at the first repeat.
+// Level by level with a LIMIT of the remaining budget: a recursive CTE would queue every child before its LIMIT
+// applies. A cycle in remote data is cut at the first repeat.
 function descendantTree(db: Db, rootId: string, maxDepth: number, budget: number): string[] {
   const children = new Map<string, string[]>();
   const seen = new Set([rootId]);
@@ -1981,18 +1732,13 @@ export type StatusEdit = {
   emojis: CustomEmoji[];
 };
 
-// StatusEdit's poll as REST::StatusEditSerializer shows it: the choices' titles a version had.
+// REST::StatusEditSerializer.
 function editPollOf(options: string | null): StatusEdit["poll"] {
   return options === null ? null : { options: (JSON.parse(options) as string[]).map((title) => ({ title })) };
 }
 
-// A status's recorded versions (status_edits), newest first: how many there are, and each version as StatusEdit shows
-// it without its account, read only when the walk reaches it (a preview_url judged with VIDEO_POSTER on `origin`,
-// snapshotMedia). The edit history (statusHistory) and the status page's history (domain/web-pages/status.ts) admit
-// from it. MAX_STATUS_EDITS bounds what Kopje writes, but a converted history is as long as it was carried, so nothing
-// here holds all of its ids: the count reads the status's range of status_edits_status (its index entries only), and
-// the walk reads EDIT_ID_CHUNK ids at a time below the last, so what it holds and reads past the admitted versions is
-// one chunk.
+// A converted history is as long as it was carried, past MAX_STATUS_EDITS, so the walk reads EDIT_ID_CHUNK ids at a
+// time.
 export type EditVersion = Omit<StatusEdit, "account">;
 
 const EDIT_ID_CHUNK = 16;
@@ -2004,7 +1750,6 @@ const NEWEST_EDIT_IDS_SQL = `SELECT CAST(e.id AS TEXT) AS id FROM status_edits e
 const OLDER_EDIT_IDS_SQL = `SELECT CAST(e.id AS TEXT) AS id FROM status_edits e INDEXED BY status_edits_status
 	WHERE e.status_id = ?1 AND e.id < CAST(?3 AS INTEGER) ORDER BY e.id DESC LIMIT ?2`;
 
-// #1560: the status author's reject_media verdict (presentedMediaRejectedSql), read once per history.
 const AUTHOR_MEDIA_REJECTED_SQL = `SELECT ${presentedMediaRejectedSql("au")} AS rejected
 	FROM statuses s INDEXED BY ${STATUSES_ID_INDEX} CROSS JOIN accounts au INDEXED BY ${ACCOUNTS_ID_INDEX}
 		ON au.id = s.account_id
@@ -2047,8 +1792,6 @@ export function editVersions(
         emojis: string | null;
         owners: string;
       }>(
-        // owners: of each entry whose id names a current attachment of the status (sought by its key, at most
-        // MAX_STATUS_MEDIA), that row's owner verdict (ownerMediaRejectedSql: null for the author's own row).
         `WITH x AS MATERIALIZED (SELECT content, ${spoilerReadSql("spoiler_text")} AS spoiler_text, sensitive,
 					${editMediaSql("media_json")} AS media_json, poll_options, created_at, emojis
 				FROM status_edits WHERE id = CAST(?1 AS INTEGER))
@@ -2085,9 +1828,7 @@ export function editVersions(
   return { count, newestFirst: newestFirst() };
 }
 
-// Edit history, oldest first. A status never edited has one entry: itself. Within ANSWER_BYTES (RES-3): versions are
-// admitted newest first, each read when it is reached, and the older ones past the first that does not fit are left
-// out.
+// RES-3.
 export const statusHistory = optionalUserReadOperation<{ id: string; present: PresentInput }, Viewed<StatusEdit[]>>(
   (db, { id, present }, viewer) => {
     const { accountId: viewerId } = viewer;
@@ -2137,8 +1878,7 @@ export const statusHistory = optionalUserReadOperation<{ id: string; present: Pr
 
 export type StatusSource = { id: string; text: string; spoiler_text: string };
 
-// The source is the author's only (Mastodon authorizes /source with StatusPolicy#update?): anyone else, even someone
-// who may see the status, gets not_found.
+// Mastodon authorizes /source with StatusPolicy#update?.
 export const statusSource = userReadOperation<{ id: string }, Viewed<StatusSource>>((db, { id }, { accountId }) => {
   const resolved = resolveStatusId(db, id);
   const row =
@@ -2163,13 +1903,8 @@ export const statusSource = userReadOperation<{ id: string }, Viewed<StatusSourc
   };
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// Favourite, reblog, bookmark
-// ---------------------------------------------------------------------------------------------------------------
-
 type Target = { id: string; uri: string; account_id: string; visibility: Visibility; author_uri: string };
 
-// The status an action applies to: visible to the viewer, and the original when given a boost.
 function actionTarget(db: Db, viewerId: string, id: string): Target | null {
   const resolved = viewable(db, viewerId, id);
   if (resolved === null) {
@@ -2186,9 +1921,8 @@ function actionTarget(db: Db, viewerId: string, id: string): Target | null {
   return row ?? null;
 }
 
-// The id of the original a boost stands for, without checking visibility. A withdrawn boost stands for nothing (as a
-// discarded reblog is outside Mastodon's kept scope): an action by its id is not found before its original is read, so
-// an unreblog retried by the id of a boost withdrawn since cannot reach a newer boost of the same original (ID-7).
+// A withdrawn boost stands for nothing, as Mastodon's discarded reblog: an unboost retried by its id cannot reach a
+// newer boost of the same original (ID-7).
 function originalId(db: Db, id: string): string | null {
   const resolved = resolveStatusId(db, id);
   if (resolved === null) {
@@ -2203,8 +1937,6 @@ function originalId(db: Db, id: string): string | null {
   );
 }
 
-// The viewer's kept boost of the original ?2 (statuses_account_reblogs_kept, migration 0075_boost_withdrawal: one at
-// most), a unique seek; a withdrawn one is gone.
 const KEPT_BOOST_SQL = `SELECT id FROM statuses INDEXED BY statuses_account_reblogs_kept
 	WHERE account_id = ?1 AND reblog_of_id = ?2 AND reblog_of_id IS NOT NULL AND withdrawn = 0`;
 
@@ -2212,9 +1944,7 @@ function keptBoost(db: Db, accountId: string, originalId: string): string | null
   return db.first<{ id: string }>(KEPT_BOOST_SQL, accountId, originalId)?.id ?? null;
 }
 
-// The original whose boost a user may undo: originalId's, unless its removal has begun (removalBegunSql), whose job
-// withdraws its local boosts itself (inbox.ts withdrawLocalBoosts), as Mastodon's unreblog finds no discarded status.
-// So no unboost records a second Undo of a boost, or deletes the receipts its first Undo has yet to take (ID-7).
+// As Mastodon's unreblog finds no discarded status, so no unboost records a second Undo of a boost (ID-7).
 function unboostableId(db: Db, id: string): string | null {
   const original = originalId(db, id);
   if (original === null) {
@@ -2238,7 +1968,6 @@ function viewerUri(db: Db, accountId: string): string {
   return localAuthor(db, accountId).uri;
 }
 
-// The status `id` as the response to the viewer's action on it, if they may see it.
 export function presented(db: Db, id: string, viewer: UserContext, present: PresentInput): Viewed<Status> {
   const visible = viewableStatusId(db, viewer.accountId, id);
   return viewed(visible === null ? null : presentStatus(db, visible, { ...present, viewer }));
@@ -2246,7 +1975,7 @@ export function presented(db: Db, id: string, viewer: UserContext, present: Pres
 
 type ActionInput = { id: string; now: number; present: PresentInput };
 
-// StatusPolicy#favourite?: the status is visible and the viewer does not block its author.
+// StatusPolicy#favourite?.
 export const favourite = userWriteOperation<ActionInput, Acted<Status>>((db, input, { accountId }, viewer) => {
   const target = actionTarget(db, accountId, input.id);
   if (target === null) {
@@ -2265,7 +1994,7 @@ export const favourite = userWriteOperation<ActionInput, Acted<Status>>((db, inp
   if (inserted !== undefined) {
     const actorUri = viewerUri(db, accountId);
     const likeUri = `${actorUri}#likes/${inserted.id}`;
-    // A local favourite's own Like id (favourites.uri: docs/dump-format.md).
+    // docs/dump-format.md.
     db.run("UPDATE favourites SET uri = ? WHERE id = CAST(? AS INTEGER)", likeUri, inserted.id);
     recountStatus(db, target.id);
     notify(db, {
@@ -2290,7 +2019,6 @@ export const unfavourite = userWriteOperation<ActionInput, Acted<Status>>((db, i
   if (id === null) {
     return { status: "not_found" };
   }
-  // The local favourite's own Like id (favourites.uri; see favourite), for its Undo.
   const removed = db.all<{ uri: string | null; author_id: string; author_uri: string; object_uri: string }>(
     `DELETE FROM favourites WHERE account_id = ?1 AND status_id = ?2
 		RETURNING uri, (SELECT account_id FROM statuses WHERE id = ?2) AS author_id,
@@ -2351,9 +2079,7 @@ export const unbookmark = userWriteOperation<ActionInput, Acted<Status>>((db, in
 
 export type ReblogInput = ActionInput & { visibility?: ApiVisibility | undefined; objectId: string };
 
-// StatusPolicy#reblog?: visible, not direct or limited, private only by its author, and the viewer does not block
-// the author. A private status is boosted as private; otherwise the requested visibility or the viewer's default,
-// with direct (which a boost cannot be) read as private.
+// StatusPolicy#reblog?.
 export const reblog = userWriteOperation<ReblogInput, Acted<Status>>((db, input, { accountId }, viewer) => {
   const target = actionTarget(db, accountId, input.id);
   if (target === null) {
@@ -2407,8 +2133,6 @@ export const reblog = userWriteOperation<ReblogInput, Acted<Status>>((db, input,
   return viewed(presentOwn(db, accountId, id, options));
 });
 
-// The Announce of a boost by `boosterId`, for the Announce (content) or its Undo (retraction); boostAnnounce in
-// activities.ts decides what it names.
 function announceOf(
   db: Db,
   boosterId: string,
@@ -2428,11 +2152,7 @@ function announceOf(
   );
 }
 
-// Records the Undo of one local boost through the boost's own path (its receipts say where it went), without deleting
-// it: the removal of its original (its author's purge, its Delete) withdraws local boosts this way (one its booster
-// unboosted is withdrawn already: removeReblog), then deletes them in bounded batches. Only
-// the intent is recorded here, in at most maxRows rows (false, recording nothing, when they do not fit); the purge
-// then stages its targets (stageRetraction in domain/deliveries.ts) before it deletes the receipts.
+// Records only the intent; the purge then stages its targets before it deletes the receipts.
 export function withdrawLocalBoost(db: Db, boostId: string, now: number, maxRows: number): boolean {
   const boost = db.first<{
     account_id: string;
@@ -2470,28 +2190,11 @@ export function withdrawLocalBoost(db: Db, boostId: string, now: number, maxRows
   return beginRetraction(db, boost.account_id, undoAnnounceActivity(announce), now, maxRows) !== null;
 }
 
-// The reblog notification of the boost by ?2 of the status ?3 to ?1, by its natural key (notifications_natural,
-// migration 0063, every term of its expression): one row at most.
 const REBLOG_NOTIFICATION_SQL = `SELECT CAST(id AS TEXT) AS id FROM notifications INDEXED BY notifications_natural
 	WHERE account_id = ?1 AND type = 'reblog' AND from_account_id = ?2 AND IFNULL(status_id, '') = ?3
 		AND IFNULL(report_id, 0) = 0 AND IFNULL(account_warning_id, 0) = 0`;
 
-// An unboost (unreblog, and the DELETE of a boost; Mastodon's ReblogsController#destroy and RemoveStatusService), the
-// boost kept and its original's removal not begun (unboostableId), the streaming delete captured already (R32). It
-// writes at most the capture's rows, 3 x DELETE_SUPERSEDES, the intent, the hide and its trigger's, two counts,
-// MAX_PUSH_BACKLOG pushes, the notification and the job (RES-6; test/unboost.test.ts BOOST_REQUEST_ROWS), and every
-// read is a key seek but streamDelete's capture, with its own caps:
-//   - the Undo is recorded as an intent alone, after DELETE_SUPERSEDES earlier activities about the boost are
-//     superseded; no target is read and no receipt deleted here;
-//   - the boost is hidden in one compare-and-set (statuses.withdrawn, and visibility 'direct', which takes it off the
-//     feeds, the outbox and the reblogged_by list): nobody sees it, its booster included, a second unboost finds no
-//     kept boost and writes nothing, a second DELETE of it is not found, and its booster may boost the original again
-//     (statuses_account_reblogs_kept);
-//   - one comes off the booster's statuses_count and the original's reblogs_count (what recountStatuses and
-//     recountStatus count after the hide);
-//   - the reblog notification goes by its key, its pushes first, so nothing cascades;
-//   - its job (inbox.ts deleteStatusBatch, a local status's) stages the Undo's targets while the receipts are kept,
-//     then deletes the receipts a batch at a time and the boost.
+// ReblogsController#destroy and RemoveStatusService. RES-6: test/unboost.test.ts BOOST_REQUEST_ROWS pins the rows.
 function removeReblog(db: Db, accountId: string, reblogId: string, originalId: string, now: number): void {
   const row = db.first<{ uri: string; visibility: Visibility; published_at: string }>(
     `SELECT uri, visibility, ${statusPublishedSql("statuses")} AS published_at FROM statuses INDEXED BY ${STATUSES_ID_INDEX}
@@ -2532,8 +2235,7 @@ function removeReblog(db: Db, accountId: string, reblogId: string, originalId: s
   if (!requiresMention(row.visibility)) {
     db.run("UPDATE accounts SET statuses_count = max(statuses_count - 1, 0) WHERE id = ?", accountId);
   }
-  // Its untrusted count (migration 0114_untrusted_counts) moves with it, as Mastodon's decrement_count! moves both
-  // (status.rb:324-341); none stays none, as max of a NULL is NULL.
+  // As Mastodon's decrement_count! (status.rb:324-341).
   db.run(
     `UPDATE statuses SET reblogs_count = max(reblogs_count - 1, 0),
 			untrusted_reblogs_count = max(untrusted_reblogs_count - 1, 0)
@@ -2554,9 +2256,7 @@ function removeReblog(db: Db, accountId: string, reblogId: string, originalId: s
   );
 }
 
-// POST /api/v1/statuses/:id/unreblog: the original, its kept boost by the viewer removed (removeReblog), answered
-// without it (reblogged false, the count one lower, as Mastodon's attributes_map answers); with no kept boost, the
-// original unchanged. jobsPending asks the Worker for a round of jobs.
+// Answered as Mastodon's attributes_map answers: reblogged false, the count one lower.
 export const unreblog = userWriteOperation<ActionInput, Deleted>((db, input, { accountId }, viewer) => {
   const id = unboostableId(db, input.id);
   if (id === null) {
@@ -2564,17 +2264,13 @@ export const unreblog = userWriteOperation<ActionInput, Deleted>((db, input, { a
   }
   const own = keptBoost(db, accountId, id);
   if (own !== null) {
-    // R32: the streaming delete of the boost, captured before it changes.
+    // R32: captured before it changes.
     streamDelete(db, own, input.now);
     removeReblog(db, accountId, own, id, input.now);
   }
   const answer = presented(db, id, viewer, input.present);
   return answer.status === "ok" ? { ...answer, jobsPending: own !== null } : answer;
 });
-
-// ---------------------------------------------------------------------------------------------------------------
-// Who favourited or boosted
-// ---------------------------------------------------------------------------------------------------------------
 
 export type InteractorsInput = {
   id: string;
@@ -2583,11 +2279,8 @@ export type InteractorsInput = {
   present: PresentInput;
 };
 
-// Accounts that favourited or boosted a status the viewer may see, newest first, without accounts the viewer
-// blocks, is blocked by, mutes or domain-blocks, and without suspended accounts. Only public and unlisted boosts that
-// are not withdrawn are listed (Mastodon's RebloggedByAccountsController, over kept boosts); reblogs_count still
-// counts every boost, as Mastodon's does. Favourites page by the favourite's id; boosts by the boost's status id
-// (interactorsWithin).
+// Only kept public and unlisted boosts are listed (RebloggedByAccountsController); reblogs_count still counts every
+// boost, as Mastodon's does.
 export const interactors = optionalUserReadOperation<InteractorsInput, Viewed<Page<Account>>>(
   (db, { id, kind, page, present }, viewer) => {
     const resolved = viewable(db, viewer.accountId, id);
@@ -2599,17 +2292,10 @@ export const interactors = optionalUserReadOperation<InteractorsInput, Viewed<Pa
   },
 );
 
-// A page of who favourited or boosted, and whether a continuation follows it (a row may lie past it, windowPage's
-// `more`, or it was cut by bytes).
 export type InteractorList = { page: Page<Account>; more: boolean };
 
-// interactors' read of the original `id`, which the caller found the viewer may see, its accounts admitted by
-// `admission` (an API answer's by default; a status page's tab shares its page budget, domain/web-pages/status.ts). A
-// page applies R12 to a window of readWindow(limit) of the status's favourites, or of its public and unlisted boosts
-// that are not withdrawn, from the cursor (windows.ts), through favourites_status (migration 0043) and
-// statuses_reblogged_by (migration 0083). A withdrawn boost (its removal under way) is gone for everyone (R2, VIS-6),
-// as Mastodon's discarded boosts are, and is no candidate, so it never becomes a cursor; neither is an account that
-// blocks the viewer (docs/visibility.md "Read bounds").
+// R12. A withdrawn boost is gone for everyone (R2, VIS-6) and never becomes a cursor (docs/visibility.md
+// "Read bounds").
 export function interactorsWithin(
   db: Db,
   { id, kind, page, present }: InteractorsInput,
@@ -2668,19 +2354,12 @@ export function interactorsWithin(
   return { page: presented, more: shown.more || presented.cut === true };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Quotes of a status
-// ---------------------------------------------------------------------------------------------------------------
-
 export type StatusQuotesInput = { id: string; page: PageQuery; present: PresentInput };
 
-// A page of the quotes list; how many candidates its window held (the API offers its next page when the window was
-// full, whatever the rule left of it); and `more`, for a public page's pager: a candidate lies past the window, or
-// the page was cut.
+// `candidates`: the API offers its next page when the window was full, whatever the rule left of it.
 export type QuotesPage = Page<Status> & { candidates: number; more: boolean };
 
-// GET /api/v1/statuses/:id/quotes (Api::V1::Statuses::QuotesController#index, R35): app tokens read as anonymous,
-// as Mastodon requires no user. R3 guards the target; statusQuotesWithin reads the page.
+// Api::V1::Statuses::QuotesController#index (R35): app tokens read as anonymous, as Mastodon requires no user.
 export const statusQuotes = optionalUserReadOperation<StatusQuotesInput, Viewed<QuotesPage>>(
   (db, { id, page, present }, viewer) => {
     const { accountId } = viewer;
@@ -2697,15 +2376,9 @@ export const statusQuotes = optionalUserReadOperation<StatusQuotesInput, Viewed<
   },
 );
 
-// The quotes list of the status `id`, which the caller found the viewer may see; `own` when the viewer is its author.
-// Accepted quotes, newest first, paged by the quoting status's id (Kopje's quote key), not Mastodon's quote id. One
-// acceptedQuoteWindow seek reads at most `limit` candidates and one past them (whether one lies there, never shown),
-// then R8 applies, or R2 for the quoted author, quotes of
-// accounts they block or mute included (Mastodon skips StatusFilter for them). Bounds are the window's, so short or
-// empty pages still advance. For anyone but the quoted author, a quoting status their audience hides is never a
-// candidate, so its id is never a cursor: Kopje's rule, stricter than Mastodon's QuotesController, which paginates
-// every accepted quote before StatusFilter. A page is admitted by `admission`: by default one API answer within
-// STATUS_ANSWER_BYTES (RES-3, admittedPage); a status page's tab shares its page budget (domain/web-pages/status.ts).
+// Paged by the quoting status's id, not Mastodon's quote id. R8, or R2 for the quoted author (Mastodon skips
+// StatusFilter for them). Stricter than Mastodon's QuotesController: a quoting status hidden from the viewer is never
+// a candidate, so never a cursor.
 export function statusQuotesWithin(
   db: Db,
   { id, page, present }: StatusQuotesInput,
@@ -2756,7 +2429,6 @@ export function statusQuotesWithin(
         ),
       ),
   );
-  // A page cut by its admission offers next whatever it holds (pageResponse's count).
   return {
     ...shown,
     candidates: shown.cut === true ? page.limit : window.length,
@@ -2764,20 +2436,16 @@ export function statusQuotesWithin(
   };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Revoking a quote (Api::V1::Statuses::QuotesController#revoke, RevokeQuoteService; VIS-28)
-// ---------------------------------------------------------------------------------------------------------------
+// Api::V1::Statuses::QuotesController#revoke, RevokeQuoteService (VIS-28).
 
 export type RevokeTarget = { id: string; quotingId: string };
 
-// What the Worker signs before the revoke is recorded; a null authorization means no stamp Delete to sign.
 export type RevokePreparation = {
   authorization: string | null;
   sign: { activity: Record<string, unknown>; keyId: string; key: StoredKey } | null;
 };
 
-// The quote of `quotingId` on the viewer's own status `id`: R3 on `id` (else not found), a quote of it by that status
-// (else not found), the viewer's own (else forbidden), as QuotesController checks them.
+// As QuotesController checks them.
 function ownQuote(db: Db, accountId: string, target: RevokeTarget) {
   const visible = viewable(db, accountId, target.id);
   const quote = visible === null ? undefined : revocableQuote(db, visible, target.quotingId);
@@ -2794,9 +2462,7 @@ function ownQuote(db: Db, accountId: string, target: RevokeTarget) {
   return { status: "ok", quoted: visible, authorUri: author.uri, quote } as const;
 }
 
-// The first step of a revoke, a read: the authorization to retire and, for one, the stamp Delete the Worker LD-signs
-// with the author's key (federation/ld-sign.ts) before the second step records it. Signing once, before recording,
-// keeps the Store free of keys (DATA-1) and gives every destination one body.
+// Signing once, before recording, keeps the Store free of keys (DATA-1) and gives every destination one body.
 export const prepareRevoke = userReadOperation<RevokeTarget, Acted<RevokePreparation>>((db, target, { accountId }) => {
   const own = ownQuote(db, accountId, target);
   if (own.status !== "ok") {
@@ -2820,10 +2486,8 @@ export const prepareRevoke = userReadOperation<RevokeTarget, Acted<RevokePrepara
   };
 });
 
-// A Status as the revoke answers it to a revoker who may not see the quoting status (its author blocks them): only
-// what the request and the revoker's own quotes list already named (id, uri, created_at), the author as the account
-// presenter shows them, the visibility as the API spells it, the quote's new state, and nothing else
-// (every field Android's Status.postprocess requires is present, every other empty, zero, false or null).
+// For a revoker who may not see the quoting status: only what they were already shown, with every field Android's
+// Status.postprocess requires present.
 export type RedactedStatus = Omit<Status, "quote_approval" | "quote"> & {
   quote: { state: QuoteState; quoted_status: null };
   quote_approval: null;
@@ -2876,25 +2540,16 @@ function redactedStatus(db: Db, quotingId: string, state: QuoteState, present: P
 }
 
 export type RevokeInput = RevokeTarget & {
-  // The authorization the preparation saw, and the stamp Delete the Worker signed for it (null with none).
   expected: string | null;
   signed: Record<string, unknown> | null;
   now: number;
   present: PresentInput;
 };
 
-// stale: the authorization changed since preparation; the Worker prepares again.
 export type RevokeResult = Acted<Status | RedactedStatus> | { status: "stale" };
 
-// The second step of a revoke, one transaction (Quote#reject!, RevokeQuoteService): accepted becomes revoked and
-// pending rejected only while the quote still holds the prepared authorization (the trigger retires it), so of two
-// concurrent revokes one changes it and the other answers as a repeated revoke does, recording nothing. The one that
-// changes it records, for an authorization, the signed Delete as an immutable envelope from the quoted author to the
-// quoting author, reaching the receipts and current audience of the quoted status (its quoters included) and, when the
-// quoting status is local, of that status too, each resolved under its own owner (RevokeQuoteService sends to the
-// reach of both); then a Reject of every request answered for the quote, by id, in the same lane after the Delete, so
-// a receiver that applies the Delete before an earlier Accept still ends rejected. Always answered 200 once applied:
-// the quoting status as presented, or redacted when the revoker may not see it.
+// Quote#reject!: of two concurrent revokes one changes the quote and the other answers as a repeat. The Rejects follow
+// the Delete in the same lane, so a receiver applying the Delete before an earlier Accept still ends rejected.
 export const revokeQuote = userWriteOperation<RevokeInput, RevokeResult>((db, input, { accountId }, viewer) => {
   const own = ownQuote(db, accountId, input);
   if (own.status !== "ok") {
@@ -2921,7 +2576,7 @@ export const revokeQuote = userWriteOperation<RevokeInput, RevokeResult>((db, in
     }
     const moved = revokeQuoteRow(db, input.quotingId, quoted, input.expected, input.now);
     if (moved !== null) {
-      // RevokeQuoteService#distribute_update (revoke_quote_service.rb:17-21 in v4.7.5).
+      // RevokeQuoteService#distribute_update (revoke_quote_service.rb:17-21, v4.7.5).
       fanOutQuoteChange(db, input.quotingId, input.now);
       state = moved;
     }

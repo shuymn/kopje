@@ -258,8 +258,8 @@ function keywordCount(db: Db, filterId: string): number {
   return db.first<{ n: number }>("SELECT count(*) AS n FROM filter_keywords WHERE filter_id = ?", filterId)?.n ?? 0;
 }
 
-// keywords_attributes (accepts_nested_attributes_for, reject_if: :all_blank, allow_destroy): an entry without an id adds
-// a keyword unless all blank or _destroy; an id the filter does not have is not found.
+// keywords_attributes (accepts_nested_attributes_for, reject_if: :all_blank, allow_destroy): an entry without an id
+// adds a keyword unless all blank or _destroy; an id the filter does not have is not found.
 type KeywordPlan = {
   add: { keyword: string; wholeWord: boolean }[];
   change: { id: string; keyword: string; wholeWord: boolean }[];
