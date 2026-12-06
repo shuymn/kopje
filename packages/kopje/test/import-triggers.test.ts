@@ -29,11 +29,8 @@ import {
 } from "./ops-helpers";
 import { singletonStatistics } from "./plan-audit-store";
 
-// The import inserts every dumped row, so each trigger that writes on an INSERT runs during it, and so does each
-// trigger that writes on an UPDATE of a column the importer itself updates: the deferred columns its links set, and
-// statuses.quotes_count, which correctQuoteCounts sets. Each such trigger of the migrated schema is listed here with
-// why an import leaves the dumped rows as the dump holds them; `fires` says whether an honest dump makes its WHEN true
-// (the round trip below shows it does), or why it never does.
+// Each trigger an import runs (on INSERT, or on an UPDATE of a column the importer updates), with why it leaves the
+// dumped rows as the dump holds them; `fires` says whether an honest dump makes its WHEN true.
 const WRITING_TRIGGERS: Record<string, { reason: string; fires: true } | { reason: string; fires: false }> = {
   quotes_count_inserted: {
     reason:
@@ -70,7 +67,6 @@ const WRITING_TRIGGERS: Record<string, { reason: string; fires: true } | { reaso
   },
 };
 
-// Columns the importer updates after inserting the rows, besides the links (deferred columns): the quote counts.
 const IMPORTER_UPDATES: Record<string, string[]> = { statuses: ["quotes_count"] };
 
 type Trigger = {
@@ -83,7 +79,6 @@ type Trigger = {
   writes: boolean;
 };
 
-// The identifier a token spells, unquoted and lower-cased, or null when the token is no identifier.
 function identifier(sql: string, token: SqlToken | undefined): string | null {
   if (token?.kind === "word") {
     return token.text.toLowerCase();
@@ -107,9 +102,7 @@ function identifier(sql: string, token: SqlToken | undefined): string | null {
   return null;
 }
 
-// Parses a CREATE TRIGGER statement as sqlite_master keeps it (src/platform/readonly-sql.ts tokens, so comments,
-// strings and quoted identifiers are read as SQLite reads them). Throws on any header it cannot read, so a trigger is
-// never left out of the inventory for its spelling.
+// Throws on any header it cannot read, so a trigger is never left out of the inventory for its spelling.
 function parseTrigger(sql: string): Trigger {
   const tokens = tokenizeSql(sql);
   const fail = (why: string): never => {
@@ -177,7 +170,6 @@ function parseTrigger(sql: string): Trigger {
   return { name, table, event, columns, when, writes };
 }
 
-// The writing triggers an import runs: on INSERT, or on an UPDATE that may name a column the importer updates.
 function importTriggers(sql: SqlStorage): Trigger[] {
   const updated = new Map<string, Set<string>>();
   for (const spec of readCatalog(sql)) {
@@ -212,9 +204,6 @@ function quoteCounts(store: StoreStub) {
   return runInDurableObject(store, (_instance, state) => state.storage.sql.exec(QUOTE_COUNTS).toArray());
 }
 
-// A Store with accepted, pending and revoked quotes (local and received, of a withdrawn status too), a remote follow of
-// a local account beside another pair's held Reject, and public, private and direct statuses whose newest is not the
-// last inserted. `bulk` adds that many accepted quotes, each of its own quoted status of `bulkBytes` of content.
 async function quotedStore(bulk = 0, bulkBytes = 0): Promise<StoreStub> {
   const store = await migratedStore();
   await seedStore(store);
@@ -282,10 +271,7 @@ async function quotedStore(bulk = 0, bulkBytes = 0): Promise<StoreStub> {
   return store;
 }
 
-// Adds to `store`, before an import, two probes beside each listed trigger: one that records the insert or update it
-// is attached to (reached) and one with a copy of the trigger's WHEN (fired), both in kopje_state names no dump holds.
-// They are sibling triggers on the same event: they show which rows reach each trigger and satisfy its WHEN, not what
-// the production trigger's body did (the snapshot comparison covers that).
+// Sibling probe triggers show which rows reach each trigger and satisfy its WHEN, not what its body did.
 async function addProbes(store: StoreStub): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     const sql = state.storage.sql;
@@ -322,7 +308,6 @@ function withoutState(snapshot: Record<string, string[]>): Record<string, string
   return rest;
 }
 
-// Runs an import's verification to the end at `maxBytes` per call, recording where the quote counts stood after each.
 async function verifyInSteps(store: StoreStub, text: string, maxBytes: number) {
   const id = await beginImport(store, text);
   let seq = 0;
@@ -348,8 +333,6 @@ describe("writing triggers and the importer", () => {
     const store = await migratedStore();
     const found = await runInDurableObject(store, (_instance, state) => importTriggers(state.storage.sql));
     expect(found.map((t) => t.name)).toEqual(Object.keys(WRITING_TRIGGERS).toSorted());
-    // The guard sees the trigger kinds it filters: a writing UPDATE trigger of an unlinked column and a check are left
-    // out, and the importer's own updates name columns that exist.
     const all = await runInDurableObject(store, (_instance, state) =>
       state.storage.sql
         .exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'trigger'")
@@ -432,12 +415,9 @@ describe("writing triggers and the importer", () => {
     );
     expect(await quoteCounts(target)).toEqual(await quoteCounts(source));
     expect(withoutState(await tableSnapshot(target))).toEqual(withoutState(await tableSnapshot(source)));
-    // Each listed trigger ran during the import, and each whose WHEN an honest dump makes true fired.
     const names = Object.keys(WRITING_TRIGGERS).toSorted();
     expect(await probes(target, "reached")).toEqual(names);
     expect(await probes(target, "fired")).toEqual(names.filter((n) => WRITING_TRIGGERS[n]!.fires));
-    // An import inserts its quotes, so their state triggers (stream_quote_state, on an update of state) journal no
-    // status.update, though a listener arms the journal (addProbes) and every state is among them.
     expect(await sql(target, "SELECT DISTINCT state FROM quotes ORDER BY state")).toEqual(
       ["accepted", "pending", "revoked"].map((state) => ({ state })),
     );
@@ -459,8 +439,6 @@ describe("writing triggers and the importer", () => {
     const stepped = await verifyInSteps(split, text, 1024);
     expect(once.report).toMatchObject({ ok: true });
     expect(stepped.report).toMatchObject({ ok: true });
-    // One call corrects them all at the largest step; at the smallest, each call stops after one large quoted status
-    // (the call that corrects the last quote ends the correction and goes on to the checksums).
     expect(once.calls).toBe(1);
     const corrections = new Set(stepped.cursors.filter((c) => c !== undefined && c !== QUOTE_COUNTS_DONE));
     expect(corrections.size).toBeGreaterThanOrEqual(quotes - 1);
@@ -492,7 +470,6 @@ describe("writing triggers and the importer", () => {
     const store = await quotedStore();
     await runInDurableObject(store, (_instance, state) => {
       const sql = state.storage.sql;
-      // A step reads at most maxRows quotes and resumes after the last it read.
       const tables = readCatalog(sql);
       const before = sql.exec(QUOTE_COUNTS).toArray();
       const first = correctQuoteCounts(sql, tables, null, 1 << 20, 2);
@@ -501,7 +478,6 @@ describe("writing triggers and the importer", () => {
           .at,
       );
       expect(correctQuoteCounts(sql, tables, first, 1 << 20, 2000)).toBe(QUOTE_COUNTS_DONE);
-      // Every accepted quote taken off once: 2 and 1 become 0.
       expect(
         sql
           .exec(QUOTE_COUNTS)
@@ -527,8 +503,7 @@ describe("writing triggers and the importer", () => {
       const sql = state.storage.sql;
       const record = readFlags(sql).import!;
       const tables = record.header.tables;
-      // What an earlier version's verify calls left: links applied, then checksums taken over the raised counts
-      // past the whole statuses table, in a record with no quoteCounts.
+      // What an earlier version's verify calls left: links applied, then checksums over the raised counts, no quoteCounts.
       while (applyStagedLinks(sql, tables, 1 << 20, 2000)) {
         // applied in steps
       }
@@ -555,10 +530,7 @@ describe("writing triggers and the importer", () => {
     });
   });
 
-  // RES-7 witness of the correction's two statements, captured as correctQuoteCounts runs them: under the plan
-  // audit's singleton statistics, and under ANALYZE taken while the Store held the seed's six quotes, a step reads by a
-  // seek on the quotes' primary key however many quotes the Store holds (grown past MAX_IMPORT_CHUNK_STATEMENTS, the
-  // step's row cap), and its rows read stay flat as the quotes grow.
+  // RES-7: each correction step reads by a primary-key seek, flat as the quotes grow.
   it("reads each step's quotes by a primary-key seek, flat as the quotes grow under stale statistics", async () => {
     for (const statistics of ["singleton", "stale"] as const) {
       const store = await quotedStore();
@@ -610,7 +582,6 @@ describe("writing triggers and the importer", () => {
                 .toArray()
                 .map((r) => r.detail)
                 .join(" | ");
-            // A step that starts 50 quotes before the end, and the first step.
             const near = sql
               .exec<{ at: string }>(
                 "SELECT quote(status_id) AS at FROM quotes ORDER BY status_id DESC LIMIT 1 OFFSET 50",
@@ -630,7 +601,6 @@ describe("writing triggers and the importer", () => {
             const updates = [...resumed, ...started].filter((s) => s.query.startsWith("UPDATE"));
             expect(select).toHaveLength(1);
             expect(resumed.filter((s) => s.query.startsWith("UPDATE"))).toHaveLength(50);
-            // Each update: the quote by rowid and its status by key.
             for (const u of updates.slice(0, 3)) {
               expect(plan(u)).toBe(
                 "SEARCH statuses USING INDEX sqlite_autoindex_statuses_1 (id=?) | SCALAR SUBQUERY 1 | SEARCH quotes USING INTEGER PRIMARY KEY (rowid=?)",
@@ -655,7 +625,6 @@ describe("writing triggers and the importer", () => {
           "SEARCH quotes USING INDEX sqlite_autoindex_quotes_1 (status_id>?)",
           "SCAN quotes USING INDEX sqlite_autoindex_quotes_1",
         ]);
-        // The resumed step reads the 50 quotes left; the first reads at most its cap, in primary-key order.
         expect(m.select, statistics).toBeLessThanOrEqual(51);
         expect(m.first, statistics).toBeLessThanOrEqual(MAX_IMPORT_CHUNK_STATEMENTS + 1);
       }

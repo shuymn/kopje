@@ -40,10 +40,7 @@ import { accessAdminStore } from "./ops-helpers";
 import { QueueSim } from "./queue-sim";
 import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
 
-// RES-5, RES-6: each inbound job's batch runs in its own savepoint; a batch that
-// fails, or that leaves work and moved nothing, is recorded on its job, which backs off (JOB_RETRY_DELAYS_MS) and
-// parks after MAX_JOB_ATTEMPTS, so one job's failure or stall holds back no other job; a request's first batch that
-// fails leaves the request's own writes committed.
+// RES-5, RES-6: each inbound job's batch runs in its own savepoint, so one job's failure or stall holds back no other.
 
 const MINUTE = 60_000;
 const FAIL = "test: the batch fails";
@@ -68,7 +65,6 @@ const job = async (store: StoreStub, kind: string, key: string) =>
 
 const round = (store: StoreStub, now: number) => store.runInboundJobs(BUILD, { now });
 
-// A remote account (its id: 4 then 17 digits of n) of `host`.
 async function remoteAccount(store: StoreStub, n: number, host = "jobs.example"): Promise<{ id: string; uri: string }> {
   const id = `4${String(n).padStart(17, "0")}`;
   const uri = `https://${host}/users/u${n}`;
@@ -76,7 +72,6 @@ async function remoteAccount(store: StoreStub, n: number, host = "jobs.example")
   return { id, uri };
 }
 
-// A public status (its id: 6 then 17 digits of n) of `author`, boosting `of` when given.
 async function status(store: StoreStub, n: number, author: string, of?: string): Promise<string> {
   const id = `6${String(n).padStart(17, "0")}`;
   await sql(
@@ -108,7 +103,6 @@ async function insertJob(
   );
 }
 
-// A remote status whose delete job fails at its first write (a test trigger on its mentions), with the job.
 async function failingDelete(store: StoreStub, n: number, at: number): Promise<{ id: string; author: string }> {
   const author = await remoteAccount(store, n);
   const mentioned = await remoteAccount(store, n + 1);
@@ -123,7 +117,6 @@ async function failingDelete(store: StoreStub, n: number, at: number): Promise<{
   return { id, author: author.uri };
 }
 
-// The kopje.jobs.item.* events logged, as logged.
 function itemLogs() {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -139,7 +132,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Rounds at each due time of the job until it parks: the attempts after each round.
 async function untilParked(store: StoreStub, kind: string, key: string, start = NOW): Promise<number[]> {
   const seen: number[] = [];
   let at = start;
@@ -163,7 +155,6 @@ describe("a failing job is isolated, backs off and parks", () => {
     expect(await sql(t.store, "SELECT withdrawn, visibility FROM statuses WHERE id = ?", failing.id)).toEqual([
       { withdrawn: 0, visibility: "public" },
     ]);
-    // A purge of carol (one status), a Move of dan's followers (alice) to erin, and a delete of a bare status.
     const carol = await remoteAccount(t.store, 10);
     await status(t.store, 10, carol.id);
     await insertJob(t.store, { kind: "purge", key: carol.uri, actor: carol.uri, at: NOW - 9 });
@@ -186,7 +177,6 @@ describe("a failing job is isolated, backs off and parks", () => {
     const bare = await status(t.store, 30, (await remoteAccount(t.store, 30)).id);
     await insertJob(t.store, { kind: "delete", key: bare, actor: "https://jobs.example/users/u30", at: NOW - 7 });
 
-    // The first round: the failing job takes one batch, the three behind it the others (JOB_BATCHES_PER_RUN).
     expect(JOB_BATCHES_PER_RUN).toBe(4);
     expect(await round(t.store, NOW)).toMatchObject({ pending: false });
     expect(await jobs(t.store)).toEqual([
@@ -195,22 +185,17 @@ describe("a failing job is isolated, backs off and parks", () => {
       { kind: "move", key: move, attempts: 0, due_at: null, done: 1 },
       { kind: "delete", key: bare, attempts: 0, due_at: null, done: 1 },
     ]);
-    // Their work is done: carol is gone, alice follows erin and no longer dan, the bare status is gone.
     expect(await sql(t.store, "SELECT 1 FROM accounts WHERE id = ?", carol.id)).toEqual([]);
     expect(
       await sql(t.store, "SELECT target_account_id AS target FROM follows WHERE account_id = ? ORDER BY 1", ALICE),
     ).toEqual([{ target: erin.id }]);
     expect(await sql(t.store, "SELECT 1 FROM statuses WHERE id = ?", bare)).toEqual([]);
 
-    // Its status, shown as the fixture (an older build's job) left it, was hidden before the failed batch, outside
-    // what the failure rolled back.
     const hidden = [{ withdrawn: 1, visibility: "direct", content: "" }];
     const shown = () => sql(t.store, "SELECT withdrawn, visibility, content FROM statuses WHERE id = ?", failing.id);
     expect(await shown()).toEqual(hidden);
-    // Before it is due, a round runs nothing and asks for no other (no hot loop).
     expect(await round(t.store, NOW + JOB_RETRY_DELAYS_MS[0]! - 1)).toMatchObject({ pending: false });
     expect((await job(t.store, "delete", failing.id))!.attempts).toBe(1);
-    // At each due time one more attempt, each delay in turn, then parked: never selected again.
     const attempts = await untilParked(t.store, "delete", failing.id, NOW + JOB_RETRY_DELAYS_MS[0]!);
     expect(attempts).toEqual([2, 3, 4, 5, 6]);
     expect(await job(t.store, "delete", failing.id)).toEqual({
@@ -222,7 +207,6 @@ describe("a failing job is isolated, backs off and parks", () => {
     });
     expect(await round(t.store, NOW + 365 * 24 * 60 * MINUTE)).toMatchObject({ pending: false });
     expect((await job(t.store, "delete", failing.id))!.attempts).toBe(MAX_JOB_ATTEMPTS);
-    // The status is kept hidden (the job fails safe) with its mention.
     expect(await shown()).toEqual(hidden);
     expect(await sql(t.store, "SELECT count(*) AS n FROM status_mentions WHERE status_id = ?", failing.id)).toEqual([
       { n: 1 },
@@ -285,7 +269,6 @@ describe("a failing job is isolated, backs off and parks", () => {
       ),
     );
     expect(after).toEqual({
-      // The 5th failure was due: its 6th parks it.
       due: [6, null],
       parked: [6, null],
       fresh: [1, NOW + JOB_RETRY_DELAYS_MS[0]!],
@@ -315,7 +298,6 @@ describe("a failing job is isolated, backs off and parks", () => {
       await expect(set(attempts, due), JSON.stringify([attempts, due])).rejects.toThrow(/CHECK constraint failed/);
     }
     await expect(set(null, null)).rejects.toThrow(/NOT NULL constraint failed/);
-    // The guarded branch: the accepted pairs.
     for (const [attempts, due] of [
       [0, null],
       [1, 0],
@@ -345,7 +327,6 @@ describe("a failing job is isolated, backs off and parks", () => {
     expect(await job(t.store, "delete", delayed.id)).toMatchObject({ attempts: 2, due_at: SAFE_MS });
     await attempt(parked.id, NOW);
     expect(await job(t.store, "delete", parked.id)).toMatchObject({ attempts: 6, due_at: null });
-    // A parked row is not changed again.
     await attempt(parked.id, NOW);
     expect(await job(t.store, "delete", parked.id)).toMatchObject({ attempts: 6, due_at: null });
   });
@@ -357,7 +338,6 @@ describe("a failing job is isolated, backs off and parks", () => {
     expect(await t.store.setMaintenance(version, true)).toEqual({ maintenance: true });
     expect(String(await rejectionOf(round(t.store, NOW)))).toMatch(/maintenance/);
     expect((await job(t.store, "delete", failing.id))!.attempts).toBe(0);
-    // The guarded branch: out of maintenance the same round counts its attempt.
     expect(await t.store.setMaintenance(version, false)).toEqual({ maintenance: false });
     vi.spyOn(console, "error").mockImplementation(() => {});
     await round(t.store, NOW);
@@ -365,8 +345,7 @@ describe("a failing job is isolated, backs off and parks", () => {
   });
 });
 
-// R32: alice listening on `user` (a registry row; no socket is needed for the capture), and the delete events
-// captured with the accounts each names.
+// R32: a registry row is enough for the capture; no socket is needed.
 const listen = (store: StoreStub) =>
   sql(store, "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'user', 1)", ALICE);
 
@@ -378,7 +357,6 @@ const captures = (store: StoreStub) =>
   );
 
 describe("a request’s first batch", () => {
-  // bob's public status with a hashtag and a mention of alice, stored through his Create.
   async function tagged() {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -402,7 +380,6 @@ describe("a request’s first batch", () => {
       { account_id: ALICE },
     ]);
     expect(await sql(t.store, "SELECT public FROM status_tags WHERE status_id = ?", id)).toEqual([{ public: 1 }]);
-    // The batch deletes the mention first, then fails taking the hashtag off the index.
     await sql(
       t.store,
       `CREATE TRIGGER test_untag BEFORE UPDATE ON status_tags WHEN old.status_id = '${id}'
@@ -410,12 +387,9 @@ describe("a request’s first batch", () => {
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await t.post(bob, remove(bob, note.id))).toBe(202);
-    // The batch's writes are rolled back: the mention is back.
     expect(await sql(t.store, "SELECT account_id FROM status_mentions WHERE status_id = ?", id)).toEqual([
       { account_id: ALICE },
     ]);
-    // The request's own writes committed: the retraction, the streaming delete's capture (R32), the hide, and the job
-    // with its attempt.
     expect(await sql(t.store, "SELECT 1 AS x FROM inbound_retractions WHERE target_uri = ?", note.id)).not.toEqual([]);
     expect(await captures(t.store)).toEqual([{ subject: id, account_id: ALICE }]);
     expect(await sql(t.store, "SELECT withdrawn, visibility, content FROM statuses WHERE id = ?", id)).toEqual([
@@ -437,7 +411,6 @@ describe("a request’s first batch", () => {
     const note = mastodonNote(bob);
     expect(await t.post(bob, create(bob, note))).toBe(202);
     const id = (await statusRow(t.store, note.id))!.id;
-    // More mentions than one batch removes, so the Delete's first batch leaves work.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
@@ -460,7 +433,6 @@ describe("a request’s first batch", () => {
 			BEGIN SELECT RAISE(ABORT, '${FAIL}'); END`,
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
-    // The redelivery's key is stale, so the Worker fetches bob's document first: held there.
     await sql(t.store, "UPDATE remote_keys SET fetched_at = 0");
     const fetches = () => t.web.fetched.filter((url) => url === bob.uri).length;
     const before = fetches();
@@ -471,9 +443,7 @@ describe("a request’s first batch", () => {
     expect(await job(t.store, "delete", id)).toMatchObject({ attempts: 1, due_at: NOW + JOB_RETRY_DELAYS_MS[0]! });
     held.release();
     expect(await redelivery).toBe(202);
-    // The redelivery found the job backing off: no batch, no attempt.
     expect(await job(t.store, "delete", id)).toMatchObject({ attempts: 1, due_at: NOW + JOB_RETRY_DELAYS_MS[0]! });
-    // The guarded branch: the fetch was the one held.
     expect(fetches()).toBe(before + 1);
   });
 });
@@ -483,7 +453,6 @@ describe("what a batch counts as progress", () => {
     const t = await setup();
     const logs = itemLogs();
     const carol = await remoteAccount(t.store, 400);
-    // More of carol's cached files than one batch retires (failed ones: a row or two each, three at most).
     const slots = PURGE_BATCH + 100;
     await sql(
       t.store,
@@ -494,7 +463,6 @@ describe("what a batch counts as progress", () => {
       carol.id,
       slots,
     );
-    // An imported delete job naming carol (PURGED_ACCOUNT_CHILDREN), which no step of her purge removes.
     const other = await remoteAccount(t.store, 401);
     await insertJob(t.store, {
       kind: "delete",
@@ -506,7 +474,6 @@ describe("what a batch counts as progress", () => {
     await sql(t.store, "UPDATE accounts SET deleted_at = '2026-10-11T00:00:00.000Z' WHERE id = ?", carol.id);
     await insertJob(t.store, { kind: "purge", key: carol.uri, actor: carol.uri, at: NOW });
     await round(t.store, NOW);
-    // The first batches retired every slot (each advanced), the next moved nothing: one attempt.
     expect(await sql(t.store, "SELECT count(*) AS n FROM remote_media WHERE account_id = ?", carol.id)).toEqual([
       { n: 0 },
     ]);
@@ -521,7 +488,6 @@ describe("what a batch counts as progress", () => {
         parked: n === 6,
       })),
     );
-    // Fails safe: the tombstone and the account stay.
     expect(await sql(t.store, "SELECT deleted_at IS NOT NULL AS deleted FROM accounts WHERE id = ?", carol.id)).toEqual(
       [{ deleted: 1 }],
     );
@@ -531,12 +497,8 @@ describe("what a batch counts as progress", () => {
     const t = await setup();
     const logs = itemLogs();
     const frank = await remoteAccount(t.store, 410);
-    // Hidden already, as the Delete's request leaves it: its first batch has nothing else to write.
     const id = await status(t.store, 410, frank.id);
     await sql(t.store, "UPDATE statuses SET withdrawn = 1, visibility = 'direct', content = '' WHERE id = ?", id);
-    // More cached files of its attachments than one batch retires, each pending with its reserved object (four
-    // changes: the slot, the object and the usage row twice), so a batch that begins on a window of attachment rows
-    // whose files remain only retires them: the first, and each that follows one that emptied a window.
     const rows = 400;
     await sql(
       t.store,
@@ -568,7 +530,6 @@ describe("what a batch counts as progress", () => {
       (await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM remote_media WHERE kind <> 'emoji'"))[0]!.n;
     expect(await slots()).toBe(2 * rows);
     await round(t.store, NOW);
-    // One round's batches retired part of them, and none of them stalled.
     expect(await slots()).toBeGreaterThan(0);
     expect(await slots()).toBeLessThan(2 * rows);
     expect(await job(t.store, "delete", id)).toMatchObject({ attempts: 0, done: 0 });
@@ -586,8 +547,7 @@ describe("what a batch counts as progress", () => {
     const t = await setup();
     const dan = await remoteAccount(t.store, 500);
     const erin = await remoteAccount(t.store, 501);
-    // MOVE_BATCH + 20 local followers of dan, each blocking erin (so none is moved), their follow ids from 2^60 + 1:
-    // a JavaScript number reads the first MOVE_BATCH + 20 of them as one value.
+    // Follow ids from 2^60 + 1: a JavaScript number reads the first MOVE_BATCH + 20 of them as one value.
     const base = 2n ** 60n;
     const followers = MOVE_BATCH + 20;
     await sql(
@@ -630,9 +590,7 @@ describe("what a batch counts as progress", () => {
         ),
       );
     await batch();
-    // The round's batches moved its cursor past every follower: done, no attempt.
     expect(await job(t.store, "move", key)).toMatchObject({ attempts: 0, done: 1 });
-    // No follower moved: each still follows dan.
     expect(await sql(t.store, "SELECT count(*) AS n FROM follows WHERE target_account_id = ?", dan.id)).toEqual([
       { n: followers },
     ]);
@@ -642,8 +600,6 @@ describe("what a batch counts as progress", () => {
 describe("a boost of a boost (#1247)", () => {
   type Chain = { t: Setup; job: { kind: string; key: string }; start: () => Promise<void> };
 
-  // The chains: a local O boosted by B0, boosted by B1 (alice's DELETE of O); a remote S boosted by R, boosted by I
-  // (bob's Delete of S); and the same of bob's purge (his DeleteActor).
   async function localChain(): Promise<Chain> {
     const t = await setup();
     const posted = await t.request("/api/v1/statuses", {
@@ -722,7 +678,6 @@ describe("a boost of a boost (#1247)", () => {
 });
 
 describe("a remote boost that a status boosts", () => {
-  // bob's public S, carol's boost R of it (her Announce), and `depth` imported statuses boosting R in a chain.
   async function boosted(depth: number) {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -783,17 +738,13 @@ describe("a remote boost that a status boosts", () => {
     const { t, carol, announcement, r } = await boosted(1);
     const deletion = remove(carol, announcement.id);
     expect(await t.post(carol, deletion)).toBe(202);
-    // The job's partial cleanup: the boost's boost gone, the boost and the job kept; the boost shown again, as an
-    // older build's job could leave it.
     await sql(t.store, "DELETE FROM statuses WHERE uri GLOB 'https://jobs.example/b/*'");
     await sql(t.store, "UPDATE statuses SET withdrawn = 0, visibility = 'public' WHERE id = ?", r);
     const captured = async () => (await sql(t.store, "SELECT count(*) AS n FROM stream_delete_viewers"))[0];
     const before = await captured();
     expect(await t.post(carol, deletion)).toBe(202);
-    // Hidden again, and nothing captured or deleted at once.
     expect(await kept(t.store, r)).toEqual({ withdrawn: 1 });
     expect(await captured()).toEqual(before);
-    // The guarded branch: the job removes it.
     expect(await round(t.store, NOW)).toMatchObject({ pending: false });
     expect(await kept(t.store, r)).toBeUndefined();
   });
@@ -804,8 +755,6 @@ describe("the seeks under stale statistics (RES-7)", () => {
     const t = await setup();
     const { after } = await staleStatistics(t, {
       grow: async () => {
-        // 10,000 parked, 10,000 backing off (due an hour later), 10 due retries and 10 fresh jobs, the last two of
-        // statuses that are gone (each batch finishes its job).
         await sql(
           t.store,
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20020)
@@ -821,7 +770,6 @@ describe("the seeks under stale statistics (RES-7)", () => {
         if (phase === "before") {
           return [];
         }
-        // A round of due retries, then rounds of the fresh jobs (none due then), then the retry walk.
         const rounds = [];
         for (let i = 0; i < 6; i++) {
           rounds.push(...(await plannedRun(t, /inbound_jobs/, runInboundJobs, { now: NOW }, true)).plans);
@@ -830,12 +778,9 @@ describe("the seeks under stale statistics (RES-7)", () => {
         return [...rounds, ...retry.plans];
       },
     });
-    // The jobs the rounds ran: the 10 due retries and the 10 fresh jobs.
     expect(
       await sql(t.store, "SELECT count(*) AS n FROM inbound_jobs WHERE done_at IS NOT NULL AND key GLOB '9*'"),
     ).toEqual([{ n: 20 }]);
-    // No statement scans the table; a seek of a partial index without a range (the oldest fresh job, the retry walk)
-    // reads its first rows only, each a candidate of the index's own predicate, within its LIMIT.
     for (const statement of after) {
       const scans = scansOf(statement.plan, ["inbound_jobs"]).filter(
         (detail) => !/USING (?:COVERING )?INDEX inbound_jobs_(?:fresh|failing)\b/.test(detail),
@@ -853,10 +798,7 @@ describe("the seeks under stale statistics (RES-7)", () => {
     const walk = after.find((s) =>
       /^\s*UPDATE inbound_jobs SET attempts = 0, due_at = NULL WHERE \(kind/.test(s.query),
     )!;
-    // At its cap (RETRY_JOBS_LIMIT failing rows reset): a fixed number of reads per row reset (its index entry, its
-    // row by key, its index rewrites and its RETURNING row), none for the 19,900 failing rows past the limit.
     expect(walk.rows).toBeLessThanOrEqual(5 * RETRY_JOBS_LIMIT);
-    // The job's own reads are by its key.
     const keyed = after.filter((s) => /WHERE kind = \?2 AND key = \?3/.test(s.query));
     expect(keyed.length).toBeGreaterThan(0);
     for (const read of keyed) {
@@ -878,7 +820,6 @@ describe("retry-all (RES-5)", () => {
     return { store, ...adminHarness(store, team) };
   }
 
-  // `n` failing jobs, the first half parked and the rest backing off, each with a cursor and a bound, and one fresh.
   async function failing(store: StoreStub, n: number): Promise<void> {
     await sql(
       store,
@@ -906,7 +847,6 @@ describe("retry-all (RES-5)", () => {
     const { store, post, request, jobs: nudges } = await admin();
     await failing(store, 150);
     expect(await states(store)).toEqual([{ fresh: 1, failing: 150, kept: 151 }]);
-    // Unauthenticated: refused before the Store.
     expect((await request("/admin/jobs/retry", { method: "POST" })).status).toBe(401);
     expect(await states(store)).toEqual([{ fresh: 1, failing: 150, kept: 151 }]);
     const call = async () => (await post(adminClaims(), "/admin/jobs/retry")).json();
@@ -924,7 +864,6 @@ describe("retry-all (RES-5)", () => {
     const { store, post } = await admin();
     const failed = await failingDelete(store, 900, NOW);
     vi.spyOn(console, "error").mockImplementation(() => {});
-    // The round held after its inbound family, at its next Store call.
     let reached!: () => void;
     let release!: () => void;
     const arrived = new Promise<void>((resolve) => (reached = resolve));
@@ -952,7 +891,6 @@ describe("retry-all (RES-5)", () => {
     expect(await (await post(adminClaims(), "/admin/jobs/retry")).json()).toEqual({ reset: 1, more: false });
     release();
     await running;
-    // The rest of the round left it fresh; the next round runs it (and it fails again).
     expect(await job(store, "delete", failed.id)).toMatchObject({ attempts: 0, due_at: null });
     await round(store, NOW);
     expect(await job(store, "delete", failed.id)).toMatchObject({ attempts: 1 });
@@ -964,7 +902,6 @@ describe("the retry state’s resets", () => {
     const t = await setup();
     const author = await remoteAccount(t.store, 1_000);
     const id = await status(t.store, 1_000, author.id);
-    // More mentions than a round's batches remove, so the round advances the job and leaves work.
     const mentions = JOB_BATCHES_PER_RUN * PURGE_BATCH + 500;
     await sql(
       t.store,
@@ -987,7 +924,6 @@ describe("the retry state’s resets", () => {
     });
     expect(await round(t.store, NOW)).toMatchObject({ pending: true });
     expect(await job(t.store, "delete", id)).toEqual({ kind: "delete", key: id, attempts: 0, due_at: null, done: 0 });
-    // Failing now counts from the first attempt and its first delay.
     await sql(
       t.store,
       `CREATE TRIGGER test_fail_reset BEFORE DELETE ON status_mentions WHEN old.status_id = '${id}'
@@ -1000,7 +936,6 @@ describe("the retry state’s resets", () => {
 
   it("makes a job fresh when a due retry finishes it", async () => {
     const t = await setup();
-    // A delete job whose status is gone: its batch finishes it.
     await insertJob(t.store, {
       kind: "delete",
       key: "600000000000099999",
@@ -1015,8 +950,6 @@ describe("the retry state’s resets", () => {
   it("makes a finished purge fresh when its actor deletes itself again after the tombstone expired", async () => {
     const t = await setup();
     const carol = await remoteAccount(t.store, 1_100);
-    // Its finished purge, an imported retry state on it, its tombstone expired but not swept: SWEEP_BATCH older expired
-    // jobs come first in the sweep.
     await insertJob(t.store, {
       kind: "purge",
       key: carol.uri,
@@ -1031,7 +964,6 @@ describe("the retry state’s resets", () => {
 			SELECT 'delete', printf('9%017d', i), 'https://jobs.example/users/x', 1, 1 + i, 1 FROM n`,
       SWEEP_BATCH,
     );
-    // A row naming carol that her purge never removes, so its batch stalls.
     const other = await remoteAccount(t.store, 1_101);
     await insertJob(t.store, {
       kind: "delete",
@@ -1045,7 +977,6 @@ describe("the retry state’s resets", () => {
       applied: true,
       reason: "actor-deleted",
     });
-    // Restarted fresh, then its first batch stalled: its first attempt, not its fourth.
     expect(await job(t.store, "purge", carol.uri)).toMatchObject({
       attempts: 1,
       due_at: NOW + JOB_RETRY_DELAYS_MS[0]!,
@@ -1066,7 +997,6 @@ describe("the hide of a shown status before a deletion’s batch", () => {
     const t = await setup();
     const author = await remoteAccount(t.store, 1_200);
     const id = await status(t.store, 1_200, author.id);
-    // Its card, and its author's last status (the directory trigger moves it back when the status is hidden).
     await sql(
       t.store,
       "INSERT INTO status_cards (status_id, url, enqueued_at, generation, title, fetched_at) VALUES (?, 'https://site.example/a', 1, 1, 't', 1)",
@@ -1075,7 +1005,6 @@ describe("the hide of a shown status before a deletion’s batch", () => {
     expect(await sql(t.store, "SELECT last_status_id AS last FROM accounts WHERE id = ?", author.id)).toEqual([
       { last: id },
     ]);
-    // More mentions than the round's batches remove: every batch is saturated.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -1097,14 +1026,12 @@ describe("the hide of a shown status before a deletion’s batch", () => {
       );
       return total() - before;
     });
-    // The hide ran (the status, its author's last status and its card) and the batches advanced, no attempt written.
     expect(await visibility(t.store, id)).toEqual([{ withdrawn: 1, visibility: "direct" }]);
     expect(await sql(t.store, "SELECT 1 FROM status_cards WHERE status_id = ?", id)).toEqual([]);
     expect(await sql(t.store, "SELECT last_status_id AS last FROM accounts WHERE id = ?", author.id)).not.toEqual([
       { last: id },
     ]);
     expect(await job(t.store, "delete", id)).toMatchObject({ attempts: 0, done: 0 });
-    // Every batch at its PURGE_BATCH, the hide's 3 rows among the first one's.
     expect(written).toBeLessThanOrEqual(JOB_BATCHES_PER_RUN * PURGE_BATCH);
     expect(written).toBeGreaterThan(JOB_BATCHES_PER_RUN * PURGE_BATCH - 10);
   }, 60_000);
@@ -1120,13 +1047,10 @@ describe("the hide of a shown status before a deletion’s batch", () => {
       expect(await t.post(bob, create(bob, note))).toBe(202);
       ids.push((await statusRow(t.store, note.id))!.id);
     }
-    // The first status's delete job exists while the status is still shown (an older build's job, or an import).
     await insertJob(t.store, { kind: "delete", key: ids[0]!, actor: bob.uri, at: NOW });
     for (const note of notes) {
       expect(await t.post(bob, remove(bob, note.id))).toBe(202);
     }
-    // Each Delete reached its status (each is hidden, or removed whole by its first batch); only the one that
-    // created its job captured, though the listener alice could view both.
     for (const id of ids) {
       expect(await visibility(t.store, id)).not.toEqual([{ withdrawn: 0, visibility: "public" }]);
     }
@@ -1143,7 +1067,6 @@ describe("the hide of a shown status before a deletion’s batch", () => {
       expect(await t.post(bob, create(bob, note))).toBe(202);
       const id = (await statusRow(t.store, note.id))!.id;
       ids.push(id);
-      // An imported job, parked as it arrived, naming the status never hidden.
       await insertJob(t.store, { kind: "delete", key: id, actor: bob.uri, at: NOW, extra: { attempts: 6 } });
     }
     await round(t.store, NOW);
@@ -1152,11 +1075,9 @@ describe("the hide of a shown status before a deletion’s batch", () => {
     // No round selects them: both stay shown (the exception RES-5 names).
     expect(await visibility(t.store, ids[0]!)).toEqual(shown);
     expect(await visibility(t.store, ids[1]!)).toEqual(shown);
-    // A delivery of the first one's Delete hides it at once, its job still parked.
     expect(await t.post(bob, remove(bob, notes[0]!.id))).toBe(202);
     expect(await visibility(t.store, ids[0]!)).toEqual(hidden);
     expect(await job(t.store, "delete", ids[0]!)).toMatchObject({ attempts: 6, done: 0 });
-    // Retry-all makes the second runnable, and the next round hides it (here, removes it whole).
     expect(await visibility(t.store, ids[1]!)).toEqual(shown);
     expect(await t.store.retryParkedJobs(BUILD, {})).toMatchObject({ reset: 2 });
     await round(t.store, NOW);

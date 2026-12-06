@@ -2,10 +2,8 @@ import { env } from "cloudflare:workers";
 
 import { decodeFixture } from "./webp-fixtures";
 
-// Stand-ins for the Images binding: the local one with Images' 'rgba' output (localRgba), and a scripted one
-// (fakeBinding), each recording every output() it is asked for.
+// Stand-ins for the Images binding, each recording every output() it is asked for.
 
-// One output() a stand-in binding was asked for: a copy of the input it was given, its transforms and its options.
 export type OutputCall = { input: Uint8Array; transforms: ImageTransform[]; options: ImageOutputOptions };
 
 // The chunks of `stream`, read without detaching them.
@@ -18,15 +16,11 @@ async function chunksOf(stream: ReadableStream<Uint8Array>): Promise<Uint8Array[
   return chunks;
 }
 
-// How localRgba's 'rgba' output misbehaves, read at each call: `failRgba` an Images error code it fails with;
-// `stallRgba` 'output' never answers the output() call, 'read' answers at once (after recording the call) a stream that
-// never ends after its first chunk; `rgbaCancelled` counts the cancels of a stalled stream.
+// `stallRgba` 'output' never answers output(); 'read' answers a stream that never ends after its first chunk.
 export type RgbaControl = { failRgba: number | null; stallRgba: "output" | "read" | null; rgbaCancelled: number };
 
-// The local Images binding (or `binding` over it) with Images' 'rgba' output, which miniflare refuses with 9520: the
-// chain's still WebP of the same input and transforms, decoded by the fixture decoder and answered as Images answers
-// it, a raw buffer of 4 × w × h bytes as application/octet-stream (federation/card-images.ts I15). The binding is given
-// the caller's own chunks, so a test can still see that they are not detached. Every output() is recorded.
+// Miniflare refuses Images' 'rgba' output with 9520, so this answers the chain's still WebP decoded as Images
+// answers it: 4 × w × h raw bytes as application/octet-stream (federation/card-images.ts).
 export function localRgba(
   binding: ImagesBinding = env.IMAGES,
   control: RgbaControl = { failRgba: null, stallRgba: null, rgbaCancelled: 0 },
@@ -65,8 +59,7 @@ export function localRgba(
             return new Promise<never>(() => {});
           }
           if (control.stallRgba === "read") {
-            // Answered at once, before any image work, so the output call takes no time a test's guard could
-            // count against it: the read is what stalls.
+            // Answered at once, so the output call takes no time a test's guard could count: the read is what stalls.
             const stalled = () =>
               new ReadableStream<Uint8Array>({
                 start(controller) {
@@ -89,9 +82,6 @@ export function localRgba(
   return { binding: stand as unknown as ImagesBinding, outputs };
 }
 
-// An Images binding whose info() answers `info` (then `outputInfo`), whose WebP output streams `output` or fails with
-// `encodeFail`, and whose RGBA output streams `rgba` (none by default) or fails with `rgbaFail`. Every output() is
-// recorded in `outputs`.
 export function fakeBinding(options: {
   info?: { format: string; width?: number; height?: number };
   output?: ReadableStream<Uint8Array> | Uint8Array;

@@ -8,9 +8,7 @@ import { migratedStore } from "./helpers";
 import { LOCAL } from "./inbox-helpers";
 import { localAccounts, type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
 
-// #1789: an Accept of a local account's Follow finds the follow by a point lookup per local account (ourFollowById,
-// src/domain/inbox.ts), and the follower's following count gains the one edge the Accept moved from pending to
-// accepted, with no recount.
+// An Accept of a local account's Follow finds the follow by a point lookup per local account (ourFollowById).
 
 const VIEWER = "600000000000000001";
 const OTHER = "600000000000000002";
@@ -20,23 +18,19 @@ const VIEWER_URI = "https://kopje.test/ap/users/local0";
 const FOLLOW = `${VIEWER_URI}#follows/1`;
 const GROWN = 10_000;
 
-// The Follow the Accept embeds names no follower, so the lookup by the id alone answers.
 const ACCEPT: InboundActivity = {
   type: "Accept",
   id: `${BOB_URI}#accept`,
   object: { id: FOLLOW, type: "Follow", actor: null, object: BOB_URI },
 };
 
-// The Follow names the viewer, and the viewer's follow carries no id (made before outbound delivery, or migrated): the
-// pair answers (ourFollowByPair).
+// The viewer's follow carries no id (made before outbound delivery, or migrated), so the pair answers.
 const PAIR_ACCEPT: InboundActivity = {
   type: "Accept",
   id: `${BOB_URI}#accept`,
   object: { id: FOLLOW, type: "Follow", actor: VIEWER_URI, object: BOB_URI },
 };
 
-// Five local accounts from VIEWER (local0) and OTHER (local1) on, bob (remote), and the viewer's pending follow of bob
-// under FOLLOW.
 async function world() {
   const store = await migratedStore();
   await localAccounts({ store }, 5, BigInt(VIEWER));
@@ -57,7 +51,6 @@ function build(db: SqlStorage): void {
   );
 }
 
-// The Accept received, and the statements matching `pattern` it ran.
 function accept(state: DurableObjectState, pattern: RegExp, activity = ACCEPT) {
   const plans: PlannedStatement[] = [];
   const result = receiveActivity.run(
@@ -71,9 +64,6 @@ function accept(state: DurableObjectState, pattern: RegExp, activity = ACCEPT) {
 const LOOKUP = /SELECT min\(\(SELECT f\.id FROM follows f INDEXED BY follows_pair/;
 const INCREMENT = /UPDATE accounts SET following_count = /;
 
-// RES-7: what the Accept reads stays the same under statistics taken before the Store grew, as unrelated pending follows
-// and the follower's own accepted followers grow (10,000 each), whether the follow is found by its id alone or by the
-// pair.
 describe("an Accept under stale statistics (RES-7)", () => {
   async function measured(grow: boolean, path: "id" | "pair") {
     const store = await world();
@@ -98,7 +88,6 @@ describe("an Accept under stale statistics (RES-7)", () => {
           target,
           followState,
         );
-      // A small Store, analyzed: one of each kind of follow.
       remotes(1, "300000000000000000");
       follows("300000000000000000", OTHER, "pending");
       follows("300000000000000000", VIEWER, "accepted");
@@ -125,15 +114,12 @@ describe("an Accept under stale statistics (RES-7)", () => {
         expect.objectContaining({ reason: "follow-accepted" }),
         expect.objectContaining({ reason: "follow-accepted" }),
       ]);
-      // The viewer had no accepted follow: the stored 0 was exact.
       expect([few.count, many.count]).toEqual([1, 1]);
       expect(many.plans.map((p) => [p.query, p.rows])).toEqual(few.plans.map((p) => [p.query, p.rows]));
       for (const { query, plan } of many.plans) {
         expect([query, plan.filter((d) => /BLOOM FILTER ON (f|o|follows)\b/.test(d))]).toEqual([query, []]);
         expect([query, scansOf(plan, ["f", "o", "follows"])]).toEqual([query, []]);
       }
-      // By the id alone, the lookup reads one entry per local account, the viewer's follow of bob by its pair and then by
-      // its key; the count reads the follower's row, on either path.
       const rowsOf = (plans: PlannedStatement[], pattern: RegExp) =>
         plans.filter((p) => pattern.test(p.query)).map((p) => p.rows);
       for (const run of [few, many]) {
@@ -147,9 +133,7 @@ describe("an Accept under stale statistics (RES-7)", () => {
   );
 });
 
-// The count the Accept writes: the follower's following_count plus the one edge, as an integer from 0 to
-// MAX_ACCOUNT_COUNT whatever was stored (an import may store any value under the column's INTEGER affinity), and nothing
-// when the follow was already accepted.
+// An import may store any value under following_count's INTEGER affinity.
 describe("an Accept's following count", () => {
   type Stored = { type: string; value: number | string };
 

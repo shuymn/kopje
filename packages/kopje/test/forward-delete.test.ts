@@ -955,7 +955,7 @@ describe("the shared-inbox fallback of a forward", () => {
         ALICE,
       );
     }
-    // Kept, each given-up row would make its inbox an earlier receiver whose recipients are unknown (the documented gap).
+    // Kept, a given-up row would make its inbox an earlier receiver whose recipients are unknown: the documented gap.
     await sql(w.t.store, "DELETE FROM deliveries WHERE state = 'gave_up'");
     const body = await ldSigned(deletion(w.bob, o.uri), w.bob);
     expect(Array.isArray(body.to)).toBe(true);
