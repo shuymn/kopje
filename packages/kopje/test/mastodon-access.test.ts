@@ -8,26 +8,16 @@ import mastodon from "./fixtures/mastodon-5.0.0-api-access.json";
 import { sameRoute, unroutedFailures } from "./mastodon-conformance";
 import { UNROUTED } from "./mastodon-routes-exceptions";
 
-// Every route of the API table (src/mastodon/routes.ts) asks of its caller what Mastodon's same route asks, read from
-// Mastodon's source by scripts/mastodon-scopes.mjs (the fixture's header says how to regenerate it). Compared:
-//   token   none (no token required: Kopje's public routes read none, its anonymous routes read one sent only for its
-//           owner's suspension, as Mastodon's do), optional (a token sent is checked; Kopje's admin routes, behind the
-//           admin gate, which "admin routes are gated" compares), required
-//   scopes  the token scopes accepted (null: any valid token): Kopje's required scope with the scopes that cover it
-//           (src/security/scopes.ts), Mastodon's doorkeeper list
-//   user    whether a token without a user (an app token) is refused
-// A route Mastodon does not have, or one that deliberately differs, is listed in EXCEPTIONS with both sides as compared
-// and the reason; a change on either side (Kopje's routes or scope hierarchy, a regenerated fixture), or the difference
-// going away, fails until the exception is revisited.
+// Every API route asks of its caller what Mastodon's same route asks, read from Mastodon's source by
+// scripts/mastodon-scopes.mjs: token, scopes and whether an app token is refused. A difference is listed in
+// EXCEPTIONS with both sides and the reason, and fails once either side changes.
 
 type Access = { token: "none" | "optional" | "required"; scopes: string[] | null; user: boolean };
 
 type MastodonRoute = (typeof mastodon.routes)[number];
 
-// Both sides as sides() writes them, and why they differ.
 type Exception = { kopje: string; mastodon: string; reason: string };
 
-// What the collections routes' reads ask (mastodon/collections.ts).
 const COLLECTION_READ = "optional token, scopes read read:collections, no user required";
 
 const EXCEPTIONS: Record<string, Exception> = {
@@ -253,8 +243,6 @@ const EXCEPTIONS: Record<string, Exception> = {
   },
 };
 
-// The scopes a token may hold to pass the route's scope: every scope Kopje issues that covers it (any one of them if
-// the route names several).
 function acceptedScopes(required: RequiredScope, covers = grants): string[] {
   const any = typeof required === "string" ? [required] : required;
   return SCOPES.filter((s) => any.some((scope) => covers([s], scope))).toSorted();
@@ -282,7 +270,6 @@ function mastodonAccess(route: MastodonRoute): Access {
   };
 }
 
-// Mastodon's route for a method and path, its parameters matched whatever their names.
 function mastodonRoute(method: string, path: string): MastodonRoute | undefined {
   return sameRoute(mastodon.routes, method, path);
 }
@@ -292,10 +279,7 @@ const show = (access: Access) =>
 
 const ADMIN_PATH = /^\/api\/v[12]\/admin\//;
 
-// What is left unresolved of a Mastodon route once a role policy of the admin API is set aside: on /api/v{1,2}/admin/*
-// a single Pundit authorize with verify_authorized decides by the caller's role (its permission bits), which Kopje
-// decides in the Store (adminReadOperation, domain/auth.ts) or answers alike to everyone (mastodon/admin.ts), so the
-// token, scopes and user are compared as read. Anything else unresolved stays.
+// On /api/v{1,2}/admin/* a single Pundit authorize decides by role, which Kopje decides in the Store or answers alike.
 function unresolvedOf(route: MastodonRoute): string[] | undefined {
   const role = ADMIN_PATH.test(route.path)
     ? (reason: string) => /^Pundit policy: authorize [^;]+; verify_authorized$/.test(reason)
@@ -304,8 +288,6 @@ function unresolvedOf(route: MastodonRoute): string[] | undefined {
   return left === undefined || left.length === 0 ? undefined : left;
 }
 
-// Both sides of a route as compared: Kopje's, and Mastodon's ('absent', or marked unresolved when it could not be read).
-// covers stands in for grants() in the check that the comparison sees a scope grants() lets through.
 function sides(route: (typeof ROUTES)[number], covers = grants) {
   const kopje = show(kopjeAccess(route.access, covers));
   const theirs = mastodonRoute(route.method, route.path);
@@ -324,7 +306,6 @@ function sides(route: (typeof ROUTES)[number], covers = grants) {
 const describeSides = (name: string, { kopje, mastodon, source }: ReturnType<typeof sides>) =>
   `${name}\n  Kopje:    ${kopje}\n  Mastodon: ${mastodon} (${source})`;
 
-// A route's two sides against its exception, if any: a difference needs one, and one must still describe the difference.
 function compareSides(name: string, now: ReturnType<typeof sides>, exception: Exception | undefined, table: string) {
   if (exception === undefined) {
     if (now.kopje !== now.mastodon) {
@@ -348,9 +329,7 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
     compareSides(name, sides(route), EXCEPTIONS[name], "EXCEPTIONS"),
   );
 
-  // AUTH-2: a route under /api/ reads a token sent at least for its owner's suspension (require_not_suspended!), but
-  // the five instance reads whose Mastodon controllers read a user only in limited federation mode; the OAuth and
-  // /.well-known routes, outside Mastodon's API controllers, read none either.
+  // AUTH-2: Mastodon reads a user on the five instance reads only in limited federation mode.
   it("reads a sent token on every /api route but the five instance reads", () => {
     const unread = ROUTES.filter((route) => route.access === "public").map((route) => `${route.method} ${route.path}`);
     expect(unread).toEqual([
@@ -368,9 +347,7 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
     expect(ROUTES.filter((route) => route.access === "anonymous")).toHaveLength(14);
   });
 
-  // VIS-29's gate: the routes Mastodon guards with Admin::PermissionsConcern (the fixture's
-  // require_moderator_or_admin_permissions) are those whose access is the admin kind (mastodon/access.ts), which
-  // answers anyone but the OAuth admin 403 Forbidden first.
+  // VIS-29: Admin::PermissionsConcern's routes are those of the admin kind (mastodon/access.ts).
   it("gates exactly the routes Mastodon's Admin::PermissionsConcern guards", () => {
     const guarded = mastodon.routes
       .filter((route) => (route.guards ?? []).includes("require_moderator_or_admin_permissions"))
@@ -379,7 +356,6 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
     const gated = ROUTES.filter((route) => typeof route.access === "object" && route.access.admin === true).map(
       (route) => `${route.method} ${mastodonRoute(route.method, route.path)?.path ?? route.path}`,
     );
-    // A guarded route Kopje leaves unrouted as an open gap (UNROUTED) is not gated; only these are.
     const gaps = guarded.filter((name) => UNROUTED[name]?.status === "open");
     expect(gaps).toEqual(["GET /api/v2/admin/server_checks"]);
     expect(gated.toSorted()).toEqual(guarded.filter((name) => !gaps.includes(name)).toSorted());
@@ -408,7 +384,6 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
       { method: "GET", path: "/api/v1/other" },
     ];
     const gap = { status: "open", issue: 1, note: "n" } as const;
-    // A differently named path parameter is the same route.
     expect(unroutedFailures("9.9.9", theirs, ours, { "DELETE /api/v1/things/:id": gap })).toEqual([]);
     expect(unroutedFailures("9.9.9", theirs, ours, { "POST /api/v1/things": gap, "GET /api/v1/gone": gap })).toEqual([
       "DELETE /api/v1/things/:id (api/v1/things#destroy): Mastodon v9.9.9 serves it and Kopje does not route it " +
@@ -424,11 +399,8 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
     expect(mastodonRoute("GET", "/api/v1/admin/accounts/:id")?.unresolved).toHaveLength(1);
     const { kopje, mastodon: theirs } = sides(show!);
     expect(kopje).toBe(theirs);
-    // A broader scope than Mastodon's is seen.
     expect(sides({ ...show!, access: { scope: "admin:read", optional: true } }).kopje).not.toBe(theirs);
-    // A required token is seen.
     expect(sides({ ...show!, access: { scope: "admin:read:accounts" } }).kopje).not.toBe(theirs);
-    // The same policy outside the admin API stays unresolved (StatusPolicy#show? has its exception).
     expect(
       sides(ROUTES.find((route) => route.method === "GET" && route.path === "/api/v1/statuses/:id")!).mastodon,
     ).toMatch(/^unresolved \(Pundit policy/);
@@ -454,12 +426,8 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
   });
 });
 
-// WEB-7: each route's caching declaration (src/mastodon/caching.ts) as Mastodon's same route sets it, read from its
-// source into the fixture's `cache`: `public`, the helper the action runs (anonymous: cache_if_unauthenticated!, 15 s
-// to a request without a user; everyone: cache_even_if_authenticated!, 5 min to every request; private: neither), and
-// `vary`, its vary_by. Kopje's declaration is shown in the same terms; its 5 minutes to a request without
-// Authorization (ANONYMOUS_LONG) is no helper of Mastodon's, so a route declaring it is always an exception. As for
-// access, a difference is listed in CACHING_EXCEPTIONS with both sides and the reason.
+// WEB-7: each route's caching declaration (src/mastodon/caching.ts) as Mastodon's same route sets it; ANONYMOUS_LONG
+// is no helper of Mastodon's, so a route declaring it is always an exception (CACHING_EXCEPTIONS).
 
 type MastodonCaching = { public: string | null; vary: string | null; unresolved?: string[] };
 
@@ -555,7 +523,6 @@ const CACHING_EXCEPTIONS: Record<string, Exception> = {
   },
 };
 
-// Both sides of a route's caching as compared, or undefined for a route Mastodon does not have.
 function cachingSides(route: (typeof ROUTES)[number]) {
   const theirs = mastodonRoute(route.method, route.path);
   if (theirs === undefined) {
@@ -602,20 +569,16 @@ describe(`route caching matches Mastodon v${mastodon.mastodon}`, () => {
   it("sees a declaration moved to or from ANONYMOUS_LONG, and one public to the wrong callers", () => {
     const languages = ROUTES.find((route) => route.path === "/api/v1/instance/languages")!;
     const timeline = ROUTES.find((route) => route.path === "/api/v1/timelines/public")!;
-    // Moved off ANONYMOUS_LONG, the route would match and its exception would fail as stale.
     expect(cachingSides({ ...languages, caching: EVERYONE })?.kopje).toBe(EVERYONE_NO_VARY);
     expect(cachingSides(languages)?.kopje).toBe(LONG);
-    // Moved onto it, or made public to everyone, a matching route differs.
     expect(cachingSides({ ...timeline, caching: ANONYMOUS_LONG })?.kopje).not.toBe(cachingSides(timeline)?.mastodon);
     expect(cachingSides({ ...timeline, caching: EVERYONE })?.kopje).not.toBe(cachingSides(timeline)?.mastodon);
     expect(cachingSides(timeline)).toMatchObject({ kopje: kopjeCaching(ANONYMOUS), mastodon: kopjeCaching(ANONYMOUS) });
   });
 });
 
-// Each route's Deprecation (DEPRECATED_ROUTES, src/mastodon/routes.ts) as the deprecate_api that marks Mastodon's same
-// route, read from its source into the fixture's `deprecation`: its date, or none. As for access, a difference is
-// listed in DEPRECATION_EXCEPTIONS with both sides and the reason, so a regenerated fixture shows a route Mastodon newly
-// deprecates as a failing route.
+// Each route's Deprecation (DEPRECATED_ROUTES) as Mastodon's deprecate_api marks it; a difference is listed in
+// DEPRECATION_EXCEPTIONS.
 
 type MastodonDeprecation = { date: string | null; unresolved?: string[] };
 
@@ -650,8 +613,6 @@ const DEPRECATION_EXCEPTIONS: Record<string, Exception> = {
   "GET /api/v1/admin/trends/tags": { kopje: "not deprecated", mastodon: TRENDS_CONDITION, reason: NEVER_THAT_PATH },
 };
 
-// Both sides of a route's deprecation as compared, or undefined for a route Mastodon does not have. deprecated stands
-// in for DEPRECATED_ROUTES in the check that the comparison sees a changed table.
 function deprecationSides(route: (typeof ROUTES)[number], deprecated = DEPRECATED_ROUTES) {
   const theirs = mastodonRoute(route.method, route.path);
   if (theirs === undefined) {
