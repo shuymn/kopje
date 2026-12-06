@@ -3190,74 +3190,64 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 ### Web Push and polls (PUSH, POLL)
 
 - **PUSH-1: a subscription belongs to its token.** Subscription operations require the `push` scope and select the
-  subscription by the authenticated token, never by an id from the request. _Enforced (main):_ the five routes declare
-  `{ scope: "push" }` (`src/mastodon/routes.ts`), and every operation selects by the viewer's `tokenHash`
-  (`src/domain/push.ts`); `test/push.test.ts` ("PUSH-1: another token, of another user or the same one, cannot read,
+  subscription by the authenticated token, never by an id from the request. _Enforced (main):_ `src/mastodon/routes.ts`,
+  `src/domain/push.ts`; `test/push.test.ts` ("PUSH-1: another token, of another user or the same one, cannot read,
   change or delete a subscription", "requires the push scope and a user").
-- **PUSH-2: endpoints are outbound sinks.** A push endpoint passes NET-3 at registration and at every send. At
+- **PUSH-2: endpoints are outbound sinks.** A push endpoint passes NET-3 at registration and at every send: at
   registration the rules that need no lookup (https, no credentials, no literal IP, no local or single-label name, at
   most 2,048 characters); at every send the delivery sink, which adds the DNS check, refuses redirects and keeps the
-  delivery budget, as for an inbox. _Enforced (main):_ `src/mastodon/push.ts`, `sendPush` in `src/jobs/push.ts`;
-  `test/push.test.ts` ("NET-3: refuses endpoints that are not public https URLs"), `test/push-send.test.ts` ("PUSH-2:
-  the endpoint is an outbound sink at every send").
+  delivery budget. _Enforced (main):_ `src/mastodon/push.ts`, `src/jobs/push.ts`; `test/push.test.ts` ("NET-3: refuses
+  endpoints that are not public https URLs"), `test/push-send.test.ts` ("PUSH-2: the endpoint is an outbound sink at
+  every send").
 - **PUSH-3: push reveals no more than notifications.** A push is sent only for a VIS-10 notification the recipient may
-  still see when sending. Revoking the token or suspending the account deletes its subscriptions. A push is recorded
-  only for a new notification and a subscription whose alert and policy want it. The claim checks again, in its
-  transaction, that the notification exists and is shown to its recipient (the notification rule, judged at the time of
-  the check: a mute that has begun or expired since counts as it stands, and so does the rule for mentions of a blocked
-  or muted account), that the subscription still wants it with a valid token of an unsuspended account, and that it is
-  at most 48 hours old; and the same check runs once more after the host check, right before the POST, under the claim's
-  lease (so the subscription is the same one). What is sent is read at that last check, never carried from the claim; a
-  push that fails either check is dropped unsent. The payload carries only what the notification shows: the sender's
-  name and avatar, and the status's content warning or text (at most 140 characters), or the sender's note.
-  Subscriptions and their pending pushes cascade from the token, so revocation and suspension, which delete the tokens,
-  delete them. _Enforced (main):_ `claimPushes` and `confirmPush` in `src/domain/push.ts`, `sendPush` in
-  `src/jobs/push.ts`, `migrations/0002_web_push.sql`; `test/push-send.test.ts` ("PUSH-3: a push reveals no more than the
-  notification", "PUSH-3: sends nothing when … while the host check runs", "PUSH-3: applies the mention rule at
-  sending", "PUSH-3: judges a mute at the time of sending") , `test/push.test.ts` ("PUSH-3: revoking the token or
-  suspending the account deletes its subscriptions").
+  still see when sending. Revoking the token or suspending the account deletes its subscriptions and pending pushes,
+  which cascade from the token.
+  - A push is recorded only for a new notification and a subscription whose alert and policy want it. The claim, and
+    again a check right before the POST under the claim's lease, confirm that the notification exists and is shown to
+    its recipient as the rules stand then (mutes, the mention rule), that the subscription still wants it with a valid
+    token of an unsuspended account, and that it is at most 48 hours old; otherwise it is dropped unsent. What is sent
+    is read at that last check.
+  - The payload carries only what the notification shows: the sender's name and avatar, and the status's content warning
+    or text (at most 140 characters), or the sender's note. _Enforced (main):_ `src/domain/push.ts`, `src/jobs/push.ts`,
+    `migrations/0002_web_push.sql`; `test/push-send.test.ts` ("PUSH-3: a push reveals no more than the notification",
+    "PUSH-3: sends nothing when … while the host check runs", "PUSH-3: applies the mention rule at sending", "PUSH-3:
+    judges a mute at the time of sending"), `test/push.test.ts` ("PUSH-3: revoking the token or suspending the account
+    deletes its subscriptions").
 - **POLL-1: votes are the voter's own.** Only the poll's author changes its definition or results. A vote is attributed
   to the verified voter, names a valid option of that poll, respects expiry and single or multiple choice, and a replay
-  counts once. _Enforced (main):_ a local poll is changed only by its author's edit (`editPoll`, through
-  `editStatus`'s own-status check) and a remote one only by its author's Create or Update (`storeRemotePoll`, behind
-  ID-6's author and origin checks); a local vote is the authenticated viewer's (`vote`), a remote one the signed
-  actor's, a Note naming a choice in reply to a local poll (`receiveVote`): open, a choice it has, not the author's
-  own, not again (`UNIQUE (poll_id, account_id, choice)` and VoteValidator's rules); counts change only with a vote
-  written. `src/domain/polls.ts`, `migrations/0013_polls.sql`; `test/polls.test.ts` ("refuses a vote as Mastodon's
-  VoteValidator does"), `test/polls-federation.test.ts` ("counts once, as Mastodon counts it, and is never stored as a
-  status", "takes the counts … of an Update(Question) that names no new version, but not new choices").
+  counts once.
+  - _Enforced (main):_ a local poll changes only by its author's edit and a remote one only by its author's Create or
+    Update (ID-6); a local vote is the authenticated viewer's, a remote one the signed actor's Note in reply to a local
+    poll: open, a choice it has, not the author's own, not again (VoteValidator's rules); counts change only with a vote
+    written. `src/domain/polls.ts`, `migrations/0013_polls.sql`; `test/polls.test.ts` ("refuses a vote as Mastodon's
+    VoteValidator does"), `test/polls-federation.test.ts` ("counts once, as Mastodon counts it, and is never stored as a
+    status", "takes the counts … of an Update(Question) that names no new version, but not new choices").
 - **POLL-2: a poll shows no more than its status, and never who voted (VIS).** A poll is read and voted on only by
-  whoever may see its status by itself (R3), and a vote needs R27 (`mayVoteSql`: the voter blocks neither the author nor
-  its domain); otherwise 404 (403 for a voter who blocks the author, as Mastodon). Only counts and the viewer's own
-  votes are shown; `hide_totals` hides each choice's count from everyone until the poll ends, in the API and in the
-  Question (no `totalItems`). `poll_votes` is read, besides the policy module, in `polls.ts`, and in `status-rows.ts`
-  only for the viewer's own votes of the current generation (`currentVotesSql`, the join `presentPolls` in
-  `poll-presenter.ts`, the count and the search fragments share), and through `polls.ts`'s `ownVotedPollsSql` and
-  `ownVotedSql`, which a status search reads for the viewer's own votes only, the first returning status ids and the
-  second whether a vote exists: the first takes as candidates the polls of the viewer's newest vote rows of every
-  generation, the second makes a candidate
-  eligible only by a vote of its poll's current generation, the poll not removed (`test-node/policy-boundary.test.ts`,
-  R27). A remote vote passes the same rule (Mastodon checks none). _Enforced (main):_ `test/polls.test.ts` ("shows a
-  poll only to whoever may see its status", "refuses a voter who blocks the author (R27)", "hides the counts … from
-  everyone"), `test/polls-federation.test.ts` ("is refused from an account the author blocks (R27)").
-  Public pages: _Enforced (main):_ the status page, the feeds (profile tabs, hashtag page) and the embed show a post's
-  poll as the presenter shows it to an anonymous viewer: each choice's share only when every choice's count is shown,
-  so none while `hide_totals` holds, and never a vote form. `src/web/view/poll.ts`; `test/web-status-content.test.ts`
-  ("holds every choice’s count until a hide_totals poll ends, and then shows them (whole page)").
+  whoever may see its status by itself (R3), and a vote needs R27 (the voter blocks neither the author nor its domain);
+  otherwise 404 (403 for a voter who blocks the author, as Mastodon). A remote vote passes the same rule (Mastodon
+  checks none).
+  - Only counts and the viewer's own votes are shown; `hide_totals` hides each choice's count from everyone until the
+    poll ends, in the API and in the Question (no `totalItems`). `poll_votes` is read outside the policy module only for
+    the viewer's own votes (`test-node/policy-boundary.test.ts`, R27). _Enforced (main):_ `test/polls.test.ts` ("shows a
+    poll only to whoever may see its status", "refuses a voter who blocks the author (R27)", "hides the counts … from
+    everyone"), `test/polls-federation.test.ts` ("is refused from an account the author blocks (R27)").
+  - Public pages: _Enforced (main):_ the status page, the feeds and the embed show a poll as it is presented to an
+    anonymous viewer: each choice's share only when every count is shown, so none while `hide_totals` holds, and never a
+    vote form. `src/web/view/poll.ts`; `test/web-status-content.test.ts` ("holds every choice’s count until a
+    hide_totals poll ends, and then shows them (whole page)").
 - **POLL-3: polls cost bounded work (RES).** Presenting reads each poll's row and the viewer's own votes, never the
-  votes; the cron ends at most 25 polls and records at most 25 Updates of counts a run, through partial indexes; the
-  Update of a local poll's counts is debounced (3 minutes after the first vote since the last one sent, one Update for
-  all, superseding any still waiting), never one per vote; a remote poll keeps at most 100 choices of at most 1,000 code
-  units (Mastodon's and Misskey's own choices fit whole; a vote in a choice cut to that is refused, as its name would
-  match nothing); a status's or account's votes go in bounded batches of a purge, and the votes an edit drops (a new
-  generation of the poll) in bounded rounds of the cron. _Enforced (main):_
-  `test/policy-bounds.test.ts` ("polls are presented from their counts, not their votes"), `test/polls.test.ts`
-  ("ends at most … polls a run", "falls due a while after the first vote", "RES-6: votes go in bounded batches").
+  votes; the cron ends at most 25 polls and records at most 25 Updates of counts a run; a local poll's count Update is
+  debounced (3 minutes after the first vote since the last one sent), never one per vote; a remote poll keeps at most
+  100 choices of at most 1,000 code units (Mastodon's and Misskey's fit whole); votes are deleted in bounded batches of
+  a purge or of the cron.
+  - _Enforced (main):_ `test/policy-bounds.test.ts` ("polls are presented from their counts, not their votes"),
+    `test/polls.test.ts` ("ends at most … polls a run", "falls due a while after the first vote", "RES-6: votes go in
+    bounded batches").
 - **POLL-4: polls federate as Mastodon's (AP).** A local poll's status is a Question (`oneOf`/`anyOf`, `endTime`,
   `closed` once ended, `votersCount`, each choice's `replies.totalItems`) in its Create, Update and served object; a
-  local vote in a remote poll is a Create of a Note (`name`, `inReplyTo`, to the author) to the author alone, through
-  the delivery queue; an inbound Question is stored with its poll, an implicit Update refreshes only counts, end and
-  voters, and a vote Note is never a status. _Enforced (main):_ `test/polls-federation.test.ts`.
+  local vote in a remote poll is a Create of a Note (`name`, `inReplyTo`) to the author alone, through the delivery
+  queue; an inbound Question is stored with its poll, an implicit Update refreshes only counts, end and voters, and a
+  vote Note is never a status. _Enforced (main):_ `test/polls-federation.test.ts`.
 
 ### Resources (RES)
 
