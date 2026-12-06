@@ -20,12 +20,35 @@ import {
 } from "./remote-featured-collections";
 import { isRetracted } from "./retractions";
 
-// An owner's FeatureRequest for a local account (Mastodon 4.7.5's ActivityPub::Activity::FeatureRequest), answered by
-// the member's row (R45, ID-7); a suspended member's is ignored (R38). An accepted row is answered without re-checking
-// the member's policy, which Mastodon re-checks on every copy (docs/mastodon-deviations.md).
+// An owner's FeatureRequest for a local account (#1589's D24, Mastodon 4.7.5's
+// ActivityPub::Activity::FeatureRequest): its actor (the verified HTTP signer when the request names none,
+// federation/inbound.ts), its id on that actor's origin (inbox.ts receive), its object a local account available to
+// every read (a suspended member cannot consent and issues nothing: the request is ignored, nothing fetched, as a
+// Follow to a suspended account is, R38), and its instrument the actor's collection: one Kopje stores, or one fetched
+// once on the actor's origin. The fetched one is applied only when Kopje still stores no collection of that uri when
+// the fetch returns (otherwise the stored one decides, as it is, and the fetched listing is unused), the owner has not
+// retracted it by its Remove (ID-7: then nothing is fetched or stored, and the request is ignored, as Mastodon's owner
+// has deleted the item), and it is the owner's (remote-featured-collections.ts applyFeaturedCollection, admitted up to
+// MAX_STORED_COLLECTIONS of the owner's: past them the request is refused, with no collection or row). Storing it is a
+// change of the owner's collections that a read under way does not hold (markCollectionsChanged, in the application).
+// The member's row in that collection (at most one: collection_items_member) decides the answer, which names the
+// request it answers (feature-answers.ts answerRequest):
+//   - no row: the consent rule (R45, mayFeatureSql) → an accepted row (activity_uri the request), the member notified
+//     added_to_collection, and an Accept granting its authorization; refused → a Reject and no row. The new row takes a
+//     live slot (takeSlot): at COLLECTION_MAX_ITEMS live items the last-positioned remote member's item is deleted (a
+//     copy of the owner's listing, which a later read applies again), and when local members' rows hold every live
+//     slot the request is refused;
+//   - an accepted row: an Accept with the row's authorization and no check of the member's policy, whichever request
+//     it is (the row is the consent, which only the member's revoke or block, or the end of the collection or of either
+//     account, ends; Mastodon re-checks its policy on every copy, docs/mastodon-deviations.md). Another request than
+//     the row's becomes the row's, its uri cleared (Kopje cannot tell a request after the owner's earlier item was gone
+//     from a late copy of an earlier one);
+//   - a retired row (revoked: kept RETIRED_ITEM_TTL_MS): a Reject, nothing changed.
 
 export type FeatureRequestActivity = { id: string; object: string; instrument: string };
 
+// jobsPending: the instrument this stored queued checks of its remote members' items, due now (collection-checks.ts),
+// which only the job rounds run.
 export type FeatureRequestAnswer =
   | { kind: "need"; uri: string }
   | { kind: "ignored"; reason: string }
@@ -33,7 +56,8 @@ export type FeatureRequestAnswer =
 
 type Row = { id: string; state: number; activity_uri: string | null };
 
-// undefined: not asked yet; null: not readable as a FeaturedCollection of that id.
+// `prefetched`: the instrument as the Worker fetched it on the Store's asking (undefined: not asked yet; null: it could
+// not be read as a FeaturedCollection of that id).
 export function answerFeatureRequest(
   db: Db,
   owner: { id: string; uri: string },
@@ -47,6 +71,7 @@ export function answerFeatureRequest(
 		WHERE a.uri = ?1 AND a.domain IS NULL AND ${availableSql("a.id")}`,
     activity.object,
   );
+  // Nothing is fetched for a request Kopje would not answer.
   if (member === undefined) {
     return { kind: "ignored", reason: "unknown-object" };
   }
@@ -136,6 +161,7 @@ export function answerFeatureRequest(
   return answered("feature-reaccepted");
 }
 
+// The Accept of `request` granting the row's authorization.
 function accept(
   db: Db,
   member: { id: string; uri: string },
@@ -147,7 +173,9 @@ function accept(
   answerRequest(db, "Accept", member, owner, request, row, featureAuthorizationUri(member.uri, row), now);
 }
 
-// Deletes at most one live item and one retired row (the early eviction, threat-model.md F8).
+// The position of a new row in the collection when a live slot is left for it, taking one if needed (see the module's
+// header), else null. Reads the collection's rows once through collection_items_order (at most MAX_STORED_ITEMS), and
+// deletes at most one live item (a remote member's) and one retired row (the early eviction, threat-model.md F8).
 function takeSlot(db: Db, collection: string): number | null {
   const counts = db.first<{ live: number; total: number; last: number | null }>(
     `SELECT count(*) FILTER (WHERE state IN (0, 1)) AS live, count(*) AS total, max(position) AS last

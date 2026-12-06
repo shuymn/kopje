@@ -50,16 +50,26 @@ import {
 } from "./status-presenter";
 import { CARD_COLUMN_MAP, MEDIA_COLUMN_MAP } from "./status-rows";
 
-// Outbound intents: a local change that federates records its activity and audience in outbound_activities, in its
-// transaction; deliveries.ts delivers. Update and Delete never reach wider than the status already reached: visibility
-// cannot change, and a mention removed by an edit stays as a silent mention.
+// Outbound intents. A local change that federates records the ActivityPub activity it means and the audience it is
+// for in outbound_activities, in the transaction of the change. Nothing is delivered here: the delivery rounds
+// (deliveries.ts) expand the audience into inboxes and deliver. outbound_activities.body is the envelope
+//
+//   { "activity": <the activity JSON>, "audience": { "followers": boolean, "accounts": [<account id>, ...] } }
+//
+// where followers means the signer's followers and accounts are the addressed accounts (silent recipients included,
+// local ones too; delivery skips local recipients). An addressed account named in to/cc is delivered to by its shared
+// inbox, a silent recipient by its personal inbox, and the recipient of an activity without to (a Like, Follow,
+// Accept, Reject, Block or their Undo) by its shared inbox when it has one (deliveries.ts). Update and Delete are addressed
+// and delivered to the audience the status already had and never wider: visibility cannot change, and a mention
+// removed by an edit stays as a silent mention. Delete carries a Tombstone, not the content.
 
 const AS_CONTEXT = "https://www.w3.org/ns/activitystreams";
 
 const CONTEXT = [AS_CONTEXT, { sensitive: "as:sensitive", Hashtag: "as:Hashtag" }] as const;
 
-// Interaction policy terms (GoToSocial's namespace, as Mastodon's interaction_policies context) and quote terms
-// (FEP-044f's quote and quoteAuthorization, Fedibird's quoteUri, Misskey's _misskey_quote).
+// The terms of a status's interaction policy (GoToSocial's namespace, as Mastodon's interaction_policies context) and
+// of its quote (Mastodon's quotes context: FEP-044f's quote and quoteAuthorization, Fedibird's quoteUri, Misskey's
+// _misskey_quote).
 const INTERACTION_POLICY = {
   gts: "https://gotosocial.org/ns#",
   interactionPolicy: { "@id": "gts:interactionPolicy", "@type": "@id" },
@@ -88,7 +98,8 @@ const POLL_CONTEXT = [
 
 const FEP_7AA9 = "https://w3id.org/fep/7aa9#";
 
-// context_helper.rb's featured_collections extension.
+// context_helper.rb's featured_collections extension: collection-documents.ts's documents and activities, and a Note
+// that names a collection it tags (contextOf).
 export const FEATURED_COLLECTIONS_TERMS = {
   FeaturedCollection: `${FEP_7AA9}FeaturedCollection`,
   FeaturedItem: `${FEP_7AA9}FeaturedItem`,
@@ -102,16 +113,19 @@ export const FEATURED_COLLECTIONS_TERMS = {
 // Mastodon's emoji context extension (app/helpers/context_helper.rb:15), added only when the Note tags an emoji.
 const EMOJI_TERMS = { toot: "http://joinmastodon.org/ns#", Emoji: "toot:Emoji" } as const;
 
-// Mastodon's blurhash term (context_helper.rb:21, note_serializer.rb:252).
+// Mastodon's blurhash term (context_helper.rb:21, note_serializer.rb:252), added only when an attachment the Note
+// shows has a blurhash.
 const BLURHASH_TERMS = { toot: "http://joinmastodon.org/ns#", blurhash: "toot:blurhash" } as const;
 
-// Mastodon's focalPoint term (context_helper.rb:22, note_serializer.rb:264); the list container keeps the two
-// coordinates in order through a JSON-LD expansion.
+// Mastodon's focalPoint term (context_helper.rb:22, note_serializer.rb:264), added only when an attachment the Note
+// shows has a focalPoint. The list container keeps the two coordinates in order through a JSON-LD expansion.
 const FOCAL_POINT_TERMS = {
   toot: "http://joinmastodon.org/ns#",
   focalPoint: { "@container": "@list", "@id": "toot:focalPoint" },
 } as const;
 
+// The Note's context, its terms chosen by what the Note shows: `attachments` is the Note's own attachment list
+// (attachmentsOf), read once for both.
 function contextOf(
   facts: StatusFacts,
   attachments: readonly Record<string, unknown>[],
@@ -129,11 +143,18 @@ function contextOf(
   ];
 }
 
+// signedBy 'instance': signed by the instance actor rather than the lane's account (a report's Flag, deliveries.ts);
+// immutable and reachOf: a stamp's signed Delete; immutable and addressing: a status's signed Delete (deliveries.ts
+// DeliveryEnvelope).
 export type OutboundEnvelope = Omit<DeliveryEnvelope, "audience"> & { audience: Audience };
 
-// As in Mastodon, the followers are the current ones; a Delete also reaches every inbox that received the status, so
-// a follower who left since still gets the Tombstone. Record a retraction before deleting the row it retracts: the
-// receipts go with the row.
+// Records the intent and its target inboxes (domain/deliveries.ts), or nothing if no remote inbox needs it. As in
+// Mastodon, the followers are the current ones; a Delete also reaches every inbox that received the status or may
+// still receive it, so a follower who left since still gets the Tombstone. Record a retraction before deleting the
+// row it retracts: the receipts go with the row. A local status's Delete and a boost's Undo are recorded in bounded
+// steps instead (deliveries.ts beginRetraction), their receipts kept until the targets are staged.
+// withdraws: a Reject that ends a follow already accepted (see subjectOf in deliveries.ts); audienceOnly and
+// personalInbox: see enqueueActivity, whose answer it returns (whether this call inserted an intent with a target).
 export function recordOutbound(
   db: Db,
   signerId: string,
@@ -148,6 +169,7 @@ export function followersUri(actorUri: string): string {
   return `${actorUri}/followers`;
 }
 
+// What the activities about one local status need, read from the Store.
 export type StatusFacts = {
   id: string;
   uri: string;
@@ -162,10 +184,17 @@ export type StatusFacts = {
   editedAt: string | null;
   inReplyToUri: string | null;
   recipients: Recipient[];
+  // Remote accounts a distributable status reaches beyond its addressing: those that reblogged it, the author of the
+  // replied-to status, and the authors of its accepted quotes (audience.ts reachedAccounts); may repeat an account, which
+  // audienceOf deduplicates.
   reached: string[];
+  // statuses.quote_policy, Mastodon's flags (audience.ts QUOTE_POLICY_FLAGS).
   quotePolicy: number;
   quote: NoteQuote | null;
   tags: { name: string; href: string }[];
+  // blurhash: as storedBlurhash keeps it. facts: its width, height, duration and focalPoint, each where it has one
+  // (status-presenter.ts documentFacts). icon: a local video or audio upload's current
+  // thumbnail as status-presenter.ts thumbnailShown accepts it (#1828 PR6), whose blurhash is then the attachment's.
   media: {
     url: string | null;
     content_type: string | null;
@@ -174,13 +203,20 @@ export type StatusFacts = {
     facts: DocumentFacts;
     icon: { url: string; mediaType: string | null } | null;
   }[];
+  // The Mention tags (href, name) the Note shows.
   mentions: { href: string; name: string }[];
+  // The Emoji tags of the status's local emoji snapshot (custom-emojis.ts localEmojiTags).
   emojis: EmojiTag[];
+  // The status's poll, which makes its object a Question.
   poll: PollFacts | null;
+  // The URL of the card the status shows (status-presenter.ts shownCardUrl), which the Note lists as a Link.
   cardUrl: string | null;
+  // The ids of the collections the status tags (#1589's D26), in collection-id order, which the Note names.
   collections: string[];
 };
 
+// A poll as its Question shows it (ActivityPub::NoteSerializer): the choices with their counts (none while hide_totals
+// hides them and the poll is open), its end, whether the cron has closed it, and its voters.
 type PollFacts = {
   options: string[];
   tallies: number[];
@@ -218,9 +254,13 @@ function pollFacts(db: Db, statusId: string): PollFacts | null {
       };
 }
 
-// quotes.ts builds on this module, so this module takes the reader rather than importing it.
+// How a status's quote fields are read: quotes.ts noteQuote, which every caller passes. quotes.ts builds on this module,
+// so this module takes the reader rather than importing it.
 export type QuoteReader = (db: Db, statusId: string) => NoteQuote | null;
 
+// options.reached false leaves the remote accounts the status reached out (reached: []): a read that only serves the
+// Note or its Create (noteOf and createActivity's activity do not use them; only its audience does) need not read
+// every remote boost of the status. The object endpoint, the outbox and the featured collection pass it.
 export function statusFacts(
   db: Db,
   statusId: string,
@@ -262,8 +302,11 @@ export function statusFacts(
   );
   const reached = options.reached !== false && isDistributable(row.visibility) ? reachedAccounts(db, statusId) : [];
   const { host, origin } = new URL(row.actor_uri);
-  // Read as the API presenter reads them, so the Note shows what the Status entity shows (RES-3); the addressing and
-  // the delivery keep every recipient.
+  // The Mention tags, hashtags and attachments the Note shows, read as the API presenter reads them (the projections of
+  // status-bounds.ts and profile-bounds.ts, attachments as stored), so the Note shows what the Status entity shows
+  // (RES-3): at most MAX_STATUS_MENTION_ROWS mentions that are not silent, by account id; MAX_PRESENTED_TAGS hashtags
+  // by name, one whose name is past its bound left out; MAX_STATUS_MEDIA shown attachments. The addressing (to, cc)
+  // and the delivery keep every recipient.
   const mentionTags = db.all<{ uri: string; username: string; domain: string | null }>(
     `SELECT ${actorUriSql("a.uri")} AS uri, ${usernameSql("a.username")} AS username, a.domain FROM accounts a
 		WHERE a.id IN (SELECT m.account_id FROM status_mentions m INDEXED BY status_mentions_shown
@@ -276,6 +319,8 @@ export function statusFacts(
 			LIMIT ${MAX_PRESENTED_TAGS}) n WHERE n.name IS NOT NULL`,
     statusId,
   );
+  // A local video or audio attachment's current thumbnail (media-thumbnails.ts thumbnailOfSql, NULL for any other
+  // attachment), one seek apiece.
   const media = db.all<{
     url: string | null;
     content_type: string | null;
@@ -297,14 +342,19 @@ export function statusFacts(
 		ORDER BY m.position, m.id LIMIT ${MAX_STATUS_MEDIA}`,
     statusId,
   );
-  // A pending row (fetched_at NULL) is no card, whatever an import gave it.
+  // The attached card, by its key, its url and title projected as the presenter projects them (CARD_COLUMN_MAP): a
+  // pending row (fetched_at NULL) is no card, whatever an import gave it.
   const card = db.first<{ url: SqlStorageValue; title: SqlStorageValue }>(
     `SELECT ${CARD_COLUMN_MAP.url} AS url, ${CARD_COLUMN_MAP.title} AS title
 		FROM status_cards c WHERE c.status_id = ?1 AND c.fetched_at IS NOT NULL`,
     statusId,
   );
-  // No viewer, so no collection's content travels in the status's activities, and a Note never names a collection its
-  // writer would not have stored.
+  // The collections the status tags that a status can tag whatever the viewer (taggableCollections, as the REST
+  // presenter and the writer read them), with no viewer (a1: the Note names each by its id alone, so no collection's
+  // content travels in the status's activities): its references by the primary key's prefix (at most
+  // MAX_TAGGED_COLLECTIONS, the trigger's bound), each collection and its owner by key, in collection-id order, each by
+  // its id (collectionUri), so a Note never names a collection its writer would not have stored. The instance's domain
+  // (#1589's D3), not the author's, is read only for a remote one, inside taggableCollections.
   const collections = taggableCollections(db, {
     from: `status_collections r CROSS JOIN collections c INDEXED BY ${COLLECTIONS_ID_INDEX} ON c.id = r.collection_id
 			CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = c.account_id`,
@@ -347,6 +397,9 @@ export function statusFacts(
   };
 }
 
+// A poll's part of its Question: oneOf (anyOf when it is multiple) with each choice's votes as replies.totalItems,
+// left out while hide_totals hides them and the poll is open; endTime, closed once the cron has ended it, and
+// votersCount when known.
 function questionOf(poll: PollFacts): Record<string, unknown> {
   const shown = !poll.hideTotals || poll.ended;
   const choices = poll.options.map((name, i) => ({
@@ -362,8 +415,11 @@ function questionOf(poll: PollFacts): Record<string, unknown> {
   };
 }
 
-// Only http(s) URLs are published (HTML-3); a blurhash only when there is one, where Mastodon writes null
-// (docs/mastodon-deviations.md, "Media"). The card is a FEP-8967 Link (note_serializer.rb:137-139, :251-261).
+// The Note's attachments: only http(s) URLs are published (HTML-3), and a blurhash only when there is one, where
+// Mastodon writes null (docs/mastodon-deviations.md, "Media"); each one's width, height, duration and focalPoint as
+// Mastodon's MediaAttachmentSerializer writes them, whatever its type (status-presenter.ts documentFacts; the focus
+// read only through focusShownSql, RES-2); then the card the status shows as a FEP-8967 Link
+// (ActivityPub::NoteSerializer#virtual_attachments, note_serializer.rb:137-139, :251-261).
 function attachmentsOf(facts: StatusFacts): Record<string, unknown>[] {
   const media = facts.media.flatMap((m) => {
     const url = m.url === null ? null : httpUrl(m.url);
@@ -407,8 +463,8 @@ export function noteOf(facts: StatusFacts, attachments = attachmentsOf(facts)): 
       ...facts.tags.map((t) => ({ type: "Hashtag", href: t.href, name: `#${t.name}` })),
       // After Mentions and Hashtags, as ActivityPub::NoteSerializer#virtual_tags orders them (note_serializer.rb:142).
       ...facts.emojis,
-      // Then the tagged collections (note_serializer.rb:143), each by its id alone, where Mastodon embeds it
-      // whole: Mastodon reads only the id.
+      // Then the tagged collections (note_serializer.rb:143), each by its id alone, where Mastodon embeds it whole:
+      // Mastodon reads only the id (a1).
       ...facts.collections.map((id) => ({ type: "FeaturedCollection", id })),
     ],
     ...(facts.poll === null ? {} : questionOf(facts.poll)),
@@ -417,8 +473,9 @@ export function noteOf(facts: StatusFacts, attachments = attachmentsOf(facts)): 
   };
 }
 
-// ActivityPub::NoteSerializer's quote properties; Misskey reads only _misskey_quote and quoteUri, and only from a
-// Create.
+// ActivityPub::NoteSerializer's quote properties: quote (the quoted status, or a Tombstone once it is gone), and,
+// while it is there, _misskey_quote and quoteUri whatever the quote's state (Misskey reads only those, and only from a
+// Create); quoteAuthorization only while the quote is accepted with a stamp.
 function quoteOf(quote: NoteQuote): Record<string, unknown> {
   return {
     quote: quote.quotedUri ?? { type: "Tombstone" },
@@ -427,8 +484,10 @@ function quoteOf(quote: NoteQuote): Record<string, unknown> {
   };
 }
 
-// ActivityPub::NoteSerializer#interaction_policy: Kopje, as Mastodon, never publishes manual approval. Advisory
-// (FEP-044f): the answer to a QuoteRequest is the approval (R36).
+// ActivityPub::NoteSerializer#interaction_policy: who may quote the status with automatic approval, from the automatic
+// half of its policy: everyone, its author's followers or following collection, or its author alone for nobody
+// (Kopje, as Mastodon, never publishes manual approval). Advisory to receivers (FEP-044f): Kopje's answer to a
+// QuoteRequest (R36) is the approval.
 function automaticApproval(facts: StatusFacts): string[] {
   const flags = quotePolicyFlags(facts.quotePolicy, "automatic");
   const approved = [
@@ -443,6 +502,9 @@ function statusAudience(facts: StatusFacts): Audience {
   return audienceOf(facts.visibility, facts.recipients, facts.reached);
 }
 
+// The reach of the local status `statusId` for another activity's reachOf (deliveries.ts): its owner, its uri and its
+// current audience. Null when it is gone, withdrawn (its own Delete reaches its audience) or not local. The status is
+// sought by id (RES-7).
 export function statusReach(db: Db, statusId: string, readQuote: QuoteReader): ReachOf | null {
   const owner = db.first<{ account_id: string }>(
     `SELECT s.account_id FROM statuses s INDEXED BY ${STATUSES_ID_INDEX}
@@ -455,6 +517,7 @@ export function statusReach(db: Db, statusId: string, readQuote: QuoteReader): R
     : { owner: owner.account_id, object: facts.uri, audience: statusAudience(facts) };
 }
 
+// A local status's Note as the object endpoint and the featured collection serve it, with its context.
 export function noteDocument(facts: StatusFacts): Record<string, unknown> {
   const attachments = attachmentsOf(facts);
   return { "@context": contextOf(facts, attachments), ...noteOf(facts, attachments) };
@@ -498,13 +561,15 @@ export function updateActivity(facts: StatusFacts, editId: string): OutboundEnve
   };
 }
 
-// ActivityPub::UpdatePollSerializer; it reaches the poll's remote voters too (DistributePollUpdateWorker, R23).
+// The Update of a local poll's counts or its end (ActivityPub::UpdatePollSerializer), named after the time it is
+// recorded. It reaches the poll's remote voters too (DistributePollUpdateWorker), as recipientsFor decides (R23).
 export function pollUpdateActivity(facts: StatusFacts, at: number): OutboundEnvelope {
   const update = updateActivity(facts, `poll-${at}`);
   return { activity: update.activity, audience: { ...update.audience, pollVoters: facts.id } };
 }
 
-// ActivityPub::VoteSerializer: a Create of a Note naming the choice, to the poll's author alone.
+// A local account's vote in a remote poll (ActivityPub::VoteSerializer): a Create of a Note naming the choice, in reply
+// to the poll's status, to its author alone.
 export function voteActivity(input: {
   voteUri: string;
   actorUri: string;
@@ -533,6 +598,9 @@ export function voteActivity(input: {
   } satisfies OutboundEnvelope;
 }
 
+// A local status as its Delete is recorded (statuses.ts deleteStatus), read before its hide: its id and uri, its
+// author's actor id, its visibility, the actor ids of the accounts its Note names (named: its mentions that are not
+// silent, at most MAX_STATUS_MENTION_ROWS, each within ACTOR_URI_LIMIT) and whether it has a poll.
 export type DeletedStatus = {
   id: string;
   uri: string;
@@ -542,8 +610,14 @@ export type DeletedStatus = {
   poll: boolean;
 };
 
-// RemoveStatusService's unsigned Delete (ActivityPub::DeleteSerializer), addressed as the status was. Its accounts
-// are read when its targets are staged (audience.ts recipientsFor), so the envelope stays within its bound (RES-6).
+// RemoveStatusService's Delete (ActivityPub::DeleteSerializer), unsigned, addressed as the status was (to and cc of its
+// Note, over the accounts it names): the Delete of a private, direct or limited status, and of a public or unlisted one
+// whose identity cannot be signed (deleteSigning); a signed one keeps this addressing to place its copies
+// (signedDeleteEnvelope). Its audience is the status's followers, if it reached them, and the status itself, whose
+// accounts (every mention, and for a public or unlisted status its boosters, quoters and parent's author) and, for a
+// public or unlisted poll, its voters, are read when its targets are staged (audience.ts recipientsFor), while the job
+// keeps their rows (inbox.ts deleteStatusBatch): so the recorded envelope stays within its byte bound (RES-6) whatever
+// the status's fan-in.
 export function deleteActivity(deleted: DeletedStatus): OutboundEnvelope {
   const named = deleted.named.map((uri) => ({ accountId: "", uri, silent: false }));
   const { to, cc } = addressingOf(deleted.visibility, followersUri(deleted.actorUri), named);
@@ -568,8 +642,9 @@ export function deleteActivity(deleted: DeletedStatus): OutboundEnvelope {
   };
 }
 
-// Every term its body uses is defined (the Tombstone's atomUri, context_helper.rb:18), so jsonld's safe
-// canonicalization can sign it and Mastodon's safe_for_forwarding? keeps the signature (json_ld_helper.rb).
+// The context of a signed status Delete: every term its body uses is defined (the Tombstone's atomUri, as Mastodon's
+// context_helper.rb:18 defines it), so jsonld's safe canonicalization can sign it and Mastodon's safe_for_forwarding?
+// keeps the signature (app/helpers/json_ld_helper.rb), and security/v1 defines the signature's terms.
 const SIGNED_DELETE_CONTEXT = [
   AS_CONTEXT,
   { sensitive: "as:sensitive", Hashtag: "as:Hashtag", ostatus: "http://ostatus.org#", atomUri: "ostatus:atomUri" },
@@ -581,8 +656,12 @@ export function mainKeyId(actorUri: string): string {
   return `${actorUri}#main-key`;
 }
 
-// Fedify writes the creator as new URL(keyId).href and verifiers compare parsed ids; a non-http(s) IRI might be a
-// compact IRI (`as:x`), which jsonld 9's toRdf drops and Fedify's safe mode then refuses (lib/url.js isAbsoluteRegex).
+// Whether `uri` can be named in a signed Delete, every time: an http or https URL in the spelling URL serializing
+// gives it, with no fragment. Fedify writes the creator as new URL(keyId).href, which must be the one the record
+// expects, and verifiers compare parsed ids. Such a URL is ASCII with no whitespace (serializing percent-encodes it),
+// so it is also an absolute IRI to jsonld 9 (lib/url.js isAbsoluteRegex), whose toRdf drops any other IRI and whose
+// safe mode, Fedify's, then refuses the document; any other scheme might be a compact IRI (`as:x`) the context expands.
+// The creator adds `#main-key` and the Delete's id `#delete`, which verifiers strip or compare as written.
 function signableId(uri: string): boolean {
   if (!URL.canParse(uri) || uri.includes("#")) {
     return false;
@@ -591,14 +670,21 @@ function signableId(uri: string): boolean {
   return (url.protocol === "https:" || url.protocol === "http:") && url.href === uri;
 }
 
+// How a status's Delete is recorded: signed (`activity`, the Delete the Worker signs), unsigned because its
+// visibility is never signed (private, direct, limited), or unsigned because an imported identity can never be signed
+// (`reason`: the status uri or the author's actor id fails signableId), which deleteStatus logs. A boost's Undo is
+// never signed and never reaches this.
 export type DeleteSigning =
   | { kind: "signed"; activity: Record<string, unknown> }
   | { kind: "visibility" }
   | { kind: "identity"; reason: "status_uri" | "actor_id" };
 
-// VIS-3 (ActivityPub::DeleteSerializer under RemoveStatusService's always_sign): addressed to Public alone, so it
-// stays within FORWARD_BODY_MAX. An unsignable one is recorded unsigned: a 503 there would leave a status its author
-// can never delete.
+// The Delete of a public or unlisted status as its author LD-signs it (VIS-3; ActivityPub::DeleteSerializer under
+// RemoveStatusService's always_sign, Status#sign?): addressed to Public alone, so it names no recipient and stays
+// within FORWARD_BODY_MAX whatever the status mentioned. Any other visibility's Delete, and one whose identity an import
+// stored in a spelling that cannot be signed, is recorded unsigned (deleteActivity): a 503 there would leave a status
+// its author can never delete. The Worker signs it between prepareDelete and deleteStatus (statuses.ts), which records
+// it only if, without its signature, it is this activity of the Store's own snapshot.
 export function deleteSigning(deleted: Pick<DeletedStatus, "uri" | "actorUri" | "visibility">): DeleteSigning {
   if (!isDistributable(deleted.visibility)) {
     return { kind: "visibility" };
@@ -622,16 +708,19 @@ export function deleteSigning(deleted: Pick<DeletedStatus, "uri" | "actorUri" | 
   };
 }
 
-// The base64 of an RSA-16384 signature: an imported key's size is checked nowhere else, so this bounds the recorded
-// body (RES-6), and a larger key cannot sign a Delete.
+// The most characters of a signature's signatureValue: the base64 of an RSA-16384 signature (2,048 bytes). Kopje's
+// keys are RSA-4096 (684 characters, security/key-wrap.ts); an imported key's size is checked nowhere else, so this
+// bounds the recorded body (RES-6), and a larger key cannot sign a Delete (its DELETE answers 503).
 export const SIGNATURE_VALUE_MAX = 2732;
 
 // The ISO time Fedify's createSignature writes as created (Date#toISOString, 24 characters).
 const CREATED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
-// Fedify 2.4.6's createSignature (federation/ld-sign.ts): the activity compared in full, its signature alone removed,
-// so what is recorded is the snapshot's (RES-6).
+// Whether `signed` is `signable` with an RsaSignature2017 signature by `keyId` as federation/ld-sign.ts writes it
+// (Fedify 2.4.6's createSignature: the security context, creator, created, type and signatureValue, nothing else): the
+// activity compared in full, its signature alone removed, so what is recorded is what the snapshot says and stays
+// within its derived bound (RES-6).
 export function signedAs(signed: Record<string, unknown>, signable: Record<string, unknown>, keyId: string): boolean {
   const { signature, ...activity } = signed;
   if (JSON.stringify(activity) !== JSON.stringify(signable)) {
@@ -654,7 +743,9 @@ export function signedAs(signed: Record<string, unknown>, signable: Record<strin
   );
 }
 
-// Immutable: sent byte for byte to every target, a personal copy included (VIS-2).
+// The envelope of a signed status Delete: the signed activity, immutable (sent byte for byte to every target, a
+// personal copy included, VIS-2), with the audience of deleteActivity and its addressing, by which staging still
+// places each copy (deliveries.ts planOf), as the unsigned form would be placed.
 export function signedDeleteEnvelope(deleted: DeletedStatus, signed: Record<string, unknown>): OutboundEnvelope {
   const unsigned = deleteActivity(deleted);
   const { to, cc } = unsigned.activity as { to: string[]; cc: string[] };
@@ -689,12 +780,16 @@ export type AnnounceInput = {
   visibility: Visibility;
   publishedAt: string;
   objectUri: string;
+  // The original's author; null when the Announce leaves it out (boostAnnounce), so it is neither named nor sent.
   authorUri: string | null;
   authorId: string | null;
 };
 
-// R22: an Announce leaves out an author on a domain the booster blocks (VIS-15); the Undo names and reaches them
-// whatever the booster blocks (VIS-13).
+// The Announce input of a local boost by `boosterId` of a status by `author`, for the Announce (`content`: the one
+// delivered and the outbox's) or for its Undo (`retraction`). Whether it names the author is the policy's (addresses
+// in audience.ts, R22): as Mastodon allows boosting a status of an account on a domain the booster blocks, the
+// Announce then leaves the author out of the addressing and the audience (VIS-15); the Undo names and reaches them
+// whatever the booster blocks, as every retraction does (VIS-13).
 export function boostAnnounce(
   db: Db,
   boosterId: string,
@@ -755,9 +850,14 @@ export function undoAnnounceActivity(input: AnnounceInput) {
   } satisfies OutboundEnvelope;
 }
 
-// Follows (Mastodon's FollowService, UnfollowService, AuthorizeFollowService, RejectFollowService). An Accept or
-// Reject is named by the sha256 of the Follow's id, so two generations get two answers and a replayed Follow names the
-// same one; a Follow without an id falls back to the edge id, as Mastodon's `#accepts/follows/<id>`.
+// ---------------------------------------------------------------------------------------------------------------
+// Follows (Mastodon's FollowService, UnfollowService, AuthorizeFollowService and RejectFollowService). Each goes to
+// the other side's shared inbox, or its personal inbox without one (audienceTargets). A follow's id is
+// `<actor>#follows/<edge id>`. Accept and Reject are named after the Follow they answer:
+// `<actor>#accepts/follows/<sha256 of the Follow's id>`, so two generations of one follow get two answers and a
+// replayed Follow names the same one; a Follow without an id (migrated rows) falls back to the edge id, as Mastodon's
+// `#accepts/follows/<id>`.
+// ---------------------------------------------------------------------------------------------------------------
 
 export type FollowActivityInput = { followUri: string; actorUri: string; targetUri: string; targetId: string };
 
@@ -792,6 +892,8 @@ export function undoFollowActivity(input: FollowActivityInput) {
   } satisfies OutboundEnvelope;
 }
 
+// The answer of a local account to a remote follow: Accept when it is (or becomes) accepted, Reject when a request is
+// refused or a follower is removed. followUri is the remote Follow's id as received; edgeId is follows.id.
 export type FollowAnswerInput = {
   localActorUri: string;
   followerUri: string;
@@ -800,6 +902,8 @@ export type FollowAnswerInput = {
   edgeId: string;
 };
 
+// The id of the answer to a Follow: by the Follow's id, else, for an edge stored without one (an import's), by the
+// edge.
 export function followAnswerId(
   kind: "Accept" | "Reject",
   input: Pick<FollowAnswerInput, "localActorUri" | "followUri" | "edgeId">,
@@ -828,11 +932,16 @@ export function followAnswerActivity(kind: "Accept" | "Reject", input: FollowAns
   } satisfies OutboundEnvelope;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
 // Quote requests and stamps (FEP-044f, Mastodon 4.5's AcceptQuoteRequestSerializer, RejectQuoteRequestSerializer and
-// DeleteQuoteAuthorizationSerializer).
+// DeleteQuoteAuthorizationSerializer). An answer goes to the requester only, as a Follow's does, and names the request
+// by its id (with its actor, object and instrument by id, never the inlined Note). An Accept's delivery subject is the
+// stamp it grants (deliveries.ts subjectOf), so the stamp's Delete supersedes it while it waits.
+// ---------------------------------------------------------------------------------------------------------------
 
 const QUOTE_REQUEST_CONTEXT = [AS_CONTEXT, { QuoteRequest: "https://w3id.org/fep/044f#QuoteRequest" }] as const;
 
+// The stamp of an accepted quote of a local status (QuoteAuthorization), under its quoted author.
 export function stampUri(authorUri: string, authorizationId: string): string {
   return `${authorUri}/quote_authorizations/${authorizationId}`;
 }
@@ -845,7 +954,9 @@ export type QuoteRequestRef = {
   instrumentUri: string;
 };
 
-// Mastodon's QuoteRequestSerializer: only to the quoted author, with the quoting Note inlined.
+// Mastodon's QuoteRequestSerializer: only to the quoted author, with the quoting Note inlined. Its id
+// (quoteRequestUri), which an Accept or Reject names, is also its delivery subject (deliveries.ts subjectOf), so an
+// edit or the status's Delete cannot drop it while it waits (test/quote-authoring.test.ts concurrency table, row 5).
 export function quoteRequestActivity(facts: StatusFacts, quoted: { uri: string; authorId: string }): OutboundEnvelope {
   const attachments = attachmentsOf(facts);
   const [as, terms] = contextOf(facts, attachments);
@@ -866,6 +977,7 @@ export function quoteRequestUri(statusUri: string): string {
   return `${statusUri}#quote-request`;
 }
 
+// result: the stamp an Accept grants.
 export function quoteAnswerActivity(
   kind: "Accept" | "Reject",
   authorUri: string,
@@ -891,8 +1003,12 @@ export function quoteAnswerActivity(
   };
 }
 
-// Names the request by id alone: Mastodon 4.5.11's reject_embedded_quote_request calls an undefined quoting_status
-// (app/lib/activitypub/activity/reject.rb:39, a NameError). A retraction, so admission never refuses it.
+// A revoke's Reject of a request answered for the quote, naming the request by id alone. Mastodon 4.5.11 matches a
+// Reject by its object's id against the quote's current request (Reject#quote_request_from_object); an embedded
+// QuoteRequest that matches none falls into reject_embedded_quote_request, which calls an undefined quoting_status
+// (app/lib/activitypub/activity/reject.rb:39, a NameError), so a revoke never inlines it. Recorded as a retraction
+// (withdraws): it withdraws an approval already sent, so admission never refuses it and a suspension does not drop it,
+// as the stamp's Delete it follows in the lane.
 export function revocationRejectActivity(
   authorUri: string,
   request: Pick<QuoteRequestRef, "id" | "actorId">,
@@ -909,7 +1025,8 @@ export function revocationRejectActivity(
   };
 }
 
-// LD-signed before it is recorded and delivered unedited, so receivers can relay the author's proof (VIS-28).
+// Mastodon's public, id-only stamp Delete. LD-signed before it is recorded and delivered unedited, so receivers can
+// relay the author's proof (federation/ld-sign.ts, VIS-28).
 export function stampDeleteActivity(authorUri: string, stamp: string): Record<string, unknown> {
   return {
     "@context": [AS_CONTEXT, "https://w3id.org/security/v1"],
@@ -921,8 +1038,12 @@ export function stampDeleteActivity(authorUri: string, stamp: string): Record<st
   };
 }
 
-// Blocks (Mastodon's BlockService and UnblockService), to the blocked account only; `<actor>#blocks/<blocks.id>`,
-// as Mastodon names it.
+// ---------------------------------------------------------------------------------------------------------------
+// Blocks (Mastodon's BlockService and UnblockService): a Block of a remote account, and its Undo, go to the blocked
+// account only, by its shared inbox or its personal inbox without one (audienceTargets), as a Follow does. A block's
+// id is `<actor>#blocks/<blocks.id>`, as Mastodon names it; a block without a stored uri (migrated rows) gets the id
+// this instance would have given it.
+// ---------------------------------------------------------------------------------------------------------------
 
 export type BlockActivityInput = { blockUri: string; actorUri: string; targetUri: string; targetId: string };
 
@@ -957,9 +1078,14 @@ export function undoBlockActivity(input: BlockActivityInput) {
   } satisfies OutboundEnvelope;
 }
 
-// Reports: ReportService#forward_to_origin! and #forward_to_replied_to! (report_service.rb:53-67), a Flag
-// (ActivityPub::FlagSerializer) from the instance actor (Account.representative), so the reporter is not named.
+// ---------------------------------------------------------------------------------------------------------------
+// Reports (Mastodon's ReportService#forward_to_origin! and #forward_to_replied_to!, app/services/report_service.rb:53-67):
+// a Flag of the reported account and statuses (ActivityPub::FlagSerializer, app/serializers/activitypub/
+// flag_serializer.rb:3-26), from the instance actor (Account.representative, report_service.rb:98-100), so the
+// reporter is not named. It has no to: it goes to each forwarded server's inbox as a Follow does (audienceTargets).
+// ---------------------------------------------------------------------------------------------------------------
 
+// The instance actor (federation.ts serves it at /actor).
 export function instanceActorUri(domain: string): string {
   return `https://${domain}/actor`;
 }
@@ -987,12 +1113,19 @@ export function flagActivity(input: {
   } satisfies OutboundEnvelope;
 }
 
-// Pins (Api::V1::Statuses::PinsController, ActivityPub::AddSerializer and RemoveSerializer): not content (R23), to
-// every accepted remote follower. Mastodon's carries no id; Kopje names each `<actor>#featured/<local id>`.
+// ---------------------------------------------------------------------------------------------------------------
+// Pins (Mastodon's Api::V1::Statuses::PinsController): pinning a status adds its uri to the actor's featured
+// collection, unpinning removes it, each told to the actor's followers (ActivityPub::AddSerializer and
+// RemoveSerializer, sent by ActivityPub::RawDistributionWorker to followers.inboxes). Neither is content (R23): it
+// carries a uri only, and goes to every accepted remote follower, as Mastodon sends it. Mastodon's carries no id;
+// Kopje names each `<actor>#featured/<local id>`.
+// ---------------------------------------------------------------------------------------------------------------
 
-// StatusPinValidator::PIN_LIMIT.
+// StatusPinValidator::PIN_LIMIT: a local account pins at most this many statuses (status-actions.ts), so its featured
+// collection holds at most this many.
 export const PIN_LIMIT = 5;
 
+// The featured collection of a local actor (ActivityPub::ActorSerializer#featured), served by federation.ts.
 export function featuredUri(actorUri: string): string {
   return `${actorUri}/collections/featured`;
 }
@@ -1011,12 +1144,21 @@ export function featuredActivity(type: "Add" | "Remove", input: { id: string; ac
   } satisfies OutboundEnvelope;
 }
 
-// VIS-4: the served object comes from statusFacts and noteOf, as the delivered one does, so the two agree.
+// ---------------------------------------------------------------------------------------------------------------
+// Local objects served over ActivityPub (VIS-4): the Note of a public or unlisted local status, and the outbox. Both
+// come from statusFacts and noteOf, the data of the outbound Create, so the served object and the delivered one agree.
+// ---------------------------------------------------------------------------------------------------------------
 
+// Public, unlisted, local, and not by a suspended account. Anything else answers as missing.
 export const SERVABLE = `s.visibility IN ${DISTRIBUTABLE_SQL} AND ${availableLocalSql("l")}`;
 
-// A legacy /ap/o/<uuid> the cutover kept (docs/cutover.md): federation URLs do not change, so they keep answering,
-// without showing more than the status they belong to (VIS-4).
+// A legacy /ap/o/<uuid> the cutover kept (docs/cutover.md): the proxy id a legacy instance gave a remote status
+// (statuses.legacy_ap_o), or the id of a local image (media_attachments.legacy_ap_o). Federation URLs do not change, so
+// they keep answering, without showing more than the status they belong to (VIS-4): a remote proxy moves to the
+// original only when that status is public and the original is https; an image is shown only with a servable status.
+// Anything else is not found.
+// location: where a remote proxy moves; image: the Image document. Both null: not found. (One shape, so the RPC type
+// stays simple.)
 export type LegacyObject = { location: string | null; image: string | null };
 
 export const getLegacyObject = readOperation<{ uuid: string; origin: string }, LegacyObject>((db, { uuid, origin }) => {

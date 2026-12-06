@@ -4,14 +4,30 @@ import { MAX_DELIVERY_HOSTS, withinDeliveryHostBound } from "../platform/stored-
 import { readOperation, writeOperation } from "./operation";
 
 // Unavailable delivery hosts (RES-4, RES-5; docs/mastodon-deviations.md, "Unavailable delivery hosts"), as Mastodon's
-// DeliveryFailureTracker and UnavailableDomain keep them.
+// DeliveryFailureTracker and UnavailableDomain keep them. delivery_hosts (migration 0112_delivery_hosts) holds one row
+// per host a delivery failed to by its own doing since its last success, or that the operator stopped:
+//   - Marks: a failed attempt the host caused (hostCaused) adds its UTC day, by the Store's clock, to the host's count
+//     once a day; at FAILURE_DAYS the host is unavailable and its drain starts (deliveries.ts drainStep). A new host is
+//     not recorded while the table holds MAX_DELIVERY_HOSTS rows (the trigger delivery_hosts_cap refuses it for every
+//     writer and an import; the writers read the count first and never reach it).
+//   - Clears: the row goes with a delivered row to the host, an activity the Store receives from an actor whose stored
+//     inbox is on it, and the operator's restart (clearHost).
+//   - Forgets: a host that is not unavailable and whose last counted day is HOST_IDLE_DAYS old goes with the delivery
+//     sweep (forgetIdleHosts).
+// A host is deliveryHost's key: the inbox's host without its trailing dots (hostDomain), in serverDomain's form, so
+// every key a writer stores passes the CHECK delivery_hosts_host (stored-bounds.ts deliveryHostSql). A request naming
+// a stored host (the listing's cursor, a restart) is read by withinDeliveryHostBound, that CHECK's twin, and used as
+// given.
 
 export const FAILURE_DAYS = 7;
 export const HOST_IDLE_DAYS = 30;
+// The given-up rows' last_error while their host is unavailable.
 export const HOST_UNAVAILABLE = "host unavailable";
 const DAY_MS = 86_400_000;
 const LIST_LIMIT = 100;
 
+// The host deliveries to `inbox` count toward, or null for one Kopje never sends to (an IP literal, a single label,
+// past DNS's lengths, not a URL): such a host is not tracked.
 export function deliveryHost(inbox: string): string | null {
   try {
     return serverDomain(hostDomain(inbox));
@@ -20,6 +36,14 @@ export function deliveryHost(inbox: string): string | null {
   }
 }
 
+// Where a failed delivery stopped (federation/delivery.ts postActivity), which hostCaused judges:
+//   - resolve: resolveDeliveryHost (federation/loader.ts, NET-3) answered no public address: `none` (an empty answer or
+//     only non-IP entries), `private`, or a lookup `error` with its code (null when it has none);
+//   - key: the signer's key or the Store's confirmation; sign: the keyring's signature; budget: the lease budget ran
+//     out before anything was sent;
+//   - post: the POST's answer or its fetch's network error.
+// timeout: the budget's timer ended the stage, `whole` when the budget was the whole timeout, `cut` when the round's
+// deadline shortened it.
 export type FailureStage = {
   stage: "resolve" | "key" | "sign" | "post" | "budget";
   resolution?: "private" | "none" | "error";
@@ -27,11 +51,18 @@ export type FailureStage = {
   timeout?: "whole" | "cut";
 };
 
-// The lookup codes for a name or records that do not exist (Node's dns.lookup and workerd's).
+// The lookup codes that say the name or its records do not exist (Node's dns.lookup and workerd's), which count as the
+// host's; any other code, or none, is the resolver's.
 const NO_SUCH_NAME: ReadonlySet<string> = new Set(["ENOTFOUND", "ENODATA"]);
 
-// docs/mastodon-deviations.md, "Unavailable delivery hosts". Mastodon's 401 to a sender deleted for good has no Kopje
-// case: Kopje never deletes a local account.
+// Whether a failure is the remote host's doing (docs/mastodon-deviations.md, "Unavailable delivery hosts"): an answer
+// that the name has no IP address or only non-public ones, a POST's answer that is neither 2xx nor permanent, a fetch's
+// network error, or a timeout that ran the whole budget in the POST. Never a resolver failure, the signer's key, its
+// confirmation or signature, an exhausted or shortened budget, nor a permanent answer (Mastodon's unsalvageable one,
+// which neither counts nor clears). Mastodon's other unsalvageable case, a 401 to a sender deleted for good, has no
+// Kopje sender: Kopje never deletes a local account, and a suspended one stands for Mastodon's suspension with its
+// deletion request pending, for which Mastodon counts the 401; a future local deletion adds that case here. A failure
+// without a stage (an outcome Kopje's sink did not make) counts nothing.
 export function hostCaused(failure: FailureStage | undefined, permanent: boolean): boolean {
   if (failure === undefined || permanent) {
     return false;
@@ -51,12 +82,20 @@ export function hostCaused(failure: FailureStage | undefined, permanent: boolean
   }
 }
 
+// The UTC day of a Store time, as last_failure_day stores it.
 export function dayOf(now: number): number {
   return Math.floor(now / DAY_MS);
 }
 
+// The SET terms that make a host unavailable on the failure that counts its FAILURE_DAYS-th day, its drain starting
+// at the lane '' and id 0 (deliveries.ts drainStep). Each reads the old row, so the four are set together, and a later
+// day of an unavailable host keeps its cursor.
 const STARTS = `unavailable_since IS NULL AND failure_days + 1 >= ${FAILURE_DAYS}`;
 
+// Counts a failure the host caused (hostCaused) on the Store's day of `now`: once a day, the FAILURE_DAYS-th making it
+// unavailable. A host without a row is recorded only while the table has room (MAX_DELIVERY_HOSTS); past it the
+// failure is not recorded (kopje.delivery.hosts_full) and an existing host still counts. Reads: the host's row by its
+// key, and the table's count only for a host without one (at most MAX_DELIVERY_HOSTS short keys).
 export function recordHostFailure(db: Db, host: string, now: number): void {
   const day = dayOf(now);
   const row = db.first<{ counted: number; starts: number }>(
@@ -99,6 +138,8 @@ function hostCount(db: Db): number {
 
 export type HostClear = "delivered" | "received" | "restarted";
 
+// Deletes the host's row, its count, mark and drain with it; logs kopje.delivery.host_restored with its cause when the
+// host was unavailable. Returns whether a row was deleted.
 export function clearHost(db: Db, host: string | null, cause: HostClear): boolean {
   if (host === null) {
     return false;
@@ -114,9 +155,13 @@ export function clearHost(db: Db, host: string | null, cause: HostClear): boolea
   return gone !== undefined;
 }
 
+// The longest inbox URL the clear on receipt reads (federation/remote-actor.ts INBOX_URL_LIMIT, the ingestion's cap; a
+// longer imported value is not read).
 const RECEIVED_INBOX_BYTES = 2048;
 
-// As Mastodon's inbox resets its signer's inbox host; a signer can clear a host it does not control (RES-5, accepted).
+// Clears the host of the stored inbox of the account that sent an activity the Store receives (inbox.ts receive), as
+// Mastodon's inbox resets its signer's inbox host. The inbox may name any host, as Mastodon stores it, so a signer can
+// clear a host it does not control (docs/threat-model.md RES-5, an accepted gap). Reads the account by its key.
 export function clearSenderHost(db: Db, accountId: string): void {
   const inbox = db.first<{ inbox: string | null }>(
     `SELECT CASE WHEN typeof(inbox_url) = 'text' AND length(CAST(inbox_url AS BLOB)) <= ${RECEIVED_INBOX_BYTES}
@@ -128,6 +173,7 @@ export function clearSenderHost(db: Db, accountId: string): void {
   }
 }
 
+// Whether the host is unavailable now. One read by its key.
 export function hostUnavailable(db: Db, host: string | null): boolean {
   return (
     host !== null &&
@@ -135,6 +181,8 @@ export function hostUnavailable(db: Db, host: string | null): boolean {
   );
 }
 
+// Forgets at most `limit` hosts that are not unavailable and whose last counted day is HOST_IDLE_DAYS or more before
+// the Store's day of `now`, oldest first through delivery_hosts_idle. Returns how many.
 export function forgetIdleHosts(db: Db, now: number, limit: number): number {
   return db.all(
     `DELETE FROM delivery_hosts WHERE host IN (SELECT host FROM delivery_hosts INDEXED BY delivery_hosts_idle
@@ -145,6 +193,10 @@ export function forgetIdleHosts(db: Db, now: number, limit: number): number {
   ).length;
 }
 
+// Makes `host` unavailable now (the operator's stop, as Mastodon's "stop delivery"), its drain starting again at its
+// beginning; one already unavailable keeps its time. A new host when the table is full first takes the place of the
+// available host with the oldest counted day (kopje.delivery.host_evicted); with every host unavailable it is refused
+// and nothing is written. The host must pass deliveryHostSql (the route reads it with serverDomain).
 export function markStopped(db: Db, host: string, now: number): "stopped" | "hosts-full" {
   if (db.first("SELECT 1 AS yes FROM delivery_hosts WHERE host = ?", host) === undefined) {
     if (hostCount(db) >= MAX_DELIVERY_HOSTS) {
@@ -169,6 +221,8 @@ export function markStopped(db: Db, host: string, now: number): "stopped" | "hos
   return "stopped";
 }
 
+// A host as the operator sees it: lastFailureDay as YYYY-MM-DD, unavailableSince as an ISO time (null past the range a
+// Date shows, which only an import can store).
 export type DeliveryHost = {
   host: string;
   failureDays: number;
@@ -185,6 +239,8 @@ function isoOf(ms: number | null): string | null {
   return ms === null || ms > MAX_DATE_MS ? null : new Date(ms).toISOString();
 }
 
+// The stored hosts in host order after `after` (a stored host, withinDeliveryHostBound; the route refuses anything
+// else), at most `limit` (1 to LIST_LIMIT), and the next `after` when the page is full.
 export const deliveryHostsPage = readOperation<{ after?: string; limit?: number }, DeliveryHostsPage>(
   (db, { after, limit }) => {
     const max = Math.max(1, Math.min(limit ?? LIST_LIMIT, LIST_LIMIT));
@@ -213,6 +269,9 @@ export const deliveryHostsPage = readOperation<{ after?: string; limit?: number 
   },
 );
 
+// The operator's restart (Mastodon's "restart delivery"): the host's row is deleted, its drain with it; rows not
+// reached yet are sent, and rows given up stay given up until retried. The host is a stored one, read by
+// withinDeliveryHostBound.
 export const restartDeliveryHost = writeOperation<{ host: string }, { restarted: boolean }>((db, { host }) => ({
   restarted: withinDeliveryHostBound(host) && clearHost(db, host, "restarted"),
 }));
