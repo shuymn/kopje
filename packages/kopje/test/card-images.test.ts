@@ -722,6 +722,7 @@ describe("the claim (claimCardImages)", () => {
       const w = await cardWorld();
       const ids = await seedPending(w, 1, CARD_IMAGE_CLAIM_WALK + CARD_IMAGE_ROUND_CLAIMS);
       await rankOpposite(w, ids);
+      // Unreferenced, the before phase's loop drops them: a delete placed after the loop would read 3 rows further.
       await sql(w.h.store, "UPDATE status_cards SET image_id = NULL WHERE image_id IN (?, ?, ?)", ...ids.slice(1, 4));
       // A character appended keeps the row's place among rows of its rank.
       const setId = (from: string, to: string) =>

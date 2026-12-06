@@ -441,6 +441,7 @@ describe("missing_attribution on public and hashtag streams", () => {
 });
 
 describe("custom emoji on public streams (RES-2)", () => {
+  // RES-3: a status and author at their presented emoji bounds are streamed whole within the payload bound.
   it("sends a status and its author with their emojis at the bound", async () => {
     const h = await community(["alice"]);
     const erin = await remoteAccount(h.store, "erin");

@@ -22,8 +22,8 @@ import {
 } from "./mention-helpers";
 import { remoteAccount } from "./status-helpers";
 
-// The Store calls, requests and DNS checks of a mention resolution; RES-6's mentionBudget is derived from the largest
-// address's rows measured here (docs/engineering.md).
+// The Store calls, requests and DNS checks of a mention resolution (instanceDomain: WEB-6); RES-6's mentionBudget is
+// derived from the largest address's rows measured here (docs/engineering.md).
 
 const PLAIN = ["instanceDomain", "postMentionGate", "actorState", "fetchRefused", "postStatus"];
 // The confirmation's second WebFinger reads the policy again: it follows an awaited response.

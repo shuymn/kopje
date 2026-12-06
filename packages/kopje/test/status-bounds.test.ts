@@ -1897,6 +1897,7 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
     [one, grouped, notified, warned, warnedGroup, filteredList].map((m) => filteredReads(m)),
     fill,
   ).toEqual([0, 10, 1, 1, 1, 9]);
+  // Streamed witnesses of the turn's hard bound, presented unfiltered as R33 reads them.
   let streamed: FillMeasure["streamed"];
   if (fill === "escaped") {
     const [conversation] = await sql<{ id: string }>(

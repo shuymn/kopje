@@ -6,6 +6,7 @@ import type { RepliesPolicy } from "../src/domain/lists";
 
 // A generated world for the policy oracle (test/policy-oracle.test.ts) and the bounds harness
 // (test/policy-bounds.test.ts); accounts, statuses and lists are referred to by index, writeWorld gives them fixed ids.
+// Covers quotes in every stored state (R35) and any quote policy (R36).
 
 declare module "vitest" {
   interface ProvidedContext {

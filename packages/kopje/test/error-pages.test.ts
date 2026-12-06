@@ -24,7 +24,8 @@ const DOCUMENT_CORS = { "access-control-allow-origin": "*" };
 const API_CORS = { "access-control-allow-origin": "*", "access-control-expose-headers": "Link,Mastodon-Async-Refresh" };
 // WEB-7: every API answer is private but a 2xx its route declares public; /api/v1/instance declares no Vary.
 const API_PRIVATE = { "cache-control": "private, no-store" };
-// WEB-5: every API answer's security headers.
+// WEB-5: every API answer's security headers. The answers below fail before any route's declarations (no route, the
+// gate, or WEB-6's domain read), so none carries /api/v1/instance's Deprecation.
 const API_SECURITY = {
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'; form-action 'none'",
   "x-frame-options": "DENY",

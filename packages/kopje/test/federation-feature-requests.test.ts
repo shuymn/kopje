@@ -709,6 +709,7 @@ describe("the request an answer names (D23)", () => {
     const request = item.activity_uri!;
     const alone = await requestLookup(w, request);
     expect(alone.found).toBe(item.id);
+    // Statistics taken before the rows grow (stale at the lookup).
     await sql(w.t.store, "ANALYZE");
     await itemsNaming(w, request, 1000);
     expect(await sql(w.t.store, "SELECT 1 FROM collection_items WHERE activity_uri = ?", request)).toHaveLength(1001);

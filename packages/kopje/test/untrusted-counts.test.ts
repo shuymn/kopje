@@ -225,6 +225,7 @@ describe("a remote status's untrusted counts", () => {
     expect(await t.post(eve, update(eve, { ...changed, attributedTo: eve.uri }, "2026-10-11T15:00:00Z"))).toBe(202);
     expect(await t.post(eve, update(eve, changed, "2026-10-11T15:00:00Z"))).toBe(202);
     expect(await counts(t, note.id)).toEqual({ f: 7, r: 8 });
+    // ID-7: after a Delete, a later Update stores nothing.
     expect(await t.post(bob, update(bob, changed, "2026-10-11T15:00:00Z"))).toBe(202);
     expect(await counts(t, note.id)).toEqual({ f: 70, r: 80 });
     expect(await t.post(bob, remove(bob, note.id))).toBe(202);

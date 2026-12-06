@@ -1026,7 +1026,7 @@ export class PolicyModel {
     return kind !== "content" || !this.blocked(signer, x);
   }
 
-  // VIS-3 (Mastodon's Status#sign?).
+  // VIS-3 (Mastodon's Status#sign?); its copies still go to its unsigned addressing (VIS-2's exception).
   signsDelete(s: number): boolean {
     const { visibility } = this.status(s);
     return visibility === "public" || visibility === "unlisted";
