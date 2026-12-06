@@ -55,7 +55,7 @@ Kopje takes them (the inbox, a sync's collections part, the delivery rounds, the
 operations) and compares `compareObservation` (`test/collection-consent-observe.ts`) after each one.
 The spec test (`test-node/collection-consent-spec/`) fails for a fixture the replay does not name, and for a skipped
 test; `collection-consent-coverage.mjs forward` fails unless every fixture's test ran and passed. No fixture takes
-`KMemberGone` (Kopje deletes no local account), and the spec test checks that.
+`KMemberGone`, since local account deletion is not built yet (#1997), and the spec test checks that.
 
 One fixture: `pnpm exec vitest run --max-workers=1 test/collection-consent-replay.test.ts -t <name>`. A failure names
 the first step that disagrees, as `step <n> <action> <input>: <field>: expected <fixture's>, got <Store's>`, and stops
