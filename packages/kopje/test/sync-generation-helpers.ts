@@ -7,11 +7,8 @@ import {
 } from "../src/federation/collections";
 import { MAX_REDIRECTS, REQUEST_MAX_FETCHES } from "../src/federation/loader";
 
-// RES-6: the most HTTP requests one generation of a sync makes, computed from the constants
-// (test/remote-collections.test.ts "the requests of one generation", test/reply-walk-rounds.test.ts).
-// Each read claim spends at most one round's budget; a generation has the document part's claims (a refresh asked
-// with it, before its read), MAX_SYNC_ATTEMPTS per read part (each claim after one without progress starts with
-// another part) and one more, the claim a pending move opens (moveOpened), and MAX_SYNC_ATTEMPTS per pin row.
+// RES-6: each read claim spends at most one round's budget; a generation has the document part's claims,
+// MAX_SYNC_ATTEMPTS per read part and one more (moveOpened), and MAX_SYNC_ATTEMPTS per pin row.
 export function generationRequests(network: { documents: number; redirects: number }, sends = 1) {
   const networkRequests = network.documents * (1 + network.redirects) * sends;
   const parts = [
@@ -39,5 +36,4 @@ export function generationRequests(network: { documents: number; redirects: numb
   };
 }
 
-// The network part as it reads the outbox: its three documents under NETWORK_CAPS.
 export const NETWORK_READ = { documents: PART_DOCUMENTS.network, redirects: NETWORK_CAPS.maxRedirects };

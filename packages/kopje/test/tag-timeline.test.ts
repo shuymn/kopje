@@ -22,8 +22,7 @@ import { migratedStore } from "./helpers";
 import { accountId, statusId, worldArb, writeWorld } from "./policy-world";
 import { type PlannedStatement, plannedSql, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 
-// The hashtag timeline reads each name in status id order from the index of public hashtags and stops at a page
-// (RES-7), and shows what the query it replaced showed: the same statuses, in the same order, page by page.
+// RES-7.
 
 const PRESENT = { origin: "https://kopje.test" };
 const TOKEN_PREFIX = "tag-timeline-token-";
@@ -41,10 +40,8 @@ const QUERIES: Query[] = [
   { tag: "cats", any: ["dogs"], all: [], none: [], local: true, remote: true, onlyMedia: true },
 ];
 
-// A list of names as the query binds it: normalized, each once.
 const unique = (names: string[]) => JSON.stringify([...new Set(names.map(normalizeTag))]);
 
-// The query before the per-name reads, as it was, with publicConditions spelled out.
 function previousSql(q: Query, ascending: boolean): string {
   return `SELECT s.id FROM statuses s JOIN accounts pa ON pa.id = s.account_id
 		WHERE s.id IN (SELECT status_id FROM status_tags WHERE name IN (SELECT value FROM json_each(?5)))
@@ -77,7 +74,7 @@ describe("hashtag timeline", () => {
         sql.exec("DELETE FROM oauth_clients");
         sql.exec("DELETE FROM media_attachments");
         writeWorld(sql, world);
-        // More hashtags, on originals and boosts alike, marked as the writers mark them; media on some statuses.
+        // Marked as the writers mark them.
         world.statuses.forEach((status, i) => {
           const names = [...(i % 3 === 0 ? ["dogs"] : []), ...(i % 4 === 1 ? ["birds"] : [])];
           for (const name of names) {
@@ -143,7 +140,6 @@ describe("hashtag timeline", () => {
                   present: PRESENT,
                 } as never),
               ).items.map((status) => status.id);
-            // Every page down from the newest, then every page up from the oldest.
             let page: PageQuery = { limit: 2 };
             const all: string[] = [];
             for (;;) {
@@ -169,7 +165,7 @@ describe("hashtag timeline", () => {
           }
         }
       }
-      // The worlds show statuses, so the comparison is not of empty pages only.
+      // So the comparison is not of empty pages only.
       expect(compared).toBeGreaterThan(100);
     });
   }, 120_000);
@@ -193,14 +189,11 @@ describe("hashtag timeline", () => {
     const cases: [string, Partial<Query>, () => PageQuery][] = [
       ["the newest page", {}, () => ({ limit: 20 })],
       ["the newest page of any of three tags", { any: ["dogs", "birds"] }, () => ({ limit: 20 })],
-      // The same 80 statuses below the cursor, and 120 or 1,920 above it.
       ["a page below a cursor", { any: ["dogs", "birds"] }, () => ({ limit: 20, maxId: String(BASE + 80n) })],
       ["a page up from the oldest", { any: ["dogs"] }, () => ({ limit: 20, minId: String(BASE) })],
     ];
     const measure = async (count: number) => {
       const store = await migratedStore();
-      // `count` public statuses of a remote account, ids from BASE up. They carry cats; every other one dogs too,
-      // every third birds.
       await runInDurableObject(store, (_instance, state) => {
         const sql = state.storage.sql;
         sql.exec(
@@ -234,7 +227,7 @@ describe("hashtag timeline", () => {
       }
       return reads;
     };
-    // Each name's stream reads a window of 40 at most (timelines.ts tagWindow): with 200 statuses each name fills it.
+    // timelines.ts tagWindow: 40 at most.
     const few = await measure(200);
     const many = await measure(2000);
     const grown = cases.flatMap(([name], i) =>
@@ -243,8 +236,7 @@ describe("hashtag timeline", () => {
     expect(grown).toEqual([]);
   }, 60_000);
 
-  // The walk under request conditions (walkedWindow): its streams on status_tags_public, its condition statement over
-  // the candidates by key, and the rule's, with statistics taken on a small world (test/condition-walk-helpers.ts).
+  // Statistics taken on a small world (test/condition-walk-helpers.ts).
   it.each<[string, Partial<Query>]>([
     ["local", { local: true }],
     ["remote and media", { remote: true, onlyMedia: true }],
@@ -280,9 +272,8 @@ describe("hashtag timeline", () => {
     120_000,
   );
 
-  // R33's narrowed read (tagStatus) of a local timeline: the status's own row by key, its author by key.
-  // The statistics are taken on the accounts alone, before any status: two local accounts among 300 remote ones on 300
-  // domains, so a domain looks selective, and unpinned the author's join reads the local accounts by domain.
+  // R33. Statistics on the accounts alone make a domain look selective, so unpinned the author's join reads the local
+  // accounts by domain.
   it("reads the narrowed status and its author by key with stale statistics", async () => {
     const store = await walkWorld(false);
     await runInDurableObject(store, (_instance, state) =>
@@ -307,7 +298,6 @@ describe("hashtag timeline", () => {
       });
       expect(run.shown).toBe(local);
       expect(run.plans).toHaveLength(1);
-      // The author by its key, not the instance's local accounts through accounts_domain_username.
       expect(run.plans[0]!.plan.filter((detail) => detail.startsWith("SEARCH pa USING INDEX accounts_domain"))).toEqual(
         [],
       );
@@ -326,8 +316,6 @@ describe("hashtag timeline", () => {
   }, 120_000);
 });
 
-// A world of test/condition-walk-helpers.ts, its local author WALK_LOCAL and its account WALK_ACCOUNT; with `seed`
-// false, the two accounts alone (seedWalk adds the rest).
 async function walkWorld(seed = true) {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {

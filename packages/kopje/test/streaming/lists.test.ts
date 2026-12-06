@@ -9,10 +9,8 @@ import { BUILD } from "../helpers";
 import { act, community, follow, getJson, post, type User } from "../status-helpers";
 import { connect, drained, type Inbox, settled, type StreamMessage, subscribed } from "./stream-helpers";
 
-// The `list` stream: `update` and `status.update` when the list's read positioned
-// at the status returns it (R33: the list must be the viewer's), and `delete` as its capture allowed and while the list
-// is still the viewer's (R32). The stream is echoed as ["list", id], the id as the client sent it. Absence is proved
-// with the drain barrier.
+// R32, R33. The stream is echoed as ["list", id], the id as the client sent it. Absence is proved with the drain
+// barrier.
 
 async function createList(h: ApiHarness, user: User, members: string[], exclusive = false): Promise<string> {
   const response = await act(h, user, "/api/v1/lists", { title: "list", exclusive });
@@ -29,7 +27,6 @@ async function listen(h: ApiHarness, token: string, list: string, ...streams: st
   return inbox;
 }
 
-// The messages left on a socket, as [stream, event, the payload's status id (or the deleted id)].
 function events(inbox: Inbox): [string, string | undefined, string][] {
   return inbox.rest().map((m) => [(m.stream ?? []).join(" "), m.event, idOf(m)]);
 }
@@ -53,7 +50,7 @@ describe("subscribing to a list", () => {
     expect(await inbox.next()).toEqual({ error: "Not authorized to stream this list", status: 401 });
     await settled(h, inbox);
     expect(await sql(h.store, "SELECT stream_key FROM stream_subscriptions")).toEqual([]);
-    // Only read:statuses is needed (not read:lists), and the key is recorded.
+    // Only read:statuses is needed (not read:lists).
     const own = await createList(h, h.users.alice, []);
     inbox.send({ type: "subscribe", stream: ["list"], list: own });
     await settled(h, inbox);
@@ -70,11 +67,10 @@ describe("update and status.update on a list", () => {
     await follow(h, h.users.alice, h.users.bob.id);
     await follow(h, h.users.alice, h.users.carol.id);
     const list = await createList(h, h.users.alice, [h.users.bob.id]);
-    // Only the list: no `user` subscription, so the journal is armed by the list alone.
+    // No `user` subscription, so the journal is armed by the list alone.
     const inbox = await listen(h, h.users.alice.token, list);
 
-    // Not in the list: a followed account who is no member, an account alice does not follow, and bob's reply to dave
-    // (the list's replies_policy is `list`).
+    // The list's replies_policy is `list`.
     await post(h, h.users.carol, { status: "not a member", visibility: "public" });
     await post(h, h.users.dave, { status: "not followed", visibility: "public" });
     const daves = await post(h, h.users.dave, { status: "to reply to", visibility: "public" });
@@ -85,7 +81,6 @@ describe("update and status.update on a list", () => {
     const shown = await post(h, h.users.bob, { status: "for followers", visibility: "private" });
     await drained(h, inbox);
     expect(events(inbox)).toEqual([[`list ${list}`, "update", shown.id]]);
-    // The payload is the status as REST presents it to alice.
     const rest = await getJson(h, `/api/v1/statuses/${shown.id}`, h.users.alice.token);
     expect(JSON.parse((await inbox.next()).payload!)).toEqual(rest.body);
 
@@ -127,7 +122,7 @@ describe("update and status.update on a list", () => {
     const list = await createList(h, h.users.alice, [h.users.bob.id]);
     const inbox = await listen(h, h.users.alice.token, list);
     await sql(h.store, "DELETE FROM lists WHERE id = ?", list);
-    // The subscription stays recorded, so the status is journaled; the unit finds the list gone.
+    // The subscription stays recorded, so the status is journaled.
     await post(h, h.users.bob, { status: "after the list went", visibility: "public" });
     expect(await sql(h.store, "SELECT count(*) AS n FROM stream_events WHERE kind = 'status'")).not.toEqual([{ n: 0 }]);
     await drained(h, inbox);
@@ -155,7 +150,6 @@ describe("delete on a list", () => {
     ]);
     const seen = [inbox.messages.length, carol.messages.length];
 
-    // The capture, with no turn yet; then carol's list goes before the delete is sent.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.transactionSync(() => streamDelete(new Db(state.storage.sql), status.id, NOW));
     });
@@ -178,8 +172,7 @@ describe("delete on a list", () => {
   });
 });
 
-// StatusCacheHydrator#hydrate (status_cache_hydrator.rb:95): a status streamed on user or list carries its card's
-// missing_attribution for the subscriber, as REST presents it to them.
+// Mastodon's StatusCacheHydrator#hydrate (status_cache_hydrator.rb:95).
 describe("missing_attribution on user and list", () => {
   it("presents a streamed boost's card to each subscriber, true for the card's unverified author only", async () => {
     const h = await community(["alice", "bob", "carol", "dave"]);

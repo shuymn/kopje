@@ -16,12 +16,7 @@ import { mastodonActor } from "./inbox-helpers";
 import { ALICE, announce, DAVE, followed, localStatus, remove, type Setup, setup, undo } from "./inbox-status-helpers";
 import { remoteAccount, seedStatus } from "./status-helpers";
 
-// R32 (docs/visibility.md): a streaming `delete` is captured once, before the first
-// change to the status's audience, as a journal row and one row per listening account that could view the status (R3),
-// with the boosts of it the account could view (for `user` and list listeners), and, for a public status that is not a
-// boost, a tombstone of the facts the `public*` and `hashtag*` streams match. The sockets' side is
-// test/streaming/home.test.ts and public.test.ts; here the capture itself: when it is taken, whom it names, and its
-// bounds.
+// R32, R3 (docs/visibility.md). The sockets' side is test/streaming/home.test.ts and public.test.ts.
 
 const LIMITS = { ...CAPTURE_LIMITS };
 
@@ -29,7 +24,7 @@ afterEach(() => {
   Object.assign(CAPTURE_LIMITS, LIMITS);
 });
 
-// Accounts listening on `user`, as the registry records open sockets (no socket is needed for the capture).
+// No socket is needed for the capture.
 async function listen(t: Setup, ...accounts: string[]): Promise<void> {
   for (const account of accounts) {
     await sql(
@@ -40,7 +35,6 @@ async function listen(t: Setup, ...accounts: string[]): Promise<void> {
   }
 }
 
-// The delete events and their viewer rows, by the deleted id.
 async function captures(t: Setup): Promise<{ subject: string; account_id: string; boosts: string[] }[]> {
   const rows = await sql<{ subject: string; account_id: string; boosts: string }>(
     t.store,
@@ -62,7 +56,6 @@ describe("R32: a remote Delete is captured when its job is created", () => {
   it("names the viewers a mention authorized, once, through every batch and a redelivery", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // alice follows bob; dave does not.
     const bobId = await followed(t, bob);
     await listen(t, ALICE, DAVE);
     const direct = `${bob.uri}/statuses/direct`;
@@ -100,9 +93,7 @@ describe("R32: a remote Delete is captured when its job is created", () => {
       [priv, privateId],
     ] as const) {
       expect(await t.post(bob, remove(bob, uri))).toBe(202);
-      // The first batch ran: the status is still there, its audience mid-removal.
       expect(await sql(t.store, "SELECT count(*) AS n FROM statuses WHERE id = ?", id)).toEqual([{ n: 1 }]);
-      // Delivered again, and the rest of the batches: nothing more is captured.
       expect(await t.post(bob, remove(bob, uri))).toBe(202);
       for (let more = true; more;) {
         more = await runInDurableObject(t.store, (_instance, state) =>
@@ -112,9 +103,7 @@ describe("R32: a remote Delete is captured when its job is created", () => {
       expect(await sql(t.store, "SELECT count(*) AS n FROM statuses WHERE id = ?", id)).toEqual([{ n: 0 }]);
     }
     expect(await captures(t)).toEqual([
-      // The direct status: alice, whom it mentions.
       { subject: directId, account_id: ALICE, boosts: [] },
-      // The private status: alice, a follower, and dave, whom it mentions.
       { subject: privateId, account_id: ALICE, boosts: [] },
       { subject: privateId, account_id: DAVE, boosts: [] },
     ]);
@@ -149,8 +138,6 @@ describe("R32: a remote Delete is captured when its job is created", () => {
 });
 
 describe("R32: a status's boosts in its capture", () => {
-  // dave's public status, boosted by `followed` remote accounts alice follows, one she follows whose purge has begun,
-  // and one she does not follow; alice and dave listen.
   async function boosted(followedBoosters: number): Promise<{ t: Setup; status: { id: string }; ids: string[] }> {
     const t = await setup();
     await listen(t, ALICE, DAVE);
@@ -191,7 +178,6 @@ describe("R32: a status's boosts in its capture", () => {
   it("holds the boosts a viewer could view by accounts they follow, at most 40, the oldest first", async () => {
     const { t, status, ids } = await boosted(45);
     await deleteAsDave(t, status.id);
-    // Not the booster whose purge has begun, nor the account alice does not follow; dave follows none of them.
     expect(await captures(t)).toEqual([
       { subject: status.id, account_id: ALICE, boosts: ids.slice(0, 40) },
       { subject: status.id, account_id: DAVE, boosts: [] },
@@ -219,7 +205,7 @@ describe("R32: a status's boosts in its capture", () => {
     expect(sizes.every((row) => row.size <= 120)).toBe(true);
   });
 
-  // alice's 16 lists (her every key), each holding dave and every booster: the status and each boost are in all.
+  // Her every key; each list holds dave and every booster.
   async function listed(t: Setup): Promise<string[]> {
     await sql(
       t.store,
@@ -296,7 +282,7 @@ describe("R32: a status's boosts in its capture", () => {
     });
     expect(unreblog.status).toBe(200);
     expect(await unreblog.json()).toMatchObject({ id: status.id, reblogged: false });
-    // unreblog hides the boost and records its delete job; the API harness only enqueues the job.
+    // The API harness only enqueues the delete job.
     expect(await sql(t.store, "SELECT withdrawn, visibility FROM statuses WHERE id = ?", boostId)).toEqual([
       { withdrawn: 1, visibility: "direct" },
     ]);
@@ -317,7 +303,7 @@ describe("R32: a status's boosts in its capture", () => {
 describe("R32: captures are pruned in bounded chunks", () => {
   it("writes at most PRUNE_BATCH rows a call at the densest captures, and leaves the newest event", async () => {
     const t = await setup();
-    // Three finished delete events, each with a row for each of the registry's 256 accounts, and a newer event.
+    // Each with a row for each of the registry's 256 accounts.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4)
@@ -346,7 +332,6 @@ describe("R32: captures are pruned in bounded chunks", () => {
     }
     expect(calls.length).toBeGreaterThan(1);
     expect(calls.every((call) => call.wrote <= STREAM_PRUNE_BATCH)).toBe(true);
-    // The finished journal rows go in the first call, so the span shrinks at once; their captures follow.
     expect(calls[0]).toEqual({ wrote: STREAM_PRUNE_BATCH, pruned: 3, more: true });
     expect(calls.at(-1)!.more).toBe(false);
     expect(await sql(t.store, "SELECT id FROM stream_events")).toEqual([{ id: 4 }]);
@@ -355,7 +340,7 @@ describe("R32: captures are pruned in bounded chunks", () => {
 });
 
 describe("R32: the tombstone of a public status", () => {
-  // Registry rows (no socket is needed for the capture).
+  // No socket is needed for the capture.
   async function keys(t: Setup, account: string, ...streamKeys: string[]): Promise<void> {
     for (const key of streamKeys) {
       await sql(
@@ -399,15 +384,13 @@ describe("R32: the tombstone of a public status", () => {
       { subject: local, local: 1, media: 0, tags: '["cats","dogs"]' },
       { subject: remote, local: 0, media: 1, tags: '["dogs"]' },
     ]);
-    // The feed's listener is named without boosts.
     expect(await captures(t)).toEqual([
       { subject: local, account_id: ALICE, boosts: [] },
       { subject: remote, account_id: ALICE, boosts: [] },
     ]);
   });
 
-  // A native post may carry more than MAX_STATUS_TAGS hashtags (101 fit in its 500 characters, and writeTags keeps
-  // them all), and seven accounts may subscribe to all of them: each feed that got its update gets its delete too.
+  // 101 hashtags fit a native post's 500 characters and writeTags keeps them all.
   it("carries every subscribed hashtag of a native post past MAX_STATUS_TAGS, as its update reaches each", async () => {
     const t = await setup();
     const names = Array.from({ length: 101 }, (_, i) => `t${i}`);
@@ -429,7 +412,6 @@ describe("R32: the tombstone of a public status", () => {
     expect(response.status).toBe(200);
     const { id } = await response.json<{ id: string }>();
     expect(await sql(t.store, "SELECT count(*) AS n FROM status_tags WHERE status_id = ?", id)).toEqual([{ n: 101 }]);
-    // The update's units: every listener of one of its hashtags.
     const { events } = await runInDurableObject(t.store, (_instance, state) =>
       streamEvents.run(state.storage.sql, { limit: 100 }),
     );
@@ -455,15 +437,14 @@ describe("R32: the tombstone of a public status", () => {
     }
     expect(await deleteEvents(t)).toEqual([]);
     expect(await tombstones(t)).toEqual([]);
-    // A `user` listener has its capture, and still no tombstone for a feed nobody would be sent.
     await listen(t, DAVE);
     await capture(t, status);
     expect(await captures(t)).toEqual([{ subject: status, account_id: DAVE, boosts: [] }]);
     expect(await tombstones(t)).toEqual([]);
   });
 
-  // The maxima: 16 listening accounts, each on `user` and 15 hashtags of 256 bytes (240 in all), a status carrying 100
-  // of them and boosted by 40 accounts each account follows.
+  // 16 listening accounts, each on `user` and 15 hashtags of 256 bytes (240 in all), a status carrying 100 of them and
+  // boosted by 40 accounts each account follows.
   async function atMaxima(t: Setup): Promise<{ status: string; tags: string[] }> {
     const tag = (i: number) => `${String(i).padStart(3, "0")}${"x".repeat(253)}`;
     const viewers = Array.from({ length: 16 }, (_, i) => String(600000000000000000n + BigInt(i)));
