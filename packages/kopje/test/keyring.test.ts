@@ -64,6 +64,18 @@ describe("keyring", () => {
   it("fails to produce a signer with the wrong KEK", async () => {
     await expect(createKeyring("wrong").signerFor({ ...LEGACY, keyId: KEY_ID })).rejects.toThrow("Decryption failed");
   });
+
+  it("unwraps the stored key on every call, not one remembered for the key id", async () => {
+    const keyring = createKeyring(LEGACY.kek);
+    await expect(keyring.signerFor({ ...LEGACY, keyId: KEY_ID })).resolves.toMatchObject({ keyId: KEY_ID });
+    const altered = LEGACY.privkey.slice();
+    altered[10] = (altered[10] ?? 0) ^ 1;
+    await expect(keyring.signerFor({ ...LEGACY, privkey: altered, keyId: KEY_ID })).rejects.toThrow(
+      "Decryption failed",
+    );
+    await expect(createKeyring("wrong").signerFor({ ...LEGACY, keyId: KEY_ID })).rejects.toThrow("Decryption failed");
+    await expect(keyring.signerFor({ ...LEGACY, keyId: KEY_ID })).resolves.toMatchObject({ keyId: KEY_ID });
+  });
 });
 
 describe("key check", () => {
