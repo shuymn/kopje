@@ -186,10 +186,16 @@ describe("mergedWindow beside main's", () => {
     const store = await migratedStore();
     const thrown = await runInDurableObject(store, (_instance, state) => {
       const db = new Db(state.storage.sql);
-      const merge = (rows: unknown[][], per: number) => () =>
-        mergedWindow(db, { streams: STREAMS, ascending: false, per, size: 5 }, JSON.stringify(rows));
-      expect(merge([[id(1), "a", 1]], 2)().candidates).toEqual([{ id: id(1), o: 1 }]);
-      return [merge([[123, "a", 1]], 2), merge([[123, "a", 1]], 1)].map((run) => {
+      const merge = (rows: unknown[][], per: number, size: number) => () =>
+        mergedWindow(db, { streams: STREAMS, ascending: false, per, size }, JSON.stringify(rows));
+      expect(merge([[id(1), "a", 1]], 2, 5)().candidates).toEqual([{ id: id(1), o: 1 }]);
+      // edgeOnly's edge is min(id) = 123 (INTEGER sorts below TEXT), outside the LIMIT size + 1 rows.
+      const edgeOnly = [
+        [id(2), "a", 1],
+        [id(1), "a", 1],
+        [123, "a", 1],
+      ];
+      return [merge([[123, "a", 1]], 2, 5), merge(edgeOnly, 1, 1)].map((run) => {
         try {
           run();
           return null;
