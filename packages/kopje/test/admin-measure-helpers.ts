@@ -8,8 +8,6 @@ import { type ApiHarness, bearer, json, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import type { World } from "./remote-suspension-helpers";
 
-// Fixtures of the admin measure tests (test/admin-measures*.test.ts): requests, and rows inserted in bulk.
-
 export const ADMIN_SCOPES = "read write admin:read admin:write";
 export const MEASURES = "/api/v1/admin/measures";
 
@@ -22,10 +20,8 @@ export type Measure = {
   data: { date: string; value: string }[];
 };
 
-// The admin's token and the harness it requests through.
 type Admin = { h: Pick<ApiHarness, "request">; admin: string };
 
-// The response of a measure request with `token` (null: none).
 export function measureResponse(w: Admin, body: Record<string, unknown>, token: string | null = w.admin) {
   const init = json(body);
   return w.h.request(MEASURES, token === null ? init : bearer(token, init));
@@ -36,7 +32,6 @@ export async function measure(w: Admin, body: Record<string, unknown>, token: st
   return { status: response.status, body: await response.json<unknown>() };
 }
 
-// The one measure a 200 answer holds.
 export async function only(w: Admin, body: Record<string, unknown>): Promise<Measure> {
   const answer = await measure(w, body);
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
@@ -45,16 +40,10 @@ export async function only(w: Admin, body: Record<string, unknown>): Promise<Mea
   return measures[0]!;
 }
 
-// The most one counted instance_media_attachments slot's bytes can be: its file at the largest reservation
-// (MEDIA_FILES) and a video's recorded still at STILL_CHARGE_MAX.
 export const MEDIA_CHARGE_MAX = Math.max(...MEDIA_FILES.map((file) => file.max)) + STILL_CHARGE_MAX;
 
-// The largest answer, from each field's own maximum: MAX_MEASURE_KEYS measures, each with the longest key and unit, a
-// total and every point's value at MEASURE_ROWS slots of MEDIA_CHARGE_MAX bytes (a walk counts no more candidates, and
-// no slot more bytes; a count, active_users' distinct accounts included, is at most MEASURE_ROWS), the longest
-// human_value ("1023 Bytes"), previous_total at MEASURE_ROWS, and MEASURE_DAYS points in the longer date form,
-// active_users' YYYY-MM-DDT00:00:00Z (a four-digit year: dates outside 1583 to 9998 are refused), as JSON bytes: all
-// ASCII, nothing escapes. No one measure has all of them.
+// The largest answer from each field's own maximum; no one measure has all of them. Dates outside 1583 to 9998 are
+// refused, so a year has four digits.
 const LARGEST_SUM = String(MEASURE_ROWS * MEDIA_CHARGE_MAX);
 export const ANSWER_MAXIMUM = JSON.stringify(
   Array.from({ length: MAX_MEASURE_KEYS }, () => ({
@@ -67,14 +56,12 @@ export const ANSWER_MAXIMUM = JSON.stringify(
   })),
 ).length;
 
-// The distinct domains of the Store's accounts.
 export async function knownDomains(w: Pick<World, "h">): Promise<number> {
   return (
     await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
   )[0]!.n;
 }
 
-// `n` new domains, unrelated to any other, each with one account.
 export async function padDomains(w: Pick<World, "h">, n: number): Promise<void> {
   await sql(
     w.h.store,
@@ -86,8 +73,7 @@ export async function padDomains(w: Pick<World, "h">, n: number): Promise<void> 
   );
 }
 
-// The admin's credential and a measure's input, for a Store operation run directly (outside the kernel, so the
-// Store's time is given: NOW, or `storeNow`).
+// Run outside the kernel, so the Store's time is given.
 export async function measureInput(w: Pick<World, "admin">, input: MeasureInput, storeNow = NOW) {
   const credential = { tokenHash: await sha256Hex(w.admin), scope: "admin:read" as const, now: NOW };
   return { credential, storeNow, ...input };
@@ -95,7 +81,6 @@ export async function measureInput(w: Pick<World, "admin">, input: MeasureInput,
 
 let next = 7_000_000_000_000;
 
-// `n` new remote accounts on `domain`, with ids after the returned base.
 export async function remoteAccountsOn(w: Pick<World, "h">, n: number, domain: string): Promise<number> {
   const base = next;
   next += 1_000_000;
@@ -111,11 +96,8 @@ export async function remoteAccountsOn(w: Pick<World, "h">, n: number, domain: s
   return base;
 }
 
-// The accounts remoteAccountsOn made after `base`, as a SQL condition on `column` (?1 base, ?2 n).
 const NEW_IDS = (column: string) => `${column} > printf('%018d', ?1) AND ${column} <= printf('%018d', ?1 + ?2)`;
 
-// `n` new remote accounts on `domain`, each with a follow in `state`: of the account by `local` (out), or of `local`
-// by the account (in).
 async function followsOf(
   w: Pick<World, "h">,
   direction: "out" | "in",
@@ -137,17 +119,14 @@ async function followsOf(
   );
 }
 
-// `n` new remote accounts on `domain`, followed by `follower` in `state`.
 export const followed = (w: Pick<World, "h">, follower: string, n: number, domain: string, state = "accepted") =>
   followsOf(w, "out", follower, n, domain, state);
 
-// `n` new remote accounts on `domain`, each following `local` in `state`.
 export const followersOn = (w: Pick<World, "h">, local: string, n: number, domain: string, state = "accepted") =>
   followsOf(w, "in", local, n, domain, state);
 
 let reportSequence = 0;
 
-// `n` reports by `reporter` of `target`, filed at `createdAt` and resolved at `actionTakenAt` (null: unresolved).
 export async function reportsOf(
   w: Pick<World, "h">,
   n: number,
@@ -174,7 +153,6 @@ export async function reportsOf(
 
 let localSequence = 0;
 
-// `n` new local accounts (rows only: no credentials), created at `createdAt`.
 export async function localAccounts(w: Pick<World, "h">, n: number, createdAt: string): Promise<void> {
   const base = 6_000_000_000_000 + localSequence;
   localSequence += n;
@@ -206,9 +184,6 @@ const CONTENT: Record<string, { type: string; ext: string; content: string }> = 
 
 export type CachedFile = { slot: number; token: string; attachment: string };
 
-// A remote file the cache (domain/remote-media.ts) holds for `account`, as its writers leave it: a slot of `kind`
-// showing a stored object charged `charge`, and for an attachment or thumbnail its media_attachments row (a new one
-// created at `createdAt`, or `attachment`'s), with `still` a row of remote_media_stills for the object.
 export async function cachedFile(
   w: Pick<World, "h">,
   account: string,
@@ -279,9 +254,7 @@ export async function cachedFile(
   return { slot: slot!.id, token, attachment };
 }
 
-// For each account `where` selects (a condition on accounts a, its parameters from ?1), one stored video attachment
-// slot charged 1,000 bytes with its attachment row and a queued still, as the measure's saturation reads them. An
-// account takes one at most: the rows are keyed by its id.
+// An account takes one at most: the rows are keyed by its id.
 export async function videosOf(w: Pick<World, "h">, where: string, ...params: SqlStorageValue[]): Promise<void> {
   const key = "CAST(a.id AS INTEGER)";
   const statements = [

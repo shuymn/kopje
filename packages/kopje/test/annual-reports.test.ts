@@ -40,10 +40,8 @@ import { type ApiHarness, apiHarness, bearer, seedAccount, setSetting, sql } fro
 import { NOW } from "./app-helpers";
 import { appTokenWith, measuredStatements, scopedToken } from "./read-helpers";
 
-// Annual reports (docs/mastodon-deviations.md, "Annual reports"; R44): the campaign, state, generate, the four sources,
-// the caps, index, show, read and the presentation. The dated cases fake nothing but run the operations with an
-// explicit storeNow (the Store's clock, which the operations take: test/annual-report-clock.test.ts holds that through
-// the RPC path), or use 2025, a year that is never again a campaign.
+// R44; docs/mastodon-deviations.md, "Annual reports". The dated cases pass storeNow, or use 2025, never again a
+// campaign.
 
 const PRESENT = { origin: "https://kopje.test" };
 const recordNotFound = { error: "Record not found" };
@@ -55,7 +53,6 @@ afterEach(() => {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-// alice (the owner, with a read and write token), bob (another local account) and carol (remote).
 async function world(h?: ApiHarness) {
   const harness = h ?? (await apiHarness());
   const alice = await seedAccount(harness.store, { username: "alice", email: "alice@example.com" });
@@ -85,7 +82,6 @@ const posts = (w: World, list: readonly Post[]) =>
     }
   });
 
-// The ops, each with the Store's clock given.
 async function stateOf(w: World, year: number | string, storeNow = IN_CAMPAIGN) {
   const { output, statements } = await measuredStatements(w.h, annualReportState, {
     credential: w.read,
@@ -123,7 +119,6 @@ async function listed(w: World) {
   return output.value;
 }
 
-// A report row of `account`'s `year`, as an import would bring it.
 function insertReport(
   w: World,
   account: string,
@@ -148,7 +143,6 @@ const capped = (spy: ReturnType<typeof warnings>) =>
     .map(([event]) => event as Record<string, unknown>)
     .filter((e) => e.event === "kopje.annual_reports.capped");
 
-// The statements of the year's reads among those an operation ran.
 const yearReads = (statements: readonly { query: string }[]) =>
   statements.filter((s) => /\b(?:statuses|follows|status_tags)\b/.test(s.query));
 
@@ -193,7 +187,6 @@ describe("state", () => {
     await posts(w, [{ id: idIn(2025, 1), account: w.alice, tags: ["cats"] }]);
     const { state, statements } = await stateOf(w, 2025);
     expect(state).toBe("ineligible");
-    // A1 and S1 ran (the guarded branch), and nothing of the year.
     expect(statements.map((s) => s.query)).toContain(REPORT_EXISTS_SQL);
     expect(statements.some((s) => s.query.includes("name = 'wrapstodon'"))).toBe(true);
     expect(yearReads(statements)).toEqual([]);
@@ -206,7 +199,6 @@ describe("state", () => {
       { id: idIn(YEAR, 2), account: w.alice, visibility: "direct", tags: ["cats"] },
     ]);
     expect((await stateOf(w, YEAR)).state).toBe("eligible");
-    // A boost counts as public.
     const b = await world();
     await posts(b, [
       { id: idIn(YEAR, 1), account: b.bob },
@@ -243,7 +235,6 @@ describe("state", () => {
     [
       "public tagged posts only just outside the year",
       (w) => [
-        // The last id of 2025-12-31T23:59:59.999Z, and the first of 2027-01-01T00:00:00.000Z (the range's end).
         { id: idIn(YEAR, -1), account: w.alice, tags: ["cats"] },
         { id: yearEnd(YEAR), account: w.alice, tags: ["cats"] },
       ],
@@ -254,7 +245,6 @@ describe("state", () => {
     await posts(w, list(w));
     const { state, statements } = await stateOf(w, YEAR);
     expect(state).toBe("ineligible");
-    // The year was read: the refusal is the sources', not the campaign's.
     expect(statements.map((s) => s.query)).toEqual(
       expect.arrayContaining([YEAR_STATUSES_SQL, FOLLOWERS_SQL, TAG_USES_SQL]),
     );
@@ -266,7 +256,6 @@ describe("state", () => {
     expect((await stateOf(w, 2025)).state).toBe("available");
     await setSetting(w.h.store, "wrapstodon", "false");
     expect((await stateOf(w, 2025)).state).toBe("available");
-    // Another account's year is not this owner's report.
     await insertReport(w, w.bob, 2024);
     expect((await stateOf(w, 2024)).state).toBe("ineligible");
   });
@@ -370,7 +359,6 @@ describe("the sources", () => {
     expect([c(50, 0, 100, 0), c(50, 0, 101, 0)]).toEqual(["oracle", "booster"]);
     expect([c(120, 0, 0, 12), c(120, 0, 0, 13)]).toEqual(["oracle", "pollster"]);
     expect([c(50, 100, 0, 0), c(50, 101, 0, 0)]).toEqual(["oracle", "replier"]);
-    // The order: a booster before a pollster, a pollster before a replier.
     expect([c(50, 101, 101, 6), c(50, 101, 0, 6)]).toEqual(["booster", "pollster"]);
   });
 
@@ -414,8 +402,7 @@ describe("the sources", () => {
     expect(await reportRows(w)).toMatchObject([{ statuses: 4, followers: 2 }]);
   });
 
-  // C9: TimeSeries counts a follow in the year it was accepted (time_series.rb:22-23), when Mastodon creates the
-  // Follow (follow_request.rb:33-45): a request of the year before, authorized in the report's year, counts.
+  // Mastodon's TimeSeries counts a follow in the year it was accepted (time_series.rb:22-23, follow_request.rb:33-45).
   it("counts a follower requested the year before and authorized in the report's year", async () => {
     const w = await world();
     await sql(
@@ -466,8 +453,7 @@ describe("the sources", () => {
     expect(await pick((w) => [{ id: idIn(YEAR, 1), account: w.alice }])).toBeNull();
   });
 
-  // TopStatuses ranks by the status's own boosts (status_stats.reblogs_count), never by the untrusted count an import
-  // may have stored on the owner's status (migration 0114_untrusted_counts).
+  // Untrusted counts: migration 0114_untrusted_counts.
   it("picks the top status by its own boosts, whatever untrusted count it stores", async () => {
     const w = await world();
     await posts(w, [
@@ -488,16 +474,13 @@ describe("the sources", () => {
       return [row?.top_hashtag, row?.top_hashtag_uses];
     };
     const at = (n: number) => idIn(YEAR, n);
-    // One use is not listed.
     expect(await pick((w) => [{ id: at(1), account: w.alice, tags: ["cats"] }])).toEqual([null, null]);
-    // A tie is ordered by name.
     expect(
       await pick((w) => [
         { id: at(1), account: w.alice, tags: ["dogs", "cats"] },
         { id: at(2), account: w.alice, tags: ["dogs", "cats"] },
       ]),
     ).toEqual(["cats", 2]);
-    // Uses on withdrawn posts and other accounts' posts do not count.
     expect(
       await pick((w) => [
         { id: at(1), account: w.alice, tags: ["dogs", "cats"] },
@@ -508,7 +491,6 @@ describe("the sources", () => {
         { id: at(6), account: w.alice, tags: ["birds"] },
       ]),
     ).toEqual(["dogs", 2]);
-    // A name past tagNameSql's bound, and an imported name with a NUL or malformed UTF-8 ranked first, are passed over.
     const long = "a".repeat(257);
     const nul = "a\u0000b";
     const malformed = new Uint8Array([0x61, 0xff]);
@@ -522,7 +504,6 @@ describe("the sources", () => {
   });
 
   it(`takes the first admissible name among the ${REPORT_TAG_CANDIDATES} most used, and none past them`, async () => {
-    // `refused` names (each with a NUL) used three times, ranked above "cats" used twice.
     const pick = async (refused: number, admissible: boolean) => {
       const w = await world();
       const names = Array.from({ length: refused }, (_, i) => `r${String(i).padStart(2, "0")}\u0000`);
@@ -540,15 +521,12 @@ describe("the sources", () => {
   });
 });
 
-// Each cap at its value (the report is made) and one past it alone (it is not, and the reason is logged).
 describe("the caps", () => {
   type Fill = (w: World, s: SqlStorage, past: boolean) => void;
-  // A counted public post with a hashtag used twice, so that the account is eligible within the caps.
   const eligible = (w: World, s: SqlStorage) => {
     insertPost(s, { id: idIn(YEAR, 1_000_000), account: w.alice, tags: ["cats"] });
     insertPost(s, { id: idIn(YEAR, 1_000_001), account: w.alice, tags: ["cats"] });
   };
-  // `count` private posts of the owner from offset 0, by twos.
   const statuses = (w: World, s: SqlStorage, count: number) =>
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -559,7 +537,6 @@ describe("the caps", () => {
       idIn(YEAR, 0),
       w.alice,
     );
-  // `uses` tag rows of `bytes` each (the last `last` bytes), 100 a status, on the posts statuses() wrote.
   const tags = (s: SqlStorage, uses: number, bytes: number, last = bytes) =>
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -584,7 +561,6 @@ describe("the caps", () => {
     [
       "hashtag_bytes",
       (w, s, past) => {
-        // 1,024-byte names to REPORT_HASHTAG_BYTES with the two eligible uses ("cats", four bytes each), or one byte past.
         const uses = REPORT_HASHTAG_BYTES / 1024;
         statuses(w, s, Math.ceil(uses / 100));
         tags(s, uses, 1024, 1024 - 8 + (past ? 1 : 0));
@@ -615,7 +591,6 @@ describe("the caps", () => {
           eligible(w, s);
           fill(w, s, past);
         });
-        // The fixture sits where it should: at the cap, or one past it.
         const [counted] = await sql<{ statuses: number; uses: number; bytes: number; followers: number }>(
           w.h.store,
           `SELECT (SELECT count(*) FROM statuses WHERE account_id = ?1) AS statuses,
@@ -748,7 +723,6 @@ describe("index, show and read", () => {
       { id: hidden, account: w.bob, visibility: "private" },
     ]);
     await insertReport(w, w.alice, 2026, { top_status_id: top });
-    // A restored row naming a status the owner may not see, created in the future.
     await insertReport(w, w.alice, 2025, { top_status_id: hidden, created_at: "2099-01-01T00:00:00.000Z" });
     const answer = await listed(w);
     expect(answer.annual_reports).toEqual([
@@ -770,7 +744,6 @@ describe("index, show and read", () => {
       }),
     ]);
     expect(answer.statuses.map((s) => s.id)).toEqual([top]);
-    // Withdrawn, then deleted: no top status.
     await sql(w.h.store, "UPDATE statuses SET withdrawn = 1 WHERE id = ?", top);
     expect((await shown(w, 2026))?.annual_reports[0]?.data.top_statuses.by_reblogs).toBeNull();
     await sql(w.h.store, "DELETE FROM statuses WHERE id = ?", top);
@@ -784,7 +757,6 @@ describe("the routes", () => {
     const response = await h.request(route, token === undefined ? { method } : bearer(token, { method }));
     return { status: response.status, body: await response.json<unknown>() };
   };
-  // Answers that hold on any date: 2025 is never again a campaign.
   const answers: [string, string, string, number, unknown][] = [
     ["GET", "/api/v1/annual_reports", "read:accounts", 200, { annual_reports: [], accounts: [], statuses: [] }],
     ["GET", "/api/v1/annual_reports/2025", "read:accounts", 404, recordNotFound],

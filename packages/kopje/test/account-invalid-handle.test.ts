@@ -12,16 +12,12 @@ import { BUILD } from "./helpers";
 import { ADMIN_EMAIL } from "./ops-helpers";
 import { community, getJson, post, remoteAccount, seedStatus } from "./status-helpers";
 
-// Invalidated handles (docs/mastodon-deviations.md, Accounts; accounts.ts shownHandle): a remote account whose stored
-// username is '! <id>' (Mastodon's invalidate_username!) shows its id as username and `<id>@handle.invalid` as acct
-// wherever an account's handle is presented, and no address names it (addressRow, findAccountIds); lookup finds it
-// by that placeholder. No writer stores '! <id>' yet, so the rows are written here.
+// Mastodon's invalidate_username! stores '! <id>' (docs/mastodon-deviations.md, Accounts). No writer stores it yet, so
+// the rows are written here.
 
 const ORIGIN = "https://kopje.test";
 const DAVE_ACTOR = "https://remote.example/users/dave";
 
-// Invalidates the account's handle as Mastodon does: '! <id>', its search text rewritten for it, and its stored
-// profile URL dropped, so the URL shown is the one derived without the username.
 async function invalidate(store: StoreStub, id: string): Promise<void> {
   await sql(
     store,
@@ -37,7 +33,6 @@ const placeholder = (id: string, url = DAVE_ACTOR) => ({
   invalid_handle: true,
 });
 
-// alice (local), carol (remote, valid) and dave (remote, invalidated), on a Store whose Access admin is the harness's.
 async function world() {
   const h = await announcementHarness(["alice"]);
   const carol = await remoteAccount(h.store, "carol");
@@ -58,12 +53,10 @@ describe("an invalidated handle, presented", () => {
     const valid = (await getJson<Body>(h, `/api/v1/accounts/${carol}`, token)).body;
     expect(valid).toMatchObject({ username: "carol", acct: "carol@remote.example" });
     expect("invalid_handle" in valid).toBe(false);
-    // A stored profile URL is shown as it is.
     await sql(h.store, "UPDATE accounts SET url = 'https://remote.example/@dave' WHERE id = ?", dave);
     expect((await getJson<Body>(h, `/api/v1/accounts/${dave}`, token)).body).toMatchObject(
       placeholder(dave, "https://remote.example/@dave"),
     );
-    // A local account is never invalidated, whatever an import stored as its username.
     await sql(h.store, "UPDATE accounts SET username = '! alice' WHERE id = ?", h.users.alice.id);
     const local = (await getJson<Body>(h, `/api/v1/accounts/${h.users.alice.id}`, token)).body;
     expect(local).toMatchObject({ username: "! alice", acct: "! alice" });
@@ -114,8 +107,7 @@ describe("an invalidated handle, presented", () => {
       ok: true,
       page: DAVE_ACTOR,
     });
-    // The OAuth admin's Admin::Account: username as stored, as Mastodon's serializer reads it; the nested Account
-    // presents the placeholder.
+    // Mastodon's Admin::Account shows the username as stored; the nested Account presents the placeholder.
     const scope = "read admin:read";
     await seedAccount(h.store, { username: "owner", email: ADMIN_EMAIL });
     const admin = await login(h, { app: await registerApp(h, { scopes: scope }), email: ADMIN_EMAIL, scope });
@@ -164,7 +156,6 @@ describe("an invalidated handle, presented", () => {
         )
       ).body[0]!;
     expect(await list()).toMatchObject({ mentions: [], content: "<p>@dave@remote.example</p>" });
-    // A new actor of the same server now holds the handle.
     const holder = await remoteAccount(h.store, "dave2");
     await sql(
       h.store,
@@ -188,7 +179,7 @@ describe("an invalidated handle, addressed", () => {
     expect(await lookup(`@${dave}@HANDLE.INVALID`)).toMatchObject({ status: 200, body: { id: dave } });
     expect((await lookup(`${carol}@handle.invalid`)).status).toBe(404);
     expect((await lookup(`${dave}0@handle.invalid`)).status).toBe(404);
-    // Nor once its deletion has started, as lookup finds no deleting account (R1, foundSql).
+    // R1: lookup finds no deleting account.
     await sql(h.store, "UPDATE accounts SET deleted_at = '2026-11-01T00:00:00.000Z' WHERE id = ?", dave);
     expect((await lookup(`${dave}@handle.invalid`)).status).toBe(404);
   });
@@ -197,12 +188,10 @@ describe("an invalidated handle, addressed", () => {
     const { h, dave } = await world();
     const stored = `! ${dave}@remote.example`;
     const lookup = (acct: string) => h.request(`/api/v1/accounts/lookup?acct=${encodeURIComponent(acct)}`);
-    // The same lookup reaches the address: a valid handle is found.
     expect((await lookup("carol@remote.example")).status).toBe(200);
     expect((await lookup(stored)).status).toBe(404);
     expect((await h.request(`/@${encodeURIComponent(stored)}/tagged/kopje`)).status).toBe(404);
     expect((await h.request("/@carol@remote.example/tagged/kopje")).status).toBe(302);
-    // The parser reads no mention of '! <id>', and the old handle names no account.
     const status = await post(h, h.users.alice, { status: `@${stored} @dave@remote.example @carol@remote.example` });
     expect(status.mentions.map((m) => m.acct)).toEqual(["carol@remote.example"]);
   });
@@ -230,8 +219,7 @@ describe("an invalidated handle, addressed", () => {
     const valid = await remoteAccount(h.store, "vv");
     const dave = await remoteAccount(h.store, "dave");
     await invalidate(h.store, dave);
-    // Then ACCOUNT_RECENT_LIMIT newer accounts fill the newest window, the first ACCOUNT_PREFIX_LIMIT of them in the
-    // reserved form sorting before dave's, so they fill the prefix window of "!" too; none matches the terms.
+    // Then ACCOUNT_RECENT_LIMIT newer accounts, the first ACCOUNT_PREFIX_LIMIT sorting before dave's, fill both windows.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -244,7 +232,7 @@ describe("an invalidated handle, addressed", () => {
     );
     expect(await search("vv@remote.example")).toEqual([valid]);
     expect(await search(`! ${dave}@remote.example`)).toEqual([]);
-    // Resolving the placeholder looks it up by WebFinger, which cannot answer: as without resolve.
+    // WebFinger cannot answer for handle.invalid.
     expect(await search(`${dave}@handle.invalid`, true)).toEqual([]);
   }, 60_000);
 });

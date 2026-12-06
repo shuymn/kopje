@@ -16,17 +16,12 @@ import { storeReceive } from "./inbox-store-helpers";
 import { DAY_MS } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
 
-// The measures of POST /api/v1/admin/measures besides instance_follows (test/admin-measures.test.ts), against Mastodon
-// 4.5.11's Admin::Metrics::Measure classes: new_users, opened_reports and resolved_reports with their windows and
-// previous_total (Mastodon 4.5.21's base_measure.rb:95-105), instance_accounts, instance_followers, instance_reports
-// and instance_media_attachments' shape (its sums: test/admin-measures-media.test.ts), the refused keys (MD-2), and
-// stored times that cannot be read.
+// Against Mastodon 4.5.11's Admin::Metrics::Measure classes (previous_total: 4.5.21's base_measure.rb:95-105). MD-2.
 
 const D = "d.example";
 const FORBIDDEN = { status: 403, body: { error: "Forbidden" } };
 const point = (date: string, value: string) => ({ date, value });
 
-// The local accounts' created_at, the five of world() at `at` and the others as given.
 async function localsAt(w: World, at: string): Promise<void> {
   await sql(w.h.store, "UPDATE local_accounts SET created_at = ?", at);
 }
@@ -57,27 +52,20 @@ describe("the measure new_users", () => {
       previous_total: "0",
       data: [point("2026-10-01", "5"), point("2026-10-02", "1"), point("2026-10-03", "9")],
     });
-    // measure_serializer.rb: previous_total for a measure in the time range, no human_value.
+    // Mastodon's measure_serializer.rb: previous_total for a measure in the time range, no human_value.
     expect(Object.keys(m)).toEqual(["key", "unit", "total", "previous_total", "data"]);
-    // The previous window: each date moved back by the period's days (L + 1 = 3), so 2026-09-28 to 2026-09-30 00:00
-    // above, and here 2026-09-30 to 2026-10-02 00:00, before 2026-10-02 12:00.
     const later = await only(w, newUsers("2026-10-03", "2026-10-05"));
     expect(later.previous_total).toBe(String(2 + 3));
     expect(later.total).toBe(String(4 + 5));
-    // A same-day range: the window is that midnight alone, the previous window the midnight before, the series that
-    // whole day.
     expect(await only(w, newUsers("2026-10-03", "2026-10-03"))).toMatchObject({
       total: "4",
       previous_total: "0",
       data: [point("2026-10-03", "9")],
     });
-    // The total's end date past the axis' last point: the axis ends at 2026-10-02 (12:00 + 1 day > 06:00), the
-    // window still reaches 2026-10-03 00:00.
     expect(await only(w, newUsers("2026-10-01T12:00:00Z", "2026-10-03T06:00:00Z"))).toMatchObject({
       total: "10",
       data: [point("2026-10-01", "5"), point("2026-10-02", "1")],
     });
-    // end_at before start_at: no axis, an empty window.
     expect(await only(w, newUsers("2026-10-03", "2026-10-01"))).toMatchObject({ total: "0", data: [] });
   });
 
@@ -89,14 +77,11 @@ describe("the measure new_users", () => {
     await localAccounts(w, 16, "2026-10-07T12:00:00.000Z");
     await localAccounts(w, 4, "2026-10-08T00:00:00.000Z");
     await localAccounts(w, 8, "2026-10-09T00:00:00.000Z");
-    // 23:00 at -02:00 is 2026-10-02 01:00 UTC: the window starts at the date written (2026-10-01), the axis at
-    // 2026-10-02 (DateTime#to_date keeps the offset; Rails quotes the instant in UTC).
+    // DateTime#to_date keeps the offset; Rails quotes the instant in UTC.
     expect(await only(w, newUsers("2026-10-01T23:00:00-02:00", "2026-10-02T23:00:00-02:00"))).toMatchObject({
       total: "3",
       data: [point("2026-10-02", "2"), point("2026-10-03", "0")],
     });
-    // The previous window moves the dates as written back by the period's days, whatever the times: 2026-10-10 to
-    // 2026-10-12 is 3 days, so 2026-10-07 to 2026-10-09 00:00, which holds 2026-10-07 12:00.
     for (const [start, end] of [
       ["2026-10-10T12:00:00Z", "2026-10-12T00:00:00Z"],
       ["2026-10-10T00:00:00Z", "2026-10-12T00:00:00.000000001Z"],
@@ -106,21 +91,19 @@ describe("the measure new_users", () => {
         previous_total: String(16 + 4 + 8),
       });
     }
-    // 2026-10-10 to 2026-10-11 is 2 days: 2026-10-08 to 2026-10-09 00:00.
     for (const end of ["2026-10-11T00:00:00.000000001Z", "2026-10-11T00:00:00Z"]) {
       expect(await only(w, newUsers("2026-10-10T00:00:00Z", end)), end).toMatchObject({
         previous_total: String(4 + 8),
       });
     }
-    // Microseconds, not milliseconds, end the axis: 0.5 ms after midnight to 0.4 ms after a later midnight takes
-    // two steps, not three.
+    // Microseconds, not milliseconds, end the axis.
     expect(
       (await only(w, newUsers("2026-10-01T00:00:00.0005Z", "2026-10-03T00:00:00.0004Z"))).data.map((p) => p.date),
     ).toEqual(["2026-10-01", "2026-10-02"]);
     expect(
       (await only(w, newUsers("2026-10-01T00:00:00.0004Z", "2026-10-03T00:00:00.0004Z"))).data.map((p) => p.date),
     ).toEqual(["2026-10-01", "2026-10-02", "2026-10-03"]);
-    // Sub-microsecond differences do not reach the axis (Rails quotes microseconds, truncated).
+    // Rails quotes microseconds, truncated.
     expect((await only(w, newUsers("2026-10-01T00:00:00.0000009Z", "2026-10-03T00:00:00.0000001Z"))).data).toHaveLength(
       3,
     );
@@ -164,14 +147,13 @@ describe("the dates a measure accepts", () => {
       ["1582-12-31", "1583-01-02"],
       ["1583-01-01", "9999-01-01"],
       ["9999-01-01", "9999-01-02"],
-      // Written within the years, but an instant outside: 9999-01-01 01:00 UTC, and 1582-12-31 23:00 UTC.
+      // Written within the years, but an instant outside.
       ["9998-12-31", "9998-12-31T23:00:00-02:00"],
       ["1583-01-01T01:00:00+02:00", "1583-01-02"],
       ["0001-01-01", "0001-01-02"],
     ]) {
       expect(await measure(w, newUsers(start!, end!)), `${start} ${end}`).toEqual(invalid);
       expect(await measure(w, { ...instance("instance_follows", D), start_at: start, end_at: end })).toEqual(invalid);
-      // The admin gate: anyone else is refused before the dates are read.
       for (const token of [alice, null]) {
         expect(await measure(w, newUsers(start!, end!), token)).toEqual(FORBIDDEN);
         expect(await measure(w, { ...instance("instance_follows", D), start_at: start, end_at: end }, token)).toEqual(
@@ -187,8 +169,8 @@ describe("the dates a measure accepts", () => {
     await localAccounts(w, 2, "1582-01-01T00:00:00.000Z");
     await localAccounts(w, 4, "1582-06-01T12:00:00.000Z");
     await localAccounts(w, 8, "1583-01-01T00:00:00.000Z");
-    // L is 365 days: Kopje's previous window is 1581-12-31 to 1582-12-31 00:00. Ruby's Date - 366 is Julian before
-    // 1582-10-15, so Mastodon 4.5.21's starts on 1581-12-21 and would count the 1581-12-25 account too (1 + 2 + 4).
+    // Ruby's Date - 366 is Julian before 1582-10-15, so Mastodon 4.5.21's previous window starts on 1581-12-21 and would
+    // count the 1581-12-25 account too.
     expect(await only(w, newUsers("1583-01-01", "1584-01-01"))).toMatchObject({
       total: "8",
       previous_total: String(2 + 4),
@@ -203,7 +185,6 @@ describe("the measures opened_reports and resolved_reports", () => {
     const remote = String(base + 1).padStart(18, "0");
     const other = String(base + 2).padStart(18, "0");
     await reportsOf(w, 2, w.alice.id, remote, "2026-10-01T10:00:00.000Z");
-    // Inbound Flags: a remote reporter of a local account.
     await reportsOf(w, 3, other, w.bob.id, "2026-10-02T10:00:00.000Z");
     await reportsOf(w, 1, w.alice.id, remote, "2026-09-20T10:00:00.000Z", "2026-10-02T10:00:00.000Z");
     await reportsOf(w, 4, w.alice.id, remote, "2026-10-01T11:00:00.000Z", "2026-10-03T00:00:00.000Z");
@@ -222,7 +203,6 @@ describe("the measures opened_reports and resolved_reports", () => {
       previous_total: "0",
       data: [point("2026-10-01", "0"), point("2026-10-02", "1"), point("2026-10-03", "4")],
     });
-    // A reopened report (action_taken_at back to NULL) is unresolved again, through the admin API.
     const [id] = await sql<{ id: number }>(
       w.h.store,
       "SELECT id FROM reports WHERE action_taken_at IS NOT NULL LIMIT 1",
@@ -241,7 +221,6 @@ describe("the instance_* measures", () => {
     await remoteAccountsOn(w, 2, "sub.d.example");
     await remoteAccountsOn(w, 5, "other.example");
     await sql(w.h.store, "UPDATE accounts SET created_at = '2026-10-01T05:00:00.000Z' WHERE domain IS NOT NULL");
-    // A deletion in progress (its Delete arrived, the purge has not ended) is not counted.
     await sql(
       w.h.store,
       "UPDATE accounts SET deleted_at = '2026-10-01T06:00:00.000Z' WHERE id = ?",
@@ -258,7 +237,7 @@ describe("the instance_* measures", () => {
       data: [point("2026-10-01", "3"), point("2026-10-02", "0")],
     });
     expect((await only(w, instance("instance_accounts", "sub.d.example"))).total).toBe("2");
-    // No local account is on a domain; an absent or empty domain counts 0 (Mastodon counts the local accounts).
+    // Mastodon counts the local accounts for an absent or empty domain.
     for (const domain of ["", null, "kopje.test", "nothing.example"]) {
       expect(await only(w, instance("instance_accounts", domain, {}, range))).toEqual({
         key: "instance_accounts",
@@ -274,7 +253,6 @@ describe("the instance_* measures", () => {
     await followersOn(w, w.alice.id, 3, D);
     await followersOn(w, w.bob.id, 2, "sub.d.example");
     await followersOn(w, w.carol.id, 4, D, "pending");
-    // Local accounts' follows of the domain are instance_follows, not instance_followers.
     await followed(w, w.dan.id, 6, D);
     expect(await only(w, instance("instance_followers", D))).toEqual({
       key: "instance_followers",
@@ -286,14 +264,12 @@ describe("the instance_* measures", () => {
     expect((await only(w, instance("instance_follows", D))).total).toBe("6");
   });
 
-  // C5: a remote Accept dates the follow, as Mastodon's accept_follow! creates the Follow then (accept.rb:27-34,
-  // instance_follows_measure.rb:41). C6, a regression guard: an Accept of an accepted follow changes nothing.
+  // Mastodon's accept_follow! creates the Follow on Accept (accept.rb:27-34, instance_follows_measure.rb:41).
   it("instance_follows: date a local account's request by the remote Accept's day, which a redelivery keeps", async () => {
     const w = await world();
     const base = await remoteAccountsOn(w, 1, D);
     const remote = String(base + 1).padStart(18, "0");
     await sql(w.h.store, "UPDATE accounts SET locked = 1, inbox_url = ? WHERE id = ?", `https://${D}/inbox`, remote);
-    // Day A: the follow API sends the request.
     const requested = await w.h.request(`/api/v1/accounts/${remote}/follow`, bearer(w.alice.token, { method: "POST" }));
     expect(requested.status).toBe(200);
     const [row] = await sql<{ uri: string; state: string; created_at: string }>(
@@ -307,7 +283,6 @@ describe("the instance_* measures", () => {
     const day = (n: number) => new Date(Date.parse(dayA) + n * DAY_MS).toISOString().slice(0, 10);
     const range = { start_at: day(0), end_at: day(2) };
     expect((await only(w, instance("instance_follows", D, {}, range))).total).toBe("0");
-    // Day B: the inbox Accept, as the Worker hands it to the Store once verified.
     const [actor] = await sql<{ uri: string }>(w.h.store, "SELECT uri FROM accounts WHERE id = ?", remote);
     const accept = (at: number) =>
       storeReceive(
@@ -328,12 +303,11 @@ describe("the instance_* measures", () => {
       total: "1",
       data: [point(day(0), "0"), point(day(1), "0"), point(day(2), "1")],
     });
-    // The same Accept a day later: a duplicate, and the follow keeps its acceptance's time.
     expect(await accept(acceptedAt + DAY_MS)).toMatchObject({ applied: false, reason: "duplicate" });
     expect(await sql(w.h.store, "SELECT state, created_at FROM follows WHERE uri = ?", row!.uri)).toEqual(accepted);
   });
 
-  // C7: the authorization dates the follow (instance_followers_measure.rb:41, follow_request.rb:33-45).
+  // Mastodon: instance_followers_measure.rb:41, follow_request.rb:33-45.
   it("instance_followers: date a request authorized through the API by the authorization", async () => {
     const w = await world();
     await sql(w.h.store, "UPDATE accounts SET locked = 1 WHERE id = ?", w.alice.id);
@@ -364,7 +338,6 @@ describe("the instance_* measures", () => {
     const id = (n: number) => String(n).padStart(18, "0");
     await reportsOf(w, 3, w.alice.id, id(base + 1), "2026-10-01T10:00:00.000Z");
     await reportsOf(w, 2, w.bob.id, id(sub + 1), "2026-10-01T10:00:00.000Z");
-    // An inbound Flag of a local account, by an account on the domain: not a report of the domain.
     await reportsOf(w, 4, id(base + 2), w.carol.id, "2026-10-01T10:00:00.000Z");
     const range = { start_at: "2026-10-01", end_at: "2026-10-01" };
     expect(await only(w, instance("instance_reports", D, {}, range))).toEqual({
@@ -382,7 +355,6 @@ describe("the instance_* measures", () => {
   it("instance_media_attachments: 0 bytes for a converted remote attachment, which has no cached file", async () => {
     const w = await world();
     const base = await remoteAccountsOn(w, 1, D);
-    // A converted remote attachment: its URL only, no stored file.
     await sql(
       w.h.store,
       `INSERT INTO media_attachments (id, account_id, type, url)
@@ -452,7 +424,6 @@ describe("stored times that cannot be read", () => {
       expect(await measure(w, newUsers(range.start_at, range.end_at)), why).toEqual(unreadable("new_users"));
     }
     await sql(w.h.store, "UPDATE local_accounts SET created_at = '2026-10-01T00:00:00.000Z'");
-    // An unresolved report's NULL action_taken_at is no time, not an unreadable one.
     await reportsOf(w, 2, w.alice.id, w.bob.id, "2026-10-01T01:00:00.000Z");
     expect((await only(w, { keys: ["resolved_reports"], ...range })).total).toBe("0");
     await reportsOf(w, 1, w.alice.id, w.bob.id, "now", "2026-10-01T02:00:00.000Z");

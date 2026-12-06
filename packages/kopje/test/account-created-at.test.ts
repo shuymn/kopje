@@ -13,10 +13,7 @@ import { migratedStore } from "./helpers";
 import { community, follow, getJson, remoteAccount, seedStatus } from "./status-helpers";
 import { recordingSql } from "./status-row-fixtures";
 
-// Account#created_at as REST::AccountSerializer shows it (Mastodon v4.7.5: `object.created_at.midnight.as_json`): the
-// creation day's midnight UTC, the nested `moved` account's included (account-columns.ts createdAtSql). A stored value
-// that is not a stored time as a whole is shown as it is read: as stored for an account, cut at
-// MOVED_CREATED_AT_LIMIT for a moved-to account.
+// Mastodon v4.7.5 REST::AccountSerializer: `object.created_at.midnight.as_json`.
 
 type Notification = { type: string; account: Account };
 type Status = { id: string; account: Account };
@@ -42,7 +39,6 @@ describe("an account's created_at", () => {
     for (const id of [alice.id, bob.id, carol]) {
       await created(id, CREATED_AT);
     }
-    // bob follows alice (a follow notification from bob); carol mentions alice (a mention notification from carol).
     await follow(h, bob, alice.id);
     const mention = await seedStatus(h.store, {
       accountId: carol,
@@ -57,7 +53,6 @@ describe("an account's created_at", () => {
       mention,
     );
     const own = await seedStatus(h.store, { accountId: alice.id, visibility: "public" });
-    // Two accounts that moved: to the local alice and to the remote carol.
     const [toAlice, toCarol] = [await remoteAccount(h.store, "dave"), await remoteAccount(h.store, "erin")];
     await move(toAlice, alice.id);
     await move(toCarol, carol);
@@ -95,8 +90,6 @@ describe("an account's created_at", () => {
     }
   });
 
-  // The actor (actor-row.ts actorPublished) judges in the Worker what storedTimeSql judges in SQL, so the actor and
-  // the Account agree on every stored value: its day for a stored time, else the value as stored.
   it("is judged alike for the actor and the Account", async () => {
     const values = [
       CREATED_AT,
@@ -132,7 +125,6 @@ describe("an account's created_at", () => {
     );
   });
 
-  // engineering.md, "Stored values": the value is judged as stored, before the moved-to account's cut.
   it.each([
     ["a time in another form", "2026-10-12 13:14:15", "2026-10-12 13:14:15"],
     ["a stored time with a suffix", `${CREATED_AT}junk`, CREATED_AT],
@@ -147,13 +139,10 @@ describe("an account's created_at", () => {
 });
 
 // RES-3: SQLite's OP_Column with OPFLAG_BYTELENARG (0xc0 in p5) answers octet_length from the record header without
-// loading the value; a read without it loads the whole value, however long an import stored it. The row heap estimate
-// (rowHeapSql, R in status-rows.ts) measures created_at without loading it, and the admin entity's exact time loads it
-// only once its bytes are a stored time's.
+// loading the value.
 describe("an account's created_at, measured", () => {
   const BYTELENARG = 0xc0;
   type Op = { addr: number; opcode: string; p1: number; p2: number; p5: number };
-  // The accounts table's reads of created_at in `query`'s program, in order.
   const createdAtReads = (storage: SqlStorage, query: string, ...params: SqlStorageValue[]) => {
     const [{ rootpage }] = storage
       .exec<{ rootpage: number }>("SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'accounts'")

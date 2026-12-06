@@ -34,13 +34,11 @@ import { localSnapshotAtCap, seedEmojiRow } from "./local-emoji-helpers";
 import { ANNOUNCEMENT_JSON } from "./presented-maxima";
 import { getJson } from "./status-helpers";
 
-// RES-3: derive conservative maxima from column and presentation caps; fills witness reachable sizes.
-// Check Store RPC delivery, bounded rendering and query plans with stale statistics.
+// RES-3.
 
 const ORIGIN = "https://kopje.test";
 const id = (n: number) => String(200_000_000_000_000_000n + BigInt(n));
 const bytes = (text: string) => new TextEncoder().encode(text).length;
-// The conservative maxima, derived from the caps (announcement-helpers.ts derivedAnnouncementMaxima).
 const DERIVED = derivedAnnouncementMaxima();
 const DERIVED_MENTIONS = 107_329;
 const DERIVED_TAGS = 53_761;
@@ -63,7 +61,6 @@ async function listed(h: Awaited<ReturnType<typeof announcementHarness>>, token:
   return body;
 }
 
-// The content of `text` with hashtags linked and no mention resolved, as JSON bytes.
 function hashtagContentBytes(text: string): number {
   return jsonBytes(
     renderStatusHtml(parseStatusText(text).segments, {
@@ -73,8 +70,7 @@ function hashtagContentBytes(text: string): number {
   );
 }
 
-// 600 hashtags, then plain characters up to exactly the content budget: the most that fit, by bisection over the
-// count (the content grows with it) up to the parser's MAX_RAW_LENGTH, each count measured through the renderer.
+// 600 hashtags, then plain characters up to exactly the content budget, found by bisection over the count.
 function contentAtCap(): string {
   const tags = "#a ".repeat(600);
   const fits = (pad: number) => hashtagContentBytes(`${tags}${"x".repeat(pad)}`) <= ANNOUNCEMENT_CONTENT_BYTES;
@@ -87,8 +83,6 @@ function contentAtCap(): string {
   return `${tags}${"x".repeat(low)}`;
 }
 
-// A SqlStorage over `real` that hands `capture` the joined EXPLAIN QUERY PLAN of each statement matching `pattern`,
-// then runs the statement.
 function planCapturing(real: SqlStorage, pattern: RegExp, capture: (plan: string) => void): SqlStorage {
   return {
     exec: (query: string, ...params: SqlStorageValue[]) => {
@@ -133,12 +127,12 @@ describe("an announcement’s content (RES-3)", () => {
   it("shows a stored text past the budget escaped, never building its links, within 60,009 bytes", async () => {
     const h = await announcementHarness(["alice"]);
     const u = await seedAccount(h.store, { username: "u", email: "u@example.com" });
-    // 2,048 bytes of profile URL, each & escaped to five bytes in an href.
+    // Each & escapes to five bytes in an href.
     await sql(h.store, "UPDATE accounts SET url = ? WHERE id = ?", `https://r.example/?${"&".repeat(2029)}`, u);
     const text = `日 ${"@u ".repeat(3332)}`;
     expect(bytes(text)).toBe(10_000);
     await seedAnnouncement(h.store, { id: id(1), text });
-    // The largest fallback: 10,000 quotes, each escaped to six bytes.
+    // Each quote escapes to six bytes.
     await seedAnnouncement(h.store, { id: id(2), text: '"'.repeat(10_000) });
     const started = Date.now();
     const [repeated, quoted] = await listed(h, h.users.alice.token);
@@ -150,7 +144,6 @@ describe("an announcement’s content (RES-3)", () => {
     expect(jsonBytes(repeated!.content)).toBe(10_008);
     expect(jsonBytes(quoted!.content)).toBe(60_009);
     expect(ms).toBeLessThan(2000);
-    // A text written within the budget whose mentioned account's url grows later is shown escaped too.
     await sql(h.store, "DELETE FROM announcements WHERE id IN (?, ?)", id(1), id(2));
     await sql(h.store, "UPDATE accounts SET url = NULL WHERE id = ?", u);
     await h.admin.create({ text: "@u ".repeat(30) });
@@ -230,7 +223,6 @@ describe("an announcement’s mentions and hashtags (MD-4)", () => {
     expect(entity!.content).toContain("@<span>m15</span>");
     expect(entity!.content).not.toContain("@<span>m16</span>");
     expect(entity!.content).toContain("@m16@r.example");
-    // 64 references that resolve to nobody, then one that would: never looked up.
     const unknown = Array.from({ length: MAX_MENTION_REFS }, (_, i) => `@x${i}`).join(" ");
     await h.admin.update(entity!.id, { text: `${unknown} @m17@r.example` });
     const [late] = await listed(h, h.users.alice.token);
@@ -254,9 +246,7 @@ describe("an announcement’s mentions and hashtags (MD-4)", () => {
 });
 
 describe("the maxima of an announcement (RES-3)", () => {
-  // Each part at the widest one 10,000-byte text reaches, JSON escapes and NFKC expansion at their worst, as imported
-  // rows (the admin's content check would refuse some of them; the presenter shows them as stored). The viewer, Alice,
-  // has not reacted (`me` is false, a byte longer than true).
+  // Imported rows, which the admin's content check would partly refuse. `me` is false, a byte longer than true.
   async function fills() {
     const h = await announcementHarness(["alice", "bob"]);
     const token = h.users.alice.token;
@@ -269,20 +259,18 @@ describe("the maxima of an announcement (RES-3)", () => {
       measured[key] = Math.max(measured[key] ?? 0, jsonBytes(entity[key]));
       return { announcement, entity };
     };
-    // Content: exactly the budget (the content witness above).
     await part("content", contentAtCap());
-    // Mentions: 16 of the widest accounts, their URLs of backslashes.
     const mentionText = await mentionFill(h.store);
     expect(bytes(mentionText)).toBeLessThanOrEqual(10_000);
     const mentioned = await part("mentions", mentionText);
     expect(mentioned.entity.mentions).toHaveLength(MAX_ANNOUNCEMENT_MENTIONS);
-    // The same with a domain the text spells in Unicode, which IDNA makes 966 ASCII bytes.
+    // IDNA makes the Unicode domain 966 ASCII bytes.
     const idnText = await idnMentionFill(h.store);
     expect(bytes(idnText)).toBeLessThanOrEqual(10_000);
     const idn = await part("mentions", idnText);
     expect(idn.entity.mentions).toHaveLength(MAX_ANNOUNCEMENT_MENTIONS);
     await sql(h.store, "DELETE FROM announcements");
-    // Hashtags: 16 names of 256 three-byte code units after NFKC.
+    // 256 three-byte code units after NFKC.
     const tagged = await part("tags", tagFill());
     expect(tagged.entity.tags.map((t) => t.name.length)).toEqual(Array.from({ length: 16 }, () => 256));
     // Emoji: the local emoji the text references, at their presented bound.
@@ -293,8 +281,7 @@ describe("the maxima of an announcement (RES-3)", () => {
     const emojiText = snapshot.map(([name]) => `:${name}:`).join(" ");
     const emojied = await part("emojis", emojiText);
     expect(jsonBytes(emojied.entity.emojis)).toBe(STATUS_EMOJIS_BYTES);
-    // Reactions: 8 custom emoji of 128-character shortcodes and 512-byte URLs (whose alphabet needs no escape), by
-    // Bob.
+    // 128-character shortcodes and 512-byte URLs whose alphabet needs no escape.
     const shortcodes: string[] = [];
     for (let i = 0; i < 8; i++) {
       const shortcode = `${i}${"s".repeat(127)}`;
@@ -326,7 +313,6 @@ describe("the maxima of an announcement (RES-3)", () => {
     const withReactions = (await listed(h, token)).find((a) => a.id === reacted)!;
     expect(withReactions.reactions).toHaveLength(8);
     measured.reactions = jsonBytes(withReactions.reactions);
-    // The rest: keys, the id, the times at their 24 bytes (a range set), flags at `false`, `read` and "statuses":[].
     const bare = id(++n);
     await seedAnnouncement(h.store, {
       id: bare,
@@ -340,7 +326,6 @@ describe("the maxima of an announcement (RES-3)", () => {
       jsonBytes("") -
       4 * jsonBytes([]);
     await sql(h.store, "DELETE FROM announcements");
-    // The widest of these one text holds together: the hashtags, the emoji, and as many mentions as fit.
     const tags = tagFill();
     const room = 10_000 - bytes(tags) - bytes(emojiText) - 2;
     const fitting = Math.floor((room + 1) / (bytes(mentionText.split(" ")[0]!) + 1));
@@ -370,7 +355,6 @@ describe("the maxima of an announcement (RES-3)", () => {
     }
     expect(DERIVED.entity).toBeLessThanOrEqual(0.85 * ANSWER_BYTES);
     expect(DERIVED.stream).toBeLessThan(512 * 1024);
-    // The list: 16 announcements of the widest combined text, each with 8 reactions, through the real Store RPC.
     for (let i = 0; i < MAX_LIVE_ANNOUNCEMENTS; i++) {
       await seedAnnouncement(h.store, { id: id(100 + i), text: combo });
       await react(id(100 + i));
@@ -391,7 +375,6 @@ describe("the maxima of an announcement (RES-3)", () => {
   }, 120_000);
 
   it("bounds the rows the list reads by per-column maxima, with the RowMeter backstop at that bound", () => {
-    // Each read's widest row, column by column (the bounds ANNOUNCEMENT_ROW_CAPS names), measured as RowMeter does.
     const text = (units: number) => "x".repeat(units);
     const time = text(24);
     const listRow = {
@@ -413,9 +396,7 @@ describe("the maxima of an announcement (RES-3)", () => {
     const list = 16 * rowHeapBytes(listRow) + 16 * rowHeapBytes(dismissal);
     const presentation = 64 * rowHeapBytes(mention) + 1024 * rowHeapBytes(emoji) + 8 * rowHeapBytes(reaction);
     expect(ANNOUNCEMENT_ROW_CAPS).toEqual({ list, presentation });
-    // The heap model ("Heap at 8 MiB"): rows with 25% headroom (the list's, held throughout, and one presentation's at
-    // a time), the presented answer at three times its JSON, and one rendering: the budget, the one segment built
-    // past it and the fallback, two bytes a code unit.
+    // The heap model: docs/engineering.md, "Heap at 8 MiB".
     const answer = DERIVED.list;
     const transient = 2 * (ANNOUNCEMENT_CONTENT_BYTES + 310_064 + 60_009);
     const heap = 1.25 * (list + presentation) + 3 * answer + transient;
@@ -450,9 +431,6 @@ describe("the maxima of an announcement (RES-3)", () => {
 describe("announcement query plans at saturation, with stale statistics", () => {
   it("reads each production query through its index", async () => {
     const h = await announcementHarness(["alice", "bob"]);
-    // Statistics taken while the tables were empty, then 1,000 announcements (8 published, 8 scheduled), 8 names of
-    // 20 local accounts' reactions on each live one, every dismissal, 20,000 remote accounts of one username, and a
-    // journal of 4,096 rows.
     await sql(h.store, "ANALYZE");
     await runInDurableObject(h.store, (_instance, state) => {
       const s = state.storage.sql;
@@ -532,10 +510,8 @@ describe("announcement query plans at saturation, with stale statistics", () => 
     });
     const { seen, round } = plans;
     console.log(JSON.stringify({ event: "announcement-plans", ...seen }));
-    // The 8 due are published, then all 16 published have ended.
     expect(round).toEqual({ published: 8, expired: 16 });
     expect(seen.list).toEqual([expect.stringMatching(/^SCAN a USING INDEX announcements_published$/)]);
-    // The dismissals by key: the primary key, or the announcement's index, which holds the key too.
     expect(seen.read).toEqual([
       expect.stringMatching(
         /^SCAN j VIRTUAL TABLE .* \| SEARCH d USING (PRIMARY KEY|COVERING INDEX announcement_dismissals_announcement) \((account_id=\? AND announcement_id=\?|announcement_id=\? AND account_id=\?)\)$/,
@@ -568,7 +544,6 @@ describe("announcement query plans at saturation, with stale statistics", () => 
       /SEARCH announcements USING (COVERING )?INDEX announcements_scheduled \(scheduled_at<\?\)/,
     );
     expect(seen.round!.join(" / ")).toMatch(/announcements_published/);
-    // The journal's span, each end one seek (journalFull).
     expect(seen.journal).toHaveLength(1);
     expect(seen.journal!.join()).not.toMatch(/SCAN stream_events/);
     expect(seen.live![0]).toMatch(/SCAN announcements USING COVERING INDEX announcements_published/);

@@ -21,8 +21,7 @@ import { appToken, scopedToken } from "./read-helpers";
 import { storeWith } from "./setup-helpers";
 import { community, post } from "./status-helpers";
 
-// WEB-7: the Cache-Control and Vary of every Mastodon API answer (mastodon/caching.ts), as Mastodon's
-// ApplicationController and Api::BaseController set them, with the route table's declarations.
+// WEB-7: as Mastodon's ApplicationController and Api::BaseController set them.
 
 const PRIVATE_HEADER = "private, no-store";
 const SHORT = "max-age=15, public, stale-while-revalidate=30, stale-if-error=86400";
@@ -38,7 +37,7 @@ function world(wrapStore?: (store: StoreStub) => StoreStub) {
   return community(["alice", "bob"], "read write follow", { wrapStore });
 }
 
-// bob's token is held by a suspended owner (AUTH-2): the row stays until the suspension's tokens job runs.
+// AUTH-2: the row stays until the suspension's tokens job runs.
 async function suspendBob(h: ApiHarness & { users: Record<"bob", { id: string }> }) {
   await sql(
     h.store,
@@ -73,7 +72,6 @@ describe("the API's private answers", () => {
 
   it("an error answer is private", async () => {
     const h = await world();
-    // A 422 of a write, and the 404 of a route anonymous readers may cache.
     const refused = await h.request("/api/v1/statuses", bearer(h.users.alice.token, json({})));
     expect(headersOf(refused)).toEqual({ status: 422, cacheControl: PRIVATE_HEADER, vary: "Authorization" });
     const missing = await h.request("/api/v1/statuses/999999");
@@ -86,7 +84,6 @@ describe("the API's private answers", () => {
       const response = await h.request(path, bearer("nope"));
       expect(headersOf(response), path).toEqual({ status: 401, cacheControl: PRIVATE_HEADER, vary: "Authorization" });
     }
-    // The admin gate's 403 to a request without a token, under the trend list's own Vary.
     expect(headersOf(await h.request("/api/v1/admin/trends/links"))).toEqual({
       status: 403,
       cacheControl: PRIVATE_HEADER,
@@ -121,12 +118,9 @@ describe("the API's private answers", () => {
 
   it("a maintenance answer is private", async () => {
     const h = await world();
-    // The same Store under a read-only env.
     const readonly = harness(h.store, { MAINTENANCE: "readonly" });
     const refused = await readonly.request("/api/v1/statuses", bearer(h.users.alice.token, json({ status: "hi" })));
-    // The gate answered before any route: no declaration, so no Vary.
     expect(headersOf(refused)).toEqual({ status: 503, cacheControl: PRIVATE_HEADER, vary: null });
-    // The branch ran: reads still answer, with their route's caching.
     expect(headersOf(await readonly.request("/api/v1/instance"))).toEqual({
       status: 200,
       cacheControl: LONG,
@@ -194,7 +188,7 @@ describe("the API's public answers", () => {
       const response = await h.request(path, { headers: { authorization } });
       expect(headersOf(response), label).toEqual({ status, cacheControl: PRIVATE_HEADER, vary: "Authorization" });
     }
-    // An empty header is none, as Rails' present? reads it.
+    // Rails' present? reads an empty header as none.
     expect(headersOf(await h.request(path, { headers: { authorization: "" } }))).toEqual({
       status: 200,
       cacheControl: SHORT,
@@ -222,7 +216,7 @@ describe("the API's public answers", () => {
     const h = await world();
     await suspendBob(h);
     for (const path of ["/api/v1/instance", "/api/v2/instance", "/api/v1/instance/rules"]) {
-      // A suspended owner's token too: these routes read no token (AUTH-2), so every caller gets the same answer.
+      // AUTH-2: these routes read no token.
       for (const init of [{}, bearer(h.users.alice.token), bearer(h.users.bob.token), bearer("invalid")]) {
         expect(headersOf(await h.request(path, init)), path).toEqual({ status: 200, cacheControl: LONG, vary: null });
       }
@@ -302,7 +296,7 @@ describe("answers left as they are", () => {
     const health = await h.request("/api/v1/streaming/health");
     expect(headersOf(health)).toEqual({ status: 200, cacheControl: PRIVATE_HEADER, vary: null });
     for (const path of ["/api/v1/streaming", "/api/v1/streaming/public"]) {
-      // Not an upgrade: Mastodon's streaming server's 404, with no Cache-Control.
+      // Mastodon's streaming server's 404 has no Cache-Control.
       expect(headersOf(await h.request(path)), path).toEqual({ status: 404, cacheControl: null, vary: null });
     }
   });
@@ -336,8 +330,7 @@ describe("the route table's declarations", () => {
       ].toSorted(),
     );
     expect(declared(ANONYMOUS)).toHaveLength(23);
-    // Of them, the collections reads (cache_if_unauthenticated! in CollectionsController#index and #show and
-    // InCollectionsController#index).
+    // Mastodon's cache_if_unauthenticated! (CollectionsController#index, #show, InCollectionsController#index).
     expect(declared(ANONYMOUS).filter((name) => name.includes("collections"))).toEqual([
       "GET /api/v1/accounts/:id/collections",
       "GET /api/v1/accounts/:id/in_collections",
@@ -351,7 +344,6 @@ describe("the route table's declarations", () => {
       "GET /api/v1/admin/trends/links",
       "GET /api/v1/admin/trends/statuses",
     ]);
-    // Every other route is private.
     expect(declared(PRIVATE)).toHaveLength(ROUTES.length - 41);
   });
 
@@ -372,7 +364,6 @@ describe("the route table's declarations", () => {
     expect(() => mastodonApi(deps, [{ ...emojis, caching: EVERYONE }], new Map())).toThrow(
       "GET /api/v1/custom_emojis reads a token: it cannot be cached for everyone",
     );
-    // The branch ran on a route that reads none.
     expect(() => mastodonApi(deps, [{ ...emojis, access: "public", caching: EVERYONE }], new Map())).not.toThrow();
   });
 });
