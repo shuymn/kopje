@@ -63,7 +63,8 @@ restored Store may admit one more upload beside each container it no longer know
 slot stays busy until its job's deadline, or, once granted, until its processor confirms the container stopped (at
 most 24 hours).
 
-Custom emoji are never deleted, disabled ones included (`kopje-admin emoji`), so every version's original is in every
+Custom emoji are never deleted, disabled ones included (`kopje-admin emoji`; the reason is MEDIA-5 in
+[threat-model.md](threat-model.md)), so every version's original is in every
 backup's index for good, copied once per destination. After a restore, the rebuild re-encodes every version at two
 Images transformations each, charged to `IMAGES_MONTHLY_TRANSFORMS` (500 versions use 1,000), and reports an image past
 the emoji limits as `failed` (`emoji-*`) for the operator.

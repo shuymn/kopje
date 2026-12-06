@@ -423,7 +423,7 @@ The admin suspends a remote account (R38, `src/domain/remote-suspension.ts`), as
 
 - It is unavailable from the suspension's commit, listed under `status=suspended`, and unsuspended through
   `POST .../unsuspend` (403 when the instance did not suspend it). Kopje does not fetch the account again at
-  unsuspension, as Mastodon does.
+  unsuspension, as Mastodon does: not built yet, until an operator needs an unsuspended profile current at once.
 - A job resolves the reports frozen at the suspension (VIS-29's fence), then ends the account's accepted follows of
   local accounts up to the follow frozen at the suspension, each with a withdrawing `Reject` (VIS-3) to the follower's
   current personal inbox alone, as Mastodon sends it (`inbox_url`): a Follow's answer matters to the follower's server
@@ -442,9 +442,10 @@ The admin suspends a remote account (R38, `src/domain/remote-suspension.ts`), as
 
 Inbound, a verified document of an individually suspended actor updates only its inboxes, so the job's `Reject` reaches
 a current inbox. Then only its `Delete`, `DeleteActor`, `Undo` and `Reject` apply, which only remove state; anything
-else is ignored (reason `actor-suspended`). Mastodon also applies its `Update`; Kopje does not. Through the API,
-following an unavailable account answers 404, and so do authorizing and rejecting its request. Nothing of an unavailable
-account's profile, keys, domain or statuses is stored or refreshed, on any path.
+else is ignored (reason `actor-suspended`). Mastodon also applies its `Update`; Kopje does not, since a suspended
+actor's activities pass only when they remove state and its profile is shown redacted (R1). Through the API, following
+an unavailable account answers 404, and so do authorizing and rejecting its request. Nothing of an unavailable account's
+profile, keys, domain or statuses is stored or refreshed, on any path.
 
 ### Local custom emoji
 
@@ -632,11 +633,13 @@ The instance's domain policy (Mastodon's `DomainBlock`) is written by `src/domai
 in one transaction that fetches nothing. A block names a normalized domain with severity `suspend` or `noop`.
 
 - **The admin API.** The OAuth admin (VIS-29) manages blocks through `/api/v1/admin/domain_blocks`, each write logged.
-  Beyond Mastodon's refusals, a create or update answers 422 for severity `silence` (not built; also Mastodon's default
-  when none is sent) and for a comment longer than `MAX_BLOCK_COMMENT`. On create, a raw domain longer than
-  `MAX_DOMAIN_INPUT` is refused before normalizing, a normalized one past Mastodon's 255 characters or 63 per label is
-  invalid, and one deeper than `MAX_BLOCK_LABELS` is refused. `reject_reports` refuses inbound Flags whose reporter's
-  stored domain the block rules (R34). `obfuscate` changes only how the public list shows the domain.
+  Beyond Mastodon's refusals, a create or update answers 422 for severity `silence` (also Mastodon's default when none
+  is sent), since refusing is safer than accepting a block without effect; silencing is not built yet, until an operator
+  needs a temporary restriction. A create or update also answers 422 for a comment longer than `MAX_BLOCK_COMMENT`. On
+  create, a raw domain longer than `MAX_DOMAIN_INPUT` is refused before normalizing, a normalized one past Mastodon's
+  255 characters or 63 per label is invalid, and one deeper than `MAX_BLOCK_LABELS` is refused. `reject_reports` refuses
+  inbound Flags whose reporter's stored domain the block rules (R34). `obfuscate` changes only how the public list shows
+  the domain.
 - **reject_media** (Mastodon's `DomainBlock.reject_media?`): read from the domain's ruling block, so a nearer block
   without it exempts its subdomains. It decides no visibility, only what is cached and shown, by the account's stored
   domain alone, as Mastodon judges `account.domain`. From the block's commit no file of such an account, nor of an

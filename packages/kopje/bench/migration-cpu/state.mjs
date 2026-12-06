@@ -27,8 +27,8 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-// The month's routine ceiling on the harness's estimated rows written (A6), and the estimate when a range's tables
-// cannot be read.
+// The month's routine ceiling on the harness's estimated rows written (A6; its reason is in RELEASING.md), and the
+// estimate when a range's tables cannot be read.
 export const MONTH_LIMIT_ROWS = 5_000_000;
 export const UNKNOWN_ESTIMATE_ROWS = 2_000_000;
 
