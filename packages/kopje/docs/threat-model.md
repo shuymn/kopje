@@ -3645,7 +3645,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 
 - **RES-1: input is bounded before it is parsed.** Every body, text field and fetched document has a raw cap that
   applies before it is parsed or counted. A post or an edit is admitted only while its activities fit RES-3's
-  `DELIVERY_BYTES`; that bounds admission, not every send.
+  `DELIVERY_BYTES`; that bounds admission, not every send: a personal copy to a restored addressee whose actor id is
+  past `ACTOR_URI_LIMIT` can pass it, and is sent and logged (RES-3).
   - Bodies: API parameter bodies and inbox bodies stop at 1 MiB, by `Content-Length` or while streaming. _Enforced
     (main):_ `src/platform/body.ts`, `src/mastodon/params.ts`; `test/gate.test.ts` ("refuses an inbox body over 1 MiB",
     "stops reading a streamed inbox body").
@@ -3658,9 +3659,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     plus two files and refuses one byte more"), `test/profile-api.test.ts`.
   - Parameter trees: a JSON body, the query and a form body are each refused past 10,000 parameter paths, 2,097,152 code
     units of key names or 32 levels of nesting, charged before each key is built; the query and a urlencoded body also
-    past Rack's 4 MiB and 4,096 fields, and a multipart body at its 4,096th part or 128th file part. _Enforced (main):_
-    `src/platform/rails-params.ts`; `test/params.test.ts`, `test/param-shapes.test.ts`. A query that a route reads
-    through Hono on its own (`/api/v1/accounts/lookup`, `/api/oembed`, `/api/v1/peers/search`, the public pages,
+    past Rack's 4 MiB and 4,096 fields, and a multipart body at its 4,096th part or 128th file part. The query beside a
+    JSON body, or a body of any other type, is also bounded by Workers' 16 KB URL limit in production. _Enforced
+    (main):_ `src/platform/rails-params.ts`; `test/params.test.ts`, `test/param-shapes.test.ts`. A query that a route
+    reads through Hono on its own (`/api/v1/accounts/lookup`, `/api/oembed`, `/api/v1/peers/search`, the public pages,
     `/login`, `/auth/callback`, `/settings`, the admin pages): _Gap._
   - Local text: status text and its warning as sent are refused past 10,000 code units in the Store before blank text is
     judged, and a local bio past the same bound before its links are counted. _Enforced (main):_
@@ -3726,13 +3728,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     time"), `test/image-bytes.test.ts` ("walks a worst-case file at the upload bound"), `test/html.test.ts` ("at the raw
     cap within a generous time", "at the stored cap within a generous time"), the latter at `STORED_HTML_LIMIT`
     (HTML-1).
-  - Scans by index, with no backtracking pattern: stripping (`src/platform/strip.ts`), a card's CDATA lines
-    (`removeCdataJunk`), parameter nesting (`src/platform/rails-params.ts`), data URIs (`src/platform/data-uri.ts`), a
-    host's trailing dots (`hostDomain`) and usernames (`USERNAME`, `REMOTE_USERNAME`). _Enforced (main):_
-    `src/platform/domain-name.ts`, `src/platform/identity-bounds.ts`; `test/accounts.test.ts`, `test/polls.test.ts`,
-    `test/error-pages.test.ts`, `test/link-details.test.ts`, `test/param-shapes.test.ts`,
-    `test-node/cutover-convert.test.ts`, `test/host-trailing-dots.test.ts`, `test/username.test.ts`,
-    `test/interaction.test.ts`.
+  - Scans by index, with no backtracking pattern: stripping, a card's CDATA lines, parameter nesting, data URIs, a
+    host's trailing dots and usernames. _Enforced (main):_ `src/platform/strip.ts`, `src/platform/rails-params.ts`,
+    `src/platform/data-uri.ts`, `src/platform/domain-name.ts`, `src/platform/identity-bounds.ts`;
+    `test/accounts.test.ts`, `test/polls.test.ts`, `test/error-pages.test.ts`, `test/link-details.test.ts`,
+    `test/param-shapes.test.ts`, `test-node/cutover-convert.test.ts`, `test/host-trailing-dots.test.ts`,
+    `test/username.test.ts`, `test/interaction.test.ts`.
   - Interaction policies: each half of a `canQuote` or `canFeature` is read whole, as Mastodon reads it, within
     `MAX_JSON_NODES`. _Enforced (main):_ `src/federation/remote-status.ts`, `src/domain/remote-actors.ts`;
     `test/quote-authoring.test.ts`, `test/feature-approval.test.ts`.
@@ -3854,8 +3855,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     bytes reads as `''`; at most 4 attachments, 200 mentions, 70 hashtags and 100 poll choices of 1,000 code points a
     status, each cap reading only its own rows through an index of shown rows; an edit snapshot's media within
     `EDIT_MEDIA_BYTES`; a conversation's first 12 participants; every URL within its bound as serialized. _Enforced
-    (main):_ `test-node/bounded-columns.test.ts` (an architectural aid; the aggregate response tests prove the budgets),
-    `test/status-bounds.test.ts`.
+    (main):_ `test-node/bounded-columns.test.ts`, `test/status-bounds.test.ts`.
   - A local status's `application` shows a name of at most 60 code points and a website that is a well-formed http(s)
     URL within 2,000 bytes holding none of the characters listed in [mastodon-deviations.md](mastodon-deviations.md),
     "Instance and apps", else null; registration refuses the same websites. _Enforced (main):_ `isAppWebsite` in
@@ -3946,13 +3946,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   retry; real processing errors count against `max_retries`. _Enforced (main):_ `src/jobs/queue.ts`; `test/gate.test.ts`
   ("spool consumer").
   - Deliveries: _Enforced (main):_ a delivery gives up after 15 attempts (`min(30s·2^n, 12h)`) or at once on a permanent
-    answer (Mastodon's rule: 4xx but 401, 408 and 429, and 501), judged on the RFC 9421 retry's answer after a
-    draft-cavage 400 or 401 (NET-2). A 404, 405 or 410 can move an eligible delivery to the personal inbox on the same
-    origin (`personalFallback`, `forwardFallback`). In maintenance nothing is claimed. Given-up rows are listed and
-    retried through `/admin/deliveries` and `kopje-admin deliveries`; a superseded activity is never sent again (409
-    `superseded`). `src/domain/deliveries.ts`, `src/jobs/deliver.ts`; `test/deliveries.test.ts`,
-    `test/delivery-post.test.ts`, `test/delivery-regressions.test.ts`, `test/delivery-verify.test.ts`,
-    `test/follow-answers.test.ts`, `test/cli.test.ts`.
+    answer (Mastodon's rule: 4xx but 401, 408 and 429, and 501; Mastodon also treats 401 as permanent for a permanently
+    unavailable sender), judged on the RFC 9421 retry's answer after a draft-cavage 400 or 401 (NET-2). A 404, 405 or
+    410 can move an eligible delivery to the personal inbox on the same origin (`personalFallback`, `forwardFallback`).
+    In maintenance nothing is claimed. Given-up rows are listed and retried through `/admin/deliveries` and `kopje-admin
+    deliveries`; a superseded activity is never sent again (409 `superseded`). `src/domain/deliveries.ts`,
+    `src/jobs/deliver.ts`; `test/deliveries.test.ts`, `test/delivery-post.test.ts`, `test/delivery-regressions.test.ts`,
+    `test/delivery-verify.test.ts`, `test/follow-answers.test.ts`, `test/cli.test.ts`.
   - Unavailable hosts (deviation: `docs/mastodon-deviations.md`, "Unavailable delivery hosts"): _Enforced (main):_ a
     host whose deliveries failed by its own doing on 7 UTC days since its last success is unavailable, as Mastodon's
     `DeliveryFailureTracker` marks it; Kopje's own failures (resolver, key, signing, deadline, budget) never count. A
@@ -3971,9 +3971,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     logged (`kopje.jobs.family.failed`) and stops no other; a Store refusal ends the round and counts nothing. A call
     the platform terminates fails its own family only. `jobsRound` in `src/jobs/queue.ts`; `test/job-families.test.ts`.
   - Inbound jobs: _Enforced (main):_ each batch of a purge, `Move` or status deletion runs in its own savepoint
-    (`runJobBatch`, `isolated` in `src/domain/job-attempts.ts`); a batch that throws a recoverable error or stalls is
-    rolled back alone and recorded, runs again after 5, 10, 20, 40 and 80 minutes, and parks at the
-    `MAX_JOB_ATTEMPTS`th; one that advances makes the job fresh. Maintenance counts no attempt. A parked job fails safe:
+    (`src/domain/job-attempts.ts`); a batch that throws a recoverable error or stalls is rolled back alone and recorded,
+    runs again after 5, 10, 20, 40 and 80 minutes, and parks at the `MAX_JOB_ATTEMPTS`th; one that advances makes the
+    job fresh. Maintenance counts no attempt. A parked job fails safe:
     a deletion keeps its status hidden, a purge keeps the account unavailable. `test/inbound-job-isolation.test.ts`.
   - Accepted: a termination no code catches (a CPU or memory limit, an isolate reset) records nothing, so its batch runs
     again next round, confined to its family; an imported job already parked whose status was never hidden leaves it
@@ -4131,18 +4131,22 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - Fetch budget: _Enforced (main):_ one request's fetches share 8 fetches (documents, contexts, redirect hops and RFC
     9421 retries), 2 MiB and 15 seconds; running out answers 503 and records nothing, so the spooled copy retries. An
     actor's keys: at most `MAX_PUBLIC_KEYS` entries of each property imported, at most 40 imports to read an actor and
-    20 keys stored; a request is verified at most twice. `requestBudget` in `src/federation/loader.ts`, `verify` in
-    `src/federation/inbound.ts`; `test/loader.test.ts`, `test/remote-actor-view.test.ts`,
-    `test/inbox-key-forms.test.ts`.
+    20 keys stored; a key listed by reference is not fetched; a request is verified at most twice. `requestBudget` in
+    `src/federation/loader.ts`, `verify` in `src/federation/inbound.ts`; `test/loader.test.ts`,
+    `test/remote-actor-view.test.ts`, `test/inbox-key-forms.test.ts`.
   - Collection syncs: _Enforced (main):_ each round runs one sync within its own budget, at most
     `COLLECTION_SYNCS_PER_ROUND` a call; each part fits one budget with a redirect or retry on each document, the
     network part's documents within `NETWORK_CAPS`. One generation makes at most 632 requests, and each stored source
     document leads to at most 2 generations, 1,264 requests and 40 pins, since a stored destination of a move chains no
     further. `src/federation/collections.ts`, `src/domain/remote-collections.ts`; `test/remote-collections.test.ts`.
   - Accepted: a document needing both a redirect and the RFC 9421 retry can spend a round before its part is read, the
-    part retried until `MAX_SYNC_ATTEMPTS`; no policy limits how often an actor's document is stored, but pending work
-    coalesces per actor. A move's destination is read once a read claim, as the instance actor (DATA-7), with no
-    redirect.
+    part retried until `MAX_SYNC_ATTEMPTS`; only a server that refuses draft-cavage needs the retry, and Mastodon 4.7,
+    Fedify and Misskey accept it. No policy limits how often an actor's document is stored, but pending work coalesces
+    per actor.
+  - A move's destination is read once a read claim, as the instance actor (DATA-7), with no redirect; its WebFinger
+    answers share the round's fetches, bytes and deadline. Accepted: a destination whose WebFinger answers redirect
+    several times, together pass the bytes left, or whose document names contexts that are not preloaded spends the
+    round as a failure that may pass, and is given up with the read.
   - The collections part reads the `featuredCollections` root and at most `FEATURED_COLLECTION_PAGES` pages under
     `COLLECTIONS_CAPS`, keeps at most `MAX_REMOTE_COLLECTIONS` collections of `MAX_REMOTE_ITEMS` embedded items, fetches
     no URI-only entry, and deletes other stored collections only after a complete read, a local member's row excepted
@@ -4249,9 +4253,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     platform closes a silent hibernated socket after about 6,010 s with no close frame; Kopje sends no server ping, and
     clients reconnect as Mastodon's do.
   - The held-output bound rests on premises no runtime contract enforces: the allocator assumption, allowances derived
-    from workerd's and KJ's source, the idle measurement and the heap model. `bench:held-output` measured production's
-    unexposed accounting (64 MiB held undetected, a reset near 208 MiB). A reading client is closed after its lifetime
-    allowance ([mastodon-deviations.md](mastodon-deviations.md), "Streaming output").
+    from workerd's and KJ's source, the idle measurement and the heap model. A reading client is closed after its
+    lifetime allowance ([mastodon-deviations.md](mastodon-deviations.md), "Streaming output").
   - Announcements: _Enforced (main):_ the cron's round publishes at most the 16 due and takes down the 16 ended in one
     transaction; a delete writes at most `ANNOUNCEMENT_DELETE_ROWS`, refused before it passes it.
     `test/admin-announcements.test.ts` ("the cron’s round", "an announcement’s delete").
@@ -4272,8 +4275,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     walks the plan shows as a search.
   - Statement depth: _Enforced (main):_ every statement the Workers suites run prepares at `CTE_GUARD_LIMIT`, 4 below
     workerd's limits on expression depth and on tables numbered before a CTE reference (`test-node/sql-depth.ts`,
-    `test/sql-cursor-calibration.test.ts`); rewritten statements match the previous runtime's rows and work
-    (`test/main-runtime/policy.witness.test.ts`, `test-node/shown-walk-work.test.ts`).
+    `test/sql-cursor-calibration.test.ts`).
   - Filtering before `LIMIT`: _Enforced (main):_ `src/domain/timelines.ts` (_Gap: untested_); the tag feed reads only
     public statuses' hashtags (`status_tags.public`), each requested tag in id order from the cursor, so a page reads
     the same rows however long the tag's history (`test/policy-bounds.test.ts`, `test/tag-timeline.test.ts`).
@@ -4298,9 +4300,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - Instance and hashtag reads: _Enforced (main):_ the peers list seeks each next domain; the public block list reads
     suspend blocks in chunks of 500 from `instance_domain_blocks_public`; a tag's history reads seven days of public
     statuses by index and at most 20 entries a hashtag in a list (200 for trends lists); familiar followers read at most
-    10,000 of the viewer's follows; suggestions judge at most 10,000 candidates. `test/instance-reads.test.ts`,
-    `test/tag-history-bounds.test.ts`, `test/tags.test.ts`, `test/account-reads.test.ts`,
-    `test/suggestions-bounds.test.ts`.
+    10,000 of the viewer's follows (above Mastodon's default follow limit of 7,500); suggestions judge at most 10,000
+    candidates. `test/instance-reads.test.ts`, `test/tag-history-bounds.test.ts`, `test/tags.test.ts`,
+    `test/account-reads.test.ts`, `test/suggestions-bounds.test.ts`.
   - _Gap:_ suggestions read every hashtag row of the newest 1,000 own statuses of the year, and nothing caps a status's
     hashtag rows (an import any number); a cap in the statement read more for every status a local post can write, so it
     waits for an index or a bound at the edges.
@@ -4314,8 +4316,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `test/notification-group-budgets.test.ts`, `test/policy-bounds.test.ts`.
   - Accepted ([mastodon-deviations.md](mastodon-deviations.md), "Grouped notifications"): a group counts at most
     `GROUP_COUNT`; a walk that meets more than `GROUP_WALK` ends with the groups found; a page over its budget holds its
-    proven prefix (`provenPrefix`) or its first group alone. Measured on a deployed instance: about 0.3 s to 1.1 s of
-    Store CPU for a page at the budget.
+    proven prefix (`provenPrefix`) or its first group alone.
   - Clearing and dismissing notifications hide what they remove from every read at once (`keptFloorSql`, migration
     `0023_notification_clears`) and delete it in batches of 2,000. _Enforced (main):_ `src/domain/audience.ts`;
     `test/notification-clears.test.ts`. _Gap:_ until a large dismissed group is deleted, a walk that reaches what is
@@ -4443,13 +4444,15 @@ local status addresses at most `MAX_LOCAL_ADDRESSED` accounts, which the cutover
 (`src/platform/identity-bounds.ts`). What the author writes is sent within `DELIVERY_BYTES` (983,040:
 `INBOX_BODY_LIMIT`, the 1 MiB that Kopje's and Mastodon's inboxes accept, less 64 KiB): a post, schedule or content edit
 whose Create, QuoteRequest or Update would pass it for a copy to an addressee within `ACTOR_URI_LIMIT` is refused with
-the text-length error, writing nothing (`deliveredBytes` in `src/domain/deliveries.ts`; `test/delivery-bound.test.ts`).
+the text-length error, writing nothing; the measure reserves `PERSONAL_COPY_BYTES` for a personal copy of an activity
+that is not immutable (`deliveredBytes` in `src/domain/deliveries.ts`; `test/delivery-bound.test.ts`).
 A converted or imported row is not refused: with every part at its bound, its Create is 76% of `OUTBOX_BYTES`.
 
-- What the author does not start (a scheduled publication, a quote policy change, the Updates of a poll, stamp,
+- What the author does not start (a scheduled publication, a quote policy change, the Updates of a poll, stamp, policy,
   converted row or grown mentions) is delivered best effort past the bound and logged
-  (`kopje.delivery.oversized_activity`). After an inbox's 413 the copy is sent with its Note by id only when smaller
-  (`bodyFor`; `test/delivery-reference.test.ts`).
+  (`kopje.delivery.oversized_activity`, `copy` `any`). So is a personal copy to an imported addressee whose actor id is
+  past `ACTOR_URI_LIMIT` (`copy` `personal`, logged when a confirmation prepares it, before signing). After an inbox's
+  413 the copy is sent with its Note by id only when smaller (`bodyFor`; `test/delivery-reference.test.ts`).
 - Accepted: a restored status's quoted uri, which no CHECK bounds, can make a Create larger than a Durable Object row,
   so its scheduled publication fails and is dropped at its fifth attempt; grown mention urls make the rendered-content
   check drop it.
@@ -4464,35 +4467,20 @@ answer that presents statuses at most `STATUS_ANSWER_BYTES` (RES-3), since every
 - Presented objects take at most three times their JSON bytes (an assumption, as workerd exposes no heap to measure):
   the admitted answer's 25.2 MB (23.45 MB at `STATUS_ANSWER_BYTES`), the first rejected item's three times its JSON.
   Shared string instances are not credited.
-- An item is measured without building its JSON (`jsonBytes` in `src/domain/answer-budget.ts`), and a stream payload
-  without encoding it twice (`encodedTwiceBytes`).
 
-Chunks. `statusStream` (`src/domain/status-presenter.ts`) reads an answer's statuses in chunks, each presented only when
-admission reaches it. A chunk is planned by R, an upper bound on one status's row heap under the model, computed in SQL
-(`statusRowBoundSql` in `src/domain/status-rows.ts`) from the column maps every hydrate query uses
-(`src/db/columns.ts`), so it cannot drift from what is read. A chunk holds statuses while their R sums to its target:
-`PAGE_CHUNKS` for pages, contexts, search and lookups, `LARGE_ITEM_CHUNKS` for grouped notifications and admin reports.
-
-- A chunk of several is read through a `RowMeter` (`src/db/sql.ts`) capped at the target, so only a term R misses passes
-  it; the chunk is then dropped, `kopje.presenter.row-cap-exceeded` logged and its statuses read one at a time.
-- The meter bounds the rows a chunk's queries return, past the cap by at most the row that passed it (at most 1.20 MB,
-  measured: a poll of 100 choices of 1,000 escaped characters); it does not bound SQLite's caches and scratch or garbage
-  awaiting collection. No hydrate query sorts a chunk's payload. `test/status-rows.test.ts`.
-- R never understates the meter's count; it overstates non-ASCII text (up to three times for CJK) and so plans such
-  chunks smaller. The packing workload and timings are in `test/status-rows.test.ts`.
-
-| Page                                                                    | Chunks of 2          | Planned             | One chunk          |
-| ----------------------------------------------------------------------- | -------------------- | ------------------- | ------------------ |
-| Ordinary: short posts with a hashtag and a mention, every other a quote | 220 queries, 9.1 ms  | 12 queries, 6.8 ms  | 11 queries, 5.6 ms |
-| Realistic: 5,000 Japanese characters, a poll of 4, 4 described media    | 200 queries, 11.3 ms | 41 queries, 10.1 ms | 10 queries, 8.6 ms |
+Chunks. An answer's statuses are read in chunks whose row heap is planned within `PAGE_CHUNKS` (pages, contexts, search
+and lookups) or `LARGE_ITEM_CHUNKS` (grouped notifications and admin reports). A chunk's rows are metered at its target,
+past the cap by at most the row that passed it (at most 1.20 MB, measured: a poll of 100 choices of 1,000 escaped
+characters); SQLite's caches and garbage awaiting collection are not bounded by it (`src/domain/status-rows.ts`;
+`test/status-rows.test.ts`).
 
 Peaks, as `test/status-bounds.test.ts` computes them per column: an item's rows are the most heap any fill gives each
 column, with 25% headroom; the largest single row sums each column's largest value the same way (1.20 MB, the escaped
-poll row, which is at least RowMeter's count); the rejected item is three times the item's conservative JSON; the
-admitted answer three times its budget, `STATUS_ANSWER_BYTES` for each answer below (23.45 MB). The test asserts the
-timelines' peaks within half of the Store isolate's 128 MB with at least 4,096 bytes to spare, and the groups' and
-reports' within the whole; `HEAP_PEAKS` in `test/presented-maxima.ts` holds them exactly, and
-`test-node/presented-maxima.test.ts` compares the tables below with it.
+poll row); the rejected item is three times the item's conservative JSON; the admitted answer three times its budget,
+`STATUS_ANSWER_BYTES` for each answer below (23.45 MB). The test asserts the timelines' peaks within half of the Store
+isolate's 128 MB with at least 4,096 bytes to spare, and the groups' and reports' within the whole; `HEAP_PEAKS` in
+`test/presented-maxima.ts` holds them exactly, and `test-node/presented-maxima.test.ts` compares the tables below with
+it.
 
 | Item                                           | Rows, with 25% headroom | Rejected-item objects |
 | ---------------------------------------------- | ----------------------- | --------------------- |
