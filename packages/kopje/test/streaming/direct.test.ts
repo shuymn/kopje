@@ -24,12 +24,8 @@ import {
   subscribed,
 } from "./stream-helpers";
 
-// The `direct` stream and `notifications_merged`. `conversation` is sent when a
-// conversation of the viewer changes, as the conversation list presents it (R33: the row of the viewer, R25), by the
-// owner's change sequence (conversations.stream_seq, from the owner's mark), journaled as one 'conversation' event per
-// owner until it is sent: at most its 20 newest changes each.
-// `notifications_merged` is sent on the transition to no pending accept job, under a notification scope. Absence is
-// proved with the drain barrier.
+// The `direct` stream (R33, R25: one 'conversation' event per owner until sent, at most its 20 newest changes) and
+// `notifications_merged` (on the transition to no pending accept job). Absence is proved with the drain barrier.
 
 type Conversation = { id: string; unread: boolean; last_status: { id: string } | null };
 
@@ -58,10 +54,8 @@ describe("conversation on direct", () => {
     expect(listed.body).toHaveLength(1);
     expect(JSON.parse((await inbox.next((m) => m.event === "conversation")).payload!)).toEqual(listed.body[0]);
     expect(sent?.unread).toBe(true);
-    // Not on the notification socket.
     expect(home.rest().filter((m) => m.event === "conversation")).toEqual([]);
 
-    // Each change observed before the next is written: the reply (unread), then the read.
     const conversation = (m: StreamMessage) =>
       m.event === "conversation" ? (JSON.parse(m.payload!) as Conversation) : null;
     const reply = await post(h, h.users.bob, {
@@ -77,8 +71,6 @@ describe("conversation on direct", () => {
     await drained(h, inbox);
     expect(inbox.rest()).toEqual([]);
 
-    // The reply's delete moves the last status back (the trigger), which is a change; deleting the conversation
-    // sends nothing.
     const removed = await h.request(`/api/v1/statuses/${reply.id}`, bearer(h.users.bob.token, { method: "DELETE" }));
     expect(removed.status).toBe(200);
     await settle(h.store);
@@ -112,7 +104,6 @@ describe("conversation on direct", () => {
     const sent = inbox.rest().filter((m) => m.event === "conversation");
     expect(sent.map((m) => (JSON.parse(m.payload!) as Conversation).last_status?.id)).toEqual([small.id]);
     expect(JSON.parse(sent[0]!.payload!)).toEqual(listed.body.find((c) => c.last_status?.id === small.id));
-    // Under a larger bound, a change of the big one is sent whole.
     const bound = STREAM_LIMITS.payloadBytes;
     STREAM_LIMITS.payloadBytes = 2 * 1024 * 1024;
     try {
@@ -131,7 +122,6 @@ describe("conversation on direct", () => {
   it("coalesces changes written before a turn into one message with the latest state", async () => {
     const h = await community(["alice", "bob"]);
     const inbox = await subscribed(h, h.users.alice.token, "direct");
-    // Two statuses of one conversation join it with no turn between (written straight to the Store).
     const first = await seedStatus(h.store, {
       accountId: h.users.bob.id,
       visibility: "direct",
@@ -160,7 +150,6 @@ describe("conversation on direct", () => {
     const h = await community(["alice", "bob", "carol"]);
     await follow(h, h.users.alice, h.users.bob.id);
     await follow(h, h.users.carol, h.users.bob.id);
-    // A change before alice subscribes: not sent; the mark starts above it.
     await post(h, h.users.bob, { status: "@alice before", visibility: "direct" });
     const inbox = await subscribed(h, h.users.alice.token, "direct");
     await post(h, h.users.bob, { status: "@carol not for alice", visibility: "direct" });
@@ -172,7 +161,6 @@ describe("conversation on direct", () => {
   });
 });
 
-// `count` local accounts (ids 4 then 17 digits, from `start`), each with the token `cap-<id>` (read and write).
 async function owners(h: ApiHarness, count: number, start = 1): Promise<string[]> {
   await sql(
     h.store,
@@ -198,7 +186,6 @@ async function owners(h: ApiHarness, count: number, start = 1): Promise<string[]
   return ids;
 }
 
-// `perOwner` sockets of each owner, subscribed to `direct`, the subscriptions in effect.
 async function directSockets(h: ApiHarness, ids: readonly string[], perOwner = 1): Promise<Inbox[]> {
   const inboxes: Inbox[] = [];
   for (const id of ids) {
@@ -217,8 +204,6 @@ async function directSockets(h: ApiHarness, ids: readonly string[], perOwner = 1
 
 let nextStatus = 700000000000000000n;
 
-// A new conversation of each owner, from a direct status of theirs, written with no turn (straight to the Store).
-// Returns the statuses' ids, by owner.
 async function changed(h: ApiHarness, ids: readonly string[]): Promise<string[]> {
   const statuses = ids.map(() => String(nextStatus++));
   await runInDurableObject(h.store, (_instance, state) => {
@@ -242,19 +227,16 @@ const sentStatus = (status: string) => (m: StreamMessage) =>
   m.event === "conversation" && (JSON.parse(m.payload!) as Conversation).last_status?.id === status;
 
 describe("conversations at the caps", () => {
-  // The busy owner's changes while the others are served (3 in a passing run): a bound, so a failing case stops
-  // writing (keepWriting).
+  // A bound, so a failing case stops writing (keepWriting).
   const STEADY_WRITES = 100;
 
-  // 256 owners, each with a `direct` socket (the instance's cap): a turn's token sweep takes 256 checks of its 512, so
-  // one turn sends only some of the owners' conversations; the journal's position carries the rest to the next.
+  // A turn's token sweep takes 256 checks of its 512, so one turn sends only some of the owners' conversations.
   it("reaches the last of 256 owners, then asks for no further turn", async () => {
     onTestFinished(liftInstanceCap()); // rounds at 256 sockets, not the output cap (RES-6)
     const h = await community(["alice"]);
     const ids = await owners(h, 256);
     const inboxes = await directSockets(h, ids);
     const statuses = await changed(h, ids);
-    // One journal row per owner.
     expect(await sql(h.store, "SELECT count(*) AS n FROM stream_events WHERE kind = 'conversation'")).toEqual([
       { n: 256 },
     ]);
@@ -262,7 +244,6 @@ describe("conversations at the caps", () => {
     for (const [i, inbox] of inboxes.entries()) {
       await inbox.next(sentStatus(statuses[i]!));
     }
-    // Quiescent: once nothing is left, no turn runs or is asked for, and asking again changes nothing.
     const { turns } = await drained(h);
     expect((await drained(h)).turns).toBe(turns);
     expect(inboxes.flatMap((inbox) => inbox.rest())).toEqual([]);
@@ -275,7 +256,6 @@ describe("conversations at the caps", () => {
     const inboxes = await directSockets(h, ids);
     const statuses = await changed(h, ids);
     await h.store.streamTick(BUILD);
-    // The first owner's conversation is sent by the first turn; the last owner's waits for a continuation.
     await inboxes[0]!.next(sentStatus(statuses[0]!));
     const [conversation] = await sql<{ id: string }>(
       h.store,
@@ -287,7 +267,6 @@ describe("conversations at the caps", () => {
       bearer(`cap-${ids[0]!}`, { method: "POST" }),
     );
     expect(read.status).toBe(200);
-    // No drain barrier and no cron: the write's own wakeup and the continuations deliver both.
     await inboxes.at(-1)!.next(sentStatus(statuses.at(-1)!));
     const marked = await inboxes[0]!.next((m) => m.event === "conversation");
     expect((JSON.parse(marked.payload!) as Conversation).id).toBe(conversation!.id);
@@ -317,11 +296,9 @@ describe("conversations at the caps", () => {
     } finally {
       writes = await writing.stop();
     }
-    // The busy owner was still changing when the last of the others was served.
     expect(writes).toBeLessThan(STEADY_WRITES);
     expect(busySockets.filter((inbox) => inbox.isClosed)).toEqual([]);
     await drained(h);
-    // Each of the busy owner's sockets was sent its changes too, each at most once.
     for (const inbox of busySockets) {
       const sent = inbox.rest().map((m) => (JSON.parse(m.payload!) as Conversation).id);
       expect(sent.length).toBeGreaterThan(0);
@@ -329,10 +306,8 @@ describe("conversations at the caps", () => {
     }
   }, 120_000);
 
-  // 10 owners with 16 sockets each, every socket its own token: a turn sweeps 160 tokens and a conversation unit checks
-  // 16, so one turn sends fewer than 20 of an owner's changes and the busy owner's event spans turns. Between turns the
-  // busy owner writes 20 more changes: they go to its next row, behind the other owners', and the event in progress
-  // ends at the ceiling fixed when the fan-out entered it.
+  // A turn sweeps 160 tokens and a conversation unit checks 16, so the busy owner's event spans turns; its 20 later
+  // changes go to its next row, and the event in progress ends at the ceiling fixed when the fan-out entered it.
   it("ends an owner's event at its ceiling while the owner keeps changing, so the owners after it are served", async () => {
     onTestFinished(liftInstanceCap()); // rounds at 256 sockets, not the output cap (RES-6)
     const h = await community(["alice"]);
@@ -376,13 +351,11 @@ describe("conversations at the caps", () => {
     for (const inbox of [...inboxes.values()].flat()) {
       await echo(inbox);
     }
-    // Every other owner's sockets got its conversation within those turns, with no drain barrier asking for more.
     others.forEach((id, i) => {
       for (const inbox of inboxes.get(id)!) {
         expect(inbox.messages.filter(sentStatus(statuses[i]!))).toHaveLength(1);
       }
     });
-    // The busy owner's first event sent its 20 changes once each.
     for (const inbox of inboxes.get(busy!)!) {
       for (const status of first) {
         expect(inbox.messages.filter(sentStatus(status))).toHaveLength(1);
@@ -399,8 +372,7 @@ describe("conversations at the caps", () => {
     const last = inboxes.at(-1)!;
     const arrived = () => last.messages.some(sentStatus(statuses.at(-1)!));
     let turns = 0;
-    // Each turn's continuation fails; the object hibernates; the cron's turn (the same request to the Store's own
-    // stub, awaited here so the test knows it ended) runs again.
+    // Each turn's continuation fails and the object hibernates; the cron's turn, awaited here, runs again.
     STREAM_FAULTS.dropContinuation = () => {};
     try {
       while (!arrived() && turns < 10) {
@@ -415,7 +387,6 @@ describe("conversations at the caps", () => {
     }
     expect(arrived()).toBe(true);
     expect(turns).toBeGreaterThan(1);
-    // Each cron turn went on from the persisted position: a few turns for 256 owners.
     expect(turns).toBeLessThanOrEqual(5);
     await drained(h);
     for (const [i, inbox] of inboxes.entries()) {
@@ -424,8 +395,6 @@ describe("conversations at the caps", () => {
   }, 120_000);
 });
 
-// `count` filtered mentions (direct statuses from `base`, each its own thread) from `sender` to `recipient`, and the
-// request. Returns the request's id.
 async function filtered(h: ApiHarness, recipient: User, sender: string, count: number, base: bigint): Promise<string> {
   await sql(
     h.store,
@@ -464,8 +433,6 @@ async function newRequest(h: ApiHarness, recipient: User, sender: string): Promi
   return row!.id;
 }
 
-// A round of the request jobs (as the jobs round makes it, with the storage's savepoint as the kernel passes it), then
-// the turn it would start.
 async function round(h: ApiHarness): Promise<boolean> {
   const { pending } = await runInDurableObject(h.store, (_instance, state) =>
     state.storage.transactionSync(() =>
@@ -496,7 +463,6 @@ describe("a burst of conversations", () => {
     );
     expect(conversations(inbox).map((c) => c.id)).toEqual(newest.map((row) => row.id).toReversed());
     expect(merged(notified)).toEqual([{ stream: ["user:notification"], event: "notifications_merged", payload: "1" }]);
-    // The acceptance journaled nothing but the merge: its notifications were unfiltered by update.
     expect(turns).toBeGreaterThan(0);
   }, 60_000);
 });
@@ -523,11 +489,9 @@ describe("notifications_merged", () => {
     expect((await act(h, h.users.alice, `/api/v1/notifications/requests/${requests[2]}/dismiss`)).status).toBe(200);
     await drained(h, user, notified);
     expect([merged(user), merged(notified)]).toEqual([[], []]);
-    // Round 1: a's job completes, b's goes on.
     expect(await round(h)).toBe(true);
     await drained(h, user, notified);
     expect([merged(user), merged(notified)]).toEqual([[], []]);
-    // Round 2: b's completes (and c's dismiss).
     expect(await round(h)).toBe(false);
     await drained(h, user, notified);
     expect(merged(user)).toEqual([{ stream: ["user"], event: "notifications_merged", payload: "1" }]);
@@ -549,7 +513,6 @@ describe("notifications_merged", () => {
     expect((await act(h, h.users.alice, `/api/v1/notifications/requests/${request}/accept`)).status).toBe(200);
     await drained(h, notified, statusesOnly);
     expect(merged(notified)).toEqual([]);
-    // A new request from the same sender, dismissed: the accept job is replaced.
     const again = await newRequest(h, h.users.alice, a);
     expect((await act(h, h.users.alice, `/api/v1/notifications/requests/${again}/dismiss`)).status).toBe(200);
     await drained(h, notified, statusesOnly);
