@@ -36,6 +36,9 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - Kopje follows the client API as Mastodon v5.0.0 serves it, the reference release
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md)); it followed v4.7.5.
 - A forwarded LD-signed `Delete` whose `@context` leaves one of its keys undefined is not proven, as in Mastodon 4.7.7.
+- `/api/v2/instance` advertises `api_versions.mastodon` 12, as Mastodon 5.0 does, with `version` still 4.6.1. The
+  official iOS app then shows its home filter menu; a filtered home may take one more pull for each empty page
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Paged status lists with request conditions").
 - `/api/v2/instance` gives `registrations.oauth` false and the OAuth authorization server metadata
   `prompt_values_supported` empty, the fields Mastodon 5.0 adds: Kopje has no sign-up and cannot ask for a new sign-in.
   `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
