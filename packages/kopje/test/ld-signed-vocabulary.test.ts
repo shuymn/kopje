@@ -41,7 +41,8 @@ const options = { documentLoader };
 const process = (active: ActiveContext, local: unknown) => jsonld.processContext(active, local, options);
 const initial = () => jsonld.processContext({}, null, options);
 
-// Mastodon 4.7.7's full_context, as its own compaction writes it (the corpus's readings).
+// Mastodon 4.7.7's full_context, as its own compaction writes it (the corpus's readings); 5.0.0's is the same
+// (context_helper.rb unchanged), which its rows of the corpus show.
 const fullContext = (corpus as { reference: string; mastodon?: Json }[]).find((entry) => entry.mastodon)!.mastodon![
   "@context"
 ] as unknown[];
@@ -78,6 +79,14 @@ describe("ldSignedBodyReadable's tables", () => {
           ? Object.values(value).reduce<number>((sum, member) => sum + values(member), 0)
           : 0);
     expect(FULL_CONTEXT_VALUES).toBe(values(fullContext));
+  });
+
+  it("every compaction of the corpus, by Mastodon 4.7.7 and 5.0.0, is under one full_context", () => {
+    const readings = (corpus as { reference: string; mastodon?: Json }[]).filter((entry) => entry.mastodon);
+    expect(new Set(readings.map((entry) => entry.reference))).toEqual(new Set(["mastodon-4.7.7", "mastodon-5.0.0"]));
+    for (const entry of readings) {
+      expect(entry.mastodon!["@context"], entry.reference).toEqual(fullContext);
+    }
   });
 
   it("the vocabulary is jsonld.js's processing of Mastodon 4.7.7's full_context, restricted to its names", async () => {

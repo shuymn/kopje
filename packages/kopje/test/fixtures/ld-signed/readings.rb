@@ -1,15 +1,19 @@
 # frozen_string_literal: true
 
-# Mastodon's reading of each body proof-shapes.mjs, edge-shapes.mjs or sensitive-shapes.mjs writes, as compact.rb reads
-# a body (ActivityPub::ProcessActivityService#call in v4.7.7: check_jsonld_limits!, compact under full_context,
-# check_jsonld_limits! again, patch_for_forwarding!), with Mastodon's own JsonLdHelper, context_helper.rb and JSON-LD
-# preloads, outside Rails: each context Mastodon would fetch is served from the copy the input carries (Fedify's
-# preloaded one), so it runs with no network. Writes { reference, readings }, one letter per body in order: `c`
+# Mastodon's reading of each body proof-shapes.mjs, edge-shapes.mjs or sensitive-shapes.mjs writes, as
+# ActivityPub::ProcessActivityService#call reads a body its own actor sends: check_jsonld_limits!, compact under
+# full_context, check_jsonld_limits! again, and, in a release whose JsonLdHelper has them (4.7), patch_for_forwarding!
+# and safe_for_forwarding?, with Mastodon's own JsonLdHelper, context_helper.rb and JSON-LD preloads, outside Rails:
+# each context Mastodon would fetch is served from the copy the input carries (Fedify's preloaded one,
+# carried-contexts.rb), so it runs with no network. Writes { reference, readings }, one letter per body in order: `c`
 # compacted, `k` compacted and then refused by the limits (a @graph the compaction wrote: a proof kept something), `r`
-# refused by JSON::LD (Mastodon reads both of those as received, without the signature), `e` any other error (its job
-# raises, and applies nothing). With `sensitive`, also { sensitive }, one letter per body: `t` where the status Mastodon
-# creates from the object it reads is sensitive (Create#process_status, create.rb:115: the object's `sensitive` or
-# false, as its boolean column casts it), `f` where not. Run as each generator says.
+# refused by JSON::LD (Mastodon reads both of those as received, without the signature), `e` an error Mastodon's job
+# raises (a type array json-ld cannot sort: it applies nothing), each only from the step that gives it (the limits, the
+# compaction). Each error is held to expected-errors.json by the body's name (expectations.rb), and a mismatch, an
+# error from another step, or a context asked for that the input does not carry, makes the run write nothing and exit
+# 1. With `sensitive`, also { sensitive }, one letter per body: `t` where the status Mastodon creates from the object
+# it reads is sensitive (Create#process_status, create.rb:115: the object's `sensitive` or false, as its boolean column
+# casts it), `f` where not. Run as each generator says.
 
 require 'bundler/setup'
 require 'json'
@@ -30,43 +34,67 @@ end
 load '/opt/mastodon/lib/mastodon/version.rb'
 load '/opt/mastodon/app/helpers/context_helper.rb'
 load '/opt/mastodon/app/helpers/json_ld_helper.rb'
-# Strong caches: json-ld's weak RDF::Util::Cache lets GC drop a context that its default loader would then try to fetch
-# over the network, which fails offline and turns a `k` or `c` reading into `r` at random indices.
-JSON::LD::Context.instance_variable_set(:@cache, {})
-JSON::LD::Context.instance_variable_set(:@inverse_cache, {})
+load File.join(__dir__, 'carried-contexts.rb')
+load File.join(__dir__, 'expectations.rb')
 
 input = JSON.parse(File.read(ARGV[0]))
-CONTEXTS = input['contexts']
+CarriedContexts.install(input['contexts'], input.fetch('absent', []))
+RELEASE = "mastodon-#{Mastodon::Version.to_a.join('.')}"
+Expected.install(input, RELEASE)
+STAGE = input.fetch('stage')
+PATCHES = JsonLdHelper.method_defined?(:patch_for_forwarding!)
 
 class Reader
   include JsonLdHelper
 
-  def load_jsonld_context(url, _options = {})
-    raise JSON::LD::JsonLdError::LoadingDocumentFailed, "not carried: #{url}" unless CONTEXTS.key?(url)
-
-    document = JSON::LD::API::RemoteDocument.new(JSON.generate(CONTEXTS[url]), documentUrl: url)
-    block_given? ? yield(document) : document
+  # The reading's letter, the body Mastodon reads, and the error its job raises. The service's rescues cover its
+  # limits checks and its compaction only (process_activity_service.rb:23-38): the patch and safe_for_forwarding?
+  # (4.7) run after them, so that an error there raises out of the run.
+  def reading(received)
+    letter, json, error = compaction(received)
+    if letter == 'c' && PATCHES && json['signature'].present?
+      patch_for_forwarding!(received, json)
+      json.delete('signature') unless safe_for_forwarding?(received, json)
+    end
+    [letter, json, error]
   end
 
-  # The reading's letter and the body Mastodon reads.
-  def reading(received)
+  # Each outcome only from the phase that gives it: `k` from the limits (Mastodon::InvalidJsonLdError), `r` from the
+  # compaction (JSON::LD::JsonLdError), `e` from the compaction when json-ld itself raised it; any other raises out.
+  def compaction(received)
+    phase = :limits
     check_jsonld_limits!(received)
+    phase = :compaction
     json = compact(received)
+    phase = :limits
     check_jsonld_limits!(json)
-    patch_for_forwarding!(received, json) if json['signature'].present?
-    ['c', json]
+    ['c', json, nil]
   rescue Mastodon::InvalidJsonLdError
-    ['k', received.without('signature')]
+    raise unless phase == :limits
+
+    ['k', received.without('signature'), nil]
   rescue JSON::LD::JsonLdError
-    ['r', received.without('signature')]
-  rescue StandardError
-    ['e', nil]
+    raise unless phase == :compaction
+
+    ['r', received.without('signature'), nil]
+  rescue StandardError => e
+    raise unless phase == :compaction && e.backtrace&.first&.include?('/lib/json/ld/')
+
+    ['e', nil, e]
   end
 end
 
 reader = Reader.new
-readings = input['bodies'].map { |body| reader.reading(body) }
-output = { reference: "mastodon-#{Mastodon::Version.to_a.join('.')}", readings: readings.map(&:first).join }
+names = input.fetch('names')
+Expected.select(STAGE)
+readings = input['bodies'].each_with_index.map do |body, at|
+  letter, json, error = reader.reading(body)
+  Expected.check(STAGE, names.fetch(at), error)
+  [letter, json]
+end
+CarriedContexts.check!
+Expected.check!
+output = { reference: RELEASE, readings: readings.map(&:first).join }
 if ARGV[1] == 'sensitive'
   boolean = ActiveModel::Type::Boolean.new
   output[:sensitive] = readings.map do |_, json|

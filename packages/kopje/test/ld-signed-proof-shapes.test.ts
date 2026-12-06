@@ -57,16 +57,16 @@ function readLess(proof: unknown): boolean {
 
 // ID-1: Mastodon reads an LD-signed body as received when its compaction fails, which a proof under the data-integrity
 // contexts' @graph container makes it do when JSON-LD's expansion keeps something of the proof; Kopje reads such a body
-// as received only then (proofExpandsToSomething), and as named otherwise. proof-shapes.json is Mastodon 4.7.7's
-// reading of every shape proof-shapes.mjs writes: `c` compacted, `k` refused by the limits after the compaction (the
+// as received only then (proofExpandsToSomething), and as named otherwise. proof-shapes.json is Mastodon 5.0.0's
+// reading (the same letters as 4.7.7's, the patch it removed changing none) of every shape proof-shapes.mjs writes: `c` compacted, `k` refused by the limits after the compaction (the
 // proof kept something), `r` refused by JSON::LD, `e` any other error (its job raises and applies nothing, so that
 // such a body is refused: each is a type array Ruby's json-ld cannot sort, typesSortable). Rule (5) reads only a proof
 // of names given strings, so the second layer is held to Mastodon's reading of every shape alone.
 describe("an LD-signed body with a data-integrity proof, read as Mastodon's compaction keeps the proof (ID-1)", () => {
   const shapes = proofShapes();
 
-  it("proof-shapes.json is Mastodon 4.7.7's reading of each shape", () => {
-    expect(captured.reference).toBe("mastodon-4.7.7");
+  it("proof-shapes.json is Mastodon 5.0.0's reading of each shape", () => {
+    expect(captured.reference).toBe("mastodon-5.0.0");
     expect(captured.readings).toHaveLength(shapes.length);
   });
 
@@ -123,7 +123,7 @@ describe("an LD-signed body with a data-integrity proof, read as Mastodon's comp
   }, 300_000);
 });
 
-// ID-1: edge-shapes.json is Mastodon 4.7.7's reading of each body edge-shapes.mjs writes, where jsonld.js and Mastodon's
+// ID-1: edge-shapes.json is Mastodon 5.0.0's reading (the same as 4.7.7's) of each body edge-shapes.mjs writes, where jsonld.js and Mastodon's
 // json-ld part: a proof holding a key that starts with @ (each keyword of JSON-LD 1.1 and its framing, and strings
 // shaped like one) or a name a line of which is shaped like one ("x\n@abc", defined in the body's context), which
 // Kopje compares only for a node's keywords (comparableProof); and a type array Ruby's json-ld cannot sort (an entry
@@ -132,8 +132,8 @@ describe("an LD-signed body with a data-integrity proof, read as Mastodon's comp
 describe("an LD-signed body where jsonld.js and Mastodon's json-ld part, read no more than Mastodon (ID-1)", () => {
   const shapes = edgeShapes();
 
-  it("edge-shapes.json is Mastodon 4.7.7's reading of each shape", () => {
-    expect(edgeCaptured.reference).toBe("mastodon-4.7.7");
+  it("edge-shapes.json is Mastodon 5.0.0's reading of each shape", () => {
+    expect(edgeCaptured.reference).toBe("mastodon-5.0.0");
     expect(edgeCaptured.readings).toHaveLength(shapes.length);
   });
 

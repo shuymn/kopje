@@ -35,9 +35,10 @@ export function jsonValues(value: unknown): number {
   return values;
 }
 
-// patch_for_forwarding!: each member of the body as received but @context and signature, an object into an object and
-// an array element by element, stopping at the first array whose length the compaction changed.
-function patch(received: Json, compacted: Json): void {
+// patch_for_forwarding! (Mastodon 4.7; 5.0 removed it): each member of the body as received but @context and signature,
+// an object into an object and an array element by element, stopping at the first array whose length the compaction
+// changed.
+export function patch(received: Json, compacted: Json): void {
   for (const [key, value] of Object.entries(received)) {
     if (key === "@context" || key === "signature" || value === null || !Object.hasOwn(compacted, key)) {
       continue;
@@ -62,6 +63,60 @@ function patch(received: Json, compacted: Json): void {
       compacted[key] = value;
     }
   }
+}
+
+// A value's Ruby class as JSON.parse gives it, which safe_for_forwarding? compares (instance_of?): true and false are
+// classes of their own, and a number is an Integer or a Float.
+function rubyClass(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "NilClass";
+  }
+  if (typeof value === "number") {
+    return Number.isInteger(value) ? "Integer" : "Float";
+  }
+  if (typeof value === "boolean") {
+    return String(value);
+  }
+  return Array.isArray(value) ? "Array" : typeof value;
+}
+
+const rubyEqual = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a)
+    ? Array.isArray(b) && a.length === b.length && a.every((item, at) => rubyEqual(item, b[at]))
+    : isMap(a)
+      ? isMap(b) &&
+        Object.keys(a).length === Object.keys(b).length &&
+        Object.keys(a).every((key) => Object.hasOwn(b, key) && rubyEqual(a[key], b[key]))
+      : (a ?? null) === (b ?? null);
+
+// safe_for_forwarding? (Mastodon 4.7; 5.0 removed it): whether every member of the body as received but @context and
+// signature is the patched compaction's, of the same class and equal, an object into an object and an array element by
+// element (Ruby's zip, the compaction's missing elements nil, as a member the compaction lacks is nil: an own member
+// only, so that `constructor` or `__proto__` reads nothing inherited). Where it is not, 4.7 drops the signature from
+// what its handler reads. Its limit: numbers are compared as JavaScript reads them, so that 1 and 1.0 are one Integer
+// and two integers past 2^53 that parse to the same double are equal, where Ruby tells both apart; Ruby's own
+// safe_for_forwarding? decided every pair of the fixtures alike (inbox-signed-forms.test.ts checks each).
+export function safeForForwarding(received: Json, compacted: Json): boolean {
+  return Object.entries(received).every(([key, value]) => {
+    if (key === "@context" || key === "signature") {
+      return true;
+    }
+    const written = Object.hasOwn(compacted, key) ? compacted[key] : undefined;
+    if (rubyClass(value) !== rubyClass(written)) {
+      return false;
+    }
+    if (isMap(value)) {
+      return safeForForwarding(value, written as Json);
+    }
+    if (Array.isArray(value)) {
+      const items = written as unknown[];
+      return value.every((item, at) => {
+        const given = at < items.length ? items[at] : undefined;
+        return isMap(item) ? isMap(given) && safeForForwarding(item, given) : rubyEqual(item, given);
+      });
+    }
+    return rubyEqual(value, written);
+  });
 }
 
 // The compaction under `fullContext` with the signature put back as received (JsonLdHelper#compact); undefined where

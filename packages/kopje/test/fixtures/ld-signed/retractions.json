@@ -1,5 +1,5 @@
 {
-  "reference": "mastodon-4.7.7",
+  "reference": "mastodon-5.0.0",
   "readings": [
     {
       "name": "Undo(Follow), actor as a one-element array",
@@ -263,7 +263,10 @@
     },
     {
       "name": "Delete(status), object as an array of {\"@id\": its id}",
-      "error": "TypeError: no implicit conversion of String into Integer",
+      "reading": {
+        "type": "Delete",
+        "object": "https://mastodon.example/users/bob/statuses/deleted"
+      },
       "inbox": "TypeError: no implicit conversion of String into Integer"
     },
     {
@@ -353,12 +356,24 @@
     },
     {
       "name": "Delete(status), object as a one-element array before to: [null]",
-      "error": "TypeError: no implicit conversion of String into Integer",
+      "reading": {
+        "type": "Delete",
+        "object": "https://mastodon.example/users/bob/statuses/deleted",
+        "object_type": "Tombstone",
+        "object_actor": null,
+        "object_object": null
+      },
       "inbox": "TypeError: no implicit conversion of String into Integer"
     },
     {
       "name": "Delete(status), object as a one-element array after to of carol twice",
-      "error": "TypeError: no implicit conversion of String into Integer",
+      "reading": {
+        "type": "Delete",
+        "object": "https://mastodon.example/users/bob/statuses/deleted",
+        "object_type": "Tombstone",
+        "object_actor": null,
+        "object_object": null
+      },
       "inbox": "TypeError: no implicit conversion of String into Integer"
     },
     {
@@ -374,12 +389,24 @@
     },
     {
       "name": "Delete(status), object as a one-element array after published: [null]",
-      "error": "TypeError: no implicit conversion of String into Integer",
+      "reading": {
+        "type": "Delete",
+        "object": "https://mastodon.example/users/bob/statuses/deleted",
+        "object_type": "Tombstone",
+        "object_actor": null,
+        "object_object": null
+      },
       "inbox": "TypeError: no implicit conversion of String into Integer"
     },
     {
       "name": "Delete(status), object as a one-element array after a target that holds to: [null]",
-      "error": "TypeError: no implicit conversion of String into Integer",
+      "reading": {
+        "type": "Delete",
+        "object": "https://mastodon.example/users/bob/statuses/deleted",
+        "object_type": "Tombstone",
+        "object_actor": null,
+        "object_object": null
+      },
       "inbox": "TypeError: no implicit conversion of String into Integer"
     },
     {
