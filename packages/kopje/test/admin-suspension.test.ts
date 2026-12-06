@@ -41,15 +41,12 @@ import { byText } from "./sort";
 import { community, post, remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 import { signIn } from "./web-helpers";
 
-// Local suspension through the Mastodon admin API (R1, R37, VIS-29; Admin::AccountAction, SuspendAccountService,
-// UnsuspendAccountService and AccountReachFinder of Mastodon 4.5.11): who may act, the action's types, the token
-// fence, the jobs' rounds and their generations, the audience of both Updates, the sender rule, and the Access
-// unsuspension.
+// Local suspension through the Mastodon admin API (R1, R37, VIS-29; Mastodon 4.5.11 Admin::AccountAction,
+// SuspendAccountService, UnsuspendAccountService, AccountReachFinder).
 
 const OWNER = "owner@example.com";
 const ADMIN_SCOPES = "read write admin:read admin:write";
 
-// The owner (the OAuth admin), alice and bob, each signed in; `admin` is the owner's token with the admin scopes.
 async function world(overrides: Record<string, unknown> = {}) {
   const h = await community(["owner", "alice", "bob"], "read write follow", {}, overrides);
   await setSetting(h.store, "admin_email", OWNER);
@@ -63,7 +60,6 @@ async function answer(response: Response): Promise<Answer> {
   return { status: response.status, body: await response.json() };
 }
 
-// POST /api/v1/admin/accounts/:id/action, as a form (Fedilab) or as JSON.
 async function act(
   h: ApiHarness,
   token: string | null,
@@ -82,7 +78,6 @@ async function unsuspend(h: ApiHarness, token: string | null, id: string): Promi
 
 type Sent = { type: string; inbox: string; suspended: boolean; object: unknown };
 
-// Claims and completes every delivery due, until nothing is left; what was sent, in order.
 function drain(store: StoreStub, now = NOW): Promise<Sent[]> {
   return drainDeliveries(
     store,
@@ -134,7 +129,6 @@ describe("the account action and unsuspend: who is answered (R37, VIS-29)", () =
       expect(await act(h, token, alice.id, { type: "none" })).toEqual(forbidden);
       expect(await unsuspend(h, token, alice.id)).toEqual(forbidden);
     }
-    // admin:read, or the user scopes alone, do not cover admin:write:accounts.
     const outside = { status: 403, body: { error: "This action is outside the authorized scopes" } };
     for (const scope of ["read write", "admin:read admin:write:reports"]) {
       const narrow = await userToken(h, OWNER, scope);
@@ -144,7 +138,6 @@ describe("the account action and unsuspend: who is answered (R37, VIS-29)", () =
     expect(await suspendedAt(h.store, alice.id)).toEqual({ suspended_at: null, credential_epoch: 0 });
     expect(await logRows(h.store)).toEqual([]);
 
-    // The admin, through the route's own scope.
     const narrow = await userToken(h, OWNER, "admin:write:accounts");
     expect(await act(h, narrow, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
     expect(await suspendedAt(h.store, alice.id)).toEqual({
@@ -202,14 +195,11 @@ describe("the account action types (Admin::AccountAction)", () => {
       body: { error: "Validation failed: Type can't be blank, Type is not included in the list" },
     });
     expect(await act(h, admin, bob.id, { type: "" })).toMatchObject({ status: 422 });
-    // None of these changed anything or logged.
     expect(await suspendedAt(h.store, bob.id)).toMatchObject({ suspended_at: null });
     expect((await logRows(h.store)).map((row) => [row.action, row.target_type])).toEqual(warned);
-    // An id that is no account's, or a report that does not exist, is not found.
     expect(await act(h, admin, "999999999999999999", { type: "suspend" })).toMatchObject({ status: 404 });
     expect(await act(h, admin, alice.id, { type: "suspend", report_id: "424242" })).toMatchObject({ status: 404 });
     expect(await suspendedAt(h.store, alice.id)).toMatchObject({ suspended_at: null });
-    // AdminAccountActivity's suspend: the type alone, as a form; JSON reads alike.
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
     expect(await act(h, admin, alice.id, { type: "suspend" }, "json")).toEqual({ status: 200, body: {} });
     expect((await logRows(h.store)).map((row) => row.action)).toEqual(["create", "suspend", "suspend"]);
@@ -233,7 +223,6 @@ describe("the account action types (Admin::AccountAction)", () => {
       { id: first, by: h.users.owner.id },
       { id: second, by: null },
     ]);
-    // The warning it gives alice is logged before the resolution (account warnings, below).
     expect((await logRows(h.store)).map((row) => [row.action, row.target_type, row.target_id])).toEqual([
       ["create", "AccountWarning", expect.any(String)],
       ["resolve", "Report", first],
@@ -254,7 +243,6 @@ const warningNotifications = (store: StoreStub) =>
     "SELECT account_id, from_account_id FROM notifications WHERE type = 'moderation_warning' ORDER BY id",
   );
 
-// A report of `target` by bob naming `statuses` (none: an empty status_ids).
 async function fileReport(h: ApiHarness, target: string, statuses: string[] = []): Promise<string> {
   const response = await h.request(
     "/api/v1/reports",
@@ -300,7 +288,6 @@ describe("account warnings (Admin::AccountAction#process_strike! and #process_no
     expect(await suspendedAt(h.store, alice.id)).toMatchObject({ suspended_at: null });
     expect(await logRows(h.store)).toEqual([]);
     expect(await act(h, admin, alice.id, { type: "none", text: atBound }, "json")).toEqual({ status: 200, body: {} });
-    // Whitespace is kept, a number arrives as its JSON text, and absent or null is empty.
     expect(await act(h, admin, alice.id, { type: "none", text: "  two\n" })).toMatchObject({ status: 200 });
     expect(await act(h, admin, alice.id, { type: "none", text: 42 }, "json")).toMatchObject({ status: 200 });
     expect(await act(h, admin, alice.id, { type: "none" })).toMatchObject({ status: 200 });
@@ -336,7 +323,6 @@ describe("account warnings (Admin::AccountAction#process_strike! and #process_no
       expect(await act(h, admin, alice.id, body, "json")).toEqual({ status: 200, body: {} });
       expect((await warnings(h.store)).length - before, JSON.stringify(value)).toBe(warned ? 1 : 0);
     }
-    // The same as a form.
     expect(await act(h, admin, alice.id, { type: "none", send_email_notification: "off" })).toMatchObject({
       status: 200,
     });
@@ -344,7 +330,6 @@ describe("account warnings (Admin::AccountAction#process_strike! and #process_no
     const expected = sent.filter(([, warned]) => warned).length;
     expect(await warnings(h.store)).toHaveLength(expected);
     expect(await warningNotifications(h.store)).toHaveLength(expected);
-    // Every stored warning is logged, empty text included; nothing is logged for one not stored.
     expect((await logRows(h.store)).map((row) => [row.action, row.target_type])).toEqual(
       Array.from({ length: expected }, () => ["create", "AccountWarning"]),
     );
@@ -379,8 +364,7 @@ describe("account warnings (Admin::AccountAction#process_strike! and #process_no
       ["resolve", "Report", report],
       ["create", "AccountWarning", expect.any(String)],
     ]);
-    // A restored report may hold elements the warning's bound refuses (its CHECK judges none): the action succeeds
-    // and the warning keeps no status_ids. An empty list is copied as it is.
+    // A restored report may hold elements the warning's bound refuses: the warning then keeps no status_ids.
     for (const [ids, copied] of [
       ["[1]", null],
       ['["bad"]', null],
@@ -397,7 +381,6 @@ describe("account warnings (Admin::AccountAction#process_strike! and #process_no
 describe("the credential epoch (VIS-29)", () => {
   it("refuses access tokens, codes, web sessions and pushes at once, and still after the unsuspension", async () => {
     const { h, admin, alice, bob } = await world({ VAPID_JWK: VAPID.env });
-    // Alice's API token, a pushing token with its subscription, a code not exchanged yet, and a web session.
     const pushing = await userToken(h, "alice@example.com", "read write push");
     const client = await newClient();
     const subscribed = await h.request(
@@ -419,7 +402,6 @@ describe("the credential epoch (VIS-29)", () => {
     const browser = await signIn(h, "alice@example.com");
     const settings = () => h.request("/settings", { headers: { cookie: browser.cookie } });
     expect((await settings()).status).toBe(200);
-    // Two of alice's statuses, which bob favourites before the suspension and after the unsuspension.
     const statuses = [await post(h, alice, { status: "one" }), await post(h, alice, { status: "two" })];
     const favourited = async (index: number) => {
       const id = statuses[index]!.id;
@@ -436,11 +418,8 @@ describe("the credential epoch (VIS-29)", () => {
     expect((await verify()).status).toBe(403);
     expect((await exchange(h, app, before)).status).toBe(400);
     expect((await settings()).status).toBe(302);
-    // The push queued before the suspension is dropped at its claim.
     expect(await pushes()).toBe(0);
 
-    // Unsuspended a second later, before the tokens job ran: every token and code from before stays refused, as
-    // invalid now.
     h.now.mockReturnValue(NOW + 1000);
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
     expect(await sql(h.store, "SELECT count(*) AS n FROM oauth_tokens WHERE account_id = ?", alice.id)).not.toEqual([
@@ -450,12 +429,10 @@ describe("the credential epoch (VIS-29)", () => {
     expect((await exchange(h, app, after)).status).toBe(400);
     expect((await settings()).status).toBe(302);
     expect((await h.request("/api/v1/push/subscription", bearer(pushing))).status).toBe(401);
-    // A new notification queues no push for the old token, and none is claimed.
     await favourited(1);
     expect(await sql(h.store, "SELECT count(*) AS n FROM push_deliveries")).toEqual([{ n: 0 }]);
     expect(await pushes()).toBe(0);
 
-    // A sign-in after the unsuspension works; the tokens job deletes only the credentials of the earlier epoch.
     const fresh = await userToken(h, "alice@example.com", "read");
     expect((await h.request("/api/v1/accounts/verify_credentials", bearer(fresh))).status).toBe(200);
     await settle(h.store);
@@ -472,7 +449,6 @@ describe("the credential epoch (VIS-29)", () => {
   });
 });
 
-// A SqlStorage that counts the rows each statement reads.
 function countingSql(real: SqlStorage): { sql: SqlStorage; read: () => number } {
   let read = 0;
   const sql = {
@@ -497,9 +473,7 @@ function countingSql(real: SqlStorage): { sql: SqlStorage; read: () => number } 
 
 type Round = { kind: string; phase: string; read: number; wrote: number };
 
-// Runs every job round by round, each in its own transaction, measuring what it reads and writes (total_changes(), so
-// cascades and triggers count). With `retry`, every job is a due retry before each round (one failure behind it), so a
-// round that runs through also writes its retry state's reset; the due retries run in id order.
+// Measured with total_changes(), so cascades and triggers count.
 async function rounds(store: StoreStub, retry = false): Promise<Round[]> {
   const measured: Round[] = [];
   let after = "0";
@@ -579,7 +553,6 @@ describe("the tokens job (RES-6)", () => {
       expect(await sql(h.store, "SELECT count(*) AS n FROM push_deliveries")).toEqual([{ n: 650 }]);
 
       expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
-      // 5 tokens issued after the suspension committed, in its epoch, are not the job's to delete.
       await sql(
         h.store,
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5)
@@ -590,22 +563,17 @@ describe("the tokens job (RES-6)", () => {
         alice.id,
       );
       const tokenRounds = (await rounds(h.store, retry)).filter((round) => round.kind === "tokens");
-      // 601 tokens (alice's sign-in included), 250 subscriptions and 650 pushes: several rounds, each within its
-      // budget.
       expect(tokenRounds.length).toBeGreaterThanOrEqual(Math.ceil((601 + 250 + 650) / TOKEN_ROUND_ROWS));
       for (const round of tokenRounds) {
         expect(round.wrote).toBeLessThanOrEqual(TOKEN_ROUND_ROWS);
         expect(round.read).toBeLessThanOrEqual(6 * TOKEN_ROUND_ROWS);
       }
-      // At the budget: a full round writes its deletions, its job's update and (as a due retry) its reset, the row the
-      // budget keeps for it.
       expect(Math.max(...tokenRounds.map((round) => round.wrote))).toBe(TOKEN_ROUND_ROWS - (retry ? 0 : 1));
       expect(
         await sql(h.store, "SELECT token_hash FROM oauth_tokens WHERE account_id = ? ORDER BY 1", alice.id),
       ).toEqual([1, 2, 3, 4, 5].map((i) => ({ token_hash: `u0000${i}` })));
       expect(await sql(h.store, "SELECT count(*) AS n FROM push_subscriptions")).toEqual([{ n: 0 }]);
       expect(await sql(h.store, "SELECT count(*) AS n FROM push_deliveries")).toEqual([{ n: 0 }]);
-      // The other accounts' tokens are untouched.
       expect((await h.request("/api/v1/accounts/verify_credentials", bearer(bob.token))).status).toBe(200);
     },
     120_000,
@@ -635,7 +603,6 @@ describe("report resolution, bound to the generation", () => {
     await h.request(`/api/v1/admin/reports/${closed}/resolve`, bearer(admin, { method: "POST" }));
     h.now.mockReturnValue(NOW + 1000);
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
-    // After the suspension: the admin reopens one, and a report on alice arrives (only a row can: she is unavailable).
     h.now.mockReturnValue(NOW + 2000);
     expect((await h.request(`/api/v1/admin/reports/${closed}/reopen`, bearer(admin, { method: "POST" }))).status).toBe(
       200,
@@ -665,7 +632,6 @@ describe("report resolution, bound to the generation", () => {
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
     await settle(h.store);
     expect(await states()).toEqual([{ id: first, resolved: 0, by: null }]);
-    // Suspended again: a new generation, whose job resolves what is unresolved at its time.
     const second = await report();
     h.now.mockReturnValue(NOW + 2000);
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
@@ -682,7 +648,6 @@ describe("report resolution, bound to the generation", () => {
     await report();
     h.now.mockReturnValue(NOW);
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
-    // The same request time: the second suspension still gets an epoch of its own.
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
     const generations = await sql<{ generation: number }>(
       h.store,
@@ -692,13 +657,11 @@ describe("report resolution, bound to the generation", () => {
     expect((await suspendedAt(h.store, alice.id))?.credential_epoch).toBe(2);
     await settle(h.store);
     expect((await states()).map((row) => row.resolved)).toEqual([1]);
-    // One Update of each generation was recorded; only the second's carries targets.
     expect(await sql(h.store, "SELECT count(*) AS n FROM moderation_jobs")).toEqual([{ n: 0 }]);
   });
 });
 
 describe("the report fence (R37, VIS-29; concurrency row 21)", () => {
-  // A report of alice's, filed and resolved through the API at `filed` (both before the suspension).
   async function resolvedReport(w: Awaited<ReturnType<typeof world>>, reporter: string) {
     const response = await w.h.request("/api/v1/reports", bearer(reporter, json({ account_id: w.alice.id })));
     const id = (await response.json<{ id: string }>()).id;
@@ -741,8 +704,6 @@ describe("the report fence (R37, VIS-29; concurrency row 21)", () => {
       { id: report, resolved: 0 },
       { id: untouched, resolved: 1 },
     ]);
-    // Each report carries the log row of the admin action that last wrote it: the reopen's, and the suspension's for
-    // the one its round resolved (no row of its own).
     expect(
       await sql(
         w.h.store,
@@ -773,7 +734,6 @@ describe("the report fence (R37, VIS-29; concurrency row 21)", () => {
     const w = await world();
     w.h.now.mockReturnValue(NOW);
     expect(await act(w.h, w.admin, w.alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
-    // Only a row can report alice now (she is unavailable to the API); it carries a clock before the suspension.
     await sql(
       w.h.store,
       `INSERT INTO reports (account_id, target_account_id, status_ids, comment, category, forwarded, uri, created_at)
@@ -806,8 +766,6 @@ describe("the report fence (R37, VIS-29; concurrency row 21)", () => {
     expect(await act(w.h, w.admin, w.alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
     const reached = deferred();
     const gate = deferred();
-    // The jobs a round at a time, each in its own transaction (as runModerationJobs runs them); held once the
-    // suspension job has read its first round of reports.
     const run = (async () => {
       let after = "0";
       let held = false;
@@ -857,8 +815,7 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
     const stale = await remoteAccount(h.store, "stale", "stale.example");
     const requested = await remoteAccount(h.store, "requested", "requested.example");
     const distant = await remoteAccount(h.store, "distant", "distant.example");
-    // C8: a request older than the cutoff whose Accept arrived after it is a recent follow, as Mastodon's Follow is
-    // created at the Accept (accept.rb:27-34, account_reach_finder.rb:34-40).
+    // Mastodon creates the Follow at the Accept (accept.rb:27-34, account_reach_finder.rb:34-40).
     const accepting = await remoteAccount(h.store, "accepting", "accepting.example");
     const acceptingFollow = "https://kopje.test/follows/accepting";
     await sql(
@@ -909,7 +866,6 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
     ]);
 
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
-    // Nothing is sent before the job stages the audience.
     expect(await drain(h.store)).toEqual([]);
     await settle(h.store);
     const reach = [
@@ -932,7 +888,6 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
       reach.map((inbox) => ["Update", inbox, false]),
     );
     expect(restoration[0]!.object).toMatchObject({ preferredUsername: "alice", name: "" });
-    // Staging leaves nothing behind.
     expect(await sql(h.store, "SELECT count(*) AS n FROM moderation_reach")).toEqual([{ n: 0 }]);
     expect(await sql(h.store, "SELECT count(*) AS n FROM outbound_activities")).toEqual([{ n: 0 }]);
   });
@@ -967,12 +922,10 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
       const many = await measure(10_000);
       expect(many.targets).toBe(10_000);
       expect(few.targets).toBe(1_000);
-      // Staging and writing take a round per REACH_ROUND followers each.
       expect(many.measured.length).toBeGreaterThanOrEqual((2 * 10_000) / REACH_ROUND);
       for (const round of [...few.measured, ...many.measured]) {
         expect(round.wrote, round.phase).toBeLessThanOrEqual(MODERATION_ROUND_ROWS);
       }
-      // A round reads no more with ten times the followers.
       const most = (rounds: Round[]) => Math.max(...rounds.map((round) => round.read));
       expect(most(many.measured)).toBeLessThanOrEqual(most(few.measured) + 10);
       expect(REACH_ROUND / TARGET_CHUNK_SIZE).toBeLessThan(MODERATION_ROUND_ROWS - REACH_ROUND);
@@ -982,8 +935,6 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
 });
 
 describe("the reach of both Updates: the account's reporters (AccountReachFinder#reporters_inboxes)", () => {
-  // `count` remote reporters of `target` (account ids 75...), each on its own server; every third also reported it a
-  // second time, and the local `locals` reported it too (they stage nothing).
   async function reporters(store: StoreStub, target: string, count: number, locals: string[]): Promise<void> {
     await sql(
       store,
@@ -1012,9 +963,7 @@ describe("the reach of both Updates: the account's reporters (AccountReachFinder
       )
     )[0]!.n;
 
-  // The rows a full reporters round reads past its 2 × REPORTER_ROUND (a seek and an account read per reporter): a
-  // staging row's key lookup per remote reporter (INSERT OR IGNORE) and the job's own reads (its row through its fresh
-  // index, the entry and the row, the epoch check, the save), measured with this suite's fixtures: 755 rows a round.
+  // Per remote reporter a staging row's key lookup, and the job's own reads (row, index entry, epoch check, save).
   const ROUND_OVERHEAD = REPORTER_ROUND + 5;
 
   it("stages each remote reporter once, a round of REPORTER_ROUND reporters at a time, whatever is behind the cursor", async () => {
@@ -1031,8 +980,7 @@ describe("the reach of both Updates: the account's reporters (AccountReachFinder
     expect(many.targets).toBe(3_000 + REPORTER_ROUND);
     const walk = (measured: Round[]) => measured.filter((round) => round.phase === "reporters");
     expect(walk(few.measured).length).toBeGreaterThanOrEqual(5);
-    // Every full round reads the same, in both stores, within its allowance and the job's overhead; a round that meets
-    // a local reporter (the first, here) stages one inbox fewer, and reads 2 rows fewer for each.
+    // A round that meets a local reporter stages one inbox fewer, and reads 2 rows fewer for each.
     const full = [...walk(few.measured).slice(0, -1), ...walk(many.measured).slice(0, -1)].map((round) => round.read);
     const most = Math.max(...full);
     expect(most).toBe(2 * REPORTER_ROUND + ROUND_OVERHEAD);
@@ -1047,7 +995,6 @@ describe("the reach of both Updates: the account's reporters (AccountReachFinder
     const { h, admin, alice, bob } = await world();
     await reporters(h.store, alice.id, 2 * REPORTER_ROUND + 1, [bob.id]);
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
-    // The suspension job's rounds until its walk has read one round of reporters.
     const step = () =>
       runInDurableObject(h.store, (_instance, state) => {
         const db = new Db(state.storage.sql, (fn) => state.storage.transactionSync(fn));
@@ -1069,7 +1016,6 @@ describe("the reach of both Updates: the account's reporters (AccountReachFinder
         break;
       }
     }
-    // The first REPORTER_ROUND reporters by account id, less bob (local), are staged.
     const remote = await sql<{ n: number }>(
       h.store,
       `SELECT count(*) AS n FROM (SELECT DISTINCT r.account_id FROM reports r ORDER BY r.account_id LIMIT ?) w
@@ -1078,29 +1024,21 @@ describe("the reach of both Updates: the account's reporters (AccountReachFinder
     );
     expect(await sql(h.store, "SELECT count(*) AS n FROM moderation_reach")).toEqual(remote);
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
-    // The next round finds the generation over: the walk ends, its staged inboxes go unwritten.
     expect(await step()).toMatchObject({ before: "reporters", after: null });
     expect(await sql(h.store, "SELECT count(*) AS n FROM moderation_jobs WHERE kind = 'suspension'")).toEqual([
       { n: 0 },
     ]);
-    // The restoration's reach job walks the reporters the same way.
     const restored = (await rounds(h.store)).filter((round) => round.kind === "reach");
     expect(restored.filter((round) => round.phase === "reporters").length).toBe(3);
     expect(await targets(h.store)).toBe(2 * REPORTER_ROUND + 1);
   }, 120_000);
 });
 
-// A moderation Update's reach reads bounded inboxes (#1724; RES-2, RES-6, DATA-6): every source reads each account's
-// inbox by reachInboxSql's rule, and every write or end round reads its staged rows by the same rule, in the stored
-// inbox's order (moderation_reach's key), and deletes exactly those, by a boundary compared in SQL.
+// RES-2, RES-6, DATA-6: a moderation Update's reach reads bounded inboxes by reachInboxSql's rule.
 describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
-  // An inbox of `bytes` UTF-8 bytes on the host `host` (SQL expressions): https://host/aaa…
   const sizedSql = (host: string, bytes: string) =>
     `('https://' || ${host} || '/' || substr(replace(hex(zeroblob(${bytes})), '0', 'a'), 1, ${bytes} - 9 - length(${host})))`;
 
-  // `count` remote accounts with ids `lead` then i (from 1), on hosts `${letter}NNN.example`, each with a personal inbox
-  // of REACH_INBOX_BYTES bytes and no shared one; then, with the next two ids, one whose inbox is a byte past it and one
-  // whose inbox holds a NUL, as only an import stores them.
   async function accounts(store: StoreStub, lead: string, letter: string, count: number): Promise<void> {
     await sql(
       store,
@@ -1127,10 +1065,8 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
     );
   }
 
-  // Rows an import staged for `job`: REACH_ROUND inboxes of REACH_INBOX_BYTES bytes on e000.example to e499.example;
-  // one not UTF-8, e498's inbox with its last byte 0xFF, which sorts between e498's and e499's, so it is the
-  // REACH_ROUNDth row in the stored order, the last a full round reads (its decoded value, ending in U+FFFD, sorts
-  // below it); and, sorting after every other row, one a byte past the bound, one with a NUL and one BLOB.
+  // e498's inbox with its last byte 0xFF sorts between e498's and e499's, so it is the last row a full round reads;
+  // one a byte past the bound, one with a NUL and one BLOB sort after every other row.
   async function imported(store: StoreStub, job: string): Promise<void> {
     await sql(
       store,
@@ -1157,11 +1093,8 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
     );
   }
 
-  // A staged row's key: its bytes' first 40 and last 8 (hex), its length in bytes, its type and its first NUL's place,
-  // which tell every row of this world apart (each test asserts the keys distinct).
   const KEY = `hex(substr(CAST(inbox AS BLOB), 1, 40)) || '.' || hex(substr(CAST(inbox AS BLOB), -8)) || '.'
 		|| length(CAST(inbox AS BLOB)) || '.' || typeof(inbox) || '.' || instr(CAST(inbox AS BLOB), x'00')`;
-  // Whether a key's row is within the rule (judged here from the key, apart from reachInboxSql).
   const within = (key: string) => {
     const [, , bytes, type, nul] = key.split(".");
     return type === "text" && Number(bytes) >= 1 && Number(bytes) <= REACH_INBOX_BYTES && nul === "0";
@@ -1170,19 +1103,14 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
   type Observed = {
     kind: string;
     phase: string;
-    // Every inbox the round's statements returned, in order.
     returned: SqlStorageValue[];
     wrote: number;
-    // The job's staged keys before and after the round, in the stored order, and its first REACH_ROUND rows before.
     before: string[];
     after: string[];
     head: Head[];
-    // The targets' chunks before and after the round.
     chunks: [number, number];
   };
 
-  // Runs the moderation jobs round by round, each in its own transaction, up to the round `stop` names (by the job's
-  // kind and phase before it), observing each and holding it to expectRound as it ends.
   async function observedRounds(
     store: StoreStub,
     consuming: (round: Observed) => boolean,
@@ -1259,9 +1187,6 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
     throw new Error("the jobs did not end");
   }
 
-  // A round reads no inbox past the rule and at most its source's cap of them; a staging round stages only inboxes
-  // within the rule and deletes no staged row; a write or end round (`consuming`) reads the job's first rows in the
-  // stored order, each by the rule, and deletes exactly those.
   function expectRound(round: Observed, consuming: boolean): void {
     const label = `${round.kind} ${round.phase}`;
     expect(round.wrote, label).toBeLessThanOrEqual(MODERATION_ROUND_ROWS);
@@ -1297,12 +1222,9 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
     }
   }
 
-  // The UTF-16 code units of the inboxes a round read.
   const unitsOf = (round: Observed) =>
     round.returned.reduce<number>((sum, inbox) => sum + (typeof inbox === "string" ? inbox.length : 0), 0);
 
-  // Each target's key: its first 24 characters (scheme and host), its length in characters and its last character's
-  // code point, sorted.
   const targetKeys = async (store: StoreStub, intent: string) =>
     (
       await sql<{ key: string }>(
@@ -1315,7 +1237,6 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
     )
       .map((row) => row.key)
       .toSorted();
-  // The inboxes within the rule of the sources (hosts `letter`001 to `letter`count) and, with `imported`, of the import.
   const expected = (sources: [string, number][], withImported: boolean) =>
     [
       ...sources.flatMap(([letter, count]) =>
@@ -1342,11 +1263,7 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
 
   it("reads no inbox past REACH_INBOX_BYTES in any phase", async () => {
     const { h, admin, alice } = await world();
-    // Each source at its cap, every inbox at REACH_INBOX_BYTES bytes, with one past it and one with a NUL after the
-    // valid ones in its walk: REACH_ROUND accepted followers (follows.id order); REACH_ROUND recent follows, accepted
-    // and pending (target order, within RECENT_LIMIT each); two recent statuses mentioning REACH_ROUND accounts, 400
-    // then 100, so the first mentions round reads its whole budget (the two statuses found and 498 mentions); and
-    // REPORTER_ROUND remote reporters (account order).
+    // 400 then 100 mentions, so the first mentions round reads its whole budget (two statuses and 498 mentions).
     const SOURCES: [string, number][] = [
       ["f", REACH_ROUND],
       ["g", REACH_ROUND],
@@ -1395,15 +1312,12 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
       alice.id,
     );
 
-    // The suspension, its staging read by an import beside the sources' rows.
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
     const suspension = await intentOf(h.store, "suspension");
     await imported(h.store, await jobOf(h.store, "suspension"));
     const first = (await observedRounds(h.store, (round) => round.phase === "write")).filter(
       (round) => round.kind === "suspension",
     );
-    // Each cap reached: a followers and a following round read REACH_ROUND inboxes of REACH_INBOX_BYTES, a reporters
-    // round REPORTER_ROUND, the first write round REACH_ROUND staged ones (the last, not UTF-8, as many code units).
     const most = (phase: string) => Math.max(...first.filter((round) => round.phase === phase).map(unitsOf));
     expect(["followers", "following", "reporters", "write"].map(most)).toEqual([
       REACH_ROUND * REACH_INBOX_BYTES,
@@ -1412,12 +1326,9 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
       REACH_ROUND * REACH_INBOX_BYTES,
     ]);
     expect(first.filter((round) => round.phase === "write").length).toBe(5);
-    // Every staged inbox within the rule written once, the import's included; the rest none.
     expect(await targetKeys(h.store, suspension)).toEqual(expected(SOURCES, true));
     expect(await sql(h.store, "SELECT count(*) AS n FROM moderation_reach")).toEqual([{ n: 0 }]);
 
-    // The restoration: an import staged beside it too; its staging ends at its write phase, where a second suspension
-    // ends its generation, so its end rounds delete what it staged without writing it.
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
     await imported(h.store, await jobOf(h.store, "reach"));
     await observedRounds(
@@ -1440,9 +1351,8 @@ describe("the moderation reach's inboxes (#1724, RES-2, DATA-6)", () => {
 
   it("counts no inbox outside the rule toward a capped source", async () => {
     const { h, admin, alice } = await world();
-    // 2,001 recent accepted follows (one past RECENT_LIMIT, the following source's cap), each of its own inbox, the
-    // first by target id one byte past the bound: it takes none of the source's places, so the last follow's inbox is
-    // reached too, as Mastodon, which refuses no inbox, reaches 2,000.
+    // One past RECENT_LIMIT, the first one byte past the bound: it takes none of the source's places, so the last
+    // follow's inbox is reached too, as Mastodon, which refuses no inbox, reaches 2,000.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2001)
@@ -1486,11 +1396,9 @@ describe("the sender rule (R1)", () => {
       h.request(`/api/v1/statuses/${id}/${undo ? "unreblog" : "reblog"}`, bearer(alice.token, { method: "POST" }));
     expect((await boost(early)).status).toBe(200);
     expect((await drain(h.store)).map((sent) => sent.type)).toEqual(["Announce", "Announce"]);
-    // Queued before the suspension: a Create, a boost, and the Undo of the boost already sent.
     await post(h, alice, { status: "queued before the suspension" });
     expect((await boost(later)).status).toBe(200);
     expect((await boost(early, true)).status).toBe(200);
-    // The unboost's job stages the Undo's targets.
     await settleDeliveries(h.store);
     const queued = await sql<{ type: string }>(
       h.store,
@@ -1507,9 +1415,7 @@ describe("the sender rule (R1)", () => {
       ["Undo", "https://remote.example/inbox", false],
       ["Update", "https://fans.example/inbox", true],
     ]);
-    // Nothing is left in the lanes: the Create and the boost were dropped.
     expect(await sql(h.store, "SELECT count(*) AS n FROM deliveries")).toEqual([{ n: 0 }]);
-    // Dropped at their claim while suspended: nothing comes back after the unsuspension but its Update.
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
     await settle(h.store);
     expect((await drain(h.store)).map((s) => [s.type, s.suspended])).toEqual([["Update", false]]);
@@ -1555,12 +1461,10 @@ describe("review regressions (A3b rounds 1 and 2)", () => {
     h.now.mockReturnValue(NOW + 1000);
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
     expect((await h.request("/api/v1/accounts/verify_credentials", bearer(late))).status).toBe(401);
-    // A sign-in right after the unsuspension works, through a code and the web, whatever the old token's time.
     const fresh = await userToken(h, "alice@example.com", "read");
     expect((await h.request("/api/v1/accounts/verify_credentials", bearer(fresh))).status).toBe(200);
     const browser = await signIn(h, "alice@example.com");
     expect((await h.request("/settings", { headers: { cookie: browser.cookie } })).status).toBe(200);
-    // The tokens job deletes the old one with the others, and leaves the new ones.
     await settle(h.store);
     expect(
       await sql(h.store, "SELECT count(*) AS n FROM oauth_tokens WHERE token_hash = ?", await sha256Hex(late)),
@@ -1624,7 +1528,6 @@ describe("review regressions (A3b rounds 1 and 2)", () => {
     await remoteFollows(h.store, fan, alice.id);
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
     expect(await act(h, admin, alice.id, { type: "suspend" })).toEqual({ status: 200, body: {} });
-    // The first Update had no targets yet, so superseding it deleted it, and the second took its id.
     const intents = await sql<{ intent_id: number }>(
       h.store,
       "SELECT intent_id FROM moderation_jobs WHERE kind = 'suspension' ORDER BY id",
@@ -1649,7 +1552,6 @@ describe("review regressions (A3b rounds 1 and 2)", () => {
     await drain(h.store);
     h.now.mockReturnValue(NOW + 1000);
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
-    // Signed in again, alice edits her profile before the restoration's audience is staged.
     const token = await userToken(h, "alice@example.com", "read write");
     const edited = await h.request(
       "/api/v1/accounts/update_credentials",
@@ -1660,7 +1562,6 @@ describe("review regressions (A3b rounds 1 and 2)", () => {
     const sent = await drain(h.store, NOW + 1000);
     const dm = sent.filter((s) => s.inbox === "https://dm.example/inbox");
     expect(dm.map((s) => [s.type, s.suspended])).toEqual([["Update", false]]);
-    // It carries the edited profile, not the one from before the edit.
     expect(dm[0]!.object).toMatchObject({ name: "Alice again" });
     expect(sent.filter((s) => s.inbox === "https://fans.example/inbox").every((s) => !s.suspended)).toBe(true);
   });
@@ -1732,7 +1633,6 @@ describe("review regressions (A3b rounds 1 and 2)", () => {
 			SELECT printf('%018d', 700000000000000000 + i), 'https://crowd.example/users/u' || i, 'u' || i, 'crowd.example',
 				'https://crowd.example/users/u' || i || '/inbox', 'https://crowd.example/inbox' FROM n`,
     );
-    // Its id is above the crowd's, so the walk in target order reaches it last.
     await sql(
       h.store,
       "INSERT INTO accounts (id, uri, username, domain, inbox_url) VALUES ('800000000000000000', 'https://zz.example/users/zz', 'zz', 'zz.example', 'https://zz.example/users/zz/inbox')",
@@ -1792,7 +1692,6 @@ describe("POST /admin/accounts/unsuspend (AUTH-5)", () => {
         detail: expect.stringContaining('"username":"alice"'),
       },
     ]);
-    // Without Access: no route.
     expect((await request("/admin/accounts/unsuspend", json({ username: "alice" }))).status).toBe(401);
   });
 });
