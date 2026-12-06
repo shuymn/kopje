@@ -9,15 +9,13 @@ import { restoreMarkerKey } from "../src/platform/media-files";
 import type { StoreStub } from "../src/platform/store-client";
 import { type KernelOptions, type Migration, StoreKernel, type UpgradeResult } from "../src/platform/store-kernel";
 
-// The build identity of this test run: the Workers version id that both the Worker and the Store see.
+// The Workers version id that both the Worker and the Store see.
 export const BUILD = env.CF_VERSION_METADATA.id;
 
-// The shipped migrations by name, in order, and the newest: what a migrated Store reports as applied.
 export const MIGRATION_NAMES = MIGRATIONS.map((m) => m.name);
 export const LATEST_MIGRATION = MIGRATION_NAMES.at(-1);
 
-// Sets the Store's clock (this isolate's Date, which the Store's kernel reads) to `at`, faking Date (only Date, so vi.waitFor's
-// timers still run) if it is not yet: the test then restores real timers itself (afterEach).
+// Fakes Date only, so vi.waitFor's timers still run; the test restores real timers itself (afterEach).
 export function storeClock(at: number): void {
   if (!vi.isFakeTimers()) {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -25,17 +23,15 @@ export function storeClock(at: number): void {
   vi.setSystemTime(at);
 }
 
-// A promise and its resolvers, for holding one actor at an explicit await point (docs/engineering.md, "Tests").
+// docs/engineering.md, "Tests".
 export function deferred<T = void>(): PromiseWithResolvers<T> {
   return Promise.withResolvers<T>();
 }
 
-// Each test gets its own Store object, so test files can run in parallel without sharing state.
 export function freshStore(): StoreStub {
   return env.STORE.getByName(crypto.randomUUID());
 }
 
-// A kernel of this build with logging silenced.
 export function testKernel(
   state: DurableObjectState,
   migrations: readonly Migration[] = MIGRATIONS,
@@ -44,11 +40,8 @@ export function testKernel(
   return new StoreKernel(state, { build: BUILD, migrations, log: () => {}, ...extra });
 }
 
-// A whole upgrade as the alarm runs it, one step per call (StoreKernel.upgrade), until it is done or a step fails: the
-// files applied by all the steps, and the bookmark. A successful step runs a file or a table once, and at most three
-// calls run no counted step (the bookmark, the finish and one that finds nothing to do), so a step that repeats or a
-// fourth such call fails the helper rather than loop. `upgrade` makes each call (the migration bench times and names
-// them, test/bench/steps.ts).
+// A successful step runs a file or a table once, and at most three calls run no counted step, so a step that repeats or
+// a fourth such call fails the helper rather than loop.
 export async function upgradeAll(
   kernel: StoreKernel,
   upgrade: () => Promise<UpgradeResult> = () => kernel.upgrade(),
@@ -82,15 +75,13 @@ export async function upgradeAll(
   }
 }
 
-// A Store the shipped migrations brought up to date. Applying them costs about 0.4 s a Store, most of a typical
-// test's time, so the upgrade runs once in a template Store per worker and each Store replays its schema and rows
-// (test/migrated-store.test.ts compares the two). The image is the same for every test, so it may outlive a suite
-// (vitest.config.ts). Suites of the upgrade itself start from freshStore().
+// The upgrade runs once in a template Store per worker and each Store replays its schema and rows
+// (test/migrated-store.test.ts compares the two); the image may outlive a suite (vitest.config.ts). Suites of the
+// upgrade itself start from freshStore().
 export async function migratedStore(): Promise<StoreStub> {
   const image = await (migratedImage ??= takeMigratedImage());
   const store = freshStore();
   await runInDurableObject(store, async (_instance, state) => {
-    // As the upgrade records it: this Store's bookmark before the first file, and when each file was applied.
     const bookmark = await state.storage.getCurrentBookmark();
     const now = Date.now();
     const sql = state.storage.sql;
@@ -114,8 +105,6 @@ export async function migratedStore(): Promise<StoreStub> {
   return store;
 }
 
-// The CREATE statements of a migrated Store's tables and of its other objects (indexes, triggers, views), each in
-// the order the upgrade made them, and the rows of each table that has any, with the INSERT that writes them back.
 // workerd's own tables (_cf_*) and SQLite's (sqlite_*), with the indexes SQLite makes for constraints, come with the
 // Store or its statements.
 type MigratedImage = {
@@ -158,8 +147,7 @@ async function takeMigratedImage(): Promise<MigratedImage> {
   });
 }
 
-// The Store's part of a jobs round (STORE_JOB_FAMILIES, jobs/queue.ts), each family in turn and without the round's
-// error boundaries: whether any family has work left, and whether any staged deliveries.
+// Without the round's error boundaries.
 export async function runStoreJobs(
   store: StoreStub,
   build: string,
@@ -175,15 +163,13 @@ export async function runStoreJobs(
   return { pending, delivers };
 }
 
-// Fixes the instance domain, as /setup does, so federation routes are reachable.
 export async function completeSetup(store: StoreStub): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     state.storage.sql.exec("INSERT INTO instance_settings (name, value) VALUES ('domain', 'kopje.test')");
   });
 }
 
-// Settles an RPC call and returns its rejection. Handing an RPC promise straight to expect().rejects leaves the
-// pipelined promise unhandled in the pool.
+// Handing an RPC promise straight to expect().rejects leaves the pipelined promise unhandled in the pool.
 export async function rejectionOf(call: Promise<unknown>): Promise<unknown> {
   return call.then(
     () => undefined,
@@ -200,8 +186,7 @@ export function tableNames(sql: SqlStorage): string[] {
 
 export type SentClaim = Omit<Claim, "deliveries"> & { deliveries: (ClaimedDelivery & { body: string })[] };
 
-// A claim, with each claimed row's body as its confirmation reads it in the same lease, right after: what the Worker
-// sends (confirmDelivery). Every claimed row must still be sendable.
+// Every claimed row must still be sendable.
 export async function claimSent(
   store: StoreStub,
   input: { now: number; leaseToken: string; limit?: number },
@@ -222,8 +207,6 @@ export async function claimSent(
   return { ...claim, deliveries };
 }
 
-// One claim at `now`: each claimed row is confirmed, and each one confirmation lets through is completed with
-// `outcome` (null: left leased), one row at a time. Returns the claim and, in order, each sent row's inbox and body.
 export async function claimAndSettle(
   store: StoreStub,
   input: { now: number; leaseToken: string; outcome: DeliveryOutcome | null },
@@ -243,13 +226,9 @@ export async function claimAndSettle(
   return { claim, sent };
 }
 
-// A sent row as claimAndSettle gives it.
 export type SentRow = { inbox: string; body: string };
 
-// Claims at `now`, round after round as claimAndSettle with every row sent completed as delivered, until a claim is
-// empty and `until` holds: nothing due by `now` ("due"), nothing waiting at all ("all"), or the caller's own check.
-// With `strict`, every row claimed must be sent. Each row sent through `map`, in order; throws past `rounds` rounds, the
-// bound the caller's test holds the drain to.
+// Throws past `rounds` rounds, the bound the caller's test holds the drain to.
 export async function drainDeliveries<T>(
   store: StoreStub,
   map: (row: SentRow) => T,
@@ -281,9 +260,7 @@ export async function drainDeliveries<T>(
   throw new Error("the deliveries did not drain");
 }
 
-// An email whose local part holds the three letters JavaScript's case folding treats unlike SQLite's lower() (AUTH-9,
-// platform/login-email.ts), and its variants: each Unicode one equals it after JavaScript's trim() and toLowerCase(),
-// and the sign-in's rule reads it as another email; the ASCII one is the same email.
+// AUTH-9: three letters JavaScript's case folding treats unlike SQLite's lower().
 export const FOLDED_EMAIL = "kim.straße.i̇ris@example.com";
 export const UNICODE_EMAIL_VARIANTS = [
   "Kim.straße.i̇ris@example.com",
@@ -293,9 +270,8 @@ export const UNICODE_EMAIL_VARIANTS = [
 ] as const;
 export const ASCII_EMAIL_VARIANT = "KIM.straße.i̇ris@EXAMPLE.com";
 
-// Holds the Store's reads of its restore marker until `open`, counting them (`reads`); `close` opens the gate and puts
-// the Store's own bucket back. The wait runs in the Store's I/O context and polls a flag, since a promise of the test's
-// settled inside the Store crosses I/O contexts.
+// The wait runs in the Store's I/O context and polls a flag, since a promise of the test's settled inside the Store
+// crosses I/O contexts.
 export async function gateMarker(store: StoreStub) {
   const key = restoreMarkerKey(store.id.toString());
   let reads = 0;
@@ -324,7 +300,6 @@ export async function gateMarker(store: StoreStub) {
   });
   return {
     reads: () => reads,
-    // Resolves once a read is held.
     reached: async () => {
       while (reads === 0) {
         await scheduler.wait(5);
@@ -342,8 +317,6 @@ export async function gateMarker(store: StoreStub) {
   };
 }
 
-// Runs `run` while the Store's read of its restore marker is held: `answer` what the call answered, or `held` once it
-// reaches the read (the read is then let go, after the answer is taken), and `reads` the marker reads made.
 export async function holdingMarker<T>(
   store: StoreStub,
   run: () => Promise<T>,
