@@ -725,6 +725,24 @@ describe("MediaProcessor", () => {
     expect((await probe(object)).ok).toBe(true);
   });
 
+  it("calls Images only after the probe's stop is confirmed", async () => {
+    let reply = () => {};
+    const fake = fakeContainer(server(), {
+      destroy: () => {
+        fake.stop();
+        return new Promise<void>((resolve) => (reply = resolve));
+      },
+    });
+    const state = fakeState(fake.container);
+    const images = state.ctx.images as TestCodec;
+    const probing = probe(unit(state.ctx, frozen(7_000_000).deps));
+    await vi.waitFor(() => expect(fake.calls).toContain("destroy"));
+    expect([images.infoCalls, images.encodeCalls.length]).toEqual([0, 0]);
+    reply();
+    expect(await probing).toMatchObject({ ok: true });
+    expect(images.infoCalls + images.encodeCalls.length).toBeGreaterThan(0);
+  });
+
   it("bounds a stalled destroy, and the alarm destroys the orphan once it can", async () => {
     let stalled = true;
     const time = clock();
