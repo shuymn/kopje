@@ -57,33 +57,21 @@ import { setupRoutes } from "./setup";
 import { webRoutes } from "./web";
 
 export type AppDeps = {
-  // The build identity sent on every Store RPC (the Workers version id in production; tests inject one).
   build: (env: Env) => string;
   now: () => number;
   store?: StoreResolver;
-  // Remote fetches and key generation of the federation layer (tests inject both).
   federation?: Partial<Pick<FederationRouteDeps, "keygen" | "loader">>;
-  // Seams for tests: the Access JWKS fetch, the generator of OAuth values and media tokens, and image re-encoding.
   fetch?: typeof fetch;
   randomToken?: TokenGenerator;
   images?: (env: Env) => ImageCodec;
-  // LD-signs as a local author (default: federation/ld-sign.ts under USER_KEK); tests wrap it to fail or alter it.
   signAsAuthor?: (env: Env, sign: AuthorSignature) => Promise<Record<string, unknown>>;
-  // Rings the delivery doorbell after an API write (default: a message on env.QUEUE).
   doorbell?: (env: Env) => Promise<void>;
-  // Asks for a round of the Store's jobs (default: a message on env.QUEUE): after an admin suspension or unsuspension,
-  // an unlock that leaves follow requests to accept, and a resolved status's quote to verify.
   jobs?: (env: Env) => Promise<unknown>;
-  // The memo of recorded activity (mastodon/activity.ts): one per app, so one per isolate in worker.ts.
   activity?: ActivityMemo;
-  // The media processor (src/media-processor.ts), null without its binding; worker.ts passes processorClient.
   mediaProcessor?: (env: Env) => MediaProcessorClient | null;
-  // Resolves `ms` later on the API's clock, for the v1 media upload's waits (default: a timer); tests hold it.
   wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
 
-// The admin API writes that leave moderation jobs (domain/suspension.ts): the action and the unsuspension of an
-// account.
 const MODERATION_WRITE = /^\/api\/v1\/admin\/accounts\/[^/]+\/(?:action|unsuspend)$/;
 
 const API_CORS_PATHS = ["/api/*", "/oauth/token", "/oauth/revoke", "/oauth/userinfo"];
@@ -139,14 +127,12 @@ export function createApp({
     app.use(path, documentCors);
   }
 
-  // WEB-5, WEB-7: every Mastodon API answer's security headers, Cache-Control and Vary (mastodon/caching.ts). After
-  // CORS, whose preflight answer keeps none, and before the gates, so their answers, notFound's and onError's get them
-  // too.
+  // WEB-5, WEB-7 (mastodon/caching.ts): after CORS, whose preflight keeps none, and before the gates, so their answers get
+  // them too.
   for (const path of API_HEADER_PATHS) {
     app.use(path, apiHeaders);
   }
 
-  // Spooling within the Queue's admission budget (federation/spool.ts): over it, or when it cannot be read, 503.
   const admission = createAdmission(now);
   const spool = async (queue: Queue, request: Request, body: Uint8Array) => {
     if (await admission.full(queue)) {
@@ -156,9 +142,8 @@ export function createApp({
     return spoolInbox(request, body, queue, now());
   };
 
-  // Maintenance gate, max(env, Store). The env mode (MAINTENANCE) is applied here. The Store applies its own readonly
-  // state to each RPC by operation kind, and a refusal arrives as StoreUnavailableError in onError: inbox requests
-  // are spooled, everything else gets 503.
+  // Maintenance gate, max(env, Store): the env mode here; a Store refusal arrives as StoreUnavailableError in onError,
+  // where inbox requests are spooled and everything else gets 503.
   app.use(async (c, next) => {
     // The admin API authenticates itself and must work in every maintenance mode and with an invalid env.
     if (isAdminPath(c.req.path)) {
@@ -188,8 +173,7 @@ export function createApp({
       if (!activityStreamsRequest(c.req.raw)) {
         return new Response(null, { status: 415 });
       }
-      // Refused before anything is spooled: a personal inbox of nobody (404). Served at once, the handler's gate
-      // (processInbox) answers it in its one Store read.
+      // A personal inbox of nobody is refused (404) before anything is spooled.
       if (decision === "spool") {
         if ((await precheckInbox(c.env, { build, store }, c.req.raw)) === "not-found") {
           return new Response(null, { status: 404 });
@@ -198,25 +182,21 @@ export function createApp({
       }
     }
     await next();
-    // A successful API write may have recorded deliveries (statuses, favourites, boosts, follows): ring once it has
-    // committed. A lost ring only delays them until the cron.
+    // A lost ring only delays the deliveries until the cron.
     if (requestClass === "write" && c.req.path.startsWith("/api/") && c.res.status < 400) {
       c.executionCtx.waitUntil(
         doorbell(c.env).catch((error: unknown) => {
           console.error({ event: "kopje.delivery.doorbell.failed", ...errorFields(error) });
         }),
       );
-      // A suspension's jobs start at once rather than at the next cron (requestInboundJobs logs its own failure).
       if (MODERATION_WRITE.test(c.req.path)) {
         c.executionCtx.waitUntil(jobs(c.env));
       }
     }
   });
 
-  // WEB-6: on the instance domain only, once setup has fixed it. The health check and the admin API (which the CLI
-  // reaches on an admin hostname of its own, docs/cutover-runbook.md) answer on any host; a route whose handler reads
-  // the domain itself decides there (decidesHost), so its request keeps its one Store read; and a request no route
-  // serves (only middleware matched) keeps its 404 without a Store read.
+  // WEB-6: on the instance domain only, once setup has fixed it. The health check and the admin API answer on any host,
+  // and a route whose handler reads the domain itself decides there (decidesHost).
   app.use(async (c, next) => {
     const routes = matchedRoutes(c);
     if (
@@ -252,9 +232,8 @@ export function createApp({
     }),
   );
 
-  // The inbox POSTs read the domain in their own gate (federation/inbox.ts processInbox), and the self-gated
-  // federation GETs in their one read (federation/routes.ts SELF_GATED_ROUTES); each decides the host there (WEB-6),
-  // and the gate decides it for every other request under FEDERATION_PATHS, which hold all these routes.
+  // Routes that read the domain in their own gate decide the host there (WEB-6); this gate decides it for every other
+  // request under FEDERATION_PATHS.
   const setupGate = requireSetup(
     build,
     store,
@@ -312,9 +291,8 @@ export function createApp({
   app.route("/", interaction);
   app.route("/", publicPages);
 
-  // The error answers that negotiate (negotiation.ts): a GET or HEAD of a page route (its 500 and 503, the env's
-  // maintenance included), and of a path outside the document namespaces that no route serves (its 404). Both of
-  // their variants vary with Accept; every other answer is the API's, unchanged.
+  // The error answers that negotiate (negotiation.ts): a GET or HEAD of a page route, and of a path outside the document
+  // namespaces that no route serves.
   const pageRoute = pageRoutes([authorize, setup, web, interaction, publicPages]);
   function negotiate(c: Context, status: ErrorStatus, document: Response, type: MediaType) {
     if (prefersPage(c.req.header("accept"), type)) {

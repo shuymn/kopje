@@ -46,16 +46,9 @@ import {
 } from "../web/setup-pages";
 import { PRIVATE_HEADERS } from "./web-headers";
 
-// The /setup wizard. Who may use it, and what for (domain/setup.ts authorizes each operation again):
-//   - before bootstrap: a browser that entered SETUP_TOKEN (compared as fixed-size digests, AUTH-5) holds a setup
-//     session (an opaque __Host- cookie, SameSite=Strict, an hour at most); the token itself is kept nowhere;
-//   - after bootstrap (SETUP-2): only the admin's web session, for the status, the checks and reconciling Access;
-//     SETUP_TOKEN opens nothing and cannot change the domain, the admin or the Access configuration.
-// Every POST checks Origin before reading the body (missing, `null` and foreign answer 403), then the form's
-// anti-forgery token, derived from the session that authorizes it (WEB-1, WEB-4). Pages carry the web UI's CSP without
-// script, deny framing and are never cached (WEB-2); no CORS headers (WEB-3); HTML with nosniff (WEB-5).
-// SETUP-4: a Cloudflare API token is read from the one request that carries it, used there, and dropped: it is not
-// stored, logged, rendered or put in a redirect.
+// The /setup wizard (docs/setup.md): before bootstrap a setup session from SETUP_TOKEN (AUTH-5), after it only the
+// admin's web session (SETUP-2); domain/setup.ts authorizes each operation again. WEB-1 to WEB-5 as for every page, and a
+// Cloudflare API token lives only in the request that carries it (SETUP-4).
 
 export type SetupDeps = ApiDeps & { fetch: typeof fetch; keygen: KeyGen };
 
@@ -64,14 +57,12 @@ type SetupContext = Context<SetupEnv>;
 
 const MIN_SETUP_TOKEN_LENGTH = 32;
 const FORM_LIMIT = 16 * 1024;
-// A probe the consumer has not marked within this long is a failure.
 const PROBE_PATIENCE_MS = 2 * 60 * 1000;
-// The cron runs every 5 minutes (wrangler.jsonc); three missed runs is a failure.
+// The cron runs every 5 minutes; three missed runs is a failure.
 const CRON_PATIENCE_MS = 15 * 60 * 1000;
 // How long a stalled reconciliation keeps a new run busy: its lease, then the grace before it is superseded.
 const STALLED_RUN_MINUTES = (ACCESS_LEASE_MS + ACCESS_SUPERSEDE_GRACE_MS) / 60_000;
 
-// A 1x1 PNG, transformed by the Images check.
 const TINY_PNG = Uint8Array.from(
   atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),
   (char) => char.charCodeAt(0),
@@ -87,9 +78,8 @@ class ReconcileStopped extends Error {}
 
 type Status = 200 | 400 | 403 | 409 | 422 | 429 | 503;
 
-// Step 1: why the host the request came to cannot be the instance domain, or null. A workers.dev host is refused:
-// Access protects paths only on a zone of the account, and the domain can never change afterwards. A host past DNS's
-// 253 octets, which WHATWG URL does not enforce, is refused too: the instance origin's bound (FALLBACK_JSON_MAX).
+// A workers.dev host is refused: Access protects paths only on a zone of the account, and the domain can never change
+// afterwards. A host past DNS's 253 octets, which WHATWG URL does not enforce, is refused too (FALLBACK_JSON_MAX).
 export function hostProblem(host: string): string | null {
   const domain = normalizeDomain(host);
   if (domain === null || domain !== host || domain.length > DNS_NAME_OCTETS) {
@@ -184,7 +174,6 @@ function imagesResult(images: ImagesCheck | null): CheckResult | undefined {
   }
 }
 
-// The Access reconciliation's state, when it needs attention.
 function accessResult(view: SetupView): CheckResult | undefined {
   switch (view.access?.state) {
     case "running":
@@ -238,7 +227,6 @@ export function setupRoutes(deps: SetupDeps): Hono<SetupEnv> {
   const view = (c: SetupContext, authority: SetupAuthority | null) =>
     storeCall(c, deps, (s, b) => s.setupView(b, { authority, now: deps.now() })) as Promise<SetupView>;
 
-  // The setup session, or after bootstrap the admin's web session; null when neither authorizes anything now.
   async function sessionOf(c: SetupContext): Promise<{ session: Session | null; bootstrapped: boolean }> {
     const setupSecret = getCookie(c, SETUP_COOKIE, "host");
     let bootstrapped = false;
@@ -297,7 +285,6 @@ export function setupRoutes(deps: SetupDeps): Hono<SetupEnv> {
     );
   }
 
-  // Re-reads the view after a change, so the page shows it.
   async function refreshed(c: SetupContext, session: Session): Promise<Session> {
     return { ...session, view: await view(c, session.authority) };
   }
@@ -309,13 +296,12 @@ export function setupRoutes(deps: SetupDeps): Hono<SetupEnv> {
       <SetupLoginPage problem="This form was not sent from this setup page, or the setup session ended. Reload the page." />,
     );
 
-  // The session that sent a form no longer authorizes it: setup was completed, or the session ended.
   const ended = async (c: SetupContext) =>
     (await view(c, null)).bootstrapped
       ? page(c, 403, <SetupDonePage />)
       : page(c, 403, <SetupLoginPage problem="The setup session ended. Enter the setup token again." />);
 
-  // WEB-1, WEB-4: Origin first (no body is read for a cross-site post), then the session and its form token.
+  // WEB-1, WEB-4.
   async function checkForm(c: SetupContext): Promise<{ session: Session; params: Params } | Response> {
     if (!sameOrigin(c.req.raw)) {
       await c.req.raw.body?.cancel();
@@ -397,7 +383,6 @@ export function setupRoutes(deps: SetupDeps): Hono<SetupEnv> {
     return c.body(null, 303, { location: "/setup", "cache-control": "no-store" });
   });
 
-  // Step 1. Only the host of this request, and only before bootstrap.
   app.post("/setup/domain", async (c) => {
     const checked = await checkForm(c);
     if (checked instanceof Response) {
@@ -483,7 +468,6 @@ export function setupRoutes(deps: SetupDeps): Hono<SetupEnv> {
         return fail("The admin changed meanwhile. Reload the page.");
     }
     const revision = reserved.revision;
-    // The lease deadline the Store issued, renewed at each checkpoint. Every request is fenced by it.
     let deadline = reserved.deadline;
     const fence: DispatchFence = () => {
       const left = deadline - deps.now();
@@ -561,8 +545,8 @@ export function setupRoutes(deps: SetupDeps): Hono<SetupEnv> {
     });
   });
 
-  // Step 4: the fixed probe through the binding. Its charge to the instance's monthly budget is taken once per UTC
-  // month (a recheck runs uncharged); the outcome is kept, and the answer redirects so a reload does not run it again.
+  // Step 4. Its charge to the monthly budget is taken once per UTC month; the answer redirects so a reload does not run it
+  // again.
   app.post("/setup/check/images", async (c) => {
     const checked = await checkForm(c);
     if (checked instanceof Response) {

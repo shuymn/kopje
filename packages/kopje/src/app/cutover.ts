@@ -16,30 +16,15 @@ import {
 import type { StoreStub } from "../platform/store-client";
 
 // The rollback drain of a cutover (docs/cutover-runbook.md, "Rolling back"): the inbox requests Kopje accepted during
-// the window go to the legacy instance, through an ordered lane, in the order they were spooled, before it receives
-// anything new, so that a later Undo or Delete applies on top of them and nothing replays them into a later cutover.
-//
-// One round hands off at most one request, and only when:
-//   - Kopje's Queue holds nothing (the collection barrier): every spooled request, the delayed ones included, is in the
-//     journal, so none can arrive later than a newer one already sent;
-//   - the legacy Queue holds nothing: the legacy consumer has acknowledged the previous request, retries included, so
-//     no later request overtakes one it is still retrying;
-//   - the legacy dead-letter queue holds nothing: a request it dead-lettered stops the drain until the operator
-//     reconciles it.
-// Each reading fails closed: a Queue whose metrics cannot be read stops the round.
-// The request is verified first, against the time it was spooled, by Kopje's own rule (verifySpooledRequest), and
-// becomes the legacy consumer's inbox message (federation/legacy-inbox.ts) for a recipient among the legacy local
-// accounts the operator gives. A request that may verify later stops the round; one that fails for good, or has no
-// legacy recipient, is kept for the operator. The record is marked as being sent before the send: after a crash it is
-// sent again (at least once). One drain runs at a time (a Store lease).
+// the window go to the legacy instance in spooled order, one a round, only while Kopje's Queue, the legacy Queue and its
+// dead-letter queue all hold nothing, each reading failing closed. A record is marked as being sent before the send, so
+// after a crash it is sent again (at least once); one drain runs at a time under a Store lease.
 
 type DrainRound = {
   sent: number;
   unverified: number;
   noRecipient: number;
-  // The lane is busy; run the round again shortly.
   waiting: "kopje-backlog" | "legacy-backlog" | null;
-  // The drain cannot go on by itself; the operator acts, then runs it again.
   stopped:
     | "legacy-dlq"
     | "metrics-unavailable"
@@ -54,16 +39,14 @@ type DrainRound = {
 
 export type DrainResult = ({ ok: true } & DrainRound) | { ok: false; status: 400 | 409; code: string; message: string };
 
-// What the round leaves of the lease unused, against clock differences between the Worker and the Store.
+// Against clock differences between the Worker and the Store.
 const LEASE_MARGIN_MS = 60_000;
-// A send to the legacy Queue that takes longer is given up for this round (well inside DRAIN_LEASE_MS).
+// Well inside DRAIN_LEASE_MS.
 const SEND_TIMEOUT_MS = 10_000;
-// Verification in one round stops after this long (well inside DRAIN_LEASE_MS).
 const ROUND_BUDGET_MS = 60_000;
-// Records one round may verify, and set aside, before it stops; it hands off at most one request.
 const MAX_EXAMINED_PER_ROUND = 50;
 const MAX_KEPT_PER_ROUND = 20;
-// Queue messages are limited to 128 KB; keep room for serialization overhead.
+// Queue messages are limited to 128 KB; room for serialization overhead.
 const LEGACY_MESSAGE_LIMIT = 120 * 1024;
 const USERNAME = /^[A-Za-z0-9_]{1,64}$/;
 
@@ -128,16 +111,13 @@ export async function drainJournal(
   };
   const now = deps.now ?? (() => Date.now());
   const started = now();
-  // The lease fences the round: it ends, and above all sends nothing, once too little of the lease is left for a send
-  // to finish inside it, however long an awaited RPC took. Counted from before the lease was taken, with a margin.
+  // The lease fences the round: it sends nothing once too little of the lease is left for a send to finish inside it.
   const deadline = started + DRAIN_LEASE_MS - LEASE_MARGIN_MS;
   const leaseEnd = started + DRAIN_LEASE_MS;
   const sendTimeout = deps.sendTimeoutMs ?? SEND_TIMEOUT_MS;
   const leaseLeft = () => deadline - now() > sendTimeout;
-  // Every awaited call of the round is bounded by the round's deadline: past it, the round stops and sends nothing more.
   const bounded = <T>(work: () => Promise<T>) => within(work, deadline, now);
-  // A send that timed out, or a call given up at the deadline, may still land until this invocation ends: the lease
-  // is then kept, so no other drain starts until it has expired (DRAIN_LEASE_MS).
+  // A send that timed out may still land until this invocation ends: the lease is then kept until it expires.
   let keepLease = false;
   try {
     await bounded(() => call("drainLease", { holder: deps.holder }));
@@ -153,7 +133,6 @@ export async function drainJournal(
       return refused(409, error.code, error.message);
     }
     if (error instanceof DrainDeadline) {
-      // Past the lease itself (even the report could not be read): nothing was sent after the deadline.
       return refused(409, "lease-expiring", "the drain round ran out of time; run it again");
     }
     throw error;
@@ -167,7 +146,6 @@ export async function drainJournal(
       waiting: null,
       stopped: null,
     };
-    // The report is read after the round stopped, and sends nothing: bounded by the lease itself.
     const finish = async () => ({
       ...result,
       journal: (await within(() => deps.store.cutoverStatus(deps.build), leaseEnd, now)).journal,
@@ -186,8 +164,7 @@ export async function drainJournal(
   }
 
   async function steps(result: Omit<DrainRound, "journal">): Promise<void> {
-    // Read one after another: Kopje's Queue, the legacy Queue, and only after the legacy Queue was seen empty its
-    // dead-letter queue, so a message that left the legacy Queue for its DLQ between the readings is seen there.
+    // The legacy DLQ only after the legacy Queue was seen empty, so a message that moved between the readings is seen.
     const kopjeBacklog = await bounded(() => readQueueBacklog(env.QUEUE));
     const legacyBacklog = kopjeBacklog === null ? null : await bounded(() => readQueueBacklog(legacy));
     const legacyDead = legacyBacklog === null ? null : await bounded(() => readQueueBacklog(legacyDlq));
@@ -199,25 +176,23 @@ export async function drainJournal(
       result.stopped = "legacy-dlq";
       return;
     }
-    // While the lane is busy, nothing is sent; the records are still verified, so that what fails for good is set
-    // aside (and the journal's quota freed by the operator) without waiting.
+    // While the lane is busy nothing is sent, but records are still verified, so what fails for good is set aside.
     const legacyBusy = legacyBacklog.empty ? null : "legacy-backlog";
     let busy: DrainRound["waiting"] = kopjeBacklog.empty ? legacyBusy : "kopje-backlog";
     result.waiting = busy;
     const full = busy === "kopje-backlog" && (await journalFull());
-    // The operator's escape from a full journal: only after the drain stopped on journal-full and reported it, and
-    // while the journal is still in the state of that stop (the Store checks it); otherwise the drain stays ordered.
+    // The operator's escape from a full journal, only while the journal is still in the state of that stop (the Store
+    // checks it).
     const escape =
       full &&
       options.unordered === true &&
       (await bounded(() => call<{ matches: boolean }>("journalFullStop", deps.holder, "check"))).matches;
     if (escape) {
-      // The journal's head goes past the collection barrier, so it may overtake an older request still in Kopje's
-      // Queue (ordinary delivery reordering). The legacy lane still holds.
+      // The journal's head goes past the collection barrier; the legacy lane still holds.
       busy = legacyBusy;
       result.waiting = busy;
     } else if (full) {
-      // The barrier waits for requests the full journal cannot take: an operator decision, not a wait.
+      // The barrier waits for requests the full journal cannot take: an operator decision.
       await bounded(() => call("journalFullStop", deps.holder, "record"));
       result.waiting = null;
       result.stopped = "journal-full";
@@ -282,7 +257,7 @@ export async function drainJournal(
               userKek: kek,
               vapidKeys,
             });
-      // No legacy recipient, or a message the legacy Queue cannot carry (its own inbox route had the same limit).
+      // The legacy instance's own inbox route had the same limit.
       if (body === null || new TextEncoder().encode(JSON.stringify(body)).byteLength > LEGACY_MESSAGE_LIMIT) {
         await bounded(() => call("journalMark", deps.holder, entry.id, "no-recipient"));
         result.noRecipient++;
@@ -290,7 +265,6 @@ export async function drainJournal(
         continue;
       }
       if (busy !== null) {
-        // Verified and kept in its place; it is sent once the lane is free.
         ready.push(entry.id);
         continue;
       }

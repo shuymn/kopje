@@ -37,15 +37,11 @@ import { drainJournal } from "./cutover";
 import { healthReport } from "./health";
 import { rewrapKeys } from "./key-rewrap";
 
-// The admin HTTP API behind its own Access application. Every request is authenticated here as well, and every
-// import or configuration mutation passes its authority to the Store, which checks it where it writes:
-//   - Cf-Access-Jwt-Assertion verified against the team JWKS with the AUD from instance_settings, from the admin's
-//     email or the admin CLI's service token (common_name = the configured client id); or
-//   - Kopje-Import-Token = IMPORT_TOKEN, while the Store is in bootstrap (no usable admin access): to read its health,
-//     version and catalog, to configure it (/admin/config), to begin an import into it while it is empty, and to
-//     abandon a token import whose session was lost and idle for 15 minutes. Used for the cutover, then removed.
-//   - Kopje-Import-Session = the credential that begin returned for a token import: only for that import.
-// The maintenance gate does not apply: these routes are how an operator works on a Store in maintenance.
+// The admin HTTP API behind its own Access application. Every request is authenticated here, and every import or
+// configuration mutation passes its authority to the Store, which checks it where it writes: an Access JWT (the admin's
+// email or the CLI's service token), Kopje-Import-Token while the Store is in bootstrap, or Kopje-Import-Session for
+// its own token import. The maintenance gate does not apply: these routes are how an operator works on a Store in
+// maintenance.
 
 export const ADMIN_PREFIX = "/admin";
 const IMPORT_TOKEN_HEADER = "Kopje-Import-Token";
@@ -65,15 +61,10 @@ const SESSION_SECRET = /^[A-Za-z0-9_-]{43}$/;
 export type AdminDeps = AccessDeps & {
   build: (env: Env) => string;
   store: StoreResolver;
-  // Remote fetches of the cutover rollback drain (app/cutover.ts).
   loader: Omit<LoaderDeps, "userAgent">;
-  // Rings the delivery doorbell after a retry, and after a publication that recorded profile Updates.
   doorbell: (env: Env) => Promise<void>;
-  // Asks for a round of the Store's jobs after an unsuspension, whose Update the moderation jobs stage.
   jobs: (env: Env) => Promise<unknown>;
-  // Re-encoding for the media rebuild.
   images: (env: Env) => ImageCodec;
-  // The media processor, null without its binding (src/media-processor.ts).
   mediaProcessor: (env: Env) => MediaProcessorClient | null;
 };
 
@@ -151,7 +142,6 @@ function refusal(c: Context, result: Refusal): Response {
   return c.json({ error: message, code, ...rest }, STATUS[code] ?? 409);
 }
 
-// A Store result: { ok: true, ... } as 200, a refusal with its status.
 function reply<T extends { ok: boolean }>(c: Context, result: T): Response {
   if (!result.ok) {
     return refusal(c, result as unknown as Refusal);
@@ -191,9 +181,7 @@ class AdminRequestError extends Error {
 const ANNOUNCEMENT_TEXT_RULE = "text is a string of 1 to 10,000 UTF-8 bytes, not blank, with no NUL";
 const ANNOUNCEMENT_TIMES_RULE = "startsAt, endsAt and scheduledAt are ISO 8601 times or null";
 
-// The fields of an announcement's create or change: text made well-formed and judged (storedAnnouncementText), each
-// time parsed as Mastodon parses a scheduled_at (parseScheduledAt) and normalized, or null to clear it; allDay a
-// boolean. A field left out is unchanged. The range and the schedule are judged again by the Store.
+// Each time parsed as Mastodon parses a scheduled_at; the Store judges the range and the schedule again.
 function announcementBody(
   body: Record<string, unknown>,
 ): { ok: true; changes: AnnouncementChanges } | { ok: false; code: string; message: string } {
@@ -233,9 +221,8 @@ function parseTime(value: string): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
-// The admin policy over a verified Access token (platform/access-settings.ts), plus the shape of a service token:
-// no email, and a sub that is empty or absent. common_name alone is not enough: Access also uses it for the name on an
-// mTLS client certificate (AUTH-5 says what tells the two apart).
+// A service token has no email and an empty or absent sub. common_name alone is not enough: Access also uses it for an
+// mTLS client certificate (AUTH-5).
 function adminAllowed(identity: AccessIdentity, access: AccessSettings): string | null {
   if (identity.email === null && identity.subject !== undefined && identity.subject !== "") {
     return "this service token is not the admin CLI token";
@@ -245,8 +232,8 @@ function adminAllowed(identity: AccessIdentity, access: AccessSettings): string 
 
 export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, images, mediaProcessor }: AdminDeps) {
   const admin = new Hono<AdminEnv>();
-  // A probe request's one deadline starts on its arrival, before its credential is checked (adminGate and the Access
-  // token, a step of it below), so it bounds the whole request (mastodon/media-activation.ts PROBE_ROUTE_MS).
+  // A probe request's one deadline starts on its arrival, before its credential is checked, so it bounds the whole
+  // request.
   admin.use(
     "/media-processor/probe",
     createMiddleware<AdminEnv>(async (c, next) => {
@@ -311,8 +298,6 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
         );
         return { access, verified };
       };
-      // On a probe request the check is a step of its one deadline (the middleware above): it ends by it and by
-      // PROBE_STORE_MS.
       const probeEnd = c.get("probeEnd") as number | undefined;
       const checked = probeEnd === undefined ? await check() : await probeSteps(probeEnd, now)(check, PROBE_STORE_MS);
       if (checked === OVER) {
@@ -363,7 +348,6 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
       detail = { error: errorMessage(error) };
     }
     const maintenance = config.ok ? config.config.MAINTENANCE : null;
-    // Why there is, or is not, an OAuth admin (domain/admin-authority.ts): for Access only, not the import token.
     let oauthAdmin: unknown;
     if (c.get("auth").kind === "access") {
       try {
@@ -408,7 +392,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return reply(c, await stub(c).query(build(c.env), sql, limit));
   });
 
-  // ---- deliveries: the backlog and the given-up rows, and putting them back (RES-5)
+  // ---- deliveries (RES-5)
 
   admin.get("/deliveries", async (c) => {
     const before = c.req.query("before");
@@ -450,9 +434,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return c.json(rest);
   });
 
-  // ---- delivery hosts (RES-5, domain/delivery-hosts.ts): the hosts deliveries failed to or the operator stopped, in
-  // host order. A request naming a stored host (`after`, a restart) is read by withinDeliveryHostBound, the stored
-  // predicate's twin, and used as given; a stop names a new one, read by serverDomain.
+  // ---- delivery hosts (RES-5, domain/delivery-hosts.ts)
 
   admin.get("/hosts", async (c) => {
     const after = c.req.query("after");
@@ -500,8 +482,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return c.json({ host, ...(await stub(c).restartDeliveryHost(build(c.env), { host })) });
   });
 
-  // Failing jobs (backing off or parked, RES-5) made fresh, at most RETRY_JOBS_LIMIT a call (domain/job-attempts.ts);
-  // `more`: call again. A call that reset any asks for a jobs round.
+  // RES-5: at most RETRY_JOBS_LIMIT a call; `more`: call again.
   admin.post("/jobs/retry", async (c) => {
     const result = await stub(c).retryParkedJobs(build(c.env), {});
     if (result.reset > 0) {
@@ -510,9 +491,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return c.json(result);
   });
 
-  // ---- the moderation log (domain/moderation-log.ts): every admin write, newest first, and the Access admin's repair
-  // of the OAuth admin's match (domain/admin-accounts.ts). Access admin only: the import token and import sessions
-  // never reach these paths, and the Store checks the admin again where it writes.
+  // ---- the moderation log (domain/moderation-log.ts). Access admin only.
 
   admin.get("/moderation-log", async (c) => {
     const before = c.req.query("before");
@@ -527,9 +506,8 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return c.json(await stub(c).moderationLog(build(c.env), input));
   });
 
-  // Mastodon clients open admin.report at https://<domain>/admin/reports/<id>; Kopje redirects to the reported
-  // account's web page (the report is in the Mastodon admin API). An unknown id answers 404 (Report.find). Anyone but
-  // the Access admin is refused before the read (reportTargetPage); Mastodon answers an unknown id's 404 to anyone.
+  // Mastodon clients open admin.report here; Kopje redirects to the reported account's web page. Anyone but the Access
+  // admin is refused before the read.
   admin.get("/reports/:id", async (c) => {
     const result = await stub(c).reportTargetPage(build(c.env), {
       authority: c.get("auth"),
@@ -550,8 +528,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     );
   });
 
-  // The Access admin's unsuspension of a local account (domain/admin-accounts.ts unsuspendAccount): how a suspended
-  // OAuth admin is recovered. Its Update is staged by the moderation jobs, which it asks for at once.
+  // How a suspended OAuth admin is recovered.
   admin.post("/accounts/unsuspend", async (c) => {
     const { username } = await jsonBody(c);
     if (typeof username !== "string" || username === "") {
@@ -564,9 +541,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return reply(c, result);
   });
 
-  // ---- account invitations (domain/account-invitations.ts, AUTH-9): who may make an account by signing in through
-  // Access. Access admin only: the import token and import sessions never reach these paths, and the Store checks the
-  // admin again where it writes. The list names emails, so the read is Access-only too.
+  // ---- account invitations (AUTH-9). Access admin only; the list names emails.
 
   admin.get("/invitations", async (c) => c.json(await stub(c).listInvitations(build(c.env))));
 
@@ -589,10 +564,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return reply(c, await stub(c).removeInvitation(build(c.env), { authority: c.get("auth"), email, now: now() }));
   });
 
-  // ---- media rebuild (mastodon/media-rebuild.ts): one bounded step under the Store's rebuild lease; the CLI follows
-  // `next` until `done`. Access admin only: the import token and import sessions never reach this path, and the Store
-  // checks the admin again where it writes. It writes only while nothing can delete media: before publication, or in
-  // the Store's maintenance once it has settled (`rebuild-needs-readonly`, `rebuild-settling` otherwise).
+  // ---- media rebuild (mastodon/media-rebuild.ts). Access admin only.
 
   admin.post("/media/rebuild", async (c) => {
     const { after, dryRun, stills } = await jsonBody(c);
@@ -623,15 +595,9 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
 
   // ---- media processor (src/media-processor.ts)
 
-  // A probe of one execution profile, its activation probe (mastodon/media-activation.ts activationProbe for
-  // normalize@standard-4, stillActivationProbe for still@standard-1): one claim shared with the probe round and the
-  // media rebuild, the packaged clip copied to incoming/probe-<nonce> and run through the container, the verifier and
-  // Images, and the verdict recorded for this build. Both start a container and write R2, so maintenance and a
-  // read-only Store refuse them (503: the claim is a write) before anything starts. The request has one deadline,
-  // PROBE_ROUTE_MS from its arrival (the middleware above), which every step ends by (probeSteps): its credential
-  // check, its body, and each step of the probe, Images included; a credential check or body that does not answer by
-  // its step answers 504. Work it does not wait for (a late copy's delete, and the probe's work with its copy's delete
-  // once the copy is put) is kept alive by waitUntil.
+  // A probe of one execution profile (docs/media-processor.md). It starts a container and writes R2, so maintenance and a
+  // read-only Store refuse it before anything starts. Every step ends by PROBE_ROUTE_MS from the arrival; a credential
+  // check or body that does not answer by its step answers 504.
   admin.post("/media-processor/probe", async (c) => {
     const end = c.get("probeEnd");
     const retain = (work: Promise<unknown>) => c.executionCtx.waitUntil(work.catch(() => {}));
@@ -886,9 +852,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return result.ok ? c.json(result.publisher) : refusal(c, result);
   });
 
-  // ---- the KEK rewrap (app/key-rewrap.ts): one page of local keys moved from USER_KEK_PREVIOUS to USER_KEK; the CLI
-  // follows `next` until `done`. Access admin only: the import token and import sessions never reach this path, and the
-  // Store checks the admin again where it writes.
+  // ---- the KEK rewrap (app/key-rewrap.ts). Access admin only.
 
   admin.post("/keys/rewrap", async (c) => {
     const { after } = await jsonBody(c);
@@ -1011,9 +975,8 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return reply(c, await stub(c).importReset(build(c.env), c.get("auth"), id, abandonStale === true));
   });
 
-  // ---- the instance's public settings (domain/instance.ts): data, not configuration (dumped, imported and reset with
-  // the rest). Access admin only: the import token and import sessions never reach these paths, and the Store checks
-  // the admin again where it writes. JSON_BODY_LIMIT holds the three documents at their bound escaped at worst.
+  // ---- the instance's public settings: data, not configuration. Access admin only. JSON_BODY_LIMIT holds the three
+  // documents at their bound escaped at worst.
 
   admin.get("/instance", async (c) => c.json({ values: await stub(c).instanceAdminSettings(build(c.env)) }));
 
@@ -1050,9 +1013,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return reply(c, result);
   });
 
-  // Ends a rollback, once Kopje's Queue and its dead-letter queue (bound as KOPJE_DLQ, read for its metrics only) both
-  // hold nothing (no message counted and no bytes, which a delayed message still shows), read through their metrics and
-  // failing closed: no copy of a handed-off request is left to arrive or to be redriven, so its receipts can go.
+  // Ends a rollback once Kopje's Queue and its dead-letter queue both hold nothing by their metrics, failing closed.
   admin.post("/cutover/close", async (c) => {
     const { confirm } = await jsonBody(c);
     if (confirm !== true) {
@@ -1125,8 +1086,8 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return reply(c, await stub(c).pitrBookmark(build(c.env), time));
   });
 
-  // Restoring rewinds every flag inside the Store, so it is refused unless the env MAINTENANCE=full holds the
-  // instance from outside. The Store restarts to apply the bookmark, which fails this call with the abort reason.
+  // Restoring rewinds every flag inside the Store, so it is refused unless the env MAINTENANCE=full holds the instance
+  // from outside.
   admin.post("/pitr/restore", async (c) => {
     const { bookmark } = await jsonBody(c);
     if (typeof bookmark !== "string" || !/^[0-9A-Za-z-]{1,256}$/.test(bookmark)) {
