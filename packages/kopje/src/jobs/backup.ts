@@ -25,7 +25,8 @@ import { StoreUnavailableError, toStoreUnavailable } from "../platform/store-err
 // The daily encrypted backup (docs/backup.md): dump, media, index, the manifest written last to mark a complete backup,
 // then retention. Every object a run writes is named <run id>/<attempt>, so an invocation that lost the lease writes
 // only into its own names (OPS-5). Every byte sent is ciphertext (DATA-4), and failures are fixed reason codes (DATA-5,
-// DATA-9). age's stream state cannot be saved, so an interrupted dump is restarted, never continued.
+// DATA-9). Nothing is deleted from R2. age's stream state cannot be saved, so an interrupted dump is restarted, never
+// continued.
 
 const DUMP_NAME = "dump.kopje.age";
 const INDEX_NAME = "media-index.json.age";
