@@ -22,61 +22,33 @@ import { LISTED_HISTORY_ROWS, presentTags, type Tag } from "./tags";
 import { tagReviewedSql } from "./trends";
 import { statusCursor } from "./windows";
 
-// GET /api/v2/search: local data only, matched with instr on search_text (NFKC), no virtual table. Every status passes
-// listableSql (VIS-1 and the viewer's filters) in the query, before LIMIT (RES-7).
-//
-// The viewer's library is what Mastodon's searchable_by holds for them: their own statuses, and those they boosted
-// (kept), favourited, bookmarked, are actively mentioned in or voted in (the poll's current generation). Without
-// account_id the search returns the library; with another account's account_id, that account's statuses in the library
-// and, when its indexable is 1, its public statuses (Mastodon's public index). Candidates are the author's newest
-// LIBRARY_SOURCE_LIMIT originals (the viewer's, without account_id), the windows of the viewer's INTERACTIONS, and the
-// polls of the viewer's newest LIBRARY_SOURCE_LIMIT vote rows, each within the cursors; each is then judged by
-// listableSql and a condition, the interactions probed by key (libraryProbes). Candidacy is not eligibility: a status
-// found through one window (a silent mention, a past generation's vote) is returned only when it is the viewer's own, a
-// probe makes it eligible, or, with account_id, it is public and its account indexable. A search of the viewer's own
-// account reads the author window alone.
-//
+// GET /api/v2/search: local data only, matched with instr on search_text, no virtual table. Every status passes
+// listableSql (VIS-1) before LIMIT (RES-7). The library is what Mastodon's searchable_by holds for the viewer.
 // Accepted limits (docs/mastodon-deviations.md, Profile credentials and Search): a status outside every window is not
-// found; a window counts its rows whatever their eligibility; the vote window's LIMIT counts vote rows of any choice
-// and generation, and its cursors apply outside its LIMIT.
-//
-// RES-3, RES-7: each source reads at most LIBRARY_SOURCE_LIMIT rows through an index ordered by the returned status id
-// (the vote window: the vote's), so a query matches at most 6 x LIBRARY_SOURCE_LIMIT candidates, each judged by at most
-// six key seeks. The five windows ordered by status id apply max_id and min_id inside their LIMIT.
-//
-// Hashtag search is recent autocomplete: tags come only from statuses the viewer may see (listableSql before tags are
-// taken, so a tag used only in hidden posts never shows), inside the newest HASHTAG_LIBRARY_LIMIT entries of each
-// source the viewer writes and the newest HASHTAG_PUBLIC_WINDOW public originals. Mentions are not a source: others
-// write them, and a hidden mention could push a visible entry out. A status the viewer saved that later became hidden
-// still takes a slot of the viewer's windows, which reveals that something changed, not what.
-//
-// RES-3: accounts, statuses and hashtags are one answer within ANSWER_BYTES (STATUS_ANSWER_BYTES from its first
-// admission when it may present statuses), admitted in that order with the resolve=true account first. Paged by offset,
-// so a cut answer holds fewer results; Mastodon's web client takes a short answer for the last
-// (docs/response-inventory.md).
+// found, and a window counts its rows whatever their eligibility. Hashtag search takes tags only from statuses the
+// viewer may see; mentions are not a source, since others write them and a hidden one could push a visible entry out.
+// RES-3 (docs/response-inventory.md): paged by offset; Mastodon's web client takes a short answer for the last.
 
 export const LIBRARY_SOURCE_LIMIT = 2500;
 export const HASHTAG_LIBRARY_LIMIT = 500;
 export const HASHTAG_PUBLIC_WINDOW = 2000;
 
-// With a list's history (LISTED_HISTORY_ROWS) and the viewer's following and featuring.
 export type Hashtag = Tag;
 
 export type SearchType = "accounts" | "statuses" | "hashtags";
 
 export type SearchRequest = SearchInput & {
   types: readonly SearchType[];
-  // Tag.search_for: only hashtags the admin reviewed (trends.ts tagReviewedSql), and the exact match.
+  // Tag.search_for (trends.ts tagReviewedSql)
   excludeUnreviewed?: boolean;
   accountId?: string | undefined;
   maxId?: string | undefined;
   minId?: string | undefined;
 };
 
-// REST::SearchSerializer. `collections` holds only what resolve=true found (mastodon/search.ts).
+// REST::SearchSerializer
 export type SearchResults = { accounts: Account[]; statuses: Status[]; hashtags: Hashtag[]; collections: Collection[] };
 
-// Each list's items are counted with a separator, one more than they take.
 const SEARCH_FRAME_BYTES = jsonBytes({
   accounts: [],
   statuses: [],
@@ -112,7 +84,6 @@ export const search = userReadOperation<SearchRequest, SearchResults>((db, input
   };
 });
 
-// Numbered, so fragments using ?1 (the viewer) combine with any number of terms.
 class Params {
   readonly values: SqlStorageValue[];
   constructor(first: SqlStorageValue) {
@@ -124,9 +95,8 @@ class Params {
   }
 }
 
-// key: what the probe seeks a status by (none: the primary key; status_mentions is WITHOUT ROWID, so it takes no
-// INDEXED BY). probeWhere: what the probe alone also asks (Mastodon's searchable_by counts active mentions only,
-// status.rb:104); the window still reads every mention, so a row filter never walks it past its LIMIT.
+// status_mentions is WITHOUT ROWID, so it takes no INDEXED BY. Mastodon's searchable_by counts active mentions only
+// (status.rb:104).
 type Source = {
   table: string;
   status: string;
@@ -152,7 +122,6 @@ const SAVED: readonly Source[] = [
   { table: "favourites", status: "status_id", window: "favourites_account_status", probe: "favourites_pair" },
   { table: "bookmarks", status: "status_id", window: "bookmarks_account_status", probe: "bookmarks_pair" },
 ];
-// Others write mentions, so they are never a hashtag window source.
 const MENTIONS: Source = {
   table: "status_mentions",
   status: "status_id",
@@ -161,7 +130,6 @@ const MENTIONS: Source = {
 };
 const INTERACTIONS: readonly Source[] = [...SAVED, MENTIONS];
 
-// `cursor` (max_id and min_id on the status id) applies inside the LIMIT.
 function sourceWindow(source: Source, account: string, limit: string, cursor: (column: string) => string): string {
   const { table, status, where, window } = source;
   return `SELECT id FROM (SELECT ${status === "id" ? "id" : `${status} AS id`} FROM ${table} INDEXED BY ${window}
@@ -169,12 +137,11 @@ function sourceWindow(source: Source, account: string, limit: string, cursor: (c
 				ORDER BY ${status} DESC LIMIT ${limit})`;
 }
 
-// Boosted originals come through kept boosts only, so withdrawn ones awaiting their job never fill the source's limit.
+// Withdrawn boosts awaiting their job never fill the source's limit.
 function librarySources(sources: readonly Source[], limit: string, cursor: (column: string) => string): string {
   return sources.map((source) => sourceWindow(source, "?1", limit, cursor)).join("\n\t\t\tUNION ");
 }
 
-// Each a key seek.
 function libraryProbes(): string[] {
   return [
     ...INTERACTIONS.map(({ table, status, where, probe, probeWhere }) => {
@@ -195,7 +162,6 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
   const p = new Params(viewerId);
   const read = statusReads(viewer, { viewer: "?1", now: p.add(now) });
   const limit = p.add(LIBRARY_SOURCE_LIMIT);
-  // statusCursor pads a short cursor and puts an over-long one above every id (ids are 18-digit TEXT).
   const maxCursor = statusCursor(input.maxId);
   const minCursor = statusCursor(input.minId);
   const maxId = maxCursor === null ? null : p.add(maxCursor);
@@ -211,8 +177,7 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
   let libraryCte = "";
   const scope: string[] = [];
   if (accountId !== viewerId) {
-    // Two CTEs: the Store's SQLite allows five terms per compound SELECT. The conditions are judged outside the
-    // candidates.
+    // The Store's SQLite allows five terms per compound SELECT.
     libraryCte = `library(id) AS (${librarySources(INTERACTIONS, limit, cursor)}),\n\t\t`;
     candidates += `
 			UNION SELECT id FROM library
@@ -248,7 +213,6 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
       "listable",
       {
         with: `WITH ${libraryCte}candidates(id) AS (${candidates})`,
-        // Each candidate's status looked up by id.
         from: "candidates c CROSS JOIN",
         join: `INDEXED BY ${STATUSES_ID_INDEX} ON s.id = c.id`,
         where: where.join(" AND "),
@@ -259,26 +223,23 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
     .map((row) => row.id);
 }
 
-// The largest code point: every name with the prefix sorts below prefix + this.
 const PREFIX_END = "\u{10FFFF}";
 
-// Exact match first, then shorter names. With excludeUnreviewed, only reviewed tags and the exact match, filtered
-// before the page (Tag.search_for: `matching_name(term).or(reviewed)`).
+// Tag.search_for: `matching_name(term).or(reviewed)`.
 function searchHashtags(
   db: Db,
   input: SearchRequest,
   { accountId: viewerId, now }: UserContext,
   at: number,
 ): Hashtag[] {
-  // Tag.matches_name: normalized as a hashtag name, dropping characters a hashtag cannot hold.
+  // Tag.matches_name
   const prefix = normalizeTag(input.query.replace(/^#/, ""));
   if (prefix === "") {
     return [];
   }
   const rows = db.all<{ key: string }>(
-    // Five terms per compound SELECT, so two CTEs. CROSS JOIN keeps the windows outside: statuses are looked up by id
-    // per candidate (the index named, so a small Store's statistics cannot turn it into a scan per candidate), and tags
-    // per visible status, never scanned by name.
+    // Five terms per compound SELECT. CROSS JOIN and the named index keep a small Store's statistics from turning a
+    // lookup into a scan per candidate.
     `WITH library(id) AS (${librarySources([ORIGINALS, ...SAVED], "?4", () => "")}),
 		public(id) AS (SELECT id FROM statuses WHERE visibility = 'public' AND reblog_of_id IS NULL ORDER BY id DESC LIMIT ?5),
 		candidates(id) AS (SELECT id FROM library UNION SELECT id FROM public),

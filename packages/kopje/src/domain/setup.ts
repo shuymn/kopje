@@ -18,35 +18,18 @@ export const getSetupState = readOperation<void, { complete: boolean }>((db) => 
   complete: db.first("SELECT 1 AS found FROM instance_settings WHERE name = 'domain'") !== undefined,
 }));
 
-// The /setup wizard's state. Authorization runs here, in the transaction of each operation:
-//
-// - Before bootstrap, a setup session authorizes: the Worker opens one after comparing SETUP_TOKEN as a fixed-size
-//   digest (AUTH-5), and the browser holds only an opaque id whose SHA-256 names it. Sessions live in kopje_state
-//   (outside the dumped tables) for SETUP_SESSION_MS and hold the wizard's draft (the confirmed domain and the Access
-//   outcome it saw complete), which is not configuration until the bootstrap.
-// - Access reconciliations are coordinated here (setup_access). Each reserves the instance-wide reconciliation, with a
-//   lease and the next revision, before its first external write, and renews the lease (recording the ids of the
-//   objects it made) before each further write; one superseded or no longer authorized stops before its next write. A
-//   failure, or a lease that ran out without an outcome, leaves the state "needs reconcile" until a later run
-//   completes.
-// - SETUP-3: bootstrapInstance writes the domain, the Access configuration and the first admin in one transaction.
-// - SETUP-2: after that, no setup session authorizes anything: only the admin, signed in to the web UI, may see the
-//   status, run the checks and reconcile the Access configuration. Nobody changes the domain or the admin here.
-// - SETUP-4: the Cloudflare API token never reaches the Store; only what the API returned (team, AUD tags, ids) does.
+// The /setup wizard's state: SETUP-2, SETUP-3, SETUP-4, AUTH-5. Sessions live in kopje_state, outside the dumped
+// tables.
 
 export const SETUP_SESSION_MS = 60 * 60 * 1000;
-// Each external write renews it first. The Store's deadline is the authority: the Worker dispatches a Cloudflare
-// request only while at least ACCESS_DISPATCH_MARGIN_MS of it is left, aborts every request at the deadline, and gives
-// each at most ACCESS_REQUEST_TIMEOUT_MS. A reservation is superseded only ACCESS_SUPERSEDE_GRACE_MS after its
-// deadline, longer than both, so whatever was dispatched under the old lease has finished or been aborted before a
-// newer run can write (and the clocks may differ by up to the rest).
+// The Store's deadline is the authority; a reservation is superseded only ACCESS_SUPERSEDE_GRACE_MS after it, so
+// whatever was dispatched under the old lease has finished or been aborted before a newer run can write.
 export const ACCESS_LEASE_MS = 2 * 60 * 1000;
 export const ACCESS_REQUEST_TIMEOUT_MS = 10_000;
 export const ACCESS_DISPATCH_MARGIN_MS = 15_000;
 export const ACCESS_SUPERSEDE_GRACE_MS = 30_000;
 
 const SESSION = "setup_session:";
-// The oldest goes first. Only holders of SETUP_TOKEN open them.
 export const MAX_SETUP_SESSIONS = 8;
 const ACCESS = "setup_access";
 const PROBE = "setup_probe";
@@ -70,7 +53,6 @@ type AccessState = {
   completed: { revision: number; access: AccessDraft; at: number } | null;
   needsReconcile: boolean;
   managed: ManagedIds;
-  // Reported by a run after a newer one had taken over (it wrote nothing after that).
   lateFailure?: { revision: number; at: number };
 };
 
@@ -82,8 +64,6 @@ export type SetupAuthority = { kind: "setup"; sessionHash: string } | { kind: "a
 
 export type Probe = { id: string; sentAt: number; consumedAt: number | null };
 
-// quota: the account's allowance is used up (9422); budget: the instance's monthly budget is spent, nothing was tried;
-// invalid: the output was not the image asked for.
 export type ImagesOutcome = "pass" | "quota" | "budget" | "invalid" | "failed";
 
 export type ImagesCheck = { month: string; at: number; outcome: ImagesOutcome; code: number | null };
@@ -112,8 +92,7 @@ function accessState(db: Db): AccessState {
   );
 }
 
-// SETUP-3: bootstrapped once any configuration row or any local account exists, however it got there (the wizard, or
-// /admin/config and an import at a cutover). LIMIT 1: db.first reads every row of its statement and keeps the first.
+// SETUP-3. db.first reads every row of its statement, hence LIMIT 1.
 function bootstrapped(db: Db): boolean {
   return (
     db.first(
@@ -139,8 +118,7 @@ function sessionNames(db: Db, order: "ASC" | "DESC"): string[] {
     .map((row) => row.name);
 }
 
-// A live token of the web client of the OAuth admin (adminAccountId, the same fail-closed match as the admin API's),
-// checked at the operation's own time, not the request's start.
+// The same fail-closed match as the admin API's, at the operation's own time.
 function adminAccount(db: Db, credential: UserCredential, now: number): { username: string } | null {
   const auth = authorize(db, { ...credential, now });
   if (auth.status !== "ok" || auth.viewer.accountId === null || auth.viewer.client.id !== webClientId(db)) {
@@ -150,7 +128,7 @@ function adminAccount(db: Db, credential: UserCredential, now: number): { userna
   return admin.accountId === auth.viewer.accountId && admin.username !== null ? { username: admin.username } : null;
 }
 
-// A live setup session before bootstrap, the admin after it (SETUP-2).
+// SETUP-2
 function permitted(db: Db, authority: SetupAuthority, now: number): boolean {
   if (authority.kind === "setup") {
     return !bootstrapped(db) && liveSession(db, authority.sessionHash, now) !== null;
@@ -192,7 +170,6 @@ function accessStatus(state: AccessState, now: number): AccessStatus {
   return { state: state.completed === null ? "none" : "completed", completedAt, lateFailureAt };
 }
 
-// Nothing running or unresolved, and the draft saw the latest revision complete.
 function draftReady(state: AccessState, session: SessionRecord): boolean {
   return (
     state.reservation === null &&
@@ -207,7 +184,6 @@ function draftReady(state: AccessState, session: SessionRecord): boolean {
 export type SetupView = {
   bootstrapped: boolean;
   authorized: boolean;
-  // accessReady when step 7 may run with it.
   draft: (SetupDraft & { accessReady: boolean }) | null;
   config: InstanceConfig | null;
   access: AccessStatus | null;
@@ -255,7 +231,7 @@ export const setupView = readOperation<{ authority: SetupAuthority | null; now: 
   },
 );
 
-// Refused once bootstrapped (SETUP-2). At most MAX_SETUP_SESSIONS are kept, the ones closest to expiry going first.
+// SETUP-2
 export const beginSetupSession = writeOperation<{ sessionHash: string; now: number }, "ok" | "complete">(
   (db, { sessionHash, now }) => {
     if (bootstrapped(db)) {
@@ -302,8 +278,6 @@ export const confirmSetupDomain = writeOperation<{ sessionHash: string; domain: 
   },
 );
 
-// Before bootstrap the session's confirmed domain and the email given; after it, the configured ones (the admin cannot
-// change them here).
 function planRefusal(db: Db, authority: SetupAuthority, domain: string, adminEmail: string, now: number) {
   if (authority.kind === "setup") {
     return liveSession(db, authority.sessionHash, now)?.domain === domain ? null : ("no_domain" as const);
@@ -319,8 +293,6 @@ export type ReserveResult =
   | { status: "ok"; revision: number; managed: ManagedIds; deadline: number }
   | { status: "denied" | "busy" | "no_domain" | "admin_mismatch" };
 
-// Before any external call. Anyone's reservation makes it busy until its deadline plus ACCESS_SUPERSEDE_GRACE_MS; after
-// that it is superseded (unresolved until this run completes). Every older draft stops being bootstrap-ready.
 export const reserveAccess = writeOperation<
   { authority: SetupAuthority; domain: string; adminEmail: string; now: number },
   ReserveResult
@@ -346,7 +318,6 @@ export const reserveAccess = writeOperation<
   return { status: "ok", revision, managed: state.managed, deadline: now + ACCESS_LEASE_MS };
 });
 
-// Null when the run must stop.
 function heldReservation(db: Db, authority: SetupAuthority, revision: number, now: number): AccessState | null {
   const state = accessState(db);
   const held = state.reservation;
@@ -356,8 +327,6 @@ function heldReservation(db: Db, authority: SetupAuthority, revision: number, no
   return permitted(db, authority, now) ? state : null;
 }
 
-// Before each external write. 'stop' when the run was superseded, or its authority ended (bootstrap ended the setup
-// session; the admin's session expired, was signed out or suspended).
 export const checkpointAccess = writeOperation<
   { authority: SetupAuthority; revision: number; managed: ManagedIds; now: number },
   { status: "ok"; deadline: number } | { status: "stop" }
@@ -374,8 +343,6 @@ export const checkpointAccess = writeOperation<
   return { status: "ok", deadline: now + ACCESS_LEASE_MS };
 });
 
-// Success makes it the latest completed revision, which the reserving session's draft (before bootstrap) or the
-// configuration (the admin's run) takes. 'stop' when the run no longer holds the reservation.
 export const completeAccess = writeOperation<
   { authority: SetupAuthority; revision: number; access: AccessDraft; managed: ManagedIds; now: number },
   "ok" | "stop"
@@ -410,9 +377,7 @@ export const completeAccess = writeOperation<
   return "ok";
 });
 
-// Releases the reservation and leaves the state unresolved, keeping the ids made. A run already superseded has its
-// failure recorded (lateFailure) without touching the newer run's state: it dispatched nothing after its deadline, and
-// the newer run reserved only after the grace that followed.
+// A superseded run dispatched nothing after its deadline, and the newer run reserved only after the grace.
 export const failAccess = writeOperation<
   { authority: SetupAuthority; revision: number; managed: ManagedIds; now: number },
   void
@@ -448,7 +413,6 @@ function writeAccess(db: Db, access: AccessDraft): void {
   }
 }
 
-// Step 5: the Queue consumer marks the probe (consumeSetupProbe).
 export const sendSetupProbe = writeOperation<{ authority: SetupAuthority; id: string; now: number }, boolean>(
   (db, { authority, id, now }) => {
     if (!permitted(db, authority, now)) {
@@ -459,7 +423,6 @@ export const sendSetupProbe = writeOperation<{ authority: SetupAuthority; id: st
   },
 );
 
-// A superseded probe changes nothing.
 export const consumeSetupProbe = writeOperation<{ id: string; now: number }, boolean>((db, { id, now }) => {
   const probe = readState<Probe>(db, PROBE);
   if (probe === null || probe.id !== id || probe.consumedAt !== null) {
@@ -469,7 +432,6 @@ export const consumeSetupProbe = writeOperation<{ id: string; now: number }, boo
   return true;
 });
 
-// Step 5.
 export const recordCronRun = writeOperation<{ now: number }, void>((db, { now }) => {
   writeState(db, CRON, now);
 });
@@ -478,8 +440,7 @@ function month(now: number): string {
   return new Date(now).toISOString().slice(0, 7);
 }
 
-// Step 4 transforms the same tiny image every time, which Images bills once per month: the monthly budget (RES-6) is
-// charged at most once per UTC month, atomically here. A recheck in the same month runs uncharged.
+// Images bills the same tiny image once per month (RES-6).
 export const chargeSetupTransform = writeOperation<
   { authority: SetupAuthority; limit: number; now: number },
   "ok" | "denied" | "budget_exhausted"
@@ -498,7 +459,6 @@ export const chargeSetupTransform = writeOperation<
   return "ok";
 });
 
-// Step 4's outcome, shown until the next check.
 export const recordSetupImages = writeOperation<
   { authority: SetupAuthority; outcome: ImagesOutcome; code: number | null; now: number },
   boolean
@@ -522,9 +482,7 @@ export type BootstrapInput = NewLocalAccount & { sessionHash: string };
 
 export type BootstrapResult = "ok" | "complete" | "denied" | "incomplete" | "stale" | "email_mismatch";
 
-// SETUP-3: step 7, in one transaction, which fails once anything of a bootstrap exists, while an Access reconciliation
-// runs or is unresolved, or when the session's Access outcome is not the latest completed revision. Ends every setup
-// session (SETUP-2).
+// SETUP-3, SETUP-2
 export const bootstrapInstance = writeOperation<BootstrapInput, BootstrapResult>((db, input) => {
   if (bootstrapped(db)) {
     return "complete";
@@ -550,8 +508,7 @@ export const bootstrapInstance = writeOperation<BootstrapInput, BootstrapResult>
   return "ok";
 });
 
-// The only two ways one is made: the setup's admin and an invited identity's first sign-in. The caller has checked the
-// username is a LOCAL_USERNAME no local account holds; accounts_local_username refuses it otherwise.
+// accounts_local_username refuses a username a local account holds.
 export function insertLocalAccount(db: Db, input: NewLocalAccount): string {
   const id = allocateLocalId(db, input.now);
   const createdAt = new Date(input.now).toISOString();
@@ -564,8 +521,7 @@ export function insertLocalAccount(db: Db, input: NewLocalAccount): string {
     accountSearchText(input.username, null, ""),
     createdAt,
   );
-  // User#prepare_new_user!: the first login also makes the creation's UTC day its active_on, so the active counts
-  // include the account before its first request.
+  // User#prepare_new_user!
   db.run(
     `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey, created_at, active_on)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -579,7 +535,7 @@ export function insertLocalAccount(db: Db, input: NewLocalAccount): string {
   );
   countRegistration(db, input.now);
   recordLogin(db, id, input.now);
-  // VIS-29: the OAuth admin is the one local account whose email matches admin_email: read it again.
+  // VIS-29
   forgetAdminAccountId(db);
   return id;
 }

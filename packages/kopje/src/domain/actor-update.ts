@@ -22,8 +22,7 @@ import { allocateLocalId } from "./ids";
 import { renderFieldValue } from "./status-text";
 
 // Profile changes reach other servers as Update(Person) to Public, as Mastodon's ActivityPub::UpdateDistributionWorker
-// sends them. An Update supersedes earlier Updates of the same actor. The object matches what the actor endpoint
-// publishes (federation.ts).
+// sends them.
 
 const CONTEXT = [
   "https://www.w3.org/ns/activitystreams",
@@ -54,7 +53,6 @@ const CONTEXT = [
 // Names `suspended` (toot:suspended) as Mastodon's context does.
 const SUSPENDED_CONTEXT = [...CONTEXT.slice(0, 3), { ...(CONTEXT[3] as object), suspended: "toot:suspended" }];
 
-// As the actor endpoint publishes it: `summary` only when the presented description is not railsBlank.
 function image(
   stored: string | null,
   description: string,
@@ -74,9 +72,7 @@ function actorRow(db: Db, accountId: string): ActorRow | undefined {
   );
 }
 
-// A suspended actor is presented as the actor endpoint presents it (Mastodon's ActivityPub::ActorSerializer): no name,
-// summary, icon, image, aliases or fields, not locked, discoverable or indexable, and `suspended: true`. Every link,
-// the handle's host included, is on the actor id's origin (ID-5), whatever domain /admin/config stores later.
+// Mastodon's ActivityPub::ActorSerializer. ID-5: every link is on the actor id's origin.
 function documentOf(db: Db, row: ActorRow): Record<string, unknown> {
   const actorId = new URL(row.uri);
   const origin = actorId.origin;
@@ -114,12 +110,10 @@ function documentOf(db: Db, row: ActorRow): Record<string, unknown> {
           })),
           ...(emojis.length === 0 ? {} : { tag: emojis }),
         }),
-    // On every actor, a suspended one's too (ActivityPub::ActorSerializer).
     showFeatured: row.show_featured !== 0,
     showMedia: row.show_media !== 0,
     showRepliesInMedia: row.show_media_replies !== 0,
     ...attributionDomainsOf(row.attribution_domains),
-    // A change of discoverable or locked therefore sends this Update.
     ...actorCollectionTerms(row.uri, {
       discoverable: row.discoverable === null ? null : row.discoverable === 1,
       locked: row.locked === 1,
@@ -127,15 +121,13 @@ function documentOf(db: Db, row: ActorRow): Record<string, unknown> {
   };
 }
 
-// Null for a suspended account, which sends no profile Update.
 export function actorDocument(db: Db, accountId: string): Record<string, unknown> | null {
   const row = actorRow(db, accountId);
   return row === undefined || row.suspended_at !== null ? null : documentOf(db, row);
 }
 
-// SuspendAccountService and UnsuspendAccountService#distribute_update_actor!: redacted while suspended. Its audience is
-// not the followers alone (AccountReachFinder): the moderation jobs stage it (domain/suspension.ts), so the envelope
-// names none.
+// SuspendAccountService and UnsuspendAccountService#distribute_update_actor!; the audience is AccountReachFinder's,
+// staged by the moderation jobs.
 export function moderationUpdate(db: Db, accountId: string, now: number): DeliveryEnvelope | null {
   const row = actorRow(db, accountId);
   if (row === undefined) {
@@ -154,14 +146,11 @@ export function moderationUpdate(db: Db, accountId: string, now: number): Delive
   };
 }
 
-// As ActivityPub::ActorSerializer adds it: only when the account has one presented.
 function attributionDomainsOf(stored: string): { attributionDomains?: string[] } {
   const domains = presentedAttributionDomains(stored);
   return domains.length === 0 ? {} : { attributionDomains: domains };
 }
 
-// Called in the transaction that changed the profile; `before` is actorDocument's earlier value, serialized (null
-// records in any case).
 export function recordActorUpdate(db: Db, accountId: string, before: string | null, now: number): boolean {
   const document = actorDocument(db, accountId);
   if (document === null || JSON.stringify(document) === before) {
@@ -184,7 +173,6 @@ export function recordActorUpdate(db: Db, accountId: string, before: string | nu
     },
     now,
   );
-  // The document carries the featured collections, so a later Add or Remove needs no Update first (announceFeatured).
   db.run("UPDATE local_accounts SET featured_announced = 1 WHERE account_id = ? AND featured_announced = 0", accountId);
   return true;
 }
@@ -202,9 +190,7 @@ export function announceFeatured(db: Db, accountId: string, now: number): void {
   }
 }
 
-// At publication, in its transaction: local accounts whose avatar or header a cutover conversion changed
-// (PROFILE_UPDATES) get a profile Update, since other servers keep the old image URLs until they refetch the actor. The
-// list is deleted with it. Null for a malformed list, which the caller refuses before anything is kept.
+// Other servers keep the old image URLs until they refetch the actor.
 export function announceConvertedProfiles(db: Db, now: number): number | null {
   const row = db.first<{ value: string }>("SELECT value FROM kopje_state WHERE name = ?", PROFILE_UPDATES);
   if (row === undefined) {

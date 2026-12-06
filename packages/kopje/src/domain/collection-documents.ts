@@ -67,8 +67,8 @@ const ASCII_SPACE = " \t\n\v\f\r";
 
 const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
 
-// Kaminari's `.page(params[:page])` (kaminari-core 1.2.2) with Ruby's String#to_i. Mastodon answers 500 where its offset
-// passes PostgreSQL's bigint; Kopje serves the empty page (docs/mastodon-deviations.md, "Collections").
+// Kaminari's `.page(params[:page])` (kaminari-core 1.2.2) with Ruby's String#to_i. Mastodon answers 500 where its
+// offset passes PostgreSQL's bigint; Kopje serves the empty page (docs/mastodon-deviations.md, "Collections").
 function pageNumber(value: string): number {
   let i = 0;
   while (i < value.length && ASCII_SPACE.includes(value[i]!)) {

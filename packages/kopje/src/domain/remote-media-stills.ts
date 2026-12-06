@@ -23,29 +23,11 @@ import {
   usage,
 } from "./remote-media";
 
-// Remote video stills (MEDIA-7 in docs/threat-model.md): the Store's operations on remote_media_stills, one row per
-// cached remote video or gifv whose still is queued or recorded, keyed by its object's token. The queue, the doom
-// delay, the deletion's keys and the sweep's rule for unnamed keys (stillKeyKept) are the cache's own transitions, in
-// remote-media.ts.
-//
-// A key per attempt (F9-A): each claim draws an attempt nonce (STILL_ATTEMPT); its still is put at
-// remote/<token>/s<attempt> and served at /media/r/<token>/s<attempt>.webp once a record names it (the slot's
-// still_key). A key no row names is garbage: never charged, presented or adopted, and swept.
-//
-// Transitions, each one transaction at the Store's time; every charge move requires the object stored and changes the
-// ledger row's charge, the row's still_charge, and usage and the audit accumulator (chargeObject) by one delta:
-// - claim (claimRemoteStill): a reservation of STILL_OUTPUT_LIMIT (net of an unsettled earlier one), one unit of the
-//   stills budget, a fresh attempt, and the lease (remote_still_lease);
-// - admission (admitRemoteStill) before the put: one put;
-// - record (recordRemoteStill): the slot names the still, the reservation becomes the WebP's bytes;
-// - failure (failRemoteStill): the attempt settled once (retry or park), its reservation released;
-// - the claim's walk deletes a row that no longer qualifies and releases its charge. On a doomed object nothing settles
-//   and nothing is charged: its row keeps its attempt and charge until the deletion's cascade, and
-//   confirmRemoteMediaDeleted subtracts the whole charge. The restore marker is read only where a restore changes an
-//   answer (withMarker): an attempt claimed at or before the last restore can neither be admitted, record nor settle.
+// Remote video stills (MEDIA-7): the Store's operations on remote_media_stills. Each claim draws an attempt nonce
+// (STILL_ATTEMPT), and a key no row names is garbage: never charged, presented or adopted, and swept. An attempt
+// claimed at or before the last restore can neither be admitted, record nor settle.
 
 export const STILL_CLAIM_WALK = 64;
-// Past the next 5-minute cron tick, so a round whose stop is unknown holds the next one off.
 export const STILL_LEASE_MS = 600 * 1000;
 
 const isTime = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -97,8 +79,7 @@ function slotHolds(db: Db, token: string): boolean {
   return object?.slot_id != null && slotRowHolds(db, object.slot_id, token);
 }
 
-// One seek of the slot's rowid, eligibility evaluated in the projection on that row alone, so the planner cannot turn
-// the terms' EXISTS into joins that walk remote_media.
+// One seek, so the planner cannot turn the terms' EXISTS into joins that walk remote_media.
 function slotRowHolds(db: Db, slot: number, token: string): boolean {
   return (
     db.first<{ holds: number }>(
@@ -121,20 +102,12 @@ function afterRestore(claimedAt: number, restoredAt: Marker): boolean {
 }
 
 export type RemoteStillClaim =
-  // Decided before the marker.
   | { status: "idle"; reason: "cap" | "inactive" | "spent" | "leased" | "none" }
-  // A restore younger than REMOTE_SETTLE_MS, or one whose validation has not finished.
   | { status: "restoring" }
   | { status: "walked"; deleted: number; deferred: number }
   | { status: "claimed"; token: string; attempt: string; claims: number; deleted: number; deferred: number };
 
-// At most one a call. Before the marker: `idle` (cap off or below REMOTE_MEDIA_CACHE_MIN_BYTES, stills inactive, the
-// month's unit spent, a live lease, or no due row by one seek of remote_media_stills_due). Then the marker: a restore
-// younger than REMOTE_SETTLE_MS or not yet validated refuses. Then at most STILL_CLAIM_WALK due rows by due_at: a
-// doomed object's skipped (its deletion removes it); one no longer current, eligible or qualifying deleted and its
-// charge released; one whose net reservation does not fit under the cap less LANE1_HEADROOM deferred by DEFER_MS
-// (reclamation never makes room for a still); the first other claimed: one unit, the reservation, claims + 1, a fresh
-// attempt, due again LATE_PUT_MS later (none after the STILL_CLAIMS-th), and the lease.
+// Reclamation never makes room for a still.
 export const claimRemoteStill = writeOperation.atStoreTime("now")<
   StillsActivation & { cap: number; now: number; restoredAt: Marker },
   RemoteStillClaim
@@ -239,9 +212,7 @@ function current(row: Row | undefined, attempt: unknown): row is Row & { claimed
   );
 }
 
-// Right before the put: a write (refused in any maintenance, a dump or an import), for the row's current, unsettled
-// attempt holding the live lease, the object stored and its slot current, eligible and qualifying, the claim after the
-// last restore. Its commit authorizes one put.
+// Its commit authorizes one put.
 export const admitRemoteStill = writeOperation.atStoreTime("now")<
   { token: string; attempt: string; now: number; restoredAt: Marker },
   { admitted: boolean }
@@ -262,10 +233,6 @@ export const admitRemoteStill = writeOperation.atStoreTime("now")<
 
 export type RemoteStillFacts = { bytes: number; blurhash: string | null };
 
-// `recorded` for a repeat of a committed record before the marker; refused unless the attempt is the row's current,
-// unsettled one before claimed_at + STILL_ROUND_MS (Store time), the object stored and its slot current, eligible and
-// qualifying, the bytes from 1 to STILL_OUTPUT_LIMIT, and the claim after the last restore. Then the slot names the
-// still (blurhash as storedBlurhash keeps it), the charge becomes the bytes, and the lease is released.
 export const recordRemoteStill = writeOperation.atStoreTime("now")<
   { token: string; attempt: string; facts: RemoteStillFacts; now: number; restoredAt: Marker },
   { status: "recorded" | "refused" }
@@ -311,12 +278,7 @@ export type RemoteStillFailure =
   | { status: "doomed" }
   | { status: "stale" };
 
-// Fenced on the attempt alone (current, unsettled, queued, claimed after the last restore), with no record deadline and
-// no qualification check, so a late failure still releases a live reservation. On a stored object the first call
-// settles the attempt: its outcome, its reservation released, and due again at max(claimed_at + LATE_PUT_MS, now +
-// RETRY_DELAYS_MS[claims − 1]) for a retry, never for a park or after the STILL_CLAIMS-th claim; the lease released
-// when the attempt holds it and `keepLease` is false (no container started, or its stop confirmed). A replay answers
-// the recorded outcome and writes nothing, whatever its `keepLease`: a kept lease lapses at its expiry.
+// No record deadline and no qualification check, so a late failure still releases a live reservation.
 export const failRemoteStill = writeOperation.atStoreTime("now")<
   { token: string; attempt: string; outcome: "retry" | "park"; keepLease: boolean; now: number; restoredAt: Marker },
   RemoteStillFailure

@@ -1,7 +1,7 @@
 // Imports nothing; the presenter also reads it (status-presenter.ts).
 
-// SUPPORTED_LOCALES of Mastodon's LanguagesHelper (app/helpers/languages_helper.rb, valid_locale?): ISO_639_1,
-// ISO_639_1_REGIONAL and ISO_639_3. Not GET /api/v1/instance/languages' list, nor the Accept-Language preference.
+// SUPPORTED_LOCALES of Mastodon's LanguagesHelper (app/helpers/languages_helper.rb, valid_locale?): not GET
+// /api/v1/instance/languages' list, nor the Accept-Language preference.
 export const TREND_LANGUAGES: ReadonlySet<string> = new Set([
   ..."aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo".split(
     " ",

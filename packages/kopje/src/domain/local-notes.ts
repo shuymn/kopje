@@ -16,8 +16,6 @@ import { readOperation } from "./operation";
 import { noteQuote } from "./quotes";
 import { readWindow, singleWindow, windowJson } from "./windows";
 
-// A local actor's ActivityPub documents: a status's Note, the outbox and the featured collection.
-
 export const getLocalNote = readOperation<{ uri: string }, string | null>((db, { uri }) => {
   const row = db.first<{ id: string }>(
     `SELECT s.id FROM statuses s INDEXED BY ${STATUSES_URI_INDEX}
@@ -31,16 +29,13 @@ export const getLocalNote = readOperation<{ uri: string }, string | null>((db, {
 
 const OUTBOX_PAGE_SIZE = 20;
 
-// RES-3: activities are admitted newest first while they fit, the first whatever its size; a cut page continues from
-// its last activity.
+// RES-3
 export { OUTBOX_BYTES };
 
 // Serialized JSON: RPC types cannot carry `unknown`.
 export type OutboxPage = { total: number | null; items: string[]; next: string | null };
 
-// Create for its statuses, Announce for its boosts of public or unlisted originals. before null asks for the count
-// only. The count is the stored statuses_count, as Mastodon's OutboxesController gives totalItems: one row, however
-// long the history.
+// Mastodon's OutboxesController gives totalItems from the stored count.
 export const getOutbox = readOperation<{ username: string; before: string | null }, OutboxPage | null>(
   (db, { username, before }) => {
     const owner = db.first<{ id: string; uri: string; statuses_count: number }>(
@@ -61,9 +56,7 @@ export const getOutbox = readOperation<{ username: string; before: string | null
     if (before === null) {
       return { total: owner.statuses_count, items: [], next: null };
     }
-    // A statuses_account window below `before`, then the rule, so unavailable originals cost a window. Statuses an
-    // anonymous reader may not see supply no cursor (docs/visibility.md "Read bounds"). One more than a page tells
-    // whether more follow.
+    // docs/visibility.md "Read bounds"
     const size = readWindow(OUTBOX_PAGE_SIZE + 1);
     const window = singleWindow(
       db,
@@ -153,12 +146,10 @@ export const getOutbox = readOperation<{ username: string; before: string | null
   },
 );
 
-// A pinned status: the Note of a public or unlisted one, else its uri alone
-// (ActivityPub::CollectionsController#set_items: `item.distributable? ? item : uri`).
+// ActivityPub::CollectionsController#set_items: `item.distributable? ? item : uri`.
 export type FeaturedItem = { uri: string; note: string | null };
 
-// ActivityPub::CollectionsController `featured`: pins newest first, all at once (no pages). Null for no such actor or a
-// suspended one. Bounded by PIN_LIMIT through the pins' primary key.
+// ActivityPub::CollectionsController `featured`
 export const getFeatured = readOperation<{ username: string }, FeaturedItem[] | null>((db, { username }) => {
   const owner = db.first<{ id: string }>(
     `SELECT a.id FROM accounts a INDEXED BY accounts_local_username
@@ -177,8 +168,7 @@ export const getFeatured = readOperation<{ username: string }, FeaturedItem[] | 
     owner.id,
     PIN_LIMIT,
   );
-  // RES-3: Notes within OUTBOX_BYTES in pin order, the first whatever its size; from the first that does not fit, each
-  // pin is its uri alone, as a non-distributable one is.
+  // RES-3
   let bytes = 0;
   let full = false;
   return rows.map((row) => {

@@ -14,9 +14,7 @@ import {
 import { readOperation } from "../operation";
 import type { PresentOptions } from "../status-presenter";
 
-// The public pages' reads, one Store call a page. A read takes no credential, so it reads as the anonymous viewer
-// (VIS-4), and reads the site facts in its own transaction, so a page is one snapshot. Before setup has fixed the
-// domain it answers not_set_up and reads nothing else (SETUP-1).
+// The public pages' reads, one Store call a page, as the anonymous viewer (VIS-4); SETUP-1.
 
 type SiteDocuments = { privacyPolicy: boolean; termsOfService: boolean };
 
@@ -42,15 +40,13 @@ export function anonymous(site: Site, now: number): PresentOptions {
   return { ...pagePresent(site), viewer: contextOf(null, now) };
 }
 
-// Statuses on a page show no tagged_collections (Present.page).
 export function pagePresent(site: Site): Present {
   return { origin: `https://${site.domain}`, viewerId: null, page: true };
 }
 
-// The gate of the pages that read nothing else of the Store (a 404, sign-in and settings).
 export const webSite = pageRead<void, { status: "ok" }>(() => ({ status: "ok" }));
 
-// /about: the contact account as /api/v2/instance's contact.account presents it (an unavailable one redacted, VIS-30).
+// VIS-30
 export const webAbout = pageRead<void, { status: "ok"; about: AboutSettings; contact: Account | null }>(
   (db, _input, site) => {
     const about = aboutSettingsOf(db);
@@ -58,13 +54,12 @@ export const webAbout = pageRead<void, { status: "ok"; about: AboutSettings; con
   },
 );
 
-// The document as stored; the page sanitizes it at its sink (HTML-1).
+// HTML-1: the page sanitizes it at its sink.
 export const webDocument = pageRead<
   { name: InstanceDocument },
   { status: "ok"; document: InstanceDocumentSource | null }
 >((db, { name }) => ({ status: "ok", document: documentSource(db, name) }));
 
-// Only local profiles are served: null for another server's account.
 export function localUsername(handle: string, domain: string): string | null {
   const name = handle.replace(/^@/, "");
   const at = name.indexOf("@");

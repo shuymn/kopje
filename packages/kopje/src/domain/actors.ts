@@ -22,9 +22,6 @@ import { instanceDomainOf } from "./instance-domain";
 import { readOperation, writeOperation } from "./operation";
 import { listedTagName, listedTagNameSql } from "./tag-bounds";
 
-// What the federation layer needs from the Store to publish local actors. Ids are derived by the caller from the domain
-// fixed at /setup.
-
 export type LocalActor = {
   username: string;
   actorType: string;
@@ -32,10 +29,8 @@ export type LocalActor = {
   note: string;
   avatarUrl: string | null;
   headerUrl: string | null;
-  // As presented (presentedProfileDescription), published as the icon's and image's `summary`.
   avatarDescription: string;
   headerDescription: string;
-  // Published on every actor, a suspended one's too.
   showFeatured: boolean;
   showMedia: boolean;
   showRepliesInMedia: boolean;
@@ -46,7 +41,6 @@ export type LocalActor = {
   fields: FieldSource[];
   attributionDomains: string[];
   suspended: boolean;
-  // None while suspended.
   emojis: EmojiTag[];
   pubkey: string;
   createdAt: string;
@@ -63,7 +57,6 @@ export { instanceDomainOf };
 
 export const getInstanceDomain = readOperation<void, string | null>((db) => instanceDomainOf(db));
 
-// Local usernames are unique regardless of case.
 export function localActorOf(db: Db, username: string): LocalActor | null {
   const row = db.first<ActorRow>(`SELECT ${selectSql(ACTOR_ROW_COLUMN_MAP)} ${LOCAL_BY_USERNAME}`, username);
   if (row === undefined) {
@@ -105,8 +98,7 @@ function storedKey(row: Omit<KeyRow, "username">): StoredKey {
   return { privkey: new Uint8Array(row.privkey), salt: new Uint8Array(row.privkey_salt), pubkey: row.pubkey };
 }
 
-// For an activity its own request has signed in the Worker (a revoke's stamp Delete; DATA-1: unwrapped there, per
-// call).
+// DATA-1: unwrapped in the Worker, per call.
 export function accountKey(db: Db, accountId: string): StoredKey | null {
   const row = db.first<Omit<KeyRow, "username">>(
     "SELECT privkey, privkey_salt, pubkey FROM local_accounts WHERE account_id = ?",
@@ -120,9 +112,7 @@ export const getLocalKey = readOperation<{ username: string }, StoredKey | null>
   return row === undefined ? null : storedKey(row);
 });
 
-// The account that signs a fetch as itself (a personal inbox's recipient, a QuoteRequest's quoted author as Mastodon's
-// on_behalf_of): only while available, so an account suspended or being deleted never signs. Publishing its public key
-// is getLocalKey's, which has no such check. RES-7: the exact name is sought through accounts_local_username.
+// Mastodon's on_behalf_of. An account suspended or being deleted never signs. RES-7.
 function signingKeyOf(db: Db, username: string): FetchSigner | null {
   const row = db.first<KeyRow>(
     `SELECT a.username, l.privkey, l.privkey_salt, l.pubkey FROM accounts a INDEXED BY accounts_local_username
@@ -133,8 +123,6 @@ function signingKeyOf(db: Db, username: string): FetchSigner | null {
   return row === undefined ? null : { username: row.username, key: storedKey(row) };
 }
 
-// Signs on a remote account's behalf (follower-signer.ts): only while the local account is available and has an
-// accepted follow of the remote account, and the remote account is available.
 function followerKeyOf(db: Db, { follower, of }: FollowerSigner): FetchSigner | null {
   const row = db.first<KeyRow>(
     `SELECT a.username, l.privkey, l.privkey_salt, l.pubkey FROM local_accounts l INDEXED BY ${LOCAL_ACCOUNTS_ID_INDEX}
@@ -151,9 +139,7 @@ function followerKeyOf(db: Db, { follower, of }: FollowerSigner): FetchSigner | 
 // instanceActorKey).
 export type FetchSigner = { username: string; key: StoredKey } | { username: null; key: EncodedKey | null };
 
-// DATA-7's rule, in its one place: the designated local account signs while it may, and the instance actor signs
-// otherwise and when none is designated. Judged when chosen: in the Store answer that decided the fetch
-// (fetchPreparation), or by getFetchSigner on the first fetch of a request that has none.
+// DATA-7
 export function fetchSignerOf(db: Db, by: string | FollowerSigner | null): FetchSigner {
   const local = by === null ? null : typeof by === "string" ? signingKeyOf(db, by) : followerKeyOf(db, by);
   return local ?? { username: null, key: readInstanceKey(db) };
@@ -163,7 +149,6 @@ export const getFetchSigner = readOperation<{ by: string | FollowerSigner | null
   fetchSignerOf(db, by),
 );
 
-// Wrapped with the KEK, in instance_settings (base64 for the binary parts).
 const INSTANCE_ACTOR_KEY = "instance_actor_key";
 
 export type EncodedKey = { privkey: string; salt: string; pubkey: string };
@@ -175,7 +160,6 @@ export function readInstanceKey(db: Db): EncodedKey | null {
 
 export const getInstanceActorKey = readOperation<void, EncodedKey | null>((db) => readInstanceKey(db));
 
-// Two racing first requests agree on a single key.
 export const ensureInstanceActorKey = writeOperation<EncodedKey, EncodedKey>((db, key) => {
   db.run(
     "INSERT OR IGNORE INTO instance_settings (name, value) VALUES (?, ?)",
@@ -185,7 +169,7 @@ export const ensureInstanceActorKey = writeOperation<EncodedKey, EncodedKey>((db
   return readInstanceKey(db) ?? key;
 });
 
-// For healthReport's key check: every local row (operator-sized, a threat-model deployment assumption).
+// Operator-sized, a threat-model deployment assumption.
 export const listLocalKeys = readOperation<void, { owner: string | null; key: StoredKey }[]>((db) => {
   const users = db
     .all<KeyRow>(
@@ -202,17 +186,13 @@ export function decodeKey(key: EncodedKey): StoredKey {
   return { privkey: base64ToBytes(key.privkey), salt: base64ToBytes(key.salt), pubkey: key.pubkey };
 }
 
-// ---- The KEK rewrap (app/key-rewrap.ts): the Store reads pages of wrapped keys and writes a rewrapped key only over
-// the bytes that were read. The cryptography runs in the Worker.
+// ---- The KEK rewrap (app/key-rewrap.ts): the cryptography runs in the Worker.
 
-// Each key costs the Worker a few PBKDF2 derivations and RSA signatures, so a page stays well within a request's CPU
-// time and its Store calls.
+// Each key costs a few PBKDF2 derivations and RSA signatures: a page stays within a request's CPU time.
 export const KEY_PAGE = 10;
 
-// account and owner are null for the instance actor.
 export type RewrapKey = { account: string | null; owner: string | null; key: StoredKey };
 
-// The instance actor's key comes on the last page; next: the account id the page ended at.
 export type RewrapKeyPage = { keys: RewrapKey[]; next: string | null; done: boolean };
 
 export const listRewrapKeys = readOperation<{ after: string | null }, RewrapKeyPage>((db, { after }) => {
@@ -240,8 +220,7 @@ export const listRewrapKeys = readOperation<{ after: string | null }, RewrapKeyP
 
 export type RewrapWrite = { status: "written" } | { status: "changed" } | { status: "denied"; reason: string };
 
-// Only while the stored key is exactly the one the Worker read and checked: anything written meanwhile is never
-// overwritten ('changed'). An Access admin only, checked again here.
+// Anything written meanwhile is never overwritten. An Access admin only, checked again here.
 export const rewrapLocalKey = writeOperation<
   {
     authority: ImportAuthority;
@@ -288,7 +267,6 @@ export const rewrapLocalKey = writeOperation<
 
 export type CollectionKind = "followers" | "following";
 
-// hidden: the owner hides its network, so the collection shows its size only and refuses its pages.
 export type CollectionPage = {
   total: number;
   items: { uri: string; inbox: string | null }[];
@@ -298,9 +276,7 @@ export type CollectionPage = {
 
 const COLLECTION_PAGE_SIZE = 40;
 
-// Accepted follows, newest first, pages 1-based; page null asks for the count only. A suspended actor has none. Fetched
-// without a viewer, so an actor hiding its network shows the count only, as Mastodon's FollowerAccountsController and
-// FollowingAccountsController show totalItems only.
+// Mastodon's FollowerAccountsController and FollowingAccountsController show totalItems only for a hidden network.
 export const getCollection = readOperation<
   { username: string; kind: CollectionKind; page: number | null },
   CollectionPage | null
@@ -340,8 +316,7 @@ export const getCollection = readOperation<
   };
 });
 
-// Mastodon's ActivityPub::CollectionsController `tags`: names as written, oldest first. Null for no such actor, or a
-// suspended one.
+// Mastodon's ActivityPub::CollectionsController `tags`.
 export const featuredTagsOfActor = readOperation<
   { username: string; origin: string },
   { name: string; href: string }[] | null
@@ -353,7 +328,6 @@ export const featuredTagsOfActor = readOperation<
   if (owner === undefined) {
     return null;
   }
-  // Names read as list keys (tag-bounds.ts): a row either refuses (an import's) is left out.
   return db
     .all<{ name: string | null; display_name: string | null }>(
       `SELECT ${listedTagNameSql("name")} AS name, ${listedTagNameSql("display_name")} AS display_name
@@ -373,9 +347,7 @@ export type NodeInfoUsage = { users: number; activeMonth: number; activeHalfyear
 
 type NodeInfoAccounts = Omit<NodeInfoUsage, "localPosts">;
 
-// One walk of the local accounts (operator-sized, a threat-model deployment assumption). users and the active counts
-// are the available local accounts, so neither active count exceeds users. Active counts as /api/v2/instance's
-// active_month counts them (instance.ts activeCountSql): they change with `now`'s UTC day alone; no status is read.
+// Operator-sized, a threat-model deployment assumption.
 export function nodeInfoAccountsOf(db: Db, now: number): NodeInfoAccounts {
   const [monthStart, today] = activeWindow(now);
   const [halfyearStart] = activeWindow(now, ACTIVE_HALFYEAR_DAYS);
@@ -393,8 +365,7 @@ export function nodeInfoAccountsOf(db: Db, now: number): NodeInfoAccounts {
   };
 }
 
-// localPosts: every local account's original statuses of every visibility, a suspended account's included, walking each
-// account's statuses_account_originals prefix (RES-7).
+// RES-7
 export function nodeInfoUsageOf(db: Db, now: number): NodeInfoUsage {
   return {
     ...nodeInfoAccountsOf(db, now),

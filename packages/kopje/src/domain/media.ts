@@ -544,8 +544,8 @@ export function profileReleaseSql(kind: ProfileImage): string {
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ?1 AND a.${other} = media_attachments.url)
 			AND ${notEmojiSql("media_attachments")}`;
 }
+
 // A URL 0061's trigger would refuse is not used; meta's json_valid CHECK keeps json_extract from failing.
-// 0061's trigger would refuse a URL past staticUrlPastBoundSql; meta's json_valid CHECK keeps json_extract from failing.
 export function profileStaticSql(meta: string, url: string): string {
   return `CASE WHEN json_extract(${meta}, '$.animated') IS 1 AND NOT (${staticUrlPastBoundSql(url)}) THEN ${url} END`;
 }

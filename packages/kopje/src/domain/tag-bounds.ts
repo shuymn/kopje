@@ -2,11 +2,8 @@ import { fromHex } from "../platform/dump-literals";
 import { jsonBytes } from "./answer-budget";
 import { MAX_TAG_LENGTH, TAG_NAME_BYTES, tagNameSql } from "./status-bounds";
 
-// RES-3: the name bound of a hashtag Kopje lists and accepts for a follow or a feature: MAX_TAG_LENGTH code points and
-// TAG_NAME_BYTES UTF-8 bytes, the bound tagNameSql reads a status's hashtags by. Mastodon sets none; past it is a 422
-// (docs/mastodon-deviations.md, Hashtags). A listed name also round-trips through strict UTF-8 and holds no NUL, so the
-// presented name is the stored bytes, escapes in JSON to TAG_NAME_JSON_BYTES at most and percent-encodes to 3 ×
-// TAG_NAME_BYTES.
+// RES-3: the name bound of a hashtag Kopje lists and accepts for a follow or a feature. Mastodon sets none; past it is
+// a 422 (docs/mastodon-deviations.md, Hashtags).
 export const TAG_NAME_JSON_BYTES = 6 * MAX_TAG_LENGTH;
 export const TAG_NAME_TOO_LONG = `Name is too long (maximum is ${MAX_TAG_LENGTH} characters)`;
 
@@ -38,8 +35,7 @@ export function listedTagName(key: string | null): string | null {
 
 const LENIENT = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
 
-// A v2 search hashtag from its key: the name decoded as the Store reads text (a malformed byte as U+FFFD), never left
-// out, so the page's count is the rows consumed and a client advancing its offset neither repeats nor skips.
+// Never left out, so a client advancing its offset neither repeats nor skips.
 export function searchedTagKey(key: string): { name: string; key: string } {
   return { name: LENIENT.decode(fromHex(key)), key };
 }

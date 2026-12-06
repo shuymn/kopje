@@ -11,16 +11,13 @@ import { instanceDomainOf, localActorOf, nodeInfoAccountsOf, nodeInfoUsageOf, re
 import { activeWindow } from "./instance";
 import { writeOperation } from "./operation";
 
-// What a snapshot body was rendered from, as the Worker read it from the Store.
 export type SnapshotSource =
   | { kind: "actor"; username: string; rendered: string }
   | { kind: "instance-actor"; rendered: string }
   | { kind: "nodeinfo"; now: number; rendered: string }
   | { kind: "static" };
 
-// A NodeInfo usage that differs at its render's `now` is checked again at the Store's own time when that falls on
-// another UTC day: a sign-in after UTC midnight can move an active_on past the render's day. localPosts does not depend
-// on time.
+// A sign-in after UTC midnight can move an active_on past the render's day.
 function sourceMatches(db: Db, source: Exclude<SnapshotSource, { kind: "static" }>, storeNow: number): boolean {
   switch (source.kind) {
     case "actor":
@@ -38,17 +35,9 @@ function sourceMatches(db: Db, source: Exclude<SnapshotSource, { kind: "static" 
   }
 }
 
-// Keeps the last good response of an always-served GET (actor document, WebFinger, NodeInfo) for the rescue path, which
-// serves it through readSnapshot while the Store refuses domain operations. Writes only when the body changed.
-//
-// Saves run in the background and may arrive late, from any isolate, so a body is kept only if its source still matches
-// the Store in this transaction (sourceMatches); a document rendered before a key rotation or a profile edit is refused
-// (false). Where the answer also depends on time (NodeInfo's active window) a matching source is not enough, so each
-// key keeps its render time (renderedAt) and an older render is refused; every key, for one uniform rule.
-//
-// A malformed key or an oversized body is not stored (false); an oversized body of a current source also replaces the
-// kept snapshot with an empty one, so the rescue path answers 503 instead of an outdated document. A kept body records
-// the domain it was rendered on, by which the rescue path judges the request's host (WEB-6).
+// The last good response of an always-served GET for the rescue path. Saves arrive late from any isolate, so a body is
+// kept only if its source still matches the Store; an oversized body of a current source empties the snapshot so the
+// rescue path answers 503 rather than an outdated document. WEB-6.
 export const saveSnapshot = writeOperation.atStoreTime("storeNow")<
   { key: string; source: SnapshotSource; renderedAt: number; storeNow: number } & Snapshot,
   boolean
@@ -76,9 +65,7 @@ export const saveSnapshot = writeOperation.atStoreTime("storeNow")<
   return "body" in stored;
 });
 
-// So the rescue path answers 503 for them until a live request saves them again: suspension calls it, since a document
-// saved before would otherwise be served unredacted while the Store refuses. The keys are the canonical ones the Worker
-// keeps (federation/routes.ts, federation/snapshot.ts).
+// A document saved before a suspension would otherwise be served unredacted while the Store refuses.
 export function forgetActorSnapshots(db: Db, accountId: string): void {
   const actor = db.first<{ username: string; domain: string | null }>(
     `SELECT a.username, (SELECT value FROM instance_settings WHERE name = 'domain') AS domain

@@ -6,8 +6,7 @@ import { type EmojiCandidate } from "./custom-emojis";
 import { type CardCandidate, type CardLink } from "./link-cards";
 import { type RemotePollInput } from "./polls";
 
-// A received status as the federation layer hands it over, and the reads of stored remote statuses that quotes.ts
-// shares with remote-statuses.ts. Imports only leaves.
+// A received status as the federation layer hands it over, and the reads quotes.ts shares with remote-statuses.ts.
 
 export type RemoteMediaInput = {
   type: "image" | "video" | "audio" | "unknown";
@@ -15,21 +14,15 @@ export type RemoteMediaInput = {
   previewUrl: string | null;
   description: string;
   focus: { x: number; y: number } | null;
-  // As declared (platform/document-dimension.ts); null for none. Required: an input from another build never reaches
-  // the Store, which refuses a Worker of another build and whose queue replays the request's bytes for this build to
-  // parse (OPS-1).
+  // Required: the Store refuses a Worker of another build (OPS-1).
   width: number | null;
   height: number | null;
   duration: number | null;
-  // As stored (stored-bounds.ts storedBlurhash).
   blurhash: string | null;
 };
 
-// A remote Note (or a converted Article, Page, Image, Audio, Video or Event).
 export type RemoteStatusInput = {
   uri: string;
-  // Read as its id is (federation/remote-status.ts statusIdentity); a stored status of that uri is this one when none
-  // has the id (remote-statuses.ts storeRemoteStatus).
   atomUri?: string | null;
   url: string | null;
   attributedTo: string | null;
@@ -37,8 +30,8 @@ export type RemoteStatusInput = {
   content: string;
   text: string;
   spoilerText: string;
-  // As Mastodon's boolean column casts it; null for "", which that column's NOT NULL refuses wherever Mastodon assigns
-  // it, so a status is neither created nor edited with it.
+  // Mastodon's boolean column casts "" to null, which its NOT NULL refuses, so a status is neither created nor edited
+  // with it.
   sensitive: boolean | null;
   language: string | null;
   published: string | null;
@@ -53,10 +46,8 @@ export type RemoteStatusInput = {
   // FeaturedCollection tag ids in tag order; undefined from an earlier build, which leaves a stored status's references
   // as they are.
   collectionTags?: string[];
-  // The emoji snapshot is chosen when the status is written.
   emojiTags: EmojiCandidate[];
   media: RemoteMediaInput[];
-  // A vote names its choice.
   name?: string | null;
   poll?: RemotePollInput | null;
   // quote, _misskey_quote, quoteUrl or quoteUri.
@@ -70,25 +61,21 @@ export type RemoteStatusInput = {
   cardCandidates?: CardCandidate[];
   // Undefined from an earlier build.
   replies?: RemoteRepliesInput | null;
-  // likes and shares totalItems as Mastodon stores them (platform/untrusted-count.ts): undefined (not given, or an
-  // earlier build) leaves a stored count as it is, null stores none. Never read with `??`: undefined and null differ.
+  // platform/untrusted-count.ts. Never read with `??`: undefined leaves a stored count, null stores none.
   untrustedFavourites?: number | null | undefined;
   untrustedReblogs?: number | null | undefined;
   raw: string;
 };
 
-// As Mastodon's Create#fetch_replies reads them: the first ids of the embedded first page on the status's origin, or
-// the URI of its collection or first page on that origin, to fetch.
+// Mastodon's Create#fetch_replies
 export type RemoteRepliesInput = { items: string[] } | { stage: "collection" | "page"; uri: string };
 
-// As StatusParser reads it: uri is null only for a Tombstone without an id; legacy when the Note had no `quote`
-// property (Misskey's _misskey_quote or quoteUrl, Fedibird's quoteUri); a Tombstone means the quoted status is gone.
+// StatusParser
 export type RemoteQuoteInput = {
   uri: string | null;
   legacy: boolean;
   tombstone: boolean;
   approvalUri: string | null;
-  // One level, never trusted beyond what recordQuote checks.
   embedded?: RemoteStatusInput | null;
 };
 
@@ -104,11 +91,8 @@ export type StoredStatus = {
   spoiler_text: string;
   sensitive: number;
   language: string | null;
-  // What an edit's snapshot copies (statusPublishedSql, statusEditedSql).
   published_at: string;
   edited_at: string | null;
-  // The last accepted version: remote_version, else edited_at, else published_at, read as text (a number as its text, a
-  // BLOB as none), which the Update watermark parses.
   watermark: string | null;
 };
 
@@ -124,8 +108,7 @@ export function statusByUri(db: Db, uri: string): StoredStatus | undefined {
   );
 }
 
-// As its stored document names it (collection-requests.ts collectionUri): '' for none, as Mastodon stores it, and null
-// for an unreadable one, which no addressing names.
+// '' for none, as Mastodon stores it.
 export function followersUri(db: Db, accountId: string): string | null {
   const row = db.first<{ followers: string | null }>(
     `SELECT ${collectionSql("raw", "followers")} AS followers FROM accounts WHERE id = ?`,
@@ -134,7 +117,7 @@ export function followersUri(db: Db, accountId: string): string | null {
   return collectionUri(row?.followers ?? null);
 }
 
-// StatusParser#visibility, before silent mentions, for VIS-6's check before anything is stored.
+// StatusParser#visibility, before silent mentions (VIS-6).
 export function visibilityOf(input: RemoteStatusInput, followersUri: string | null): Visibility {
   if (input.to.some(isPublicCollection)) {
     return "public";

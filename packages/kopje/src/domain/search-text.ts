@@ -1,5 +1,4 @@
-// search_text: plain text, NFKC, lowercase, whitespace collapsed, variation selectors removed. Rows are matched with
-// instr (no virtual table); kana and long-vowel variants are expanded on the query side only.
+// Rows are matched with instr (no virtual table); kana and long-vowel variants are expanded on the query side only.
 
 const VARIATION_SELECTORS = /[\uFE00-\uFE0F]|\uDB40[\uDD00-\uDDEF]/g;
 
@@ -32,7 +31,7 @@ export function queryTerms(query: string): string[][] {
     });
 }
 
-// Mastodon's search syntax: a term prefixed with '-' must not occur.
+// Mastodon's search syntax.
 export function statusQueryTerms(query: string): { include: string[][]; exclude: string[][] } {
   const include: string[] = [];
   const exclude: string[] = [];

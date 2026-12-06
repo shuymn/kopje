@@ -51,11 +51,9 @@ import { THUMBNAIL_TRIGGERS } from "./media-thumbnails";
 import { heldFullSql, paramsPastBoundSql } from "./scheduled-statuses";
 import { pinsFullSql } from "./status-actions";
 
-// The triggers in force that hold a stored bound or cap of stored-bounds.ts (RES-2, RES-4), each as the last migration
-// defining it wrote it, built from the predicates its writers share so a writer drops what its trigger would refuse
-// (docs/engineering.md, "Stored values"). test/migrations.test.ts holds every migrated trigger equal to emitTriggers'
-// text or listed as hand-written. A migration that adds or recreates one registers it here and writes emitTriggers'
-// output.
+// The triggers in force that hold a stored bound or cap (RES-2, RES-4; docs/engineering.md, "Stored values"), each as
+// the last migration defining it wrote it. test/migrations.test.ts holds every migrated trigger equal to emitTriggers'
+// text or listed as hand-written.
 
 function boundTriggers(prefix: string, table: string, watched: string, when: string, message: string): string[] {
   const body = `BEGIN\n  SELECT RAISE(ABORT, '${message}');\nEND;`;
@@ -85,7 +83,6 @@ BEGIN
 END;`;
 }
 
-// P(x) IS NOT x, with JSON-bounded columns short of a sixth of their bound skipped before P.
 function pastBoundSql(
   { projection, jsonBytes }: { projection: (column: string) => string; jsonBytes?: number },
   column: string,
@@ -96,7 +93,6 @@ function pastBoundSql(
     : `CASE WHEN length(CAST(${column} AS BLOB)) <= ${Math.floor((jsonBytes - 2) / 6)} THEN 0 ELSE ${moved} END`;
 }
 
-// 0 for a name INSTANCE_SETTING_BOUNDS does not cover.
 function settingPastBoundSql(name: string, value: string): string {
   const cases = INSTANCE_SETTING_NAMES.map(
     (n) => `WHEN '${n}' THEN (${INSTANCE_SETTING_BOUNDS[n].projection(value)}) IS NOT ${value}`,
@@ -138,11 +134,8 @@ function reviewTriggers(table: string, key: "url" | "domain"): string[] {
 const PIN_CAP_REFUSED = "status_pins: more pins than the account may keep";
 const HELD_CAP_REFUSED = "media_attachments: more media than a scheduled status may hold";
 
-// `<name>` refuses an insert, and `<name>_move` an update of `key` moving a row to another parent, when the parent
-// holds `max` rows already; the count reads at most `max` entries of the parent's index. `exclusion` leaves the moved
-// row out of the count: a table without an `id` column cannot take 0103's (SQLite accepts the trigger, then fails every
-// key-changing update with "no such column: id"), and none is needed, since the moved row still holds OLD's key,
-// outside the counted parent.
+// A table without an `id` column cannot take 0103's exclusion: SQLite accepts the trigger, then fails every
+// key-changing update with "no such column: id".
 function countTriggers(
   name: string,
   table: string,
@@ -165,7 +158,6 @@ const BY_ID = " AND id <> OLD.id";
 const LIVE = " AND state IN (0, 1)";
 const LIVE_REFUSED = "collection_items: past the live bound";
 
-// By the migration that last defines each.
 const STATEMENTS: readonly string[] = [
   // 0048_stored_bounds: a write where P(NEW.x) IS NOT NEW.x. media_attachments' pair is as
   // 0105_media_description_bytes made it again, over its description's P.
@@ -555,7 +547,6 @@ export const STORED_TRIGGERS: ReadonlyMap<string, string> = (() => {
   return triggers;
 })();
 
-// Each statement, a blank line between them, and a final newline.
 export function emitTriggers(names: readonly string[]): string {
   const statements = names.map((name) => {
     const statement = STORED_TRIGGERS.get(name);

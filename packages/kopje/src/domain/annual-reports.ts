@@ -15,26 +15,12 @@ import { tagNameSql } from "./status-bounds";
 import { presentation, presentStatusesWithin, type Status } from "./status-presenter";
 import { listedTagName, TAG_NAME_JSON_BYTES } from "./tag-bounds";
 
-// Annual reports (Wrapstodon) as Mastodon 4.7.5 makes them (AnnualReport, Api::V1::AnnualReportsController): its four
-// sources computed from the owner's statuses of the year's id range and stored as schema 2. Who sees a report and which
-// statuses count: R44 (audience.ts).
-//
-// The campaign (campaignYear) is December 10 to 31 of the Store clock's UTC year while the `wrapstodon` setting is not
-// 'false'. Every operation that judges it or stamps a time takes the Store's own time (atStoreTime). A report is a
-// record, not a cache: never recomputed; once it exists, `state` answers `available` and `generate` writes nothing
-// whatever the campaign, the switch or the year's statuses.
-//
-// RES-7: `generate` runs in one Store write and `state` in one read, both through the same bounded statements. Each cap
-// counts raw candidates (cap + 1), in cost order: statuses, followers, then hashtag uses and their name bytes. An
-// account past a cap gets no report: `state` answers `ineligible`, `generate` writes nothing, and
-// kopje.annual_reports.capped is logged (docs/mastodon-deviations.md, "Annual reports"). TAG_USES_SQL counts, in the
-// same transaction, over a superset of TOP_HASHTAG_SQL's rows, the name bytes its grouping takes in: the runtime
-// backstop of that memory.
+// Annual reports (Wrapstodon) as Mastodon 4.7.5 makes them (AnnualReport, Api::V1::AnnualReportsController); R44,
+// RES-7 (docs/mastodon-deviations.md, "Annual reports"). A report is a record, not a cache: never recomputed.
 
 // ---- Bounds
 
-// The caps are the largest of 20,000, 50,000, 100,000 and 200,000 for which `state` and then `generate` on the all-caps
-// witness run within 1,000 ms together (test/bench/annual-report.bench.ts; figures in RES-7).
+// test/bench/annual-report.bench.ts; figures in RES-7.
 
 // Raw: boosts, every visibility and withdrawn rows included.
 export const REPORT_YEAR_STATUSES = 200_000;
@@ -43,13 +29,10 @@ export const REPORT_HASHTAG_USES = 200_000;
 export const REPORT_HASHTAG_BYTES = 8 * 1024 * 1024;
 // Raw, any year.
 export const REPORT_FOLLOWERS = 200_000;
-// The first that listedTagName admits is the report's.
 export const REPORT_TAG_CANDIDATES = 32;
 // Mastodon lists all, unordered.
 export const REPORTS_LISTED = 40;
 
-// One presented report at its bounds: counts of at most 16 digits (SAFE_INTEGER_MAX), 18-digit ids and a name of at
-// most TAG_NAME_JSON_BYTES escaped.
 export const REPORT_JSON_BYTES =
   jsonBytes({
     year: 9999,
@@ -75,21 +58,19 @@ export function wrapstodonOn(db: Db): boolean {
   return db.first<{ value: string | null }>(WRAPSTODON_SQL)?.value !== "false";
 }
 
-// AnnualReport.current_campaign written as a time range so each boundary is one comparison: `year` is the year of the
-// latest December 10 at or before `now`, and the campaign runs until the next January 1.
+// AnnualReport.current_campaign
 export function campaignYear(now: number, on: boolean): number | null {
   const utcYear = new Date(now).getUTCFullYear();
   const year = now >= Date.UTC(utcYear, 11, 10) ? utcYear : utcYear - 1;
   return on && now < Date.UTC(year + 1, 0, 1) ? year : null;
 }
 
-// Ruby's to_i (ids.ts requestedId): 1 to 9999, the years a report row may hold.
+// Ruby's to_i
 function reportYear(requested: string): number | null {
   return /^[1-9][0-9]{0,3}$/.test(requested) ? Number(requested) : null;
 }
 
-// Ids as 18-digit TEXT (DATA-6; (ms << 16) has 18 digits for every year from 2019 to 2453, and only a campaign year is
-// read). Mastodon's bounds fall at random within the year's first and last second (Mastodon::Snowflake.id_at); Kopje's
+// DATA-6. Mastodon's bounds fall at random within the year's first and last second (Mastodon::Snowflake.id_at); Kopje's
 // are the UTC year exactly.
 function yearRange(year: number): { start: string; end: string; from: string; to: string } {
   const first = Date.UTC(year, 0, 1);
@@ -113,9 +94,7 @@ function isoAt(ms: number): string {
   return time;
 }
 
-// ---- The year's statements (RES-7). ?1 is the owner, ?2 and ?3 the year's range (or its times). Each pins its index
-// and join order; every stage bounding raw candidates is a LIMIT subquery, and every residual condition is applied
-// outside it.
+// ---- The year's statements (RES-7): each stage bounding raw candidates is a LIMIT subquery.
 
 const YEAR_ROWS_SQL = `SELECT s.id, s.withdrawn, s.visibility, s.reblog_of_id, s.in_reply_to_uri, s.in_reply_to_id,
 		s.in_reply_to_account_id, s.replies_count, s.reblogs_count, s.favourites_count
@@ -137,8 +116,7 @@ export const TAG_USES_SQL = `SELECT count(*) AS uses, coalesce(sum(bytes), 0) AS
 export const DISTRIBUTABLE_YEAR_SQL = `SELECT EXISTS (SELECT 1 FROM (${YEAR_ROWS_SQL}) w
 	WHERE ${annualReportCountedSql("w")} AND w.visibility IN ${DISTRIBUTABLE_SQL}) AS distributable`;
 
-// Standalone: not a reply to another account (Status.without_replies: in_reply_to_uri, read for every reply, resolved
-// or not) and not a boost; replies: a resolved reply to another account, so an unknown parent author counts in neither.
+// Status.without_replies
 export const ARCHETYPE_SQL = `SELECT count(*) AS statuses,
 		count(CASE WHEN w.reblog_of_id IS NULL AND (w.in_reply_to_uri IS NULL OR w.in_reply_to_account_id = ?1)
 			THEN 1 END) AS standalone,
@@ -148,25 +126,22 @@ export const ARCHETYPE_SQL = `SELECT count(*) AS statuses,
 			THEN 1 END) AS polls
 	FROM (${YEAR_ROWS_SQL}) w WHERE ${annualReportCountedSql("w")}`;
 
-// TopStatuses#most_reblogged_status among originals with a reply, boost or favourite (Kopje's stand-in for a
-// status_stats row), ties to the lowest id. A boost row never has counts, so leaving boosts out changes nothing
-// Mastodon would pick.
+// TopStatuses#most_reblogged_status. A boost row never has counts, so leaving boosts out changes nothing Mastodon
+// would pick.
 export const TOP_STATUS_SQL = `SELECT w.id FROM (${YEAR_ROWS_SQL}) w
 	WHERE ${annualReportCountedSql("w")} AND w.reblog_of_id IS NULL AND w.visibility IN ${DISTRIBUTABLE_SQL}
 		AND (${presentedCountSql("w.replies_count")} > 0 OR ${presentedCountSql("w.reblogs_count")} > 0
 			OR ${presentedCountSql("w.favourites_count")} > 0)
 	ORDER BY ${presentedCountSql("w.reblogs_count")} DESC, w.id LIMIT 1`;
 
-// TopHashtags: names within tagNameSql's bound, more than one use (MINIMUM_TAGGINGS), most used first, ties by name
-// (BINARY), as hex keys. The caller stores the first listedTagName admits (the SQL bound only prefilters).
+// TopHashtags (MINIMUM_TAGGINGS)
 export const TOP_HASHTAG_SQL = `SELECT hex(name) AS key, uses FROM (SELECT name, count(*) AS uses
 		FROM (SELECT w.withdrawn, ${tagNameSql("t.name")} AS name FROM (${YEAR_ROWS_SQL}) w
 			CROSS JOIN status_tags t ON t.status_id = w.id LIMIT ${REPORT_HASHTAG_USES + 1}) u
 		WHERE ${annualReportCountedSql("u")} AND name IS NOT NULL GROUP BY name HAVING uses > 1)
 	ORDER BY uses DESC, name LIMIT ${REPORT_TAG_CANDIDATES}`;
 
-// TimeSeries' followers: accepted follows whose stored time (the acceptance's) lies in the year; an older follow keeps
-// its request's (docs/mastodon-deviations.md, "Annual reports").
+// TimeSeries' followers (docs/mastodon-deviations.md, "Annual reports").
 export const FOLLOWERS_IN_YEAR_SQL = `SELECT count(*) AS n FROM (SELECT f.created_at FROM follows f
 		INDEXED BY follows_target WHERE f.target_account_id = ?1 AND f.state = 'accepted' LIMIT ${REPORT_FOLLOWERS + 1})
 	WHERE ${isoTimeSql("created_at")} >= ?2 AND ${isoTimeSql("created_at")} < ?3`;
@@ -193,7 +168,6 @@ const VIEW_REPORT_SQL = `UPDATE annual_reports SET viewed_at = ?3
 
 export type ReportCap = "statuses" | "hashtag_uses" | "hashtag_bytes" | "followers";
 
-// The first cap passed stops the read; else whether a counted status has a hashtag.
 function boundedYear(
   db: Db,
   owner: string,
@@ -259,7 +233,6 @@ function topHashtag(db: Db, owner: string, range: { start: string; end: string }
   return null;
 }
 
-// The caps already checked in this transaction.
 function generate(db: Db, owner: string, year: number, storeNow: number): void {
   const range = yearRange(year);
   const counts = db.first<{ statuses: number; standalone: number; replies: number; reblogs: number; polls: number }>(
@@ -289,9 +262,7 @@ function generate(db: Db, owner: string, year: number, storeNow: number): void {
 
 export type AnnualReportState = "available" | "eligible" | "ineligible";
 
-// AnnualReport#state: `available` when the report exists, whatever the campaign; else `eligible` for the campaign year
-// when every cap holds and the year has a counted public or unlisted status and a counted status with a hashtag; else
-// `ineligible`. No `generating`: generation finishes within its request. Outside the campaign no status is read.
+// AnnualReport#state. No `generating`: generation finishes within its request.
 export const annualReportState = userReadOperation.atStoreTime("storeNow")<
   { year: string; storeNow: number },
   AnnualReportState
@@ -321,8 +292,7 @@ export const annualReportState = userReadOperation.atStoreTime("storeNow")<
   return read.tagged && distributable?.distributable === 1 ? "eligible" : "ineligible";
 });
 
-// AnnualReport#generate: for the campaign year without a report, written in this operation when every cap holds.
-// Eligibility is not checked, as Mastodon's. The answer is 200 {} either way.
+// AnnualReport#generate. Eligibility is not checked, as Mastodon's.
 export const generateAnnualReport = userWriteOperation.atStoreTime("storeNow")<
   { year: string; storeNow: number },
   void
@@ -362,7 +332,6 @@ type AnnualReportData = {
 
 export type AnnualReports = { annual_reports: AnnualReport[]; accounts: Account[]; statuses: Status[] };
 
-// Each column bounded by migration 0093's CHECKs; the name as the hex of its bytes.
 type ReportRow = {
   year: number;
   archetype: AnnualReportArchetype;
@@ -373,11 +342,9 @@ type ReportRow = {
   top_hashtag_uses: number | null;
 };
 
-// Each list's items are counted with a separator, one more than they take.
 const FRAME_BYTES = jsonBytes({ annual_reports: [], accounts: [], statuses: [] } satisfies AnnualReports);
 
-// Top statuses the owner may view (R3, VIS-12: one not viewable leaves by_reblogs null), newest first, each admitted
-// whole within STATUS_ANSWER_BYTES (RES-3). No continuation: Mastodon has none.
+// R3, VIS-12, RES-3. No continuation: Mastodon has none.
 function presentReports(
   db: Db,
   rows: readonly ReportRow[],
@@ -427,13 +394,12 @@ function presentReports(
   return { annual_reports: reports, accounts: accounts.items, statuses: statuses.items };
 }
 
-// GeneratedAnnualReport.pending, at most REPORTS_LISTED.
+// GeneratedAnnualReport.pending
 export const annualReports = userReadOperation<{ present: PresentInput }, AnnualReports>(
   (db, { present }, _v, context) =>
     presentReports(db, db.all<ReportRow>(PENDING_REPORTS_SQL, context.accountId), context, present),
 );
 
-// Read or not; null for none (Record not found).
 export const annualReport = userReadOperation<{ year: string; present: PresentInput }, AnnualReports | null>(
   (db, { year: requested, present }, _viewer, context) => {
     const year = reportYear(requested);
@@ -442,7 +408,6 @@ export const annualReport = userReadOperation<{ year: string; present: PresentIn
   },
 );
 
-// False for none.
 export const markAnnualReportRead = userWriteOperation.atStoreTime("storeNow")<
   { year: string; storeNow: number },
   boolean
