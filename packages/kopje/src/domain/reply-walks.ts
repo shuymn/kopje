@@ -63,11 +63,11 @@ import {
 } from "./reply-walk-reads";
 import { viewable } from "./statuses";
 
-// Walks of remote replies collections (Mastodon 4.7.5's ActivityPub::FetchAllRepliesWorker and
-// FetchAllRepliesService, which a context read starts: reply-walk-reads.ts), in the rows of migration
-// 0099_reply_walks: a walk per root status, and its nodes, the statuses it found by URI. Only the Worker's job rounds
-// run them (federation/replies.ts), one document a step, each fetched through the safe loader signed by the instance
-// actor within a whole fetch budget of its own (DATA-7, RES-6); every decision is here, in the step's transaction.
+// Walks of remote replies collections (Mastodon 4.7.5's ActivityPub::FetchAllRepliesWorker and FetchAllRepliesService,
+// which a context read starts: reply-walk-reads.ts): a walk per root status, and its nodes, the statuses it found by
+// URI. Only the Worker's job rounds run them (federation/replies.ts), one document a step, each fetched through the
+// safe loader signed by the instance actor within a whole fetch budget of its own (DATA-7, RES-6); every decision is
+// here, in the step's transaction.
 //
 // A node is pending at a stage: its status (fetched by its URI), its replies collection (the collection document, to
 // take its first page), a page of it (its items and next), or its status again for the replies it embeds (read past
@@ -283,7 +283,7 @@ function walkOf(db: Db, statusId: string, token: string): Walk | undefined {
       };
 }
 
-// A walk's caps by its kind: the nodes it records and the collection documents it hands out at most (D3, D12).
+// A walk's caps by its kind: the nodes it records and the collection documents it hands out at most.
 function capsOf(walk: Walk): { statuses: number; pages: number } {
   return walk.kind === CREATE_WALK
     ? { statuses: CREATE_WALK_STATUSES, pages: CREATE_WALK_PAGES }
@@ -585,10 +585,10 @@ function consider(db: Db, walk: Walk, debt: Debt): void {
 
 // A scan of the node, its scan_due cleared: of the rows of its window (scanWindow), a remote reply that is no node of
 // the walk and that should_not_fetch_replies does not skip (published REPLIES_INITIAL_WAIT_MS ago, a time that is not a
-// stored one not; and no root of a refresh within REPLIES_COOLDOWN_MS, as skipped) is admitted while
-// the walk has room (in the owed lane for an owed node's scan), else owed to the root as a row debt at its place in the
-// window when its depth fits (WALK_STATUSES - 1) and the root is not being removed; any other is passed. Then the
-// node's cursor moves past them, unless its status is being removed.
+// stored one not; and no root of a refresh within REPLIES_COOLDOWN_MS, as skipped) is admitted while the walk has room
+// (in the owed lane for an owed node's scan), else owed to the root as a row debt at its place in the window when its
+// depth fits (WALK_STATUSES - 1) and the root is not being removed; any other is passed. Then the node's cursor moves
+// past them, unless its status is being removed.
 function scan(db: Db, walk: Walk, node: Node, now: number): void {
   db.run("UPDATE reply_walk_nodes SET scan_due = 0 WHERE status_id = ? AND uri = ?", walk.id, node.uri);
   const statusId = statusIdOf(db, node.uri);
@@ -1214,14 +1214,14 @@ function newRefreshId(): string {
 }
 
 // Starts a context refresh of the status `id` for a signed-in reader (Mastodon's ContextsController#show,
-// AsyncRefresh.create when should_fetch_replies?), deciding again in its own transaction what the context read
-// advised (reply-walk-reads.ts refreshDue): a status the reader may see (R3) that is a walk root published at least
+// AsyncRefresh.create when should_fetch_replies?), deciding again in its own transaction what the context read advised
+// (reply-walk-reads.ts refreshDue): a status the reader may see (R3) that is a walk root published at least
 // REPLIES_INITIAL_WAIT_MS ago, with no refresh started within REPLIES_COOLDOWN_MS, while fewer than
 // MAX_RUNNING_REFRESHES run. A refresh already running is answered as it is. The status's row is created with a drawn
 // id, or a kept one (finished, or running past REFRESH_RUNNING_MS) is rewritten with its own: running from now with
 // result_count 0, its nodes replaced by the root's. A create walk of the status becomes this refresh the same way, with
-// a drawn id: its nodes and counters go, and its claim's token, so its round's completions change nothing (D12).
-// Answers the running refresh, or null.
+// a drawn id: its nodes and counters go, and its claim's token, so its round's completions change nothing. Answers the
+// running refresh, or null.
 export const startRepliesRefresh = userWriteOperation.atStoreTime("now")<{ id: string; now: number }, Refresh | null>((
   db,
   { id, now },

@@ -43,9 +43,9 @@ import { normalizeTag } from "./tag-name";
 // ActivityPub::Activity::Add and Remove): its pinned statuses (the featured collection), its featured hashtags (the
 // featuredTags collection), whether it hides its network (hide_collections), and its counts (the totalItems of its
 // followers, following and outbox collections, ProcessAccountService#set_fetchable_attributes!). They go in the rows a
-// local account's go in (status_pins, featured_tags, migration 0025_remote_collections) and accounts.hide_collections
-// and *_count, so the profile reads (timelines.ts accountStatuses with pinned, featured-tags.ts accountFeaturedTags,
-// R13 in audience.ts, and the presented counts) serve a remote account through the same rules.
+// local account's go in (status_pins, featured_tags) and accounts.hide_collections and *_count, so the profile reads
+// (timelines.ts accountStatuses with pinned, featured-tags.ts accountFeaturedTags, R13 in audience.ts, and the
+// presented counts) serve a remote account through the same rules.
 //
 // When the account's document is stored (remote-actors.ts upsertRemoteActor, every path that stores one), a sync is
 // requested (collection_syncs, one row per account): the Worker's inbound job rounds (jobs/queue.ts) claim a few, read
@@ -86,8 +86,8 @@ function readAttempts(parts: number): number {
 // reconciliation, a verified Move): the claim the move part opened, once charged, is counted off, so the claims left
 // are exactly a read's without a move (moveOpened): the streak is still the opened one while nothing else is read
 // through and the bit is set. Only an integer count is lowered: an edited dump may hold a fractional one, which
-// collection_syncs' CHECK takes and the lowered value would not pass. Returns whether one was counted off. The read's end settles the bit as progress, which
-// starts the count again, so it needs none.
+// collection_syncs' CHECK takes and the lowered value would not pass. Returns whether one was counted off. The read's
+// end settles the bit as progress, which starts the count again, so it needs none.
 export function countOffMoveClaim(db: Db, accountId: string): boolean {
   return (
     db.run(
@@ -106,10 +106,9 @@ export function countOffMoveClaim(db: Db, accountId: string): boolean {
 // (featured hashtags; read with the featured collection for an actor without one), and the featuredCollections
 // collection (FEP-7aa9 collections, remote-featured-collections.ts), and the destination the account's movedTo names
 // when Kopje does not store it (the move part, ProcessAccountService#moved_account). The first three are recorded in
-// collection_syncs.parts_read, whose CHECK holds them alone (0025_remote_collections), and the fourth in
-// collections_read (0113_featured_collection_syncs); the move part is read while the account's move_pending is 0
-// (0125_account_move_pending), which a request leaves as it is. A round reads them as
-// parts_read | (collections_read << 3) | ((move_pending = 0) << 4).
+// collection_syncs.parts_read, whose CHECK holds them alone, and the fourth in collections_read; the move part is read
+// while the account's move_pending is 0, which a request leaves as it is. A round reads them as parts_read |
+// (collections_read << 3) | ((move_pending = 0) << 4).
 export const PART_FEATURED = 1;
 export const PART_NETWORK = 2;
 export const PART_TAGS = 4;
@@ -254,15 +253,15 @@ export function unfeatureRemote(db: Db, accountId: string, name: string): boolea
 //
 // A sync has two phases, each run in rounds with their own fetch budgets, and durable state between them:
 //   1. read: five parts (PART_*): the destination of a pending move (below), the featured collection's first
-//      MAX_REMOTE_PINS items (its pins), the followers,
-//      following and outbox collections (hide_collections and the counts), the featuredTags collection (the featured
-//      hashtags) and the featuredCollections collection's embedded collections (at most MAX_REMOTE_COLLECTIONS, each
-//      with its items, applied as remote-featured-collections.ts applies every embedded collection, their items' checks
-//      queued for collection-checks.ts, which runs apart from the syncs), each applied as soon as a round has read it
-//      through and recorded, so a later round reads only the parts left.
+//      MAX_REMOTE_PINS items (its pins), the followers, following and outbox collections (hide_collections and the
+//      counts), the featuredTags collection (the featured hashtags) and the featuredCollections collection's embedded
+//      collections (at most MAX_REMOTE_COLLECTIONS, each with its items, applied as remote-featured-collections.ts
+//      applies every embedded collection, their items' checks queued for collection-checks.ts, which runs apart from
+//      the syncs), each applied as soon as a round has read it through and recorded, so a later round reads only the
+//      parts left.
 //      The listed statuses Kopje stores that are pinnable are pinned at once. Every listed status on the account's
 //      origin gets a row in collection_pins_pending: a pending row (refresh 0) for one Kopje does not store, which holds
-//      a pin slot, and a refresh row (refresh 1) for one it stores, which holds none (migration 0101_pin_refresh).
+//      a pin slot, and a refresh row (refresh 1) for one it stores, which holds none.
 //   2. pins: later rounds fetch the rows' statuses within their budgets, as Mastodon's FetchFeaturedCollectionService
 //      fetches every listed status at every sync (v4.7.5 fetch_featured_collection_service.rb:27-41): one fetched is
 //      applied as the account's own (storeFetchedStatus) and, for a pending row, pinned; one gone at its own URI is
@@ -273,13 +272,13 @@ export function unfeatureRemote(db: Db, accountId: string, name: string): boolea
 // The move part (PART_MOVED) runs while the account's move_pending is 1: work left to the sync, as its stored
 // document's movedTo named a destination Kopje did not hold when the document was stored (remote-actors.ts storeActor),
 // and may have stored by another path since. A claim that reads or gives the read up (never one of the document part)
-// first resolves one stored since (moveTarget), and otherwise hands the id over with the account's document revision; the round fetches it one
-// hop as the instance actor (federation/collections.ts), and the read's end settles the bit, writing the move, only
-// while the claim's token, that revision and the bit all still hold: a store of the account's document since, or a
-// verified Move, leaves the outcome unused. A request that did not store the document leaves the bit, and its fetch
-// is still valid. Giving the read up, or dropping the sync, ends the move with nothing (giveUpMove), once the claim has
-// taken a destination stored since.
-// A sync asked for with refresh (an invalidated account, remote-actors.ts) first runs a document part (D9, Mastodon's
+// first resolves one stored since (moveTarget), and otherwise hands the id over with the account's document revision;
+// the round fetches it one hop as the instance actor (federation/collections.ts), and the read's end settles the bit,
+// writing the move, only while the claim's token, that revision and the bit all still hold: a store of the account's
+// document since, or a verified Move, leaves the outcome unused. A request that did not store the document leaves the
+// bit, and its fetch is still valid. Giving the read up, or dropping the sync, ends the move with nothing (giveUpMove),
+// once the claim has taken a destination stored since.
+// A sync asked for with refresh (an invalidated account, remote-actors.ts) first runs a document part (Mastodon's
 // AccountRefreshWorker): a round refetches the account's document and confirms its claim (federation/collections.ts),
 // and completeDocumentRefresh stores it under the revision the claim read, as any store of the actor; that store's own
 // request then reads the collections of the refreshed document. The part runs only while the account is an available
@@ -287,9 +286,10 @@ export function unfeatureRemote(db: Db, accountId: string, name: string): boolea
 // A failure that may pass leaves the part to a later round; MAX_SYNC_ATTEMPTS claims without progress give it up.
 
 // A sync a round claimed: the account, the collections its stored document names, the phase, the statuses of its
-// pending and refresh rows (phase pins, in order), and the local follower whose key signs the fetches (FetchFeaturedCollectionService#
-// local_follower: the first available one), or null for the instance actor. generation: the request the round read;
-// token: the claim, unique to this round. Both are handed back. pending: another sync is due.
+// pending and refresh rows (phase pins, in order), and the local follower whose key signs the fetches
+// (FetchFeaturedCollectionService#local_follower: the first available one), or null for the instance actor. generation:
+// the request the round read; token: the claim, unique to this round. Both are handed back. pending: another sync is
+// due.
 export type CollectionSync = ActorCollections & {
   accountUri: string;
   generation: string;
@@ -353,8 +353,8 @@ function dropSync(db: Db, accountId: string): void {
   giveUpMove(db, accountId);
 }
 
-// A read given up ends the account's pending move with nothing (accounts.move_pending, 0125_account_move_pending): the
-// claim is the one place a pending move ends without a result, so none outlives the read that was to resolve it.
+// A read given up ends the account's pending move with nothing (accounts.move_pending): the claim is the one place a
+// pending move ends without a result, so none outlives the read that was to resolve it.
 function giveUpMove(db: Db, accountId: string): void {
   db.run("UPDATE accounts SET move_pending = 0 WHERE id = ? AND move_pending = 1", accountId);
 }
@@ -362,10 +362,11 @@ function giveUpMove(db: Db, accountId: string): void {
 // The sync due first, claimed for SYNC_LEASE_MS (due again when the lease ends): phase document while a refresh is
 // asked for an account whose handle is invalidated (a refresh of another account, or one out of attempts, is given up),
 // else phase read while a request has not been read through, else phase pins while statuses are pending. One claimed
-// MAX_SYNC_ATTEMPTS times without progress (a read in the streak the move part opens, once more: moveOpened), of an account that is no longer an available remote account
-// (ProcessAccountService schedules none for a suspended account, and the services return for one), or with nothing left
-// to do, is dropped instead, and the next is taken; at most MAX_SYNC_ATTEMPTS + 1 rows are read. 'more': that many were
-// dropped and another is due, for the next claim; null: none is due.
+// MAX_SYNC_ATTEMPTS times without progress (a read in the streak the move part opens, once more: moveOpened), of an
+// account that is no longer an available remote account (ProcessAccountService schedules none for a suspended account,
+// and the services return for one), or with nothing left to do, is dropped instead, and the next is taken; at most
+// MAX_SYNC_ATTEMPTS + 1 rows are read. 'more': that many were dropped and another is due, for the next claim; null:
+// none is due.
 export const claimCollectionSync = writeOperation<{ now: number }, CollectionSync | "more" | null>((db, { now }) => {
   for (let round = 0; round <= MAX_SYNC_ATTEMPTS; round++) {
     const row = claimable(db, now);
@@ -394,7 +395,7 @@ export const claimCollectionSync = writeOperation<{ now: number }, CollectionSyn
     }
     let read = row.unread === 1;
     // The account's pending move, reconciled by a claim that reads or gives the read up (never by one of the document
-    // part, D3), so a destination stored since the last attempt becomes the move with no further fetch.
+    // part), so a destination stored since the last attempt becomes the move with no further fetch.
     const reconciled =
       read && !refresh && account !== undefined && account.move_pending === 1
         ? pendingMove(db, row.account_id, account)
@@ -557,9 +558,9 @@ export type MoveOutcome = { kind: "moved"; document: RemoteActorInput } | { kind
 // FetchFeaturedTagsCollectionService#process_items, ProcessAccountService#set_fetchable_attributes!): what was read is
 // applied, and the parts read are recorded for the generation the round claimed, by a write that names it (not for a
 // newer request, whose parts start over, even one asked for inside this transaction); once every part is, the request
-// is read through. The round progressed when it read a part not read
-// before. Returns whether a sync is due (pending), and whether the read recorded deliveries (delivers: a local member's
-// Delete answering a listing, feature-answers.ts answerUnserved), for the jobs round's doorbell.
+// is read through. The round progressed when it read a part not read before. Returns whether a sync is due (pending),
+// and whether the read recorded deliveries (delivers: a local member's Delete answering a listing, feature-answers.ts
+// answerUnserved), for the jobs round's doorbell.
 // hide_collections and the counts are written only while the round's generation is the sync's (`before`): a round
 // that read an older document never overwrites what a newer one learns. The pins and hashtags are applied whatever
 // the generation: a stale round may still write them, and the newer generation's round, due at once (endRound),
@@ -679,12 +680,12 @@ function settleMove(
   return { settled, store: settled ? fetched : null };
 }
 
-// A fetched destination (its id the claim's movedTo, settleMove) stored as any new remote actor is (upsertRemoteActor under the expectation that no row of it
-// is stored, ID-1), and then the source's move to it, or to the row stored by another path since ('superseded');
-// nothing when it stores none (a deleted actor, a host or domain an instance suspend block covers, checked here, or a
-// handle WebFinger did not confirm). The source's document already names the destination: no revision is issued.
-// Stored after the parts are recorded: storing it may invalidate a handle the source holds, which asks for a new
-// generation of the source's sync, whose parts start over.
+// A fetched destination (its id the claim's movedTo, settleMove) stored as any new remote actor is (upsertRemoteActor
+// under the expectation that no row of it is stored, ID-1), and then the source's move to it, or to the row stored by
+// another path since ('superseded'); nothing when it stores none (a deleted actor, a host or domain an instance suspend
+// block covers, checked here, or a handle WebFinger did not confirm). The source's document already names the
+// destination: no revision is issued. Stored after the parts are recorded: storing it may invalidate a handle the
+// source holds, which asks for a new generation of the source's sync, whose parts start over.
 function storeDestination(db: Db, accountId: string, document: RemoteActorInput, origin: string, now: number): void {
   upsertRemoteActor(db, document, origin, now, null);
   const target = moveTarget(db, document.uri, accountId);
@@ -794,7 +795,7 @@ export type DocumentRefreshInput = RoundInput & {
   document: RemoteActorInput | "gone" | "transient" | null;
 };
 
-// The document part's end (D9): a document of the account is stored under the revision read at the claim, as any store
+// The document part's end: a document of the account is stored under the revision read at the claim, as any store
 // of the actor (upsertRemoteActor: a confirmed handle renamed into, a refused one kept invalidated with the rest of the
 // document stored; a document superseded since stores nothing); a document that cannot be used ends the part as well.
 // The part is then over (refresh = 0) and the round progressed; a failure that may pass changes nothing, the claim
