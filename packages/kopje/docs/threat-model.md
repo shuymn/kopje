@@ -2328,429 +2328,349 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 - **NET-1: document fetches are bounded and public-only.** The safe loader fetches https only, refuses URLs with
   credentials, literal IPs, `localhost` and single-label hosts, checks that the name resolves to public addresses,
   re-checks every redirect hop (same origin, at most 5), stops at 1 MiB and 5 s for the whole load, and honours abort
-  signals. A signed request answered 400 or 401 is sent once more at once, signed with RFC 9421 by the same key
-  (`@method`, `@target-uri`), after the same checks and within the same load, hop by hop: the hop so answered is sent
-  again and the next starts with draft-cavage, where Mastodon 4.7's `Request#perform` resends the whole request from
-  its first URL ([mastodon-deviations.md](mastodon-deviations.md), "Outbound HTTP signatures"). Search resolution's
-  requests (`createResolveLoader`) follow the same rules with Mastodon's `FetchResourceService` Accept: its first
-  request follows redirects as any document fetch, an alternate's follows none and takes a 200 answer only, and a 200
-  answer of another type is handed back unread; a `text/html` body is read only when its alternate is needed, whole,
-  refused past 1 MiB by `Content-Length` or as read (Mastodon's `body_with_limit`), within its own 5 s and the request's
-  deadline. _Enforced (main):_ `src/federation/loader.ts`;
-  `test/loader.test.ts`, `test/resolve-alternate.test.ts` ("sends Mastodon's Accept on the first request and on the
-  alternate's", "follows no redirect of an alternate: the page's resolves nothing, the header's falls back to the
-  page", "resolves nothing for an alternate on a blocked domain or at a private address", "resolves nothing for a page
-  past DOCUMENT_BODY_LIMIT, by Content-Length or as read"). Every global `fetch()` (documents,
-  deliveries, Web Push, backups, the Access and Cloudflare APIs) is also strictly public: the compatibility flag
-  `global_fetch_strictly_public` routes it through Cloudflare's front door like a request from the Internet, so a host
-  in the instance's own zone gets the Workers and security settings of its route instead of reaching the zone's origin
-  directly, a routing the host and DNS checks cannot see (Cloudflare docs, Compatibility flags, "Global fetch()
-  strictly public"). Durable Object stub and in-process `app.fetch` calls are not global fetches. _Enforced (main):_
-  the flag in `wrangler.jsonc` and `/deploy/wrangler.jsonc`; `test-node/wrangler-configs.test.ts` ("shipped Kopje
-  Worker configs"). A running Worker without the flag fails the health report's `runtime` check (`src/app/health.ts`);
-  `test/health-runtime.test.ts` ("runtime check in healthReport").
+  signals.
+  - A signed request answered 400 or 401 is sent once more at once, signed with RFC 9421 by the same key (`@method`,
+    `@target-uri`), after the same checks and within the same load, hop by hop, where Mastodon 4.7's `Request#perform`
+    resends from its first URL ([mastodon-deviations.md](mastodon-deviations.md), "Outbound HTTP signatures").
+  - Search resolution's requests follow the same rules with Mastodon's `FetchResourceService` Accept; an alternate's
+    request follows no redirect and takes a 200 only. A `text/html` body is read only when its alternate is needed,
+    whole, refused past 1 MiB (Mastodon's `body_with_limit`), within its own 5 s and the request's deadline.
+  - _Enforced (main):_ `src/federation/loader.ts`; `test/loader.test.ts`, `test/resolve-alternate.test.ts` ("sends
+    Mastodon's Accept on the first request and on the alternate's", "follows no redirect of an alternate: the page's
+    resolves nothing, the header's falls back to the page", "resolves nothing for an alternate on a blocked domain or at
+    a private address", "resolves nothing for a page past DOCUMENT_BODY_LIMIT, by Content-Length or as read").
+  - Every global `fetch()` is also strictly public: `global_fetch_strictly_public` routes it through Cloudflare's front
+    door, so a host in the instance's own zone gets its route's Workers and security settings instead of reaching the
+    zone's origin, which the host and DNS checks cannot see (Cloudflare docs, Compatibility flags, "Global fetch()
+    strictly public"). Durable Object stubs and in-process `app.fetch` are not global fetches.
+  - _Enforced (main):_ the flag in `wrangler.jsonc` and `/deploy/wrangler.jsonc`; `test-node/wrangler-configs.test.ts`
+    ("shipped Kopje Worker configs"). A running Worker without it fails the health report's `runtime` check
+    (`src/app/health.ts`; `test/health-runtime.test.ts` ("runtime check in healthReport")).
 - **NET-2: deliveries reach only the audience's inboxes.** Inboxes come from the stored audience and are deduplicated by
-  shared inbox; a follower's or poll voter's inbox (its shared inbox, else its personal one, chosen before it is judged,
-  so a shared inbox outside the rule never sends the activity to the personal one) is read only when it is text of 1 to
-  4,096 UTF-8 bytes without NUL (`reachInboxSql` in `src/domain/audience.ts`), for targets read at once, a retraction
-  staged in steps, a collection's reach and a moderation reach alike, as is every account's inbox a moderation reach
-  stages (an addressed account still reads it whole), while targets already recorded and a retraction's already staged
-  keep their inboxes (`test/reach-inboxes.test.ts`); a moderation job's staged rows are read by the same rule again
-  (`test/admin-suspension.test.ts`); an activity without `to` (a Like, Follow, Accept, Reject, Block or their Undo, each
-  naming its recipient through its object) goes to the recipient's shared inbox when it has one (R38's severing `Reject`
-  alone goes to its personal inbox, as Mastodon's `reject_remote_follows!` sends it). A row to a host marked
-  unavailable, a retraction's included, is given up unsent but a `Follow` (RES-5). A remote actor's shared inbox is the
-  one Mastodon 4.7.5 reads, kept only when Kopje POSTs to the URL Mastodon POSTs to for its spelling, else none, so the
-  personal inbox is used and nothing goes to a guessed inbox (`sharedInboxUri` in `src/federation/remote-actor.ts`;
-  `test/remote-actor-images.test.ts` ("keeps a spelling only where Kopje POSTs to Mastodon's URL")). Such a row moves in
-  place to a distinct personal inbox on the same origin (same lane, within the row's attempts) if its inbox answers 404,
-  405 or 410: for a row whose provenance names its recipients (VIS-30, read only within 337 bytes and 16 ids), the first
-  available one it names among the accounts the activity's audience names (its first 101, `FALLBACK_AUDIENCE_MAX`: a
-  `Flag`'s, the most Kopje writes for such an activity; a longer audience is only imported, and an account past them is
-  no candidate), whatever shared inbox that one names since, so a row sent to a personal inbox its recipient has since
-  moved on the same origin follows it; for a row without, an audience account whose shared inbox the row's inbox still
-  is, so a row whose recipient names another shared inbox since gives up (a `Flag`'s audience may hold several accounts
-  of one origin, and nothing tells which the row was for); a follower is no candidate, so a row of an activity without
-  `to` that reaches followers (a pin's `Add` or `Remove`) does not move; a forward's row without provenance does not
-  move (`personalFallback` and `forwardFallback` in `src/domain/deliveries.ts`; `test/deliveries.test.ts` ("the
-  shared-inbox fallback by the row's provenance")). Each candidate is sought by id, and the candidates' read is at most
-  5,204 rows with every input at its cap (keys of the most dots within `DNS_NAME_UTF8_BYTES`, of 8 labels or of 40 read
-  alike, each walked in at most `MAX_BLOCK_LABELS - 1` rows), each candidate's availability walked to its end and the
-  provenance naming one account 16 times, which the read admits (RES-7; "reads the provenance's candidates by key, flat
-  as other rows grow"). Targets pass NET-3; a non-public activity is never sent to a redirect target. Claims serialize
-  each lane; the POST timeout (30 s) is shorter than the lease (60 s), and completion requires the current lease token,
-  so a stale completion cannot settle a later claim. A POST answered 400 or 401 is sent once more at once, signed with
-  RFC 9421 by the same key (`@method`, `@target-uri`, `content-digest`), as Mastodon 4.7's `Request#perform` does, after
-  the deadline and host checks and the Store's confirmation again, within the same 30 s; its answer settles the
-  delivery, and a retry the deadline leaves no room for fails as transient, never as the first answer. An answer of 413
-  to a `Create` or `Update` of a local public or unlisted Note (judged on the stored activity) sends the same copy once
-  more, to the same inbox only and in the same attempt, with the Note given by its id, after the deadline and host
-  checks and the Store's confirmation again, signed with the scheme that got the 413 (with its RFC 9421 retry after a
-  draft-cavage reference answered 400 or 401: at most three POSTs an attempt); its answer settles the delivery, and one
-  the deadline leaves no room for fails as transient. Any other 413 is permanent, as before; the stored intent is never
-  rewritten (`test/delivery-reference.test.ts`). A lane is `(actor, inbox origin)`: everything an actor sends one
-  server, to shared and personal inboxes alike, arrives in order, so a later `Update` or `Delete` cannot overtake the
-  `Create`. A forwarded `Delete` (VIS-3) is one intent per local booster or quoter, signed by it in its own lanes, never
-  by one owner for another's audience, behind the `Create` of its quoting statuses in each lane; its shared-inbox
-  fallback moves a row in place, keeping its place in the lane, for a single recipient behind the inbox only. The whole
-  path from claim to POST (key loading, DNS, signing, each POST) runs under one absolute deadline, the earlier of 30 s
-  and 10 s before the lease ends; the clock is checked against it after the key is loaded and right before each POST, so
-  a late timer cannot let a POST through. _Enforced (main):_ `src/domain/deliveries.ts` (expansion, lanes, claims,
-  completions), `src/federation/delivery.ts` (the POST); `test/delivery-post.test.ts` ("the RFC 9421 retry", "sends no
-  retry past the deadline"), `test/deliveries.test.ts` ("NET-2: delivers a public status once per shared inbox", "NET-2:
-  a recipient outside the audience gets nothing", "NET-2: an expired lease is claimed again", "moves a Follow and its
-  Undo to the personal inbox once when the shared inbox answers 404"), `test/delivery-post.test.ts` ("NET-2: never
-  follows a redirect", "NET-2: times out the POST before the lease ends"), `test/delivery-regressions.test.ts` ("keeps a
-  Create to a server's shared inbox ahead of an Update", "counts slow DNS and slow key loading against the budget",
-  "refuses to send once the lease budget has run out"). A remote `Follow` cancels, in its receive transaction, the
-  answers of its pair it replaces that are not leased (queued, pending a retry or given up, whether or not a claim took
-  it before: a pending row's attempt has completed) or that are still unexpanded, for interoperability with servers that
-  match answers by account pair (Mastodon 4.5's `Accept` and `Reject` fall back to the pair; Misskey 2026.10.0 resolves
-  a `Reject` to the pair's request and following, ignoring the `Follow` id): the follower's server gets no answer of the
-  generation the new `Follow` takes over that was not yet confirmed, so the new generation's answer is the only one
-  about it. It replaces every `Accept`, and a `Reject` of that generation: one naming its own id or the edge's current
-  one, naming no id or a Misskey pair id (which cannot be told from it; the pair shape is tested on ids of at most 4,096
-  bytes), or already superseded. Any other `Reject` (a removal from the followers, a local block, an inbound `Block`, a
-  refused request, a suspension's severing) ends or refuses a generation Kopje no longer holds and is kept and
-  delivered, ahead of the new answer while it is still active in its lane (a given-up one holds no lane, so an
-  operator's retry may send it after): the follower's server may still hold that generation, as a `Follow` sent before
-  it and delivered late cannot be told from a newer one, and Mastodon delivers its own `Reject` as a job nothing cancels
-  (see the accepted risks). An `Undo` of a `Follow` cancels and supersedes the same way the answers of the generation it
-  undoes, typed, embedded without a type or naming the `Follow` by its id alone (Mastodon's `Undo#handle_reference`),
-  its edge stored or already ended (its id retracted), a typed one those of the edge it ends too (an edge stored without
-  an id included, whose Accept names no `Follow`), and a Misskey pair `Undo` every answer of the pair: the follower
-  withdrew it, so a `Reject` of it sent later could only reach the follower's next request. An `Undo` naming no local
-  target looks for the pairs through the local accounts. The kind is read and the answered `Follow` compared byte for
-  byte in SQL when the answers are found (DATA-6), within RES-6's bounds. A leased answer is kept and holds its lane, so
-  the new answer waits behind it when both share that lane (an answer to a follower whose inbox origin has changed since
-  is in another lane, and is not held); its intent is superseded, and from then on it gets no further attempt and no
-  failure backoff, the decision reading only `follow_pair` and `superseded`, never the activity's JSON: the claim after
-  its lease expires, its confirmation and a failed completion (transient, permanent, the personal-inbox fallback, the
-  last attempt) delete it and promote the lane instead of leasing, sending, retrying or giving it up, a failed POST
-  still counting toward its host (RES-5). The same holds for an `Accept` that a block's withdrawing `Reject` superseded.
-  Only a POST whose confirmation was granted before the `Follow` or the `Undo` committed still goes (see the accepted
-  risks); `kopje.delivery.stale_follow_answer` records each answer caught and each such one delivered
-  (`sent_in_flight`), by type and step only (DATA-5). A `Follow` the target refuses because it blocks the follower
-  records its `Reject` and cancels nothing. A replayed `Accept` (VIS-30, held handshakes) is the pair's current answer,
-  cancelled and superseded as any other (`test/handshake-replays.test.ts` ("a replayed Accept is the pair's answer")). A
-  held `Reject` (VIS-30) is owed only while its pair holds no follow, stricter than the keep rule above, since a hold
-  can last as long as a suspension: a stored follow of the pair ends it (`reject_replays_follow_stored`), and so does an
-  `Undo` of a `Follow` within its pair when it names the held `Follow` id or is a Misskey pair id; an `Undo` naming no
-  local target finds the pairs by a named answer or a named hold, so a pair id reaches no other local account's pair by
-  its shape alone. Once its replay records it, a replayed `Reject` is an ordinary queued answer under `replacedAnswer`
-  and the keep rule above, with its accepted window: a newer `Follow` arriving before its claim keeps it, and an `Undo`
-  of its generation before the claim cancels it (`test/reject-replays.test.ts`, W5, W6, "a replayed Reject under NET-2's
-  keep rule"). `cancelFollowAnswers` and `STALE_ANSWER` in `src/domain/deliveries.ts`, `replacedAnswer` and
-  `cancelUndoneAnswers` in `src/domain/inbox.ts`; `test/follow-answers.test.ts` ("a Follow keeps the Reject of a
-  generation Kopje no longer holds", "a renewal cancels every answer of the pair that is not leased, claimed before or
-  not", "a superseded answer under lease gets no further attempt", "a superseded imported answer without an activity
-  type gets no further attempt", "the follow-answer check leaves other superseded activities alone") ,
-  `test/follow-lifecycle.test.ts` (claims, confirmations and completions as separate generated steps, stale attempts and
-  stale answers among them, and an answer in flight applied to the next generation).
+  shared inbox. Targets pass NET-3, and a non-public activity is never sent to a redirect target. _Enforced (main):_
+  `src/domain/deliveries.ts`, `src/federation/delivery.ts`.
+  - A follower's or poll voter's inbox (its shared inbox, else its personal one, chosen before it is judged) is used
+    only when it is text of 1 to 4,096 UTF-8 bytes without NUL, on every path that stages targets, a moderation job's
+    staged rows judged again; targets already recorded keep theirs. `src/domain/audience.ts`;
+    `test/reach-inboxes.test.ts`, `test/admin-suspension.test.ts`.
+  - An activity without `to` (a Like, Follow, Accept, Reject, Block or their Undo) goes to the recipient's shared inbox
+    when it has one; R38's severing `Reject` goes to the personal inbox, as Mastodon's `reject_remote_follows!` sends
+    it. A row to a host marked unavailable is given up unsent but a `Follow` (RES-5).
+  - A remote actor's shared inbox is the one Mastodon 4.7.5 reads, kept only when Kopje POSTs to the URL Mastodon POSTs
+    to for its spelling; otherwise the personal inbox is used, never a guessed one. `src/federation/remote-actor.ts`;
+    `test/remote-actor-images.test.ts` ("keeps a spelling only where Kopje POSTs to Mastodon's URL").
+  - A shared-inbox row answered 404, 405 or 410 moves in place (same lane, within its attempts) to a distinct personal
+    inbox on the same origin: that of the first available recipient its provenance names (VIS-30) among the activity's
+    first `FALLBACK_AUDIENCE_MAX` audience accounts or, without provenance, of an audience account whose shared inbox
+    the row's inbox still is. A follower is no candidate, and a forward's row without provenance does not move. The
+    candidates' read is bounded (RES-7).
+  - `test/deliveries.test.ts` ("the shared-inbox fallback by the row's provenance", "reads the provenance's candidates
+    by key, flat as other rows grow", "moves a Follow and its Undo to the personal inbox once when the shared inbox
+    answers 404").
+  - Claims serialize each lane. The path from claim to POST (key loading, DNS, signing, each POST) runs under one
+    absolute deadline, the earlier of 30 s and 10 s before the 60 s lease ends, checked after the key loads and right
+    before each POST; completion requires the current lease token, so a stale completion cannot settle a later claim.
+  - A lane is `(actor, inbox origin)`: everything an actor sends one server arrives in order, so a later `Update` or
+    `Delete` cannot overtake the `Create`. A forwarded `Delete` (VIS-3) is one intent per local booster or quoter,
+    signed by it in its own lanes, never by one owner for another's audience.
+  - A POST answered 400 or 401 is sent once more, signed with RFC 9421 (`@method`, `@target-uri`, `content-digest`) as
+    Mastodon 4.7's `Request#perform` does, after the deadline, host and Store checks again; its answer settles the
+    delivery. A 413 to a `Create` or `Update` of a local public or unlisted Note resends once to the same inbox with the
+    Note by its id (at most three POSTs an attempt); any other 413 is permanent; the stored intent is never rewritten
+    (`test/delivery-reference.test.ts`).
+  - `test/delivery-post.test.ts` ("the RFC 9421 retry", "sends no retry past the deadline", "NET-2: never follows a
+    redirect", "NET-2: times out the POST before the lease ends"), `test/deliveries.test.ts` ("NET-2: delivers a public
+    status once per shared inbox", "NET-2: a recipient outside the audience gets nothing", "NET-2: an expired lease is
+    claimed again"), `test/delivery-regressions.test.ts` ("keeps a Create to a server's shared inbox ahead of an
+    Update", "counts slow DNS and slow key loading against the budget", "refuses to send once the lease budget has run
+    out").
+  - A remote `Follow` cancels, in its receive transaction, the unleased or unexpanded answers of its pair that it
+    replaces: every `Accept`, and a `Reject` of the generation it takes over (naming its own or the edge's current id,
+    no id, a Misskey pair id, or already superseded). Servers match answers by account pair (Mastodon 4.5's `Accept` and
+    `Reject` fall back to it; Misskey 2026.10.0 resolves a `Reject` to the pair), so the new generation's answer must be
+    the only one about it.
+  - Any other `Reject` (a removal from the followers, a block, a refused request, a suspension's severing) is kept and
+    delivered ahead of the new answer while active in its lane: the follower's server may still hold that generation,
+    and Mastodon delivers its own `Reject` as a job nothing cancels (see the accepted risks). A `Follow` refused for a
+    block records its `Reject` and cancels nothing.
+  - An `Undo` of a `Follow` (typed, untyped or by id alone, as Mastodon's `Undo#handle_reference`) cancels and
+    supersedes the answers of the generation it undoes, and a Misskey pair `Undo` every answer of the pair. The kind and
+    the answered `Follow` are compared byte for byte in SQL (DATA-6), within RES-6's bounds.
+  - A leased answer is kept and holds its lane, but its intent is superseded: its next claim, confirmation or failed
+    completion deletes it and promotes the lane instead of sending, retrying or giving it up, a failed POST still
+    counting toward its host (RES-5); so is an `Accept` a block's `Reject` superseded. Only a POST confirmed before the
+    `Follow` or `Undo` committed still goes (see the accepted risks); `kopje.delivery.stale_follow_answer` records each
+    by type and step only (DATA-5).
+  - A replayed `Accept` (VIS-30) is cancelled as any other answer (`test/handshake-replays.test.ts` ("a replayed Accept
+    is the pair's answer")). A held `Reject` is owed only while its pair holds no follow: a stored follow, or an `Undo`
+    naming the held `Follow` id or a Misskey pair id, ends it; once replayed it is an ordinary queued answer under the
+    keep rule (`test/reject-replays.test.ts` ("a replayed Reject under NET-2's keep rule")).
+  - `src/domain/inbox.ts`; `test/follow-answers.test.ts` ("a Follow keeps the Reject of a generation Kopje no longer
+    holds", "a renewal cancels every answer of the pair that is not leased, claimed before or not", "a superseded answer
+    under lease gets no further attempt", "a superseded imported answer without an activity type gets no further
+    attempt", "the follow-answer check leaves other superseded activities alone"), `test/follow-lifecycle.test.ts`.
 - **NET-3: every outbound sink has its own policy.** Any URL derived from remote or user input is fetched only through a
-  sink client that applies NET-1's host rules (https, public address, re-checked hops, a hop limit) plus its own budget:
-  documents as NET-1, tighter where a caller caps them (`DocumentCaps`): a collection sync's collections part reads the
-  account's own origin only, without redirects and at most 512 KiB a document (`COLLECTIONS_CAPS`), and the check of a
-  remote collection's item fetches only its candidate authorization, on its known member's own host, without redirects
-  and at most 64 KiB (`ITEM_CHECK_CAPS`), each within its round's budget and the checks within each owner's daily quota
-  (RES-6); remote media unsigned, at most 3 redirects to any origin, never the instance's own host, a size cap per kind,
-  positively recognized types and 30 s; web pages unsigned, at most 3 redirects to any origin, a 1 MiB prefix and 10 s;
-  Web Push and deliveries no redirects. Credentials and signatures never follow a redirect to another origin. Fedify's
-  sending and queueing are not used. _Enforced (main)_ for documents and the Fedify rule: the fedify-usage lint rule
-  (`packages/kopje/lint/fedify-usage.js`), which refuses sending or queueing through Fedify. Deliveries: _Enforced
-  (main):_ `assertPublicShape` and the DNS check before every POST, the RFC 9421 retry's included, no redirects, 30 s
-  (`postActivity` in `src/federation/delivery.ts`); the DNS check is `resolveDeliveryHost` (`src/federation/loader.ts`),
-  the lookup Fedify's `validatePublicUrl` makes with its result kept, which lets no host through that
-  `validatePublicUrl` refuses (`test-node/delivery-host-resolution.test.ts`); `test/delivery-post.test.ts` ("NET-3:
-  refuses inboxes that fail the public-host rules", "runs the host check again before the retry"). Web Push: _Enforced
-  (main):_ the same sink before every POST (`sendPush` in `src/jobs/push.ts`), and the rules that need no lookup at
-  registration (`publicShapeRefusal` in `src/platform/http-url.ts`, shared with `assertPublicShape`);
-  `test/push.test.ts` ("NET-3: refuses endpoints that are not public https URLs"), `test/push-send.test.ts` ("PUSH-2:
-  the endpoint is an outbound sink at every send", "never follows a redirect, and retries instead"). Web pages (for link
-  verification and link cards): _Enforced (main):_ `fetchWebPage` and `probeRedirect` in `src/federation/web-page.ts`.
-  Every hop, the HEAD probe's included, passes the URL rules (https, the default port, no credentials, literal IP,
-  local, single-label or trailing-dot host, at most 2,048 characters), the domain policy and the DNS check before its
-  request; the request carries only accept, user-agent and a bounded accept-language, with redirect `manual`. A call is
-  bounded by a deadline (10 s GET, 5 s HEAD) checked after every await, per-call ceilings (12 subrequests and 4 Store
-  calls for a GET, 3 and 1 for a HEAD) and a caller's shared budget, charged before each step and never refunded. Only a
-  200 `text/html` or `application/xhtml+xml` body whose Content-Encoding workerd decodes (absent, `identity`, exactly
-  `gzip` or `br`) is read, as a 1 MiB prefix after decoding (`readBodyPrefix` in `src/platform/body.ts`), and scanned by
-  `src/platform/html-scan.ts` within fixed output caps (698,432 UTF-16 code units); a failure names a closed kind and
-  the hostname only, with nothing partial. `test/web-page.test.ts` ("NET-3: refuses web page URLs that fail the
-  public-host rules before any request", "NET-3: reads the domain policy and the DNS check before every hop, the HEAD
-  probe included", "NET-3: follows at most 3 redirects across origins, each hop re-checked and charged", "NET-3: never
-  requests a redirect target that is not public https", "NET-3: sends only the allowlisted headers and never lets fetch
-  follow", "NET-3: counts decoded bytes, stops past the cap and cancels the body", "NET-3: ends the whole call at its
-  deadline, a stalled DNS check or body included", "NET-3: a domain-policy answer after the deadline starts nothing",
-  "NET-3: charges DNS lookups, requests and Store calls against a shared budget without overspending", "NET-3: the HEAD
-  probe never follows and returns the raw Location whatever the status", "NET-3: scans only 200 text/html or
-  application/xhtml+xml and cancels other bodies", "NET-3: an unparsable page is a failure with no partial scan",
-  "NET-3: a scan still pumping at the deadline returns timeout, publishes no scan and stops", "NET-3: failures carry the
-  host only"), `test/web-page-encoding.test.ts` ("NET-3: decodes compressed bodies through workerd's fetch path and
-  cancels them at the cap"), `test/html-scan.test.ts` ("never finds a rel=me the scripting-off parser does not",
-  "refuses the counterexample", "collects no rel=me after a noscript holding a comment, which it reads as raw text",
-  "collects no rel=me after a noscript holding", "collects no rel=me after a select start tag", "collects no rel=me
-  after an svg or math start tag the region rules refuse", "collects no rel=me hidden in a CDATA section Nokogiri reads
-  in an SVG title", "collects no rel=me inside a template", "refuses a rel=me inside a template whatever its context",
-  "refuses rel=me after a raw-text element after a table-structure tag in a template", "refuses rel=me after a
-  table-structure tag in a template", "latches rel=me after a <%s> in a template", "never finds a rel=me the
-  scripting-off parser does not, and returns its first first, after regions"), `test/html-rewriter-facts.test.ts` . A
-  rel=me candidate has the token "me" among all its rel tokens, ASCII case-insensitively, as Mastodon's
-  `NokogiriHandler.link_rel_include` downcases both; a rel past 2,048 decoded characters is not tokenized and no rel=me
-  at or after it is collected, so a later anchor never stands first where Mastodon finds an earlier one
-  (`test/html-scan.test.ts` ("finds the token me past the first relTokens tokens of a rel", "collects no rel=me at or
-  after a rel past REL_CHARS")); `links[].rel` is lowercased for card extraction. Search resolution's HTML page (NET-4)
-  is a document fetch (NET-1), not this sink's, but its body is decoded as this sink decodes a page (`readHtmlBody` in
-  `src/platform/html-body.ts`: the same Content-Encodings and charset), read whole within 1 MiB, and scanned by
-  `scanAlternate` in `src/platform/html-scan.ts`, which returns one href of at most 2,048 decoded units (and 8,192 as
-  written): the first alternate `<link>` as Mastodon's `FetchResourceService#process_html` selects it, and none at or
-  after a `<noscript>`, `<select>`, `<template>`, `<table>`, `<svg>` or `<math>` start tag or a rel past 2,048 decoded
-  units or 8,192 as written, or on a page with `<frameset>` bytes, where lol-html cannot place a `<link>` as an HTML5
-  tree does. Its time witness is this sink's, through the resolve path: a 1 MiB page of `<link>` elements none of which
-  matches, with and without a refused context first, is read and scanned within the request's deadline
-  (`test/resolve-alternate.test.ts` ("reads and scans a 1 MiB page of <link> elements, %s, within the request's
-  deadline"); `test/resolve-extractor.test.ts` ("never takes an alternate other than the HTML5 tree's first", "takes no
-  alternate %s")). The DNS check does not pin the address the request connects to: protection against DNS rebinding
-  rests on production `deps.fetch` being the Worker's global fetch, never a service binding, which NET-1 makes strictly
-  public. Each caller's differences from Mastodon's parser are listed in docs/mastodon-deviations.md. Local profile link
-  verification (`src/federation/field-links.ts`) runs only from the cron, one claimed account a round, within the
-  budgets and deadlines RES-6 states; its scan collects rel=me hrefs, the title and lang only, and its logs carry the
-  failure kind, the skipped contexts and the hostname only; it HEADs no rel=me when one came after a `<table>`, so it
-  never HEADs another link than Mastodon's first. Its hops are admitted as status cards' are (below, `webHopRefused`
-  before and after each DNS check, the GET's hops and the HEAD's alike); a policy read that fails at either point leaves
-  the value unchecked, checked again after the claim's hold, with no value the claim checked. Its records and finish are
-  writes fenced by the claim token, the credential epoch and availability, so a suspension or the Store's maintenance
-  during a round lets nothing be stamped; a request already under way for the claimed account may still be sent
-  (Mastodon does not fence it either). `test/field-links.test.ts` ("refuses hosts and redirects the sink refuses before
-  any request, and logs the host only", "never contacts a host the domain policy refuses", "sends no HEAD when the first
-  rel=me href is %s", "sends no HEAD when a rel=me came after a table, whose first rel=me may not be Mastodon's", "logs
-  the rel=me candidates skipped for their context on %s, with no URL", "stamps nothing for an account suspended during a
-  GET, nor once it is unsuspended", "retries a round the Store refused during a GET once its hold ends", "discards a
-  late record and finish from an older claim", "starts no request and follows no redirect once maintenance is entered
-  during a DNS check", "leaves a value unchecked when a policy RPC fails %s the DNS check"). The same round serves
-  remote accounts' fields (`src/domain/remote-field-links.ts`) after local accounts: up to 4 hrefs a remote actor's
-  document chose (attacker-chosen URLs, under the same sink, budgets and hop admission), checked against the account's
-  profile URL or actor id, and the round's User-Agent names the instance's origin. Their records and finish are writes
-  fenced by the claim token, an open claim, the row's generation (drawn fresh on every insert and bumped by every change
-  of the links or the link back, so a claim made before an actor update, a deletion or a recreation records nothing) and
-  availability now (R1: suspension, deletion and domain coverage), so a suspension needs no write of its own
-  (`test/remote-field-link-rounds.test.ts` ("refuses an old claim’s record and finish once the candidates were removed
-  and the row recreated", "records nothing after %s during a GET, and stops the round", "leaves a value whose policy
-  read failed unchecked, and checks it after the hold")). Status cards (`src/federation/link-cards.ts`, R43) also run
-  only from the cron, at most 6 claims a round, 3 at a time, each in at most two GET chains (the page then the oEmbed
-  endpoint it declares, or a host's cached endpoint then the page), within the budgets and deadlines RES-6 states. A
-  claim's URL that the sink's rules refuse (a port, a literal IP, a local name) is no card before any network or cache
-  step. An endpoint is fetched by the sink's JSON mode (`fetchWebJson`: the same hops, redirects, deadline and ceilings,
-  only the User-Agent sent, a 200 of any content type read whole within 64 KiB after decoding and refused past it
-  unparsed, fatal UTF-8, `JSON.parse` and the JSON caps of RES-2); a discovered endpoint is resolved against the page,
-  upgraded from http to https, and not tried when the sink's URL rules refuse it; a cached template is expanded only
-  when its length, computed before it is built, is within 2,048 bytes and the result passes the same rules, before any
-  policy or DNS step (`src/federation/card-oembed.ts`). Every hop's domain policy is `webHopRefused`, a Store write,
-  which the Store refuses in any maintenance (read-only included) and during a dump or import: the sink reads it before
-  each DNS check, and the round's `checkHost` again after it, so no redirect, DNS check or request starts once
-  maintenance is entered. A policy read that fails at either point marks the claim, which is released unattempted, while
-  a host the policy refuses is no card. Its scan collects the metas, the `<link>` elements, the JSON-LD scripts, the
-  first title and lang only (632,896 UTF-16 code units at most), the request carries `Accept-Language: en, *;q=0.5`, and
-  its logs carry the failure kind and reason, the chain and the hostname only. Its records are writes fenced by the
-  claim token, the row's generation (a reset draws a new one), an open claim, a pending row and the status's eligibility
-  now (`cardEligibleSql`, R43), so an edit, a delete, a hide or a suspension still in force at the record lets nothing
-  be attached (one lifted within the round is an accepted risk). A page's `fediverse:creator` is judged at the record
-  against a local account only, with no request (`unverifiedAuthor` in `src/domain/link-cards.ts`: one seek of the
-  account by name, its attribution domains read within `ATTRIBUTION_DOMAINS_BYTES`, at most 127 variants of a final
-  URL's host within 253 bytes); a name of another server, or of the instance by another spelling, names no account.
-  `test/link-card-rounds.test.ts` ("records the local account a page names and does not credit, judged by the final
-  URL's host", "reads one account row, its domains within ATTRIBUTION_DOMAINS_BYTES, with every input at its cap"),
-  `test/link-cards.test.ts` ("reads a creator as ResolveAccountService does up to its direct-local resolution, and
-  fetches nothing"). `test/link-card-rounds.test.ts` ("gives no card for a blank title, a failed fetch or a refused URL,
-  without retrying", "drops the record of a claim whose status was edited or deleted during the fetch", "drops the
-  record of a status suspended during the fetch", "starts no fetch and follows no redirect once maintenance is entered
-  during a DNS check", "releases a claim unattempted when a policy RPC fails %s the DNS check", "gives no card for a
-  host the domain policy refuses, before or after redirects", "discards a late record of an older claim", "starts no
-  endpoint request once maintenance is entered during chain 2's DNS check", "releases a claim unattempted when a policy
-  RPC of chain 2 fails %s its DNS check", "upgrades an http endpoint to https, and tries none of another scheme or one
-  the sink refuses", "refuses a claim URL the sink refuses before any network or cache work"), `test/web-page.test.ts`
-  ("NET-3: parses a 200 of any content type, sending only the User-Agent", "NET-3: reads the whole body within
-  WEB_JSON_BODY_LIMIT bytes and refuses one byte more unparsed", "NET-3: shares the hop rules"),
-  `test/card-oembed.test.ts` ("computes the expansion length before building it"). The third caller, card images
-  (`src/federation/card-images.ts`), runs only from the cron, at most 3 claims a round, one at a time: the sink's image
-  mode (`fetchWebImage`: the same hops, redirects, deadline and ceilings, only the User-Agent sent, a final 200 of any
-  content type, a body below 8 MiB read into one buffer without a copy and refused at the first byte past it), a source
-  the sink's rules refuse being no image before any network step, every hop admitted by `webHopRefused` as above, and
-  the bytes judged by their signature (JPEG, PNG, GIF or WebP) before the Images binding reads them. Kopje decodes no
-  image in the Worker: the blurhash's pixels are a second Images output of the same input and transformation as raw
-  RGBA, read within 4 × w × h bytes of the checked WebP's size, refused while read past it and at any other length. A
-  local upload's blurhash is read the same way, from the RGBA output of its preview's input and transformation within 4
-  × w × h of the checked preview (at most `PREVIEW_RGBA_LIMIT`, 1,638,400 bytes; `processImage` in
-  `src/platform/images.ts`, `test/images-codec.test.ts` ("processImage, the preview blurhash")). That output and every
-  read of it are given up `RGBA_CALL_MS` (5 seconds) after it starts, or a minute before the upload's writer deadline
-  (`UPLOAD_SAVE_RESERVE_MS`), whichever is first, and not started with less than `RGBA_MIN_CALL_MS` left, so it delays
-  the upload's save (or a rebuilt row's record) by at most `RGBA_CALL_MS`; a failure or a give-up keeps the upload
-  without a blurhash. This is the bound, not a promise that the upload never fails: a save that misses the writer
-  deadline still answers 422. _Enforced (main):_ `test/web-page.test.ts` ("NET-3: reads a 200 of any content type within
-  maxBytes", "NET-3: keeps a body of exactly maxBytes and refuses one byte more", "NET-3: shares the hop rules, the
-  status rule"), `test/card-image-rounds.test.ts` ("refuses a source the sink refuses", "a policy RPC failure leaves the
-  claim unattempted", "follows no redirect and starts no request once maintenance is entered during a held DNS check"),
-  `test/card-image-process.test.ts` ("the RGBA output is of the same input and transformation as the WebP, read at its
-  header size", "encodeRgba refuses a size past its limit or empty before any call", "reads the RGBA within 4 × w × h
-  bytes, refusing one more while it is read"); the package check at the repository root refuses a bundle that carries a
-  wasm module. Remote media: the sink, _Enforced (main):_ `fetchRemoteFile` in `src/federation/remote-file.ts`, over the
-  sink's media mode (`fetchWebMedia` and `streamWebMedia` in `src/federation/web-page.ts`). A URL the sink's rules
-  refuse, or one on the instance's own host, fails before any network step; every hop is admitted by `webHopRefused`
-  before and after its DNS check as above, the own host refused at every hop as a blocked host; the request is unsigned,
-  carries only the User-Agent `Kopje/<version> (+https://<domain>/)` (and `accept-encoding: identity` when streamed) and
-  has redirect `manual`; the whole call, the reading of a returned stream included, ends at the file's deadline, at most
-  `WEB_MEDIA_TIMEOUT_MS` (30 s), and the hops' hosts are returned on success only. An image is read whole within its
-  kind's cap (avatars, headers and thumbnails below 2 MiB, emoji below 256 KiB, attachment images below 16 MiB), counted
-  after workerd's Content-Encoding decoding and refused at the first byte past it, then judged without decoding a pixel
-  (`src/platform/remote-media-bytes.ts`): its type by its signature (the remote Content-Type is never read), a walk of
-  its whole container (a JPEG's scans up to EOI), at most 16,777,216 pixels as its headers state them, a non-identity
-  orientation refused, its metadata stripped in place and the output checked again; a still of an animated one is
-  remuxed within a still cap, never decoded (`src/platform/image-still.ts`). Video and audio are streamed only with a
-  Content-Length below 40 MiB and no Content-Encoding but identity, recognized from their first 1 MiB (MP4 and M4A
-  without HEIF or QuickTime brands, WebM, MP3, FLAC, WAV; Ogg refused) before anything past it is read; the stream
-  errors on any other byte count, and holds back the bytes that complete the length until the end is confirmed. A
-  failure names a closed kind and the hostname only. `test/remote-file.test.ts` ("NET-3: refuses a URL the sink or the
-  own-host rule refuses before any network step", "NET-3: admits every hop before and after its DNS check, follows at
-  most 3 redirects, never lets fetch follow", "NET-3: refuses the own host on a redirect as a blocked host", "NET-3: a
-  host the policy refuses, before or after its DNS check, is blocked and never requested", "NET-3: cancels a body at its
-  kind cap", "NET-3: ends at the file deadline, a stalled DNS check or body included", "NET-3: a returned stream errors
-  at the file deadline while its consumer is still reading", "classifies failures as permanent or transient, each with
-  the host only", "refuses a stream without a length, past the cap or encoded, before reading it", "refuses Ogg, a
-  category mismatch and an image from the prefix, cancelling the rest unread", "stores a streamed file whole in R2, and
-  nothing of a short or long one"), `test/web-page.test.ts` ("NET-3: reads a 200 whole within maxBytes and returns every
-  hop host, sending only the User-Agent", "NET-3: allows the whole call WEB_MEDIA_TIMEOUT_MS", "NET-3: streams exactly
-  the declared length after its prefix, asking for identity", "NET-3: the streamed mode refuses", "NET-3: a streamed
-  body shorter or longer than its length errors", "NET-3: a returned stream errors at the deadline while its consumer is
-  still reading"), `test/web-page-encoding.test.ts` ("NET-3: the streamed mode asks for identity and gets it from an
-  origin that negotiates", "NET-3: the streamed mode refuses an origin that answers gzip although identity was asked
-  for"), `test/remote-media-bytes.test.ts` ("accepts every image type with its real structure", "strips APP1, APP13 and
-  COM between scans and after the last scan, and data after EOI", "refuses orientation", "refuses an AVIF with a
-  non-identity irot or any imir", "refuses an image past the pixel limit", "recognizes video and audio by their
-  containers", "refuses Ogg whatever it carries", "never reads out of bounds or throws on truncated or mutated files"),
-  `test/image-still.test.ts` ("makes none past the still cap", "handles a hostile 16 MiB GIF in linear time"). Remote
-  avatars, headers, custom emoji and attachments: _Enforced (main):_ only the cron's round fetches them, through this
-  sink alone (`remoteMediaRound` in `src/federation/remote-media.ts`, the Store's part in `src/domain/remote-media.ts`).
-  A slot is claimed only while it is eligible (`slotEligibleSql`: an avatar or header of a stored remote account that is
-  available, whose current URL is the slot's byte for byte; a custom emoji of the domain whose snapshot named it, keyed
-  by that domain and its URL, the domain covered by no block; an attachment's file or icon of a remote attachment row
-  whose current URL is the slot's byte for byte (and, for the file, whose type gives the slot's category), of an
-  available author, whose status is not withdrawn and has no delete job waiting, that arrived within
-  `MEDIA_CACHE_RETENTION_DAYS`; any of them on a host no domain block covers), and its admission before each put and its
-  record are fenced by the claim, the slot's generation, the token reserved for it and that eligibility again, with no
-  recorded redirect host covered by a block. A round has one deadline (240 s): its maintenance first (45 s), then at
-  most 30 files (24 in lane 0, three at a time; 6 attachment files in lane 1, one at a time, beside them), each started
-  only when its 30 s fits before 220 s, then the records; every external operation starts only when its own budget fits
-  what is left of its allocation. A streamed video or audio file is admitted, then put to R2 as it is read, exactly its
-  declared length, under the file's deadline; its body is cancelled when it is not admitted. `test/remote-media.test.ts`
-  ("fetches, verifies and puts a still profile image, and an animated one with its still", "fails a file the sink or the
-  verification refuses, recording each failure", "records nothing for a claim whose URL changed, whose account was
-  suspended or blocked, or an older claim", "records nothing for a redirect host the domain policy covers, nor for
-  another category", "records nothing once the reservation expired, nor for another generation of the same claim"),
-  `test/remote-media-rounds.test.ts` ("makes the derived own Store calls and puts through a full round of files with
-  stills", "starts no request once maintenance is entered during a held DNS check", "starts no operation whose budget
-  does not fit what is left of its allocation"). Emoji: `test/remote-emoji.test.ts` ("enqueue the emoji of a stored
-  Note, a newer Update and an Update(Person)", "keeps one slot a domain and url, in either arrival order, and a block of
-  one domain retires only its own", "enqueues nothing for a local or unset domain, a covered host or a URL the fetch
-  refuses", "stores an emoji with its still, and fails a JPEG one for good"). Attachments:
-  `test/remote-attachments.test.ts` ("enqueues each attachment’s file in lane 1 by its category and its icon in lane 0",
-  "resets the file of an attachment whose type changes at the same URL", "claims no file of an attachment whose status
-  is hidden or has a delete job waiting", "stores a streamed video just under 40 MiB whole, exactly its length, and
-  charges it", "cancels a streamed body its admission refuses, putting nothing", "gives up a streamed put at the file
-  deadline, keeps the call outstanding, and dooms what lands late", "reads one attachment file at a time while profile
-  images go on beside it"). Kopje fetches nothing for local emoji; peers fetch `/media/…` and `/emojis/:id`. The media
-  processor's container is no sink: it starts with `enableInternet: false` and Kopje sets no outbound handler, so R9
-  reaches nothing (MEDIA-8). `test/media-processor.test.ts`, `test/media-processor-steps.test.ts` ("the uninterrupted
-  run completes, releases the slot and clears the storage (H2's control)").
+  sink client that applies NET-1's host rules (https, public address, re-checked hops, a hop limit) plus its own budget.
+  Credentials and signatures never follow a redirect to another origin, and Fedify's sending and queueing are not used.
+  - The DNS check does not pin the address the request connects to: protection against DNS rebinding rests on production
+    `deps.fetch` being the Worker's global fetch, never a service binding, which NET-1 makes strictly public.
+  - Documents as NET-1, tighter where a caller caps them: a collection sync's collections part reads the account's own
+    origin only, without redirects and at most 512 KiB a document (`COLLECTIONS_CAPS`); a remote collection item's check
+    reads only its candidate authorization on its member's host, without redirects and at most 64 KiB
+    (`ITEM_CHECK_CAPS`), within the round's budget and the owner's daily quota (RES-6). _Enforced (main)_ for documents
+    and the Fedify rule: `packages/kopje/lint/fedify-usage.js`.
+  - Deliveries: _Enforced (main):_ the public-host rules and the DNS check before every POST, the RFC 9421 retry's
+    included, no redirects, 30 s; the DNS check lets no host through that Fedify's `validatePublicUrl` refuses.
+    `src/federation/delivery.ts`, `src/federation/loader.ts`; `test-node/delivery-host-resolution.test.ts`,
+    `test/delivery-post.test.ts` ("NET-3: refuses inboxes that fail the public-host rules", "runs the host check again
+    before the retry").
+  - Web Push: _Enforced (main):_ the same sink before every POST, no redirects, and the rules that need no lookup at
+    registration. `src/jobs/push.ts`, `src/platform/http-url.ts`; `test/push.test.ts` ("NET-3: refuses endpoints that
+    are not public https URLs"), `test/push-send.test.ts` ("PUSH-2: the endpoint is an outbound sink at every send",
+    "never follows a redirect, and retries instead").
+  - Web pages (link verification and link cards): _Enforced (main):_ every hop, a HEAD probe's included, passes the URL
+    rules (https, the default port, no credentials, literal IP, local, single-label or trailing-dot host, at most 2,048
+    characters), the domain policy and the DNS check before its request; at most 3 redirects to any origin; the request
+    carries only accept, user-agent and a bounded accept-language, with redirect `manual`. `src/federation/web-page.ts`.
+  - A call is bounded by a deadline (10 s GET, 5 s HEAD), per-call ceilings of subrequests and Store calls, and a
+    caller's shared budget charged before each step. Only a 200 HTML or XHTML body whose Content-Encoding workerd
+    decodes is read, as a 1 MiB decoded prefix, and scanned within fixed output caps (`src/platform/html-scan.ts`); a
+    failure names a closed kind and the hostname only, with nothing partial.
+  - `test/web-page.test.ts` ("NET-3: refuses web page URLs that fail the public-host rules before any request", "NET-3:
+    reads the domain policy and the DNS check before every hop, the HEAD probe included", "NET-3: follows at most 3
+    redirects across origins, each hop re-checked and charged", "NET-3: never requests a redirect target that is not
+    public https", "NET-3: sends only the allowlisted headers and never lets fetch follow", "NET-3: counts decoded
+    bytes, stops past the cap and cancels the body", "NET-3: ends the whole call at its deadline, a stalled DNS check or
+    body included").
+  - `test/web-page.test.ts` ("NET-3: a domain-policy answer after the deadline starts nothing", "NET-3: charges DNS
+    lookups, requests and Store calls against a shared budget without overspending", "NET-3: the HEAD probe never
+    follows and returns the raw Location whatever the status", "NET-3: scans only 200 text/html or application/xhtml+xml
+    and cancels other bodies", "NET-3: an unparsable page is a failure with no partial scan", "NET-3: a scan still
+    pumping at the deadline returns timeout, publishes no scan and stops", "NET-3: failures carry the host only"),
+    `test/web-page-encoding.test.ts` ("NET-3: decodes compressed bodies through workerd's fetch path and cancels them at
+    the cap").
+  - `test/html-scan.test.ts` ("never finds a rel=me the scripting-off parser does not", "refuses the counterexample",
+    "collects no rel=me after a noscript holding a comment, which it reads as raw text", "collects no rel=me after a
+    noscript holding", "collects no rel=me after a select start tag", "collects no rel=me after an svg or math start tag
+    the region rules refuse", "collects no rel=me hidden in a CDATA section Nokogiri reads in an SVG title").
+  - `test/html-scan.test.ts` ("collects no rel=me inside a template", "refuses a rel=me inside a template whatever its
+    context", "refuses rel=me after a raw-text element after a table-structure tag in a template", "refuses rel=me after
+    a table-structure tag in a template", "latches rel=me after a <%s> in a template", "never finds a rel=me the
+    scripting-off parser does not, and returns its first first, after regions"), `test/html-rewriter-facts.test.ts`.
+  - A rel=me candidate has the token "me" among its rel tokens, ASCII case-insensitively, as Mastodon's
+    `NokogiriHandler.link_rel_include`; a rel past 2,048 decoded characters stops the collection, so a later anchor
+    never stands first where Mastodon finds an earlier one (`test/html-scan.test.ts` ("finds the token me past the first
+    relTokens tokens of a rel", "collects no rel=me at or after a rel past REL_CHARS")).
+  - Search resolution's HTML page (NET-4) is a NET-1 document fetch, decoded as this sink decodes a page
+    (`src/platform/html-body.ts`), read whole within 1 MiB and scanned for one alternate href: the first alternate
+    `<link>` as Mastodon's `FetchResourceService#process_html` selects it, and none at or after a `<noscript>`,
+    `<select>`, `<template>`, `<table>`, `<svg>` or `<math>` start tag, a rel past its cap, or on a `<frameset>` page,
+    where lol-html cannot place a `<link>` as an HTML5 tree does.
+  - `test/resolve-alternate.test.ts` ("reads and scans a 1 MiB page of <link> elements, %s, within the request's
+    deadline"), `test/resolve-extractor.test.ts` ("never takes an alternate other than the HTML5 tree's first", "takes
+    no alternate %s"). Each caller's differences from Mastodon's parser are listed in
+    [mastodon-deviations.md](mastodon-deviations.md).
+  - Local profile link verification (`src/federation/field-links.ts`) runs only from the cron, one claimed account a
+    round, within RES-6's budgets; it collects rel=me hrefs, the title and lang, logs the failure kind, skipped contexts
+    and hostname only, and HEADs no rel=me found after a `<table>`, so never another link than Mastodon's first. Each
+    hop's domain policy is read before and after its DNS check; a failed policy read leaves the value unchecked.
+  - Its writes are fenced by the claim token, the credential epoch and availability, so a suspension or maintenance
+    during a round stamps nothing; a request already under way may still be sent (Mastodon does not fence it either).
+    `test/field-links.test.ts` ("refuses hosts and redirects the sink refuses before any request, and logs the host
+    only", "never contacts a host the domain policy refuses", "sends no HEAD when the first rel=me href is %s", "sends
+    no HEAD when a rel=me came after a table, whose first rel=me may not be Mastodon's", "logs the rel=me candidates
+    skipped for their context on %s, with no URL").
+  - `test/field-links.test.ts` ("stamps nothing for an account suspended during a GET, nor once it is unsuspended",
+    "retries a round the Store refused during a GET once its hold ends", "discards a late record and finish from an
+    older claim", "starts no request and follows no redirect once maintenance is entered during a DNS check", "leaves a
+    value unchecked when a policy RPC fails %s the DNS check").
+  - The same round checks remote accounts' fields (`src/domain/remote-field-links.ts`): up to 4 hrefs a remote actor
+    chose, under the same sink, budgets and hop admission, against the account's profile URL or actor id. Its writes are
+    fenced by the claim token, an open claim, the row's generation (new on every insert and change of the links) and
+    availability now (R1). `test/remote-field-link-rounds.test.ts` ("refuses an old claim’s record and finish once the
+    candidates were removed and the row recreated", "records nothing after %s during a GET, and stops the round",
+    "leaves a value whose policy read failed unchecked, and checks it after the hold").
+  - Status cards (`src/federation/link-cards.ts`, R43) run only from the cron, at most 6 claims a round, 3 at a time,
+    each in at most two GET chains (the page then its oEmbed endpoint, or a host's cached endpoint then the page),
+    within RES-6. A claim URL the sink refuses is no card before any network or cache step.
+  - An oEmbed endpoint is fetched in the sink's JSON mode: only the User-Agent sent, a 200 of any type read whole within
+    64 KiB decoded, fatal UTF-8 and RES-2's JSON caps. A discovered endpoint is upgraded to https and must pass the URL
+    rules; a cached template is expanded only when its length, computed first, is within 2,048 bytes
+    (`src/federation/card-oembed.ts`).
+  - Every hop's domain policy is a Store write, refused in any maintenance and during a dump or import, read before each
+    DNS check and again after it, so no redirect, DNS check or request starts once maintenance is entered. A failed read
+    releases the claim unattempted; a refused host is no card. Logs carry the failure kind and reason, the chain and the
+    hostname only.
+  - Records are fenced by the claim token, the row's generation, an open claim, a pending row and the status's
+    eligibility now (R43), so an edit, delete, hide or suspension in force at the record attaches nothing (one lifted
+    within the round is an accepted risk). A page's `fediverse:creator` is judged against a local account only, with no
+    request, by the final URL's host and the account's attribution domains (`src/domain/link-cards.ts`).
+  - `test/link-card-rounds.test.ts` ("records the local account a page names and does not credit, judged by the final
+    URL's host", "reads one account row, its domains within ATTRIBUTION_DOMAINS_BYTES, with every input at its cap"),
+    `test/link-cards.test.ts` ("reads a creator as ResolveAccountService does up to its direct-local resolution, and
+    fetches nothing"), `test/card-oembed.test.ts` ("computes the expansion length before building it").
+  - `test/link-card-rounds.test.ts` ("gives no card for a blank title, a failed fetch or a refused URL, without
+    retrying", "drops the record of a claim whose status was edited or deleted during the fetch", "drops the record of a
+    status suspended during the fetch", "starts no fetch and follows no redirect once maintenance is entered during a
+    DNS check", "releases a claim unattempted when a policy RPC fails %s the DNS check", "gives no card for a host the
+    domain policy refuses, before or after redirects").
+  - `test/link-card-rounds.test.ts` ("discards a late record of an older claim", "starts no endpoint request once
+    maintenance is entered during chain 2's DNS check", "releases a claim unattempted when a policy RPC of chain 2 fails
+    %s its DNS check", "upgrades an http endpoint to https, and tries none of another scheme or one the sink refuses",
+    "refuses a claim URL the sink refuses before any network or cache work"), `test/web-page.test.ts` ("NET-3: parses a
+    200 of any content type, sending only the User-Agent", "NET-3: reads the whole body within WEB_JSON_BODY_LIMIT bytes
+    and refuses one byte more unparsed", "NET-3: shares the hop rules").
+  - Card images (`src/federation/card-images.ts`) run only from the cron, at most 3 claims a round, one at a time, in
+    the sink's image mode (only the User-Agent sent, a final 200 of any type, a body below 8 MiB refused at the first
+    byte past it), hops admitted as above, and the bytes judged by their signature (JPEG, PNG, GIF or WebP) before the
+    Images binding reads them.
+  - Kopje decodes no image in the Worker: a blurhash's pixels are a second Images output of the same input and
+    transformation as raw RGBA, read within 4 × w × h bytes of the checked output's size and refused past it; the
+    package check at the repository root refuses a bundle that carries a wasm module.
+  - A local upload's blurhash reads the RGBA of its preview within `PREVIEW_RGBA_LIMIT`, given up after `RGBA_CALL_MS`
+    or `UPLOAD_SAVE_RESERVE_MS` before the writer deadline and not started with less than `RGBA_MIN_CALL_MS` left, so it
+    delays the save by at most `RGBA_CALL_MS`; a failure keeps the upload without a blurhash (`src/platform/images.ts`;
+    `test/images-codec.test.ts` ("processImage, the preview blurhash")).
+  - _Enforced (main):_ `test/web-page.test.ts` ("NET-3: reads a 200 of any content type within maxBytes", "NET-3: keeps
+    a body of exactly maxBytes and refuses one byte more", "NET-3: shares the hop rules, the status rule"),
+    `test/card-image-rounds.test.ts` ("refuses a source the sink refuses", "a policy RPC failure leaves the claim
+    unattempted", "follows no redirect and starts no request once maintenance is entered during a held DNS check"),
+    `test/card-image-process.test.ts` ("the RGBA output is of the same input and transformation as the WebP, read at its
+    header size", "encodeRgba refuses a size past its limit or empty before any call", "reads the RGBA within 4 × w × h
+    bytes, refusing one more while it is read").
+  - Remote media: _Enforced (main):_ a URL the sink refuses, or one on the instance's own host, fails before any network
+    step; every hop is admitted before and after its DNS check, the own host refused at every hop; the request is
+    unsigned, carries only the User-Agent (and `accept-encoding: identity` when streamed) with redirect `manual`; the
+    whole call, reading a returned stream included, ends at the file's deadline (`WEB_MEDIA_TIMEOUT_MS`).
+    `src/federation/remote-file.ts`, `src/federation/web-page.ts`.
+  - An image is read whole within its kind's cap (avatars, headers and thumbnails below 2 MiB, emoji below 256 KiB,
+    attachment images below 16 MiB), counted decoded, then judged without decoding a pixel
+    (`src/platform/remote-media-bytes.ts`): its type by its signature, never the remote Content-Type; a walk of its
+    whole container; at most 16,777,216 pixels; a non-identity orientation refused; metadata stripped and the output
+    checked again. A still of an animated one is remuxed within a still cap, never decoded.
+  - Video and audio are streamed only with a Content-Length below 40 MiB and identity encoding, recognized from their
+    first 1 MiB (MP4 and M4A without HEIF or QuickTime brands, WebM, MP3, FLAC, WAV; Ogg refused) before more is read;
+    the stream errors on any other byte count and holds back the bytes that complete the length until the end is
+    confirmed. A failure names a closed kind and the hostname only.
+  - `test/remote-file.test.ts` ("NET-3: refuses a URL the sink or the own-host rule refuses before any network step",
+    "NET-3: admits every hop before and after its DNS check, follows at most 3 redirects, never lets fetch follow",
+    "NET-3: refuses the own host on a redirect as a blocked host", "NET-3: a host the policy refuses, before or after
+    its DNS check, is blocked and never requested", "NET-3: cancels a body at its kind cap", "NET-3: ends at the file
+    deadline, a stalled DNS check or body included").
+  - `test/remote-file.test.ts` ("NET-3: a returned stream errors at the file deadline while its consumer is still
+    reading", "classifies failures as permanent or transient, each with the host only", "refuses a stream without a
+    length, past the cap or encoded, before reading it", "refuses Ogg, a category mismatch and an image from the prefix,
+    cancelling the rest unread", "stores a streamed file whole in R2, and nothing of a short or long one").
+  - `test/web-page.test.ts` ("NET-3: reads a 200 whole within maxBytes and returns every hop host, sending only the
+    User-Agent", "NET-3: allows the whole call WEB_MEDIA_TIMEOUT_MS", "NET-3: streams exactly the declared length after
+    its prefix, asking for identity", "NET-3: the streamed mode refuses", "NET-3: a streamed body shorter or longer than
+    its length errors", "NET-3: a returned stream errors at the deadline while its consumer is still reading").
+  - `test/web-page-encoding.test.ts` ("NET-3: the streamed mode asks for identity and gets it from an origin that
+    negotiates", "NET-3: the streamed mode refuses an origin that answers gzip although identity was asked for"),
+    `test/image-still.test.ts` ("makes none past the still cap", "handles a hostile 16 MiB GIF in linear time").
+  - `test/remote-media-bytes.test.ts` ("accepts every image type with its real structure", "strips APP1, APP13 and COM
+    between scans and after the last scan, and data after EOI", "refuses orientation", "refuses an AVIF with a
+    non-identity irot or any imir", "refuses an image past the pixel limit", "recognizes video and audio by their
+    containers", "refuses Ogg whatever it carries", "never reads out of bounds or throws on truncated or mutated
+    files").
+  - Remote avatars, headers, custom emoji and attachments: _Enforced (main):_ only the cron's round fetches them,
+    through this sink alone (`src/federation/remote-media.ts`, `src/domain/remote-media.ts`). A slot is claimed only
+    while eligible: its URL is still the stored one byte for byte, the account or author is available, an attachment's
+    status is not withdrawn and arrived within `MEDIA_CACHE_RETENTION_DAYS`, and no domain block covers the host.
+    Admission before each put and the record are fenced by the claim, the slot's generation, its reserved token and that
+    eligibility again, with no recorded redirect host blocked.
+  - A round has one deadline (240 s): its maintenance first (45 s), then at most 30 files (24 in lane 0, three at a
+    time; 6 attachment files in lane 1, one at a time), each started only when its 30 s fits before 220 s; every
+    external operation starts only when its budget fits. A streamed video or audio file is admitted, then put to R2 as
+    read, exactly its declared length; a refused one's body is cancelled.
+  - `test/remote-media.test.ts` ("fetches, verifies and puts a still profile image, and an animated one with its still",
+    "fails a file the sink or the verification refuses, recording each failure", "records nothing for a claim whose URL
+    changed, whose account was suspended or blocked, or an older claim", "records nothing for a redirect host the domain
+    policy covers, nor for another category", "records nothing once the reservation expired, nor for another generation
+    of the same claim").
+  - `test/remote-media-rounds.test.ts` ("makes the derived own Store calls and puts through a full round of files with
+    stills", "starts no request once maintenance is entered during a held DNS check", "starts no operation whose budget
+    does not fit what is left of its allocation"), `test/remote-emoji.test.ts` ("enqueue the emoji of a stored Note, a
+    newer Update and an Update(Person)", "keeps one slot a domain and url, in either arrival order, and a block of one
+    domain retires only its own", "enqueues nothing for a local or unset domain, a covered host or a URL the fetch
+    refuses", "stores an emoji with its still, and fails a JPEG one for good").
+  - `test/remote-attachments.test.ts` ("enqueues each attachment’s file in lane 1 by its category and its icon in lane
+    0", "resets the file of an attachment whose type changes at the same URL", "claims no file of an attachment whose
+    status is hidden or has a delete job waiting", "stores a streamed video just under 40 MiB whole, exactly its length,
+    and charges it", "cancels a streamed body its admission refuses, putting nothing", "gives up a streamed put at the
+    file deadline, keeps the call outstanding, and dooms what lands late", "reads one attachment file at a time while
+    profile images go on beside it").
+  - Kopje fetches nothing for local emoji. The media processor's container is no sink: it starts with
+    `enableInternet: false` and Kopje sets no outbound handler, so R9 reaches nothing (MEDIA-8).
+    `test/media-processor.test.ts`, `test/media-processor-steps.test.ts` ("the uninterrupted run completes, releases the
+    slot and clears the storage (H2's control)").
 - **NET-4: signed fetches stay with their signer.** A document fetched with a signature is cached under a key that
-  includes the signing key id and is never served to another key or to the unsigned path. The RFC 9421 retry of a
-  signed fetch answered 400 or 401 (NET-1) signs with the same key, so its document is cached under the same key id.
-  _Enforced (main):_ `signedLoader` in `src/federation/federation.ts`; `test/signed-fetch.test.ts` ("caches signed
-  documents per signing key", "caches a document fetched through the retry under its signing key"). Expiry within 5
-  minutes: _Enforced (main):_ an entry carries Fedify `kvCache`'s default lifetime of 5 minutes, and the KV store
-  reads an expired entry as absent (`src/federation/kv-store.ts`, `src/domain/fedify-kv.ts`);
-  `test/kv-store.test.ts` ("honors expires_at with the injected clock"). _Gap:_ no test pins the 5 minutes, Fedify's
-  default. A sweep of expired rows: _Planned (KV sweep):_ nothing deletes expired `fedify_kv` rows yet.
-  _Enforced (main)_ for the fetches of inbound processing and search:
-  the original of a boost (and its author, or that author's refresh) is fetched as the request's other fetches are,
-  with the personal inbox
-  owner's key or the instance actor's, never from the signed-document cache; search with `resolve=true`
-  (`GET /api/v2/search`, and `GET /api/v1/accounts/search` for addresses) fetches as the instance actor only, for a
-  request whose token is valid, has the scope and names a user (401, 403 or 422 otherwise, before anything is fetched),
-  with WebFinger unsigned; the search after the fetch judges the token again at its own time. Posting, scheduling and
-  editing (`POST /api/v1/statuses`, `PUT /api/v1/statuses/:id`) fetch their text's unknown mention addresses the same
-  way, as the instance actor only, after the Store's mention gate (`postMentionGate` in
-  `src/domain/scheduled-statuses.ts`, `editMentionGate` in `src/domain/statuses.ts`) has answered the token in the order
-  OPS-8 gives (401, 403 or 422 before anything is fetched), with WebFinger unsigned; the write judges
-  the token again with a credential taken after the fetches (`createAddressResolver` in `src/federation/resolve.ts`;
-  `test/mention-resolution-store-calls.test.ts`). A signed-in poll read's
-  refresh fetches the post's document by its signer's key (DATA-7) through the request's own memo, never from the
-  signed-document cache (`createPollFetcher` in `src/federation/poll-refresh.ts`;
-  `test/poll-refresh-store-calls.test.ts` ("Store calls of a poll read")). A URL that answers 200
-  with another type is followed as Mastodon 4.7.7's `FetchResourceService` follows it (`process_link_headers ||
-  process_html`): to the document its `Link` header names (`rel` exactly `alternate`, `type` exactly
-  `application/activity+json`, else the ActivityStreams-profiled `application/ld+json`) and, when that alternate gives
-  one of Mastodon's nil answers (another status, a redirect, another type, context or id, a body that is no document),
-  to the first such `<link>` of a `text/html` page; each alternate is fetched once, as the instance actor, with no
-  redirect and no second hop, and a failure Mastodon raises (a transport error, the deadline, NET-1, a body past 1 MiB,
-  an href that is not an absolute URL) or the domain policy ends the resolution with nothing (`alternateOf` in
-  `src/federation/resolve.ts`, which `/authorize_interaction` resolves through too; `test/resolve-alternate.test.ts`).
-  The actor an alternate names, or its status's author, is fetched again after its state read and its handle confirmed
-  as on a direct URL; `test/resolve-alternate.test.ts` ("stores an actor an alternate names under its handle only as a
-  direct URL would"). Nothing is resolved, and
-  the search answers as without `resolve=true`, while the env's `MAINTENANCE` is not `off` (decided in the Worker) or
-  the Store refuses writes (OPS-8). The Store decides the latter before any DNS check or fetch in one read after the
-  host check's (WEB-6), `resolutionGate` in `src/domain/inbox.ts`: a failing token is answered first, and a refusal
-  hands over no signer or key; a write refused while resolving (the final store, or the instance key's creation) also
-  leaves the answer to the plain search (`resolveQuery` in `src/mastodon/search.ts`). An account's handle is decided as
-  Mastodon 4.7.7's `ActivityPub::ProcessAccountService#check_webfinger!` decides it. The actor document claims one: its
-  FEP-2c59 `webfinger`, else its `preferredUsername` at the actor id's host (`claimedHandle` in
-  `src/federation/remote-actor.ts`). WebFinger confirms the claim before the Store takes it (`confirmHandle` in
-  `src/federation/resolve.ts`): the answer for `acct:<claim>`, fetched unsigned within the request's fetch budget and
-  deadline, must name the claim as its subject and the actor id as its `self` link; another subject is looked up once,
-  must answer with that subject and the same actor id, and is the handle confirmed. A claim or a subject on this
-  instance's domain is refused without a fetch. The `self` equalities and the second subject's equality are what keep
-  an actor from taking an address on a domain it does not control: that domain's WebFinger must name this actor. A
-  claim equal to the stored handle is not looked up again. The Store decides the handle for every path in one place
-  (`acceptedHandle` in `src/domain/remote-actors.ts`): a confirmed handle is taken; otherwise a stored account keeps its
-  handle and the rest of the document is stored; otherwise nothing is stored, and a confirmation that may pass later
-  (network, timeout, 5xx, the fetch budget) is answered as a document that may load later (503 from the inbox). One
-  remote account holds an address (the UNIQUE `accounts_domain_username`): a confirmed handle another account holds
-  invalidates that account's (`! <id>`, Mastodon's `invalidate_username!`), which keeps its rows and relationships and
-  is refreshed, at most once a day by an invalidation (`accounts.handle_refreshed_at`). Every domain from an address, a
-  claim or a subject goes through one strict parser (`normalizeDomain`): lowercase, punycode for an IDN, a hostname of
-  two labels or more, and nothing else (no port, userinfo, path, trailing dot or IP literal); a subject needs exactly
-  one `@` and no empty part. Domains are queried, compared and stored only in that form, so the domain stored is the
-  one confirmed. An address is split into its parts before its domain is normalized, for resolution, exact account
-  search and lookup, so a Unicode and a punycode spelling find the same account. The host a claim falls back to is the
-  actor id's host as Mastodon takes it (`Addressable::URI#normalized_host`: lowercase, punycode, without the port),
-  also without its trailing dots, every one where Addressable drops a single one (`hostDomain` in
-  `src/platform/domain-name.ts`; [mastodon-deviations.md](mastodon-deviations.md)); the id itself is kept whole for
-  origin checks (ID-2). A search by an alias (any address whose WebFinger names an existing actor) finds the account by
-  its actor id, whose own claim decides its address. `test/inbox-handles.test.ts`,
-  `test/inbox-canonical-address.test.ts` ("the canonical address of a remote account", "the domains of WebFinger
-  subjects and addresses, parsed one way"); a replies walk confirms an author it fetches the same way (`loadActor` in
-  `src/federation/quotes.ts`; `test/reply-walk-rounds.test.ts` ("stores a reply by an unknown author once WebFinger
-  confirms", "stores no reply by an unknown author whose handle WebFinger refuses")).
-  Only a username of Mastodon's format (`isRemoteUsername`) is matched against stored accounts by address, so an
-  invalidated handle (`! <id>`, `shownHandle` in `src/domain/accounts.ts`) names no account by address; lookup names it
-  by `<id>@handle.invalid` (`accountByLookup`); `test/account-invalid-handle.test.ts`.
-  `createRemoteLoaders` in `src/federation/federation.ts`, `src/federation/resolve.ts`; `test/inbox-statuses.test.ts`
-  ("signed by the instance actor (NET-4)", "resolves a status URL as the instance actor", "answers 401 without a token
-  and fetches nothing", "account search with resolve=true (NET-4, VIS-1)"), `test/inbox-statuses-edge.test.ts` ("NET-4:
-  search resolution fetches nothing without a valid token"), `test/search-resolution-store-calls.test.ts` ("a resolving
-  search refused before any network work").
+  includes the signing key id and is never served to another key or to the unsigned path; the RFC 9421 retry (NET-1)
+  signs with the same key. _Enforced (main):_ `src/federation/federation.ts`; `test/signed-fetch.test.ts` ("caches
+  signed documents per signing key", "caches a document fetched through the retry under its signing key").
+  - Expiry within 5 minutes: _Enforced (main):_ an entry carries Fedify `kvCache`'s default lifetime of 5 minutes, and
+    the KV store reads an expired entry as absent (`src/federation/kv-store.ts`, `src/domain/fedify-kv.ts`);
+    `test/kv-store.test.ts` ("honors expires_at with the injected clock"). _Gap:_ no test pins the 5 minutes, Fedify's
+    default. A sweep of expired rows: _Planned (KV sweep):_ nothing deletes expired `fedify_kv` rows yet.
+  - _Enforced (main)_ for the fetches of inbound processing and search: a boost's original and its author are fetched
+    with the personal inbox owner's key or the instance actor's, never from the signed-document cache. Search with
+    `resolve=true` fetches as the instance actor only, for a valid token with the scope that names a user (401, 403 or
+    422 before anything is fetched), WebFinger unsigned, and the search judges the token again afterwards.
+  - Posting, scheduling and editing fetch their text's unknown mention addresses the same way, after the Store's mention
+    gate answers the token in OPS-8's order, the write judging it again (`src/federation/resolve.ts`;
+    `test/mention-resolution-store-calls.test.ts`). A signed-in poll read's refresh fetches by its signer's key (DATA-7)
+    through the request's memo, never the cache (`src/federation/poll-refresh.ts`;
+    `test/poll-refresh-store-calls.test.ts` ("Store calls of a poll read")).
+  - A URL that answers 200 with another type is followed as Mastodon 4.7.7's `FetchResourceService`
+    (`process_link_headers || process_html`): to its `Link` header's alternate (`rel` exactly `alternate`, type
+    `application/activity+json` or the profiled `application/ld+json`) and, when that gives one of Mastodon's nil
+    answers, to the first such `<link>` of a `text/html` page.
+  - Each alternate is fetched once, as the instance actor, with no redirect or second hop; a failure Mastodon raises or
+    the domain policy ends the resolution with nothing (`test/resolve-alternate.test.ts`). The actor an alternate names
+    is fetched again and its handle confirmed as on a direct URL (`test/resolve-alternate.test.ts` ("stores an actor an
+    alternate names under its handle only as a direct URL would")).
+  - Nothing is resolved, and the search answers as without `resolve=true`, while the env's `MAINTENANCE` is not `off` or
+    the Store refuses writes (OPS-8), which the Store decides before any DNS check or fetch (`src/domain/inbox.ts`); a
+    write refused while resolving also leaves the plain search (`src/mastodon/search.ts`).
+  - An account's handle is decided as Mastodon 4.7.7's `ActivityPub::ProcessAccountService#check_webfinger!`. The actor
+    claims one: its FEP-2c59 `webfinger`, else its `preferredUsername` at the actor id's host. WebFinger for
+    `acct:<claim>`, unsigned within the request's budget, must name the claim as subject and the actor id as `self`;
+    another subject is looked up once and must answer with that subject and the same actor id.
+  - A claim or subject on this instance's domain is refused without a fetch. These equalities keep an actor from taking
+    an address on a domain it does not control: that domain's WebFinger must name this actor.
+  - The Store decides the handle for every path in one place (`src/domain/remote-actors.ts`): a confirmed handle is
+    taken; otherwise a stored account keeps its handle and the rest of the document is stored; otherwise nothing is
+    stored, and a confirmation that may pass later answers as a document that may load later (503 from the inbox).
+  - One remote account holds an address (the UNIQUE `accounts_domain_username`): a confirmed handle another account
+    holds invalidates that account's (`! <id>`, Mastodon's `invalidate_username!`), which keeps its rows and is
+    refreshed at most once a day. An invalidated handle names no account by address; lookup names it by
+    `<id>@handle.invalid`; `test/account-invalid-handle.test.ts`.
+  - Every domain from an address, claim or subject goes through one strict parser: lowercase, punycode for an IDN, two
+    labels or more, no port, userinfo, path, trailing dot or IP literal; a subject needs exactly one `@` and no empty
+    part. Domains are compared and stored only in that form, so a Unicode and a punycode spelling find the same account.
+  - The host a claim falls back to is the actor id's host as Mastodon's `Addressable::URI#normalized_host` takes it,
+    also without trailing dots (`src/platform/domain-name.ts`; [mastodon-deviations.md](mastodon-deviations.md)); the id
+    itself stays whole for origin checks (ID-2). A search by an alias finds the account by its actor id, whose own claim
+    decides its address.
+  - `test/inbox-handles.test.ts`, `test/inbox-canonical-address.test.ts` ("the canonical address of a remote account",
+    "the domains of WebFinger subjects and addresses, parsed one way"); a replies walk confirms an author it fetches the
+    same way (`test/reply-walk-rounds.test.ts` ("stores a reply by an unknown author once WebFinger confirms", "stores
+    no reply by an unknown author whose handle WebFinger refuses")).
+  - `src/federation/federation.ts`, `src/federation/resolve.ts`; `test/inbox-statuses.test.ts` ("signed by the instance
+    actor (NET-4)", "resolves a status URL as the instance actor", "answers 401 without a token and fetches nothing",
+    "account search with resolve=true (NET-4, VIS-1)"), `test/inbox-statuses-edge.test.ts` ("NET-4: search resolution
+    fetches nothing without a valid token"), `test/search-resolution-store-calls.test.ts` ("a resolving search refused
+    before any network work").
 - **NET-5: snapshots come only from authoritative local data.** A rescue snapshot holds only a canonical actor,
   WebFinger or NodeInfo document rendered on the fixed domain from Store columns, and is kept only if its source still
-  matches the Store when saved: a NodeInfo usage counted at its render's time or, when that differs and the Store's own
-  time falls on another UTC day, with its user counts counted again at the Store's time (a sign-in after UTC midnight
-  moves an account's day out of the earlier count), the post history read once; a body matching neither is refused.
-  Request hosts, arbitrary queries and remote documents never create or change one. Suspending an account removes the
-  snapshots of its actor document and WebFinger answers in the same transaction, so the rescue path answers 503 for
-  them, never with the document from before the suspension, until a live request keeps the redacted one. A NodeInfo
-  document is rendered from the request's one Store read (`apNodeInfo` in `src/domain/federation-reads.ts`), the domain
-  and the usage of one transaction. _Enforced (main):_ `src/domain/snapshot.ts`, `src/domain/federation-reads.ts`,
-  `src/federation/routes.ts`; `test/snapshot.test.ts` ("snapshots of a suspended actor", "a NodeInfo saved after UTC
-  midnight") .
+  matches the Store when saved; request hosts, arbitrary queries and remote documents never create or change one.
+  - A NodeInfo body matches when its usage is the one counted at its render's time or, when the Store's time falls on
+    another UTC day, with its user counts counted again at the Store's time; a body matching neither is refused.
+    NodeInfo is rendered from the request's one Store read, the domain and usage of one transaction.
+  - Suspending an account removes the snapshots of its actor document and WebFinger answers in the same transaction, so
+    the rescue path answers 503 for them, never the document from before the suspension. _Enforced (main):_
+    `src/domain/snapshot.ts`, `src/domain/federation-reads.ts`, `src/federation/routes.ts`; `test/snapshot.test.ts`
+    ("snapshots of a suspended actor", "a NodeInfo saved after UTC midnight").
 
 ### Content (HTML)
 
