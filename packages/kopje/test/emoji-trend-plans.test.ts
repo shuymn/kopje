@@ -13,16 +13,8 @@ import { migratedStore } from "./helpers";
 import { ACCESS, ensureAdmin } from "./ops-helpers";
 import { expectBeside, expectGrowth, PlanWitness, type Run, STATISTICS, type Statistics } from "./plan-witness";
 
-// RES-7 witnesses of the emoji, media, announcement-reaction and admin trend reads that a pin rewrote, each run beside
-// main's statement by test/plan-witness.ts (WITNESS: main's audited SQL and its rewrite's pins or form), under the plan
-// audit's singleton statistics and after ANALYZE. Each case names main's statements it runs, every one in order; each
-// rewrite returns main's rows (and deletes the same ids) and reads no more than main after ANALYZE. Its reads stay the
-// same as its neighbours grow on both sides of its keys (accounts, media, emoji, announcements, reactions and statuses
-// whose ids sort below and above the subject's) and as the subject's own key grows past what it reads (the emoji past
-// an admin page's cursor); a read that walks its own population (an announcement's own reactions, the enabled emoji,
-// the trend list, the last two within their stored caps) grows by at most its stated rows per row walked. The own keys
-// grow in a world small enough that they are most of their table. The import-shaped rows main's writers do not
-// produce: reactions sharing a name (a name's group shows its first reaction's emoji), and trend scores that tie.
+// RES-7: the emoji, media, announcement-reaction and admin trend reads that a pin rewrote, each beside main's
+// statement (test/plan-witness.ts), return main's rows and read no more as neighbours and own keys grow.
 
 const OWNER = "600000000000000001";
 const OWNER_URI = "https://kopje.test/ap/users/owner";
@@ -37,8 +29,6 @@ const OTHER_ANNOUNCEMENT = "550000000000000003";
 const AT = new Date(NOW).toISOString();
 const SIZES = '{"original":{"width":16,"height":16}}';
 
-// The statements the rewrites wrote, each of which must be a baseline's rewrite: a variant of one (another LIMIT, a
-// condition more) fails the case rather than running unpaired.
 const FAMILY = new RegExp(
   [
     /SELECT m\.file_token AS token, a\.uri/,
@@ -56,8 +46,6 @@ const FAMILY = new RegExp(
     .join("|"),
 );
 
-// Every other statement the flows make, literally: PlanWitness's allowed list, so a statement the witness does not
-// measure fails the case.
 const OTHER_STATEMENTS = [
   "DELETE FROM admin_actions WHERE id IN (SELECT id FROM admin_actions WHERE id <= CAST(?1 AS INTEGER) - ?2 ORDER BY id LIMIT 10)",
   "DELETE FROM announcement_dismissals WHERE announcement_id = ?",
@@ -81,13 +69,9 @@ const OTHER_STATEMENTS = [
   "UPDATE media_attachments SET url = ?1, preview_url = ?2, content_type = ?3, meta = ?4, processed = 1, gc_at = CASE WHEN gc_at IS '1970-01-01T00:00:00.001Z' THEN CASE WHEN (NULL) IS '1970-01-01T00:00:00.000Z' THEN '1970-01-01T00:00:00.000Z' ELSE '1970-01-01T00:00:00.001Z' END WHEN gc_at IS '1970-01-01T00:00:00.000Z' THEN '1970-01-01T00:00:00.000Z' ELSE (NULL) END WHERE id = ?5",
 ];
 
-// main's audited statements (origin/main as of #1468 group 7), by their audit identity, each with its rewrite: the
-// pins it adds (an index named, CROSS JOIN for JOIN), or, for the reaction groups (each group's first reaction read by
-// a correlated lookup), its form exactly. The delete's write: the ids of the reactions it removes.
 const WITNESS = new PlanWitness(
   {
-    // completeMedia, reading the type and gc_at since #1828 (the image path only, never a doomed row) and no longer the
-    // URL (liveMediaSql requires it), and since #1843 whether the row is an emoji's reservation (a custom_emojis probe)
+    // completeMedia
     "5fe3ee8787421e2e": {
       sql: "SELECT m.file_token AS token, a.uri, m.processed, m.type, m.gc_at, m.created_at, ((m.url = '' AND m.thumbnail_of IS NULL AND m.type = 'image' AND NOT EXISTS (SELECT 1 FROM custom_emojis m_e WHERE m_e.id = m.id)) AND m.meta IS ?3) AS emoji FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?1 AND m.account_id = ?2",
       pins: (text) =>
@@ -96,8 +80,7 @@ const WITNESS = new PlanWitness(
           " JOIN accounts a ON",
         ),
     },
-    // completeEmoji's uploader, an image row not doomed since #1828, and since #1843 not claimed by the sweep and an
-    // emoji's reservation (its shape, a custom_emojis probe, and its marker)
+    // completeEmoji's uploader
     fb4f8b781ee13678: {
       sql: "SELECT a.uri FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?1 AND m.file_token = ?2 AND m.processed = 0 AND ((m.url = '' AND m.thumbnail_of IS NULL AND m.type = 'image' AND NOT EXISTS (SELECT 1 FROM custom_emojis m_e WHERE m_e.id = m.id)) AND m.meta IS ?6) AND m.gc_at IS NOT ?3 AND m.gc_at IS NOT ?4 AND m.created_at > ?5 AND m.status_id IS NULL AND m.scheduled_status_id IS NULL",
       pins: (text) =>
@@ -183,11 +166,6 @@ const WITNESS = new PlanWitness(
 const FEW = 200;
 const MANY = 400;
 
-// The owner (local, the uploader of every image), `n` local accounts on each side of the subject's ids, each with a
-// kept PNG upload and an enabled emoji of it (shortcodes a… and z…, a third out of the picker), a reaction to the other
-// announcement, and the first n / 4 of each side a trending status with a tied score (at most 250 in all,
-// trend_statuses_cap); between the sides, the subject emoji (m_subject), a pending upload of the owner, and the
-// announcement and the other one.
 async function world(n: number): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
@@ -269,8 +247,6 @@ async function world(n: number): Promise<StoreStub> {
   return store;
 }
 
-// The announcement's own reactions: `n` local accounts of their own, each reacting with eight names (a custom emoji's
-// among them), each name shared by all of them.
 function ownReactions(sql: SqlStorage, n: number) {
   sql.exec(
     `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -305,14 +281,10 @@ function ownReactions(sql: SqlStorage, n: number) {
 const credential = { tokenHash: "owner", scope: "write" as const, now: NOW };
 
 type Case = {
-  // main's statements the case runs, in order, by identity.
   main: readonly string[];
   run: (sql: SqlStorage, transact: <T>(fn: () => T) => T) => unknown;
-  // The population that grows between the worlds (the neighbours, or the subject's own key), as SQL returning `n`.
   count: string;
-  // The rewrite's rows read per row of `count` past the first world, for a read that walks it; absent: none.
   walks?: number;
-  // The subject's own key grown to `n` (FEW, then MANY, or `sizes`), in a world of OWN_WORLD per side.
   own?: (sql: SqlStorage, n: number) => void;
   sizes?: readonly [number, number];
 };
@@ -352,7 +324,6 @@ const CASES: Record<string, Case> = {
       ),
   },
   "an emoji upload's uploader": {
-    // The emoji looked up by its id before the upload is read, and again after it is stored.
     main: ["80b7909111a47fc3", "fb4f8b781ee13678", "80b7909111a47fc3"],
     count: NEIGHBOURS,
     run: (sql, transact) =>
@@ -377,8 +348,6 @@ const CASES: Record<string, Case> = {
     count: NEIGHBOURS,
     run: (sql) => localEmojiObjectOf(new Db(sql), SUBJECT, "https://kopje.test"),
   },
-  // The emoji past the cursor (the owner's subject emoji) grown: `n` more of the owner's, all after it; a page reads
-  // its 20 whatever their number.
   "the admin emoji page": {
     main: ["8d54bf10c382eb21"],
     count: "SELECT count(*) AS n FROM custom_emojis WHERE id > '550000000000000000'",
@@ -405,8 +374,7 @@ const CASES: Record<string, Case> = {
       }
     },
   },
-  // The enabled emoji, at most MAX_ENABLED_EMOJIS (custom_emojis_enabled_insert), each of the picker's read with its
-  // image: two rows per emoji in the picker.
+  // Two rows per emoji in the picker.
   "the emoji picker": {
     main: ["9ce2b4bc7b5d421c"],
     count: "SELECT count(*) AS n FROM custom_emojis WHERE disabled = 0",
@@ -418,7 +386,6 @@ const CASES: Record<string, Case> = {
     count: "SELECT count(*) AS n FROM custom_emojis WHERE disabled = 0",
     run: (sql) => localEmojiSnapshot(new Db(sql), [":m_subject: :a1: :z1:"], 100_000),
   },
-  // The announcement's own reactions grown: eight names, each of `n` accounts, all counted (one row each).
   "an announcement's reaction groups": {
     main: ["cf99c3ed84341d2c"],
     count: `SELECT count(*) AS n FROM announcement_reactions WHERE announcement_id = '${ANNOUNCEMENT}'`,
@@ -438,8 +405,7 @@ const CASES: Record<string, Case> = {
       ),
     own: ownReactions,
   },
-  // Every one of the announcement's own reactions goes, each read by its index entry and its row. Within
-  // ANNOUNCEMENT_DELETE_ROWS (4,096) counting main's rolled-back delete beside it: 800, then 1,600 reactions.
+  // Within ANNOUNCEMENT_DELETE_ROWS counting main's rolled-back delete beside it.
   "an announcement's delete": {
     sizes: [100, 200],
     main: ["8b964bbf6af22772"],
@@ -448,8 +414,7 @@ const CASES: Record<string, Case> = {
     run: (sql, transact) => deleteAnnouncement.run(sql, { authority: ACCESS, id: ANNOUNCEMENT, now: NOW }, transact),
     own: ownReactions,
   },
-  // The trend list, at most 250 (trend_statuses_cap), each row before the page's sort read with its status and author
-  // by key and its language checked against the trend languages: four rows per trend.
+  // Four rows per trend.
   "the admin trend statuses": {
     main: ["bae3ad0bc2fa20e3"],
     count: "SELECT count(*) AS n FROM trend_statuses",
@@ -483,7 +448,6 @@ describe("emoji, media, reaction and trend reads beside main's (RES-7)", () => {
       for (const run of [few, many]) {
         expectBeside(statistics, run);
       }
-      // The population grew between the worlds; each statement reads the same rows but for its walk of it.
       expectGrowth(few, many, {
         populations: ["grown"],
         perSide: { "*": { population: "grown", perRun: c.walks ?? 0 } },

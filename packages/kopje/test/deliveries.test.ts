@@ -788,7 +788,7 @@ const astral = (id: string, bytes: number) => {
   const pad = bytes - (2 + 18 + 3 + 2);
   return JSON.stringify([id, "\u{1F600}".repeat(Math.floor(pad / 4)) + "x".repeat(pad % 4)]);
 };
-// Each sharp case passes every test but one: 338 bytes of 16 values, 17 values in 54 bytes, an object, bad JSON, a BLOB.
+// Each sharp case passes all tests but one: 338 bytes of 16 values, 17 in 54 bytes, an object, bad JSON, BLOB.
 function epT8Cases(id: string): { name: string; sql: string; value: string | null; admitted: boolean }[] {
   const sixteen = [id, ...absent(15)];
   return [

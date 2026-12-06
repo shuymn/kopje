@@ -32,14 +32,10 @@ import {
 import { walkExactness } from "./domain-walk-workerd";
 import { migratedStore } from "./helpers";
 
-// The suffix walk of a domain block's rule (audience.ts ruledSql), through hostCoveredSql. No stored bound limits an
-// account's domain or its actor id's host: a key past DNS_NAME_UTF8_BYTES bytes is never walked and is covered, and a
-// key within them is walked from its longest literal-dot suffix a block can name (the key, or its last
-// MAX_BLOCK_LABELS labels), so its walk is at most MAX_BLOCK_LABELS - 1 rows whatever its length or bytes (R-exact,
-// docs/visibility.md "The label bound"; test/domain-walk-reference.ts holds the rule over bytes).
+// The suffix walk of a domain block's rule (audience.ts ruledSql; docs/visibility.md "The label bound";
+// test/domain-walk-reference.ts holds the rule over bytes).
 
-// The walk as main had it, unanchored and by characters: the reference the anchored one agrees with on every key of
-// valid UTF-8 within the bound.
+// main's walk, unanchored and by characters: the reference on valid UTF-8 within the bound.
 const walkedSql = (rule: string, key = "?1") => `EXISTS (WITH RECURSIVE pk(d) AS (SELECT ${key}),
 	ps(d, dots) AS (SELECT d, length(d) - length(replace(d, '.', '')) FROM pk
 		UNION ALL SELECT substr(d, instr(d, '.') + 1), dots - 1 FROM ps WHERE dots > 1
@@ -49,21 +45,17 @@ const walkedSql = (rule: string, key = "?1") => `EXISTS (WITH RECURSIVE pk(d) AS
 	WHERE ps.dots BETWEEN 1 AND ${MAX_BLOCK_LABELS - 1} AND ${rule})`;
 const WALKED = walkedSql("pr.severity = 'suspend'");
 const WALKED_MEDIA = walkedSql("pr.reject_media = 1");
-// The same walk of a stored domain, as the presenters key it.
 const WALKED_STORED_MEDIA = walkedSql("pr.reject_media = 1", "rtrim(?1, '.')");
 
 const BOUNDED = hostCoveredSql("?1");
 const BOUNDED_MEDIA = hostMediaRejectedSql("?1");
-// The presenters' verdict over an account row whose stored domain is the key.
 const PRESENTED_MEDIA = `(SELECT ${presentedMediaRejectedSql("pa")} FROM (SELECT ?1 AS domain) pa)`;
 
 const bytes = (key: string) => new TextEncoder().encode(key).byteLength;
 
-// A fixed MAX_BLOCK_LABELS-label tail, blocked, and one under no block.
 const BLOCKED_TAIL = "a.b.c.d.e.f.blocked.example";
 const FREE_TAIL = "a.b.c.d.e.f.free.example";
 
-// A key of `labels` labels: single-letter labels in front of `tail`.
 const keyOf = (labels: number, tail: string) =>
   [...Array.from({ length: labels - tail.split(".").length }, () => "z"), tail].join(".");
 
@@ -87,9 +79,6 @@ async function blockedStore() {
 }
 
 describe("a domain block's suffix walk", () => {
-  // C5: a walk reads at most MAX_BLOCK_LABELS - 1 rows, its key's row besides, and the stopping block's two seeks.
-  // Inputs at their worst: suspend blocks present and a key under none (the walk goes to its end), keys of more labels
-  // than a block can have, of the most dots within the bound (a key of empty labels), and of long labels.
   it("reads the same rows for every key of MAX_BLOCK_LABELS labels or more, and none past the bound", async () => {
     const store = await blockedStore();
     const read = (key: string) =>
@@ -97,7 +86,6 @@ describe("a domain block's suffix walk", () => {
         const cursor = state.storage.sql.exec<{ covered: number }>(`SELECT ${BOUNDED} AS covered`, key);
         return { covered: cursor.one().covered, rows: cursor.rowsRead };
       });
-    // The key's row (pk) and one walk row a suffix of 1 to MAX_BLOCK_LABELS - 1 dots.
     const most = 1 + (MAX_BLOCK_LABELS - 1);
     const long = [
       keyOf(MAX_BLOCK_LABELS, FREE_TAIL),
@@ -115,21 +103,17 @@ describe("a domain block's suffix walk", () => {
     expect(long.map(bytes).every((n) => n <= DNS_NAME_UTF8_BYTES)).toBe(true);
     expect(reads.map((r) => r.rows)).toEqual(long.map(() => most));
     expect(reads.map((r) => r.covered)).toEqual(long.map(() => 0));
-    // Fewer labels read fewer: a row for each suffix of one dot or more, the key itself at least.
     const short = [await read("localhost"), await read("b.example"), await read("a.b.example")];
     expect(short.map((r) => r.rows)).toEqual([2, 2, 3]);
-    // Under the blocked tail, the walk stops at it however long the prefix, within the walk and the block's two seeks.
     const blocked = [await read(keyOf(20, BLOCKED_TAIL)), await read(keyOf(120, BLOCKED_TAIL))];
     expect(blocked.map((r) => r.covered)).toEqual([1, 1]);
     expect(blocked[1]!.rows).toBe(blocked[0]!.rows);
     expect(blocked[0]!.rows).toBeLessThanOrEqual(most + 2);
-    // Past the bound: covered, and no more rows than a one-label key's walk.
     const past = await read(".".repeat(DNS_NAME_UTF8_BYTES + 1));
     expect(past.covered).toBe(1);
     expect(past.rows).toBeLessThanOrEqual(short[0]!.rows);
   }, 60_000);
 
-  // C5: the walk stops at the nearest block, and a match only at the last suffix reads the whole walk.
   it("stops at the nearest block, and reads the whole walk to a match at its last suffix", async () => {
     const store = await migratedStore();
     const result = await runInDurableObject(store, (_instance, state) => {
@@ -147,17 +131,12 @@ describe("a domain block's suffix walk", () => {
         unblocked: read(keyOf(40, "free.example")),
       };
     });
-    // The noop on the three-label suffix is reached after MAX_BLOCK_LABELS - 2 rows, and exempts the key.
     expect(result.exempt).toEqual({ covered: 0, rows: 1 + (MAX_BLOCK_LABELS - 2) + 2 });
-    // The suspend on the two-label suffix is the walk's last row; a match that satisfies the rule ends the EXISTS there.
     expect(result.last.covered).toBe(1);
     expect(result.last.rows).toBeLessThanOrEqual(1 + (MAX_BLOCK_LABELS - 1) + 2);
     expect(result.unblocked).toEqual({ covered: 0, rows: 1 + (MAX_BLOCK_LABELS - 1) });
   });
 
-  // The gate (inbox.ts receive's actorDomainBlocked) on adversarial actors, by their host and as stored accounts:
-  // each answer within PATH_MS. Past the bound it is covered unwalked; at it, an input of 506 labels, whose walk starts
-  // at its last MAX_BLOCK_LABELS.
   const PATH_MS = 250;
   it.each([
     ["at the bound, of one-letter labels", `${"z.".repeat(505)}fe`, false],
@@ -192,9 +171,6 @@ describe("a domain block's suffix walk", () => {
     60_000,
   );
 
-  // Keys at the bound by octets: one at it walks as it stood, one byte past it is covered, both non-ASCII; and a valid
-  // IDN in U-label form past 253 bytes is walked, so a block on its A-label form neither covers it nor rejects its
-  // media, as before the bound.
   it("walks a key at the bound and covers one past it", async () => {
     const store = await migratedStore();
     const result = await runInDurableObject(store, (_instance, state) => {
@@ -220,12 +196,7 @@ describe("a domain block's suffix walk", () => {
     expect(result.idn).toEqual([0, 0, 0, 0]);
   });
 
-  // #1560, MEDIA-7: a key past the bound has its media rejected by the cache's rule (mediaRejectedSql) and shown by the
-  // presenters' verdict (presentedMediaRejectedSql), with or without a block with reject_media, so neither answer
-  // depends on an unrelated block. The keys: AT_BOUND itself; one of 1,014 bytes under it; and AT_BOUND with a trailing
-  // dot, 1,013 bytes as the cache's host and 1,012 after the presenters' rtrim of a stored domain. The first phase has
-  // only an unrelated noop block, so the rule's guard takes its ELSE branch; the second has a reject_media block of
-  // AT_BOUND.
+  // MEDIA-7: a trailing-dot AT_BOUND key is 1,013 bytes as the cache's host and 1,012 after the presenters' rtrim.
   it("rejects a key past the bound in the cache and not in the presenters, with or without a flagged block", async () => {
     const store = await migratedStore();
     const keys = [AT_BOUND, `z.${AT_BOUND}`, `${AT_BOUND}.`];
@@ -258,10 +229,6 @@ describe("a domain block's suffix walk", () => {
     ]);
   });
 
-  // P2: on keys of valid UTF-8 the anchored walk finds the rule main's walk finds: keys of 1 to 40 labels, most of them
-  // longer than a block can be, with empty labels, non-ASCII ones, quotes, backslashes, NUL, other controls and lone
-  // surrogates (bound as ED A0 80), under blocks on the suffixes main's walk seeks (read from its rows as bytes),
-  // suspend or noop, with or without reject_media; and a key past the bound is covered.
   it("finds the rule main's walk finds on valid UTF-8", async () => {
     const store = await migratedStore();
     const label = fc.constantFrom(
@@ -320,8 +287,6 @@ describe("a domain block's suffix walk", () => {
           });
           const within = bytes(key) <= DNS_NAME_UTF8_BYTES;
           expect(result.bounded, JSON.stringify(key)).toBe(within ? result.walked : 1);
-          // The guarded reject_media rule (audience.ts mediaRejectedSql) answers as the walk; the presenters' verdict
-          // too, as 0 past the bound.
           const [media, walkedMedia, presented, walkedStored] = result.media;
           expect(media, JSON.stringify(key)).toBe(within ? walkedMedia : 1);
           expect(presented, JSON.stringify(key)).toBe(
@@ -332,7 +297,6 @@ describe("a domain block's suffix walk", () => {
       ),
       { numRuns: 400 },
     );
-    // The property placed blocks on the suffixes it judges.
     expect(seenBlocks).toBeGreaterThan(0);
   }, 120_000);
 });
@@ -343,7 +307,6 @@ let seenBlocks = 0;
 const hexOf = (key: string) => toHex(new TextEncoder().encode(key));
 const asText = (key: string) => [...new TextEncoder().encode(key)];
 
-// The walk's rows of the key ?1 (a JS string), and its coverage, under `blocks` (domain, severity, reject_media).
 function walkOf(state: DurableObjectState, key: string | Uint8Array, blocks: [string, string, number][] = []) {
   const sql = state.storage.sql;
   sql.exec("DELETE FROM instance_domain_blocks");
@@ -371,8 +334,6 @@ const row = (key: string | number[], dots: number): WalkRow => ({
 });
 
 describe("the anchored walk's rows", () => {
-  // C1, C2: a key of more than MAX_BLOCK_LABELS - 1 dots starts at its last MAX_BLOCK_LABELS labels; one of fewer at
-  // itself, bytes after a NUL included. Each block on one of the rows decides the key, and no other does.
   it("starts at the key's last MAX_BLOCK_LABELS labels, or at the key itself", async () => {
     const store = await migratedStore();
     const nine = "z.a.b.c.d.e.f.g.h";
@@ -387,7 +348,6 @@ describe("the anchored walk's rows", () => {
       eightBlocked: walkOf(state, "a.b.c.d.e.f.g.h", [["a.b.c.d.e.f.g.h", "suspend", 0]]).answers[0],
       nineBlocked: walkOf(state, nine, [["a.b.c.d.e.f.g.h", "suspend", 0]]).answers[0],
       nulBlocked: walkOf(state, nul, [["a.b.c.d.e.f.g.h", "suspend", 0]]).answers[0],
-      // Every row of the nine-label key, a block on each in turn.
       byRow: literalRows(new TextEncoder().encode(nine), BOUND).map(
         (r) => walkOf(state, nine, [[new TextDecoder().decode(fromHex(r.hex!)), "suspend", 0]]).answers[0],
       ),
@@ -405,7 +365,6 @@ describe("the anchored walk's rows", () => {
       row("g.h", 1),
     ]);
     expect(result.eight).toEqual(row("a.b.c.d.e.f.g.h", MAX_BLOCK_LABELS - 1));
-    // The whole key, its bytes after the NUL included, then the suffixes of the bytes before it.
     expect(result.nul[0]).toEqual(row(nul, MAX_BLOCK_LABELS - 1));
     expect(result.nul[1]).toEqual(row("b.c.d.e.f.g.h", 6));
     expect([result.eightBlocked, result.nineBlocked, result.nulBlocked]).toEqual([1, 1, 0]);
@@ -413,8 +372,6 @@ describe("the anchored walk's rows", () => {
     expect(result.unrelated).toBe(0);
   });
 
-  // C3: a key with a NUL is anchored by the bytes before it; at DNS_NAME_UTF8_BYTES a nine-label key is anchored, and
-  // one byte more is unwalked and covered. C11 (M3): a key of no dot is one row of itself, which is not sought.
   it("anchors the bytes before a NUL, at the bound, and keeps a dotless key as its one row", async () => {
     const store = await migratedStore();
     const nul = "c.aaaa.b.c.d.e.f.g.h\0x.y";
@@ -439,16 +396,10 @@ describe("the anchored walk's rows", () => {
 });
 
 describe("the walk over a key's bytes", () => {
-  // C11, P7: on keys of any bytes (valid UTF-8, lead bytes with continuation bytes, stray continuation runs, NUL,
-  // controls, dot-heavy bytes, keys near DNS_NAME_UTF8_BYTES) the walk's rows are the key's literal suffixes and each
-  // rule answers as the reference over its bytes (test/domain-walk-reference.ts), under block sets drawn from the
-  // reference rows, main's rows, the key, its bytes before a NUL and their tails. The same property runs on Node
-  // (test-node/domain-walk-exactness.test.ts) and on the previous runtime (test/main-runtime/).
+  // The same property runs on Node (test-node/domain-walk-exactness.test.ts) and on the previous runtime.
   it("walks the literal suffixes of any key's bytes and answers their rule", () => walkExactness("workerd"), 120_000);
 
-  // Keys with a stray continuation run, whose characters SQLite counts differently from their bytes: a suspend block
-  // with reject_media on their eight-label tail covers each and rejects its media in the cache and the presenters
-  // (main missed the first), and with no block none is.
+  // SQLite counts a stray continuation run's characters differently from its bytes.
   it("judges keys with stray continuation bytes by their literal suffixes", async () => {
     const store = await migratedStore();
     const tail = asText("a.b.c.d.e.f.g.h");
@@ -491,10 +442,6 @@ describe("the walk over a key's bytes", () => {
 });
 
 describe("the walk's guarded terms", () => {
-  // C4: the anchor runs only on a key within DNS_NAME_UTF8_BYTES of more than MAX_BLOCK_LABELS - 1 dots, and the dot
-  // count only within the bound: each replaced by a term that throws (json of a malformed text), a key past the bound
-  // still answers covered, a key of MAX_BLOCK_LABELS - 1 dots still answers under the throwing anchor, and the keys that reach each
-  // term throw.
   it("counts no dot and computes no anchor past the bound, and no anchor on a key of fewer dots", async () => {
     const store = await migratedStore();
     const throwing = "json('x')";
@@ -529,8 +476,6 @@ describe("the walk's guarded terms", () => {
 });
 
 describe("the actor host the walk keys an account by", () => {
-  // M1: uriHostSql finds the delimiters of an actor id by bytes, so a restored id with a stray continuation run keeps
-  // its whole host; on valid UTF-8 it is main's host, byte for byte.
   it("reads an actor id's host by its bytes, as main did on valid UTF-8", async () => {
     const store = await migratedStore();
     const statement = uriHostStatement(uriHostSql);
@@ -546,7 +491,6 @@ describe("the actor host the walk keys an account by", () => {
     // character cut ends at a.b.c.d.e.f.g.h.
     expect(rows[0]!.host).toBe(toHex(Uint8Array.from([0xc2, 0x2e, 0x80, 0x2e, ...asText("a.b.c.d.e.f.g.hhh")])));
     expect(rows[0]!.main).toBe(toHex(Uint8Array.from([0xc2, 0x2e, 0x80, 0x2e, ...asText("a.b.c.d.e.f.g.h")])));
-    // An empty host is '', not NULL.
     expect(rows.slice(1, 1 + EMPTY_HOST_URIS.length).map((row) => [row.host, row.hostNull])).toEqual(
       EMPTY_HOST_URIS.map(() => ["", 0]),
     );

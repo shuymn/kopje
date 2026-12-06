@@ -17,11 +17,8 @@ import { QueueSim } from "./queue-sim";
 import { deliveryDeps, quoteAccept } from "./quote-helpers";
 import { community, post, remoteAccount, remoteFollows, type User } from "./status-helpers";
 
-// By reference after 413 (domain/deliveries.ts bodyFor and referenceId, federation/delivery.ts postActivity): every
-// copy is POSTed inline, and only an inbox's 413 to a Create or Update of a public or unlisted local Note sends the
-// same copy once more, in the same attempt, with its object given by id, which the receiver fetches from /ap/o/:uuid
-// (VIS-4). Misskey's inbox refuses a body over 64 KiB with 413. Each inbox here is a recording fetch with a script of
-// answers; bodies carry U+0001, astral characters and `&`, and are measured in UTF-8 bytes.
+// By reference after 413 (VIS-4): only an inbox's 413 to a Create or Update of a public or unlisted local Note sends
+// the copy once more with its object given by id. Misskey's inbox refuses a body over 64 KiB with 413.
 
 const PUBLIC = "https://www.w3.org/ns/activitystreams#Public";
 const ALICE_URI = "https://kopje.test/ap/users/alice";
@@ -56,7 +53,6 @@ function kindOf(body: string): Kind {
   }
 }
 
-// Every POST, in order, answered by `script`.
 function inboxes(script: Script) {
   const sent: Sent[] = [];
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -70,9 +66,7 @@ function inboxes(script: Script) {
   return { fetch, sent };
 }
 
-// Misskey's inbox: 413 for a body over its limit, else 202.
 const misskey: Script = ({ bytes }) => (bytes > MISSKEY_LIMIT ? 413 : 202);
-// An inbox that refuses every body that embeds its object, whatever its size.
 const embedded: Script = ({ kind }) => (kind === "inline" ? 413 : 202);
 
 const steps = (sent: Sent[]) => sent.map((s) => [s.form, s.kind, s.status]);
@@ -94,8 +88,6 @@ function round(h: ApiHarness, fetch: typeof globalThis.fetch, deps: Partial<Deli
 
 type World = ApiHarness & { alice: User };
 
-// alice, who signs with the legacy fixture key, and her remote followers at fans.example (a shared inbox), or at the
-// servers given.
 async function world(servers: readonly string[] = ["fans.example"]): Promise<World> {
   const h = await community(["alice"]);
   await signAsLegacy(h.store, h.users.alice.id);
@@ -105,8 +97,7 @@ async function world(servers: readonly string[] = ["fans.example"]): Promise<Wor
   return { ...h, alice: h.users.alice };
 }
 
-// Four uploads whose descriptions are 10,000 UTF-16 units each (U+0001, an astral character, `&`, then kanji): a
-// Create of about 125 KB, as the issue's post.
+// Four uploads with these descriptions make a Create of about 125 KB.
 const DESCRIPTION = `&\u0001\u{1F600}${"猫".repeat(9_996)}`;
 const TEXT = `& \u{1F600} \u0001 ${"あ".repeat(490)}`;
 
@@ -131,7 +122,6 @@ async function uploads(w: World): Promise<string[]> {
   return ids;
 }
 
-// A post of about 125 KB.
 async function large(w: World, extra: Record<string, unknown> = {}) {
   return post(w, w.alice, { status: TEXT, media_ids: await uploads(w), ...extra });
 }
@@ -155,7 +145,6 @@ function rows(store: StoreStub): Promise<Row[]> {
   );
 }
 
-// The stored activities, as confirmDelivery reads them (json_extract of the intent's body).
 async function stored(store: StoreStub): Promise<{ id: number; type: string; activity: string }[]> {
   return sql(
     store,
@@ -164,7 +153,6 @@ async function stored(store: StoreStub): Promise<{ id: number; type: string; act
   );
 }
 
-// The reference form of an inline body: the same members, its object replaced by its id.
 function referenceOf(inline: string): string {
   const parsed = JSON.parse(inline) as { object: { id: string } };
   return JSON.stringify({ ...parsed, object: parsed.object.id });
@@ -218,7 +206,6 @@ describe("an inbox that answers 413 (Misskey's past 64 KiB)", () => {
       "completeDelivery",
     ]);
     expect(await rows(w.store)).toEqual([]);
-    // The delivered Create records its receipt, so a later Delete reaches that inbox.
     expect(await sql(w.store, "SELECT inbox_url FROM outbound_receipts WHERE status_id = ?", status.id)).toEqual([
       { inbox_url: "https://fans.example/inbox" },
     ]);
@@ -254,7 +241,6 @@ describe("an inbox that answers 413 (Misskey's past 64 KiB)", () => {
     const carolUri = "https://carol.example/users/carol";
     expect(sent.map((s) => s.inbox)).toEqual([`${carolUri}/inbox`, `${carolUri}/inbox`]);
     const [inline, reference] = sent.map((s) => JSON.parse(s.body) as { to: string[]; object: unknown });
-    // The stored Create does not name carol; her copy does, and so does its reference.
     expect(create!.activity).not.toContain(carolUri);
     expect(inline!.to).toContain(carolUri);
     expect(reference!.to).toContain(carolUri);
@@ -270,7 +256,6 @@ describe("an inbox that answers 413 (Misskey's past 64 KiB)", () => {
       visibility: visibility === "limited" ? "direct" : visibility,
     });
     if (visibility === "limited") {
-      // A converted row: the status is limited, its recorded Create addresses its mentions only.
       await sql(w.store, "UPDATE statuses SET visibility = 'limited' WHERE id = ?", status.id);
     }
     const { fetch, sent } = inboxes(misskey);
@@ -303,7 +288,6 @@ describe("an inbox that answers 413 (Misskey's past 64 KiB)", () => {
   });
 });
 
-// Every Store call, in order, into `events`.
 function recording(store: StoreStub, events: string[]): StoreStub {
   return new Proxy(store, {
     get: (target, name) => {
@@ -524,7 +508,6 @@ describe("the stored intent (R14) and rows given up before the upgrade (R15)", (
   it("R15: sends a row given up with 413 inline, then by reference, once the operator retries it", async () => {
     const w = await world();
     const status = await large(w);
-    // What the release before this one left: the 413 given up.
     const before = inboxes(() => 403);
     expect(await round(w, before.fetch)).toMatchObject({ settled: ["gave_up"] });
     await sql(w.store, "UPDATE deliveries SET last_status = 413, last_error = 'HTTP 413'");
@@ -540,8 +523,6 @@ describe("the stored intent (R14) and rows given up before the upgrade (R15)", (
   });
 });
 
-// The stored Create of the post rewritten as `edit` (SQL over its intent's body) says, as a restored or converted row
-// may hold it.
 async function restored(w: World, edit: string, ...params: SqlStorageValue[]): Promise<void> {
   const changed = await sql(w.store, `UPDATE outbound_activities SET body = ${edit} RETURNING id`, ...params);
   expect(changed).toHaveLength(1);
@@ -549,8 +530,6 @@ async function restored(w: World, edit: string, ...params: SqlStorageValue[]): P
 
 const at413 = () => 413;
 
-// One round of a post whose stored Create `edit` rewrote, every inline body answered 413 (and a reference 202): the
-// sent POSTs and the rows left.
 async function refused(w: World, script: Script, edit: string, ...params: SqlStorageValue[]) {
   await restored(w, edit, ...params);
   const { fetch, sent } = inboxes(script);
@@ -621,7 +600,6 @@ describe("R6: each condition of the reference form on its own", () => {
   it("gives a private Note up with 413 though a restored row's addressee is Public", async () => {
     const w = await world();
     await large(w, { visibility: "private" });
-    // The addressee joins the copy's to and its Note's: eligibility is judged before, on the stored activity.
     expect(await sql(w.store, "UPDATE deliveries SET addressee = ? RETURNING id", PUBLIC)).toHaveLength(1);
     const { fetch, sent } = inboxes(misskey);
     await round(w, fetch);
@@ -644,7 +622,6 @@ describe("R6: each condition of the reference form on its own", () => {
       await round(w, fetch);
     }
     const requests = sent.filter((s) => (JSON.parse(s.body) as { type: string }).type === "QuoteRequest");
-    // A QuoteRequest names its object by id already.
     expect(steps(requests)).toEqual([["cavage", "reference", 413]]);
     expect((await rows(w.store)).filter((r) => r.type === "QuoteRequest")).toEqual([
       expect.objectContaining(gaveUp413),
@@ -664,7 +641,6 @@ describe("R7: a copy that cannot be read keeps its 413, and nothing throws", () 
       "json_set(body, '$.activity.actor', 'not a url', '$.activity.object.attributedTo', 'not a url')",
     ],
     [
-      // It names the Public collection, so the copy is parsed for a reference form, which fails.
       "an activity that is not JSON",
       `json_set(body, '$.activity', '{"type":"Create","to":["${PUBLIC}"],"object":{"id":' || hex(zeroblob(40000)))`,
     ],
@@ -705,7 +681,6 @@ describe("R7: a copy that cannot be read keeps its 413, and nothing throws", () 
   });
 });
 
-// An edit of a large post that keeps its uploads.
 function edit(status: Record<string, unknown>) {
   return {
     status: `${TEXT.slice(0, -10)} edited`,
@@ -713,7 +688,6 @@ function edit(status: Record<string, unknown>) {
   };
 }
 
-// Rounds until nothing is claimed (at most `limit`).
 async function drain(w: World, fetch: typeof globalThis.fetch, limit = 6): Promise<void> {
   for (let i = 0; i < limit; i++) {
     if ((await round(w, fetch)).claimed === 0) {
@@ -723,7 +697,6 @@ async function drain(w: World, fetch: typeof globalThis.fetch, limit = 6): Promi
   throw new Error("the deliveries did not drain");
 }
 
-// The POSTs of one activity type, as [inbox, kind, status].
 const ofType = (sent: Sent[], type: string) =>
   sent.filter((s) => (JSON.parse(s.body) as { type: string }).type === type).map((s) => [s.inbox, s.kind, s.status]);
 
@@ -814,7 +787,6 @@ describe("R12: the other Creates and Updates of a Note", () => {
       [`${bob.uri}/inbox`, "inline", 413],
       [`${bob.uri}/inbox`, "reference", 202],
     ]);
-    // The quoted author's own copy at its personal inbox, which names it.
     expect(JSON.parse(updates[0]!.body)).toMatchObject({ object: { quoteAuthorization: stamp } });
     expect((JSON.parse(updates[1]!.body) as { to: string[] }).to).toContain(bob.uri);
     expect(JSON.parse(updates[1]!.body)).toMatchObject({ type: "Update", object: mine.uri });
@@ -849,7 +821,6 @@ const ACCEPTS = {
   mastodon: 'application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/activity+json',
 };
 
-// A GET of `uri` from this instance, with `accept`, signed by a remote key (carol's) or not.
 async function dereference(w: World, uri: string, accept: string, signed: boolean) {
   let headers = new Headers({ accept });
   if (signed) {
@@ -869,8 +840,6 @@ const listOf = (value: unknown): unknown[] =>
 
 type Fetched = { response: string; note: Record<string, unknown> };
 
-// The reference's object fetched as Misskey and Mastodon fetch it, signed and unsigned: each answer as the receiver
-// reads it, which is the same for all four.
 async function fetchedFour(w: World, reference: string): Promise<Fetched> {
   const object = (JSON.parse(reference) as { object: string }).object;
   const answers: Fetched[] = [];
@@ -936,8 +905,6 @@ describe("R13: the Note a reference names dereferences", () => {
   });
 });
 
-// Another Kopje instance, where alice at REMOTE_ORIGIN is followed, receives `activity` from her, a reference to
-// `uri`, which it fetches and is answered `document`: its Store.
 async function receiveReference(uri: string, activity: string, document: string): Promise<StoreStub> {
   const t = await setup();
   const actor = await mastodonActor(t.web, "alice", { origin: REMOTE_ORIGIN, uri: `${REMOTE_ORIGIN}/ap/users/alice` });
@@ -956,7 +923,6 @@ describe("R16: a Kopje inbox", () => {
     await round(w, fetch);
     const reference = sent[1]!.body;
     const { response } = await fetchedFour(w, reference);
-    // The sender, as another Kopje instance at mastodon.example: the same bodies on its origin.
     const elsewhere = (text: string) => text.replaceAll("https://kopje.test", REMOTE_ORIGIN);
     const uri = elsewhere(status.uri as string);
     const store = await receiveReference(uri, elsewhere(reference), elsewhere(response));
@@ -998,7 +964,6 @@ describe("a restored body's spelling", () => {
     const [inline, reference] = sent;
     expect(inline!.body).toContain('"n":9007199254740993');
     expect(reference!.body).toContain('"n":9007199254740993');
-    // The reference is the inline text with its object's value replaced, nothing else.
     const object = JSON.stringify((JSON.parse(inline!.body) as { object: unknown }).object);
     expect(inline!.body).toContain(object);
     expect(reference!.body).toBe(inline!.body.replace(object, JSON.stringify(status.uri)));
@@ -1012,8 +977,7 @@ describe("a restored body SQLite reads otherwise than JSON.parse", () => {
   ])("gives %s up with 413, after one POST", async (_, member) => {
     const w = await world();
     await large(w);
-    // `member` written first: a decoy that SQLite's `$.object` reaches, longer than the id that would replace it, so
-    // the reference would be smaller.
+    // A decoy `member` first that SQLite's `$.object` reaches, longer than the id that would replace it.
     const [create] = await stored(w.store);
     const prefix = `{${member}:${JSON.stringify("d".repeat(300))},`;
     await restored(w, "json_set(body, '$.activity', json(?))", prefix + create!.activity.slice(1));
@@ -1046,7 +1010,6 @@ describe("R9, R14: what the reference POST sends, and what stays stored", () => 
     let afterReference: { body: string }[] = [];
     const { fetch, sent } = inboxes(async (s) => {
       if (s.kind === "inline") {
-        // A change between the two confirmations (a staged rewrite, say): the second reads it.
         await restored(w, "json_set(body, '$.activity.reviewMarker', 'second confirmation')");
         beforeReference = await snapshot();
         return 413;

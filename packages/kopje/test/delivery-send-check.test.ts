@@ -30,10 +30,8 @@ import { deliveryDeps, gatedHost } from "./quote-helpers";
 import { plannedRun, remoteAccounts, scansOf, staleStatistics } from "./read-helpers";
 import { community, post, remoteAccount, remoteFollows, type User } from "./status-helpers";
 
-// VIS-30's delivery plumbing (deliveries.ts): the provenance each staged target carries (the recipients behind it,
-// merged across followers, addressed accounts and poll voters), the send-time check at the claim and at confirmation
-// (sendRefused), and the fallback of a row without provenance to the inbox host rule. A recipient is made unavailable
-// by its deletion (an inbound Delete of the actor and its purge), and a host refused by an instance domain block.
+// VIS-30's delivery plumbing (deliveries.ts): each staged target's provenance, the send-time check (sendRefused), and
+// the inbox host rule for a row without provenance.
 
 type Row = {
   id: string;
@@ -58,8 +56,6 @@ function claim(store: StoreStub, leaseToken: string): Promise<Claim> {
   return store.claimDeliveries(BUILD, { now: NOW, leaseToken });
 }
 
-// The remote account's deletion through the inbox (an inbound Delete of the actor), its purge run to the end: the
-// account row is gone.
 async function purge(store: StoreStub, accountId: string): Promise<void> {
   const [account] = await sql<{ uri: string }>(store, "SELECT uri FROM accounts WHERE id = ?", accountId);
   const uri = account!.uri;
@@ -77,7 +73,6 @@ async function purge(store: StoreStub, accountId: string): Promise<void> {
   expect(await sql(store, "SELECT id FROM accounts WHERE id = ?", accountId)).toEqual([]);
 }
 
-// Claims until nothing is due; the activity type and inbox of each row claimed (and completed), in order.
 function drain(store: StoreStub): Promise<[string, string][]> {
   return drainDeliveries(
     store,
@@ -126,7 +121,6 @@ describe("provenance (VIS-30)", () => {
     const named = await remoteAccount(h.store, "named", "shared.example");
     await remoteFollows(h.store, fan, alice.id);
     await post(h, alice, { status: "@named@shared.example hi" });
-    // The follower and the named account share the shared inbox; the Create names both.
     expect((await rows(h.store)).map((r) => [r.inbox, r.accounts])).toEqual([
       ["https://shared.example/inbox", sorted([fan, named])],
     ]);
@@ -149,13 +143,11 @@ describe("provenance (VIS-30)", () => {
       };
       for (const voter of [ids.a, ids.b]) {
         await sql(h.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, 0)", status.id, voter);
-        // A voter holds a row per choice.
         await sql(h.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, 1)", status.id, voter);
       }
       await sql(h.store, "UPDATE polls SET update_due_at = ?", new Date(NOW).toISOString());
       await endPolls(h.env, { build: () => BUILD, now: () => NOW, store: () => h.store, doorbell: vi.fn() });
       const voters = (await rows(h.store)).filter((r) => r.inbox === "https://voters.example/inbox");
-      // Voters hold the status already, so they get the Update alone (deliveries.ts).
       expect(voters.map((r) => [r.type, r.accounts, r.domains])).toEqual([
         ["Update", sorted([ids.a, ids.b]), '["voters.example"]'],
       ]);
@@ -184,7 +176,6 @@ describe("provenance (VIS-30)", () => {
     expect((await rows(h.store)).map((r) => [r.accounts, r.domains, r.many])).toEqual([
       sent ? [null, '["crowd.example"]', 1] : [sorted(ids), '["crowd.example"]', null],
     ]);
-    // Their deletion starts (the first transaction of each purge), before their follows are removed.
     await sql(
       h.store,
       "UPDATE accounts SET deleted_at = ? WHERE domain = 'crowd.example'",
@@ -195,8 +186,6 @@ describe("provenance (VIS-30)", () => {
 });
 
 describe("bounded provenance (VIS-30)", () => {
-  // `count` remote followers of `accountId`, `hosts` of them on hosts of their own, the rest on crowd.example, all
-  // sharing one gateway inbox.
   async function crowd(store: StoreStub, accountId: string, count: number, hosts: number) {
     await sql(
       store,
@@ -229,7 +218,6 @@ describe("bounded provenance (VIS-30)", () => {
       );
       return recipients.followers.length;
     });
-    // The first PROVENANCE_MAX + 1 by id tell the overflow; the one host is among them.
     expect(returned).toBe(PROVENANCE_MAX + 1);
     await post(h, alice, { status: "to the crowd" });
     expect((await rows(h.store)).map((r) => [r.inbox, r.accounts, r.domains, r.many])).toEqual([
@@ -237,8 +225,7 @@ describe("bounded provenance (VIS-30)", () => {
     ]);
   }, 60_000);
 
-  // 100 recipients on crowd.example with the lowest ids, then `minority` on hosts of their own, all at one gateway
-  // inbox: the hosts after the first PROVENANCE_MAX + 1 ids are found by the host arm of byInbox only.
+  // The hosts after the first PROVENANCE_MAX + 1 ids are found by the host arm of byInbox only.
   async function crowdThenMinority(store: StoreStub, accountId: string, minority: number) {
     await sql(
       store,
@@ -281,7 +268,6 @@ describe("bounded provenance (VIS-30)", () => {
 
   it("returns the first of each host up to the bound, and leaves the hosts out above it", async () => {
     for (const [hosts, domains] of [
-      // Besides crowd.example: 16 hosts in all, then 17, then 101.
       [PROVENANCE_MAX - 1, true],
       [PROVENANCE_MAX, false],
       [100, false],
@@ -298,7 +284,6 @@ describe("bounded provenance (VIS-30)", () => {
         ).followers.map((f) => f.host),
       );
       expect(returned.length).toBeLessThanOrEqual(2 * (PROVENANCE_MAX + 1));
-      // Enough hosts to tell their overflow (the rows kept by id may add others).
       expect(new Set(returned).size).toBeGreaterThanOrEqual(Math.min(hosts + 1, PROVENANCE_MAX + 1));
       await post(h, alice, { status: "to the gateway" });
       const [row] = await rows(h.store);
@@ -326,20 +311,17 @@ describe("the send-time check (VIS-30)", () => {
       ["Delete", "queued"],
     ]);
     await purge(h.store, far);
-    // The Create is dropped at its claim, which promotes the Delete; the next claim sends it.
     const first = await claim(h.store, "first");
     expect(first.deliveries).toEqual([]);
     expect(first.nextDueAt).toBe(NOW);
     expect((await rows(h.store)).map((r) => [r.type, r.state])).toEqual([["Delete", "pending"]]);
     expect(await drain(h.store)).toEqual([["Delete", "https://far.example/inbox"]]);
-    // No receipt is written for a dropped row.
     expect(await sql(h.store, "SELECT * FROM outbound_receipts")).toEqual([]);
   });
 
   it("refuses by the inbox host and by the recipient hosts through the host policy, and never a retraction", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // gated lives on blocked.example behind a gateway's shared inbox; mixed shares the gateway with an open account.
     const gated = await remoteAccount(h.store, "gated", "blocked.example");
     await sql(h.store, "UPDATE accounts SET shared_inbox_url = 'https://gateway.example/inbox' WHERE id = ?", gated);
     const direct = await remoteAccount(h.store, "direct", "blocked.example");
@@ -361,8 +343,6 @@ describe("the send-time check (VIS-30)", () => {
     await h.request(`/api/v1/statuses/${status}`, bearer(alice.token, { method: "DELETE" }));
     await settleDeliveries(h.store);
     const sent = await drain(h.store);
-    // The inbox on blocked.example and the gateway serving only it get no content; the mixed inbox does. The Delete
-    // reaches every inbox the Create was queued to.
     expect(sent.filter(([type]) => type === "Create").map(([, inbox]) => inbox)).toEqual([
       "https://mixed.example/inbox",
       "https://mixed.example/inbox",
@@ -380,7 +360,6 @@ describe("the personal-inbox fallback (VIS-30)", () => {
   it("moves content to an available recipient, never to one the check would refuse", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // Both on one server, A first by id: A's deletion has started, B is available.
     const a = await remoteAccount(h.store, "a", "shared.example");
     const b = await remoteAccount(h.store, "b", "shared.example");
     await runInDurableObject(h.store, (_instance, state) =>
@@ -389,7 +368,6 @@ describe("the personal-inbox fallback (VIS-30)", () => {
           new Db(state.storage.sql),
           alice.id,
           {
-            // An activity without to, as a forwarded Flag naming both is.
             activity: {
               type: "Flag",
               id: "https://kopje.test/ap/flags/1",
@@ -408,7 +386,6 @@ describe("the personal-inbox fallback (VIS-30)", () => {
     await sql(h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", new Date(NOW).toISOString(), a);
     const first = await claim(h.store, "shared");
     expect(first.deliveries.map((d) => d.inbox)).toEqual(["https://shared.example/inbox"]);
-    // The shared inbox is missing (404): the row moves to B's personal inbox, not A's.
     expect(
       await h.store.completeDelivery(BUILD, {
         id: first.deliveries[0]!.id,
@@ -431,7 +408,6 @@ describe("rows queued before migration 0044", () => {
     const result = await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
       await upgradeAll(testKernel(state, MIGRATIONS.slice(0, at)));
-      // A local sender, and a remote recipient whose deletion has started.
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain, inbox_url, deleted_at) VALUES
 				('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL, NULL, NULL),
@@ -478,7 +454,6 @@ describe("rows queued before migration 0044", () => {
         left: sql.exec("SELECT id, recipient_accounts, recipients_many FROM deliveries").toArray(),
       };
     });
-    // Without provenance, the recipient being deleted is unknown to the check: only the host rule applies.
     expect(result).toEqual({
       claimed: ["https://open.example/users/gone/inbox"],
       left: [{ id: 2, recipient_accounts: null, recipients_many: null }],
@@ -486,13 +461,10 @@ describe("rows queued before migration 0044", () => {
   });
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// The Worker's round (jobs/deliver.ts): confirmation between the host check and the signed POST
-// ---------------------------------------------------------------------------------------------------------------
+// The Worker's round (jobs/deliver.ts): confirmation between the host check and the signed POST.
 
 const testEnv = { ...env, USER_KEK: LEGACY.kek } as unknown as Env;
 
-// alice signs with the legacy fixture key, so the round can load her signer.
 async function signedAlice(): Promise<ApiHarness & { users: { alice: User } }> {
   const h = await community(["alice"]);
   await sql(
@@ -553,7 +525,6 @@ describe("confirmDelivery in the round (VIS-30)", () => {
     const { fetch, sent } = recordingFetch();
     const reached = deferred();
     const release = deferred();
-    // The Store answers the confirmation, and the answer is held before it reaches the round.
     const store = new Proxy(h.store, {
       get: (target, name) =>
         name === "confirmDelivery"
@@ -597,7 +568,6 @@ describe("confirmDelivery in the round (VIS-30)", () => {
       resolveHost: gate.resolveHost,
     });
     await gate.reached;
-    // The lease runs out; another claim leases the row again, and holds it.
     const again = await h.store.claimDeliveries(BUILD, { now: NOW + LEASE_MS, leaseToken: "again" });
     expect(again.deliveries).toHaveLength(1);
     const id = again.deliveries[0]!.id;
@@ -605,7 +575,6 @@ describe("confirmDelivery in the round (VIS-30)", () => {
     gate.release();
     expect(await late).toMatchObject({ claimed: 1, settled: [] });
     expect(sent).toEqual([]);
-    // The old token is refused; the replacement lease stays as it was.
     expect(await h.store.confirmDelivery(BUILD, { id, leaseToken: "late-1", now: NOW + LEASE_MS })).toEqual({
       status: "stale",
     });
@@ -640,7 +609,6 @@ describe("confirmDelivery in the round (VIS-30)", () => {
     expect(errors).toHaveBeenCalledWith(expect.objectContaining({ event: "kopje.delivery.confirm.failed" }));
     errors.mockRestore();
     expect(sent).toEqual([]);
-    // The row stays leased until its lease ends, and is claimed again then.
     expect((await rows(h.store)).map((r) => r.state)).toEqual(["leased"]);
   });
 
@@ -689,7 +657,6 @@ describe("confirmDelivery in the round (VIS-30)", () => {
   it("sends the document of a profile edit made between the claim and confirmation", async () => {
     const h = await signedAlice();
     const { alice } = h.users;
-    // More inboxes than one round of the restoration's staging writes, so it is still staging when claimed.
     const followers = REACH_ROUND + 1;
     await sql(
       h.store,
@@ -705,7 +672,6 @@ describe("confirmDelivery in the round (VIS-30)", () => {
 			SELECT id, ?, 'accepted' FROM accounts WHERE domain LIKE 'f%.example'`,
       alice.id,
     );
-    // Suspended and unsuspended at once: the restoration's Update supersedes the suspension's, which never stages.
     const staging = await runInDurableObject(h.store, (_instance, state) =>
       state.storage.transactionSync(() => {
         const db = new Db(state.storage.sql, (fn) => state.storage.transactionSync(fn));
@@ -764,7 +730,6 @@ describe("delivery reads with stale statistics (RES-7)", () => {
     const a = await remoteAccount(h.store, "a", "shared.example");
     const b = await remoteAccount(h.store, "b", "shared.example");
     let n = 0;
-    // A Flag naming both (no to), queued to their shared inbox, claimed, and its shared inbox missing (404).
     const round = async () => {
       await runInDurableObject(h.store, (_instance, state) =>
         state.storage.transactionSync(() =>
@@ -794,7 +759,6 @@ describe("delivery reads with stale statistics (RES-7)", () => {
         storeNow: NOW,
         outcome: { kind: "failed", status: 404, error: "HTTP 404", permanent: true },
       });
-      // The moved row, sent to drain the lane.
       await drain(h.store);
       return { claim: claimed.plans, complete: completed.plans, result: completed.result };
     };
@@ -811,8 +775,6 @@ describe("delivery reads with stale statistics (RES-7)", () => {
         plan.filter((d) => /^SEARCH a USING (COVERING )?INDEX sqlite_autoindex_accounts_1 \(id=\?\)$/.test(d)),
         name,
       ).toHaveLength(1);
-      // The fallback reads the row's provenance (personalFallback): `d` and `o` are the row and its activity, each a
-      // one-row subquery read by key.
       const keyed = ["d", "o"].filter((alias) =>
         plan.some((d) => new RegExp(`^(CO-ROUTINE|MATERIALIZE) ${alias}$`).test(d)),
       );
@@ -843,8 +805,6 @@ describe("delivery reads with stale statistics (RES-7)", () => {
       ["Create", "https://far.example/inbox"],
     ]);
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "write:statuses" as const, now: NOW };
-    // An edit (an Update, where servers holding the status are told apart) and the deletion (a Delete to every
-    // receiver, its targets staged by the status's job).
     const retract = async (id: string) => ({
       edit: await plannedRun(h, RECIPIENTS, editStatus, {
         credential,
@@ -879,7 +839,6 @@ describe("delivery reads with stale statistics (RES-7)", () => {
     const { before, after } = await staleStatistics(h, {
       capture: (phase) => retract(statuses[phase === "before" ? 0 : 1]!.id),
       grow: async () => {
-        // Many other statuses of alice's, each received by its own inbox.
         await sql(
           h.store,
           `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 20000 - 1)
@@ -901,8 +860,6 @@ describe("delivery reads with stale statistics (RES-7)", () => {
       const plans = after[name].plans;
       expect(plans.length, name).toBeGreaterThan(0);
       for (const [i, { plan, rows }] of plans.entries()) {
-        // The edit reads them whole; the Delete's staging walks them in inbox order past its cursor, which the
-        // staging's row holds (stageRetraction), and its writes seek that row.
         const walk = "SEARCH r USING COVERING INDEX outbound_receipts_account (account_id=? AND status_id=?";
         expect(
           plan.filter((line) => line.startsWith(walk)),
