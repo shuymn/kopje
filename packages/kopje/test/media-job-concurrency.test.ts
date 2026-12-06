@@ -23,9 +23,6 @@ import {
 } from "./media-processing-helpers";
 import { cleared, platformFor, upload } from "./media-unit-helpers";
 
-// Interleavings of an upload's object (UploadUnit) with the owner, the Store and the platform, through the production
-// Store and the media bucket (the PR4 plan's W1 and per-write reauthorization, the start rule, K3).
-
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -48,7 +45,6 @@ describe("W1 and the per-write reauthorization", () => {
     const w = await avWorld();
     const p = await platformFor(w);
     const up = await upload(w, p);
-    // full's grant commits, the owner's DELETE commits, then the grant's reply arrives.
     p.beforeWrite("original", () => {
       p.afterCall("confirmAvWrite", deleteOf(w, up.id));
       return Promise.resolve();
@@ -130,8 +126,6 @@ describe("W1 and the per-write reauthorization", () => {
     const w = await avWorld();
     const p = await platformFor(w);
     const up = await upload(w, p);
-    // Once original has landed, the bookmark is taken before full's grant commits, and the restore to it commits before
-    // that grant's reply arrives.
     p.beforeWrite("original", () => {
       p.beforeCall("confirmAvWrite", async () => {
         const taken = await bookmark(w.store);
@@ -143,7 +137,6 @@ describe("W1 and the per-write reauthorization", () => {
     expect(p.writes()).toEqual(["original", "full"]);
     expect(await landed(up.id, up.token)).toEqual({ original: true, full: true, small: false });
     expect((await held(w.store, up.id)).att?.processed).not.toBe(1);
-    // The restore failed the job (`restored`); its unpublished attachment is collected from its gc_at.
     const after = await held(w.store, up.id);
     expect(after.row).toMatchObject({ state: "failed", failure: "restored" });
     await cleared(w, p, up.id);
@@ -163,7 +156,6 @@ describe("W1 and the per-write reauthorization", () => {
     const w = await avWorld();
     const p = await platformFor(w);
     const up = await upload(w, p);
-    // R2's complete has landed full; the invocation dies before its answer is used.
     p.killNext("completed:full");
     expect(await p.fire()).toBe("killed");
     expect(await env.MEDIA.head(fileKey(up.token, "full"))).not.toBeNull();
@@ -180,8 +172,7 @@ describe("the start rule", () => {
     const w = await avWorld();
     const p = await platformFor(w);
     const up = await upload(w, p);
-    // The dispatch round hands the pending upload back once its dispatch is DISPATCH_MS old; its run reaches the object
-    // only once the first alarm has reached S4.
+    // The dispatch round hands the pending upload back once its dispatch is DISPATCH_MS old.
     clock(Date.now() + DISPATCH_MS + SECOND);
     const s4 = Promise.withResolvers<void>();
     const handed = Promise.withResolvers<void>();
@@ -230,7 +221,7 @@ describe("the start rule", () => {
     };
     let beforeRelease: { second: string; third: string } | null = null;
     p.beforeCall("releaseAvSlot", async () => {
-      // Past the restore marker, so the new reservations are not fenced; the restored run's slot still counts.
+      // Past the restore marker, so the new reservations are not fenced.
       clock(Date.now() + SECOND);
       beforeRelease = { second: (await take()).status, third: (await take()).status };
     });
@@ -239,7 +230,6 @@ describe("the start rule", () => {
     expect(p.writes()).toEqual([]);
     expect(await landed(up.id, up.token)).toEqual({ original: false, full: false, small: false });
     await cleared(w, p, up.id);
-    // After its S8, the slot is free again.
     expect((await take()).status).toBe("taken");
   });
 });
