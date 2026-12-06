@@ -35,18 +35,14 @@ import { observedSql } from "./read-helpers";
 import { attr, parseHtml, query } from "./web-dom";
 import { postForm, signIn } from "./web-helpers";
 
-// A status Kopje fetches rather than receives notifies as a delivered Create does when it was published within the
-// real-time window (Mastodon 4.7.5's Create#distribute, create.rb:92; real-time-window.ts), on every path that stores
-// one (docs/visibility.md R15), with the limited condition counted over its to and cc alone.
+// R15; Mastodon 4.7.5's Create#distribute, create.rb:92. The limited condition counts over to and cc alone.
 
 const HOUR = 60 * 60 * 1000;
 const at = (ms: number) => new Date(ms).toISOString();
-// Published a minute before it arrives (the clock is NOW), and just outside the window.
 const FRESH = at(NOW - 60_000);
 const STALE = at(NOW - 7 * HOUR);
 const FETCHED: StoreContext = { now: NOW, origin: LOCAL, deliveredTo: null, fetched: true };
 
-// `actor`'s public Note tagging alice and addressing her in cc, published a minute ago.
 function tagging(actor: TestActor, extra: Record<string, unknown> = {}): Note {
   return mastodonNote(actor, aliceTagged(actor, extra));
 }
@@ -66,7 +62,6 @@ function served(web: RemoteWeb, note: Note): Note {
   return note;
 }
 
-// The mention notifications of the status `uri`.
 const mentionsOf = (t: { store: Setup["store"] }, uri: string) =>
   sql<{ account_id: string; filtered: number }>(
     t.store,
@@ -75,7 +70,6 @@ const mentionsOf = (t: { store: Setup["store"] }, uri: string) =>
     uri,
   );
 
-// dave follows bob; alice does not.
 async function world() {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -89,7 +83,6 @@ function storeFetched(t: Setup, author: { id: string; uri: string }, note: Note)
   );
 }
 
-// The job rounds of quote verification and collection syncs, as the Queue and cron run them, until none is due.
 async function rounds(t: Setup): Promise<void> {
   const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW };
   for (let round = 0; ; round++) {
@@ -102,8 +95,6 @@ async function rounds(t: Setup): Promise<void> {
   }
 }
 
-// Every path of a fetched status (remote-statuses.ts StoreContext.fetched), each storing a Note published a minute
-// ago that tags alice; the result is the Note's id.
 const PATHS: [string, (t: Setup, bob: TestActor) => Promise<string>][] = [
   [
     "search resolution",
@@ -149,7 +140,6 @@ const PATHS: [string, (t: Setup, bob: TestActor) => Promise<string>][] = [
   [
     "a featured collection sync",
     async (t, bob) => {
-      // Storing bob's document (world's Follow) asked for the sync; a round reads the collection.
       const note = served(t.web, tagging(bob));
       serveFeatured(t.web, bob, [note.id]);
       await rounds(t);
@@ -234,7 +224,6 @@ describe("a fetched status's notifications (the real-time window, R15)", () => {
     const late = tagging(bob, { published: at(NOW - 6 * HOUR - 1000) });
     expect(await storeFetched(t, author, late)).toMatchObject({ applied: true, reason: "created" });
     expect(await mentionsOf(t, late.id)).toEqual([]);
-    // Control: a minute inside the window.
     const inside = tagging(bob, { published: at(NOW - 6 * HOUR + 60_000) });
     await storeFetched(t, author, inside);
     expect(await mentionsOf(t, inside.id)).toEqual([{ account_id: ALICE, filtered: 0 }]);
@@ -262,7 +251,6 @@ describe("a fetched status's notifications (the real-time window, R15)", () => {
   });
 
   it("limits a fetched mention the status does not address", async () => {
-    // alice is tagged and left out of to and cc; dave is tagged and addressed. Neither inbox is involved.
     const { t, bob, author, bobId } = await world();
     const note = mastodonNote(bob, {
       published: FRESH,
@@ -283,7 +271,6 @@ describe("a fetched status's notifications (the real-time window, R15)", () => {
   });
 
   it("limits a fetched mention without the inbox it was delivered to: a QuoteRequest's instrument", async () => {
-    // The QuoteRequest comes to alice's own inbox; its instrument tags her without addressing her.
     const { t, bob } = await world();
     const mine = await localStatus(t, { status: "quote me", visibility: "public" }, "dave");
     const note = served(t.web, quoting(bob, mine.uri, null, { ...aliceTagged(bob), cc: [`${bob.uri}/followers`] }));
@@ -331,7 +318,6 @@ describe("a fetched status's notifications (the real-time window, R15)", () => {
     expect([first.length, await pushes()]).toEqual([1, 1]);
     expect(await t.post(bob, create(bob, fresh), { path: "/ap/users/alice/inbox" })).toBe(202);
     expect([await ids(fresh.id), await pushes()]).toEqual([first, 1]);
-    // Fetched outside the window, then delivered: never notified.
     const stale = tagging(bob, { published: STALE });
     await storeFetched(t, author, stale);
     expect(await t.post(bob, create(bob, stale), { path: "/ap/users/alice/inbox" })).toBe(202);
@@ -366,7 +352,6 @@ describe("a fetched status's notifications (the real-time window, R15)", () => {
     expect(
       await sql(t.store, "SELECT count(*) AS n FROM status_mentions WHERE status_id = ? AND silent = 0", row.id),
     ).toEqual([{ n: 2 }]);
-    // alice's notification alone, its policy read once.
     expect([runs, await mentionsOf(t, note.id)]).toEqual([1, [{ account_id: ALICE, filtered: 0 }]]);
   });
 });
@@ -376,8 +361,6 @@ describe("the bound of a fetched status's notifications (docs/threat-model.md RE
   const ERIN = "444444444444444444";
   const ERIN_URI = `${LOCAL}/ap/users/erin`;
 
-  // alice and dave follow bob, carol follows him with notify, erin does not follow him. alice and carol hold a
-  // streaming subscription (user), alice a push subscription for mentions and a mark of the `direct` stream.
   async function boundWorld() {
     const t = await setup();
     for (const [id, username] of [
@@ -414,8 +397,6 @@ describe("the bound of a fetched status's notifications (docs/threat-model.md RE
     return { t, bob, author: { id: bobId, uri: bob.uri } };
   }
 
-  // Stores `note` as fetched, counting the policy statements and the notification inserts (one per notify call that
-  // the policy does not drop) and the rows changed (total_changes(): triggers and cascades included).
   function measured(t: Setup, author: { id: string; uri: string }, note: Note) {
     return runInDurableObject(t.store, (_instance, state) => {
       let policies = 0;
@@ -432,7 +413,6 @@ describe("the bound of a fetched status's notifications (docs/threat-model.md RE
     });
   }
 
-  // The rows of the tables the notification work writes.
   const COUNTED: Record<string, string> = {
     notification: "SELECT count(*) AS n FROM stream_events WHERE kind = 'notification'",
     conversation: "SELECT count(*) AS n FROM stream_events WHERE kind = 'conversation'",
@@ -452,7 +432,6 @@ describe("the bound of a fetched status's notifications (docs/threat-model.md RE
 
   it("calls notify once per active local mention and subscriber, reads the policy per mention, writes within the formula", async () => {
     const { t, bob, author } = await boundWorld();
-    // Section 5's per-status formula, from the world: P_r is each recipient's push subscriptions.
     const pushesOf = async (id: string) =>
       (
         await sql<{ n: number }>(
@@ -471,8 +450,6 @@ describe("the bound of a fetched status's notifications (docs/threat-model.md RE
       }
       return n;
     };
-    // A direct status tagging and addressing alice, dave and erin; its twin published outside the window is stored
-    // first and writes the same rows less the notification work.
     const recipients = [ALICE_URI, DAVE_URI, ERIN_URI];
     const direct = (published: string) =>
       mastodonNote(bob, {
@@ -485,14 +462,10 @@ describe("the bound of a fetched status's notifications (docs/threat-model.md RE
     const before = await counts(t);
     const fresh = await measured(t, author, direct(FRESH));
     const after = await counts(t);
-    // M = 3 mentions and S = 1 subscriber (carol, who may not see a direct status: notify writes nothing for her):
-    // M + S notify calls, M policy statements; the twin makes none.
+    // Carol may not see a direct status: notify writes nothing for her.
     expect([twin.policies, twin.inserts]).toEqual([0, 0]);
     expect([fresh.policies, fresh.inserts]).toEqual([3, 4]);
-    // Each row the notification work changed: alice's notification, its stream event, her push and her conversation
-    // (the mark, its stream event, the conversation and its status); dave's notification and conversation (no mark:
-    // he never subscribed to `direct`); erin's notification, filtered (a private mention from an account she does not
-    // follow), and her request. No earlier notification of the status, so no hidden row is deleted.
+    // erin's notification is filtered: a private mention from an account she does not follow.
     expect(Object.fromEntries(Object.entries(after).map(([k, v]) => [k, v - before[k]!]))).toEqual({
       notification: 1,
       conversation: 1,
@@ -506,7 +479,6 @@ describe("the bound of a fetched status's notifications (docs/threat-model.md RE
     expect(work).toBe(7 + 3 + 2);
     expect(work).toBeLessThanOrEqual(await formula([ALICE, DAVE, ERIN], [CAROL]));
 
-    // A public status: carol's `status` notification and its stream event; no policy statement for it.
     const open = (published: string) => mastodonNote(bob, { published });
     const openTwin = await measured(t, author, open(STALE));
     const openFresh = await measured(t, author, open(FRESH));
