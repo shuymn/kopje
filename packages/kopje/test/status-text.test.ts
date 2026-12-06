@@ -80,8 +80,8 @@ describe("status text to HTML (Mastodon TextFormatter)", () => {
     expect(parsed.tags).toEqual(["a1", "日本語", "tag_a"]);
   });
 
-  // Tag::HASHTAG_RE of Mastodon 4.7.5, (?<=^|[[:space:]])[#＃], scanned over the whole text (Extractor): Ruby's
-  // [[:space:]] is White_Space, which holds U+0085 and not U+FEFF.
+  // Mastodon 4.7.5's Tag::HASHTAG_RE, (?<=^|[[:space:]])[#＃]: Ruby's [[:space:]] is White_Space, which holds U+0085 and
+  // not U+FEFF.
   it.each([
     ["at the start", "#tag"],
     ["after a space", "x #tag"],
@@ -106,7 +106,7 @@ describe("status text to HTML (Mastodon TextFormatter)", () => {
   ])("starts no hashtag %s", (_, text) => {
     const parsed = parseStatusText(text);
     expect(parsed.tags).toEqual([]);
-    // The text was parsed: a tag written after a space in the same text is found.
+    // The text was parsed.
     expect(parseStatusText(`${text} #seen`).tags).toEqual(["seen"]);
   });
 
@@ -123,7 +123,7 @@ describe("status text to HTML (Mastodon TextFormatter)", () => {
     ]);
   });
 
-  // Each stretch between URLs is matched from its own start: an entity before a URL is not emitted again after it.
+  // Each stretch between URLs is matched from its own start.
   it("splits the text into segments in order, each entity once", () => {
     const text = "#a @bob https://example.com/x #b @carol https://example.com/y c";
     expect(parseStatusText(text).segments).toEqual([
@@ -185,12 +185,11 @@ describe("status length (StatusLengthValidator)", () => {
   });
 
   it("counts the warning followed by the text as one string, and a blank text as nothing", () => {
-    // A combining mark that starts the text joins the warning's last grapheme, as Ruby's each_grapheme_cluster counts.
+    // Ruby's each_grapheme_cluster joins a leading combining mark to the warning's last grapheme.
     expect(statusLength("\u0301x", "x".repeat(499))).toBe(500);
     expect(statusLength("\u0301xy", "x".repeat(499))).toBe(501);
     expect(statusLength(" ".repeat(10), "x".repeat(495))).toBe(495);
     expect(statusLength("\u0085", "")).toBe(0);
-    // A blank text is not parsed, whatever its length.
     expect(statusLength(" ".repeat(MAX_RAW_LENGTH + 1), "w")).toBe(1);
   });
 });
@@ -213,13 +212,12 @@ describe("raw input bound", () => {
   });
 });
 
-// NoteLengthValidator's count of a note (app/validators/note_length_validator.rb), each against Mastodon 4.7.5's own
-// count of the same text (M1: NoteLengthValidator#countable_text and each_grapheme_cluster, through rails runner).
+// Mastodon 4.7.5's NoteLengthValidator, each against its own count of the same text (through rails runner).
 describe("note length (NoteLengthValidator)", () => {
   const a = (n: number) => "a".repeat(n);
   it.each([
     // Account::MENTION_RE's [[:word:]] holds letter numbers (U+2163), alphabetic symbols (U+24B6) and join controls
-    // (U+200C): in a domain they extend it, and before an @ they are a word character, so no mention starts.
+    // (U+200C).
     ["a letter number as the domain", `@verifier@Ⅳ ${a(490)}`, 500],
     ["a letter number before the mention", `Ⅳ@verifier@x ${a(489)}`, 502],
     ["an alphabetic symbol as the domain", `@verifier@Ⓐ ${a(490)}`, 500],
@@ -230,7 +228,7 @@ describe("note length (NoteLengthValidator)", () => {
     ["a domain of one character", `@verifier@x ${a(490)}`, 500],
     ["a domain of one character, one more", `@verifier@x ${a(491)}`, 501],
     ["a domain", `@verifier@example.com ${a(490)}`, 500],
-    // A URL takes the character before it into its 23 (URL_PATTERN's $1); at the start there is none.
+    // URL_PATTERN's $1 takes the character before a URL into its 23; at the start there is none.
     ["a link after a space", `x https://example.com/path ${a(475)}`, 500],
     ["a link after a space, one more", `x https://example.com/path ${a(476)}`, 501],
     ["a link first", `https://example.com/path ${a(10)}`, 34],
@@ -243,8 +241,8 @@ describe("note length (NoteLengthValidator)", () => {
     expect(noteLength(note)).toBe(count);
   });
 
-  // Listed (docs/mastodon-deviations.md, Profile credentials): linkify-it reads a link right after # or @, which
-  // Mastodon's URL_PATTERN does not, so Kopje counts each as 23 where Mastodon counts the 22 characters of the text.
+  // docs/mastodon-deviations.md, Profile credentials: linkify-it reads a link right after # or @, which Mastodon's
+  // URL_PATTERN does not.
   it("reads the links linkify-it reads", () => {
     expect(noteLength("#https://example.com/a")).toBe(23);
     expect(noteLength("@https://example.com/a")).toBe(23);

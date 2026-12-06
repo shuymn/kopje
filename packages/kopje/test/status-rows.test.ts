@@ -63,11 +63,8 @@ import {
   VIEWER_NOW,
 } from "./status-row-fixtures";
 
-// RES-3, "Heap at 8 MiB per answer" in docs/threat-model.md: statusStream reads an answer's statuses in chunks planned
-// by R (status-rows.ts), a bound of the heap each status's rows take as RowMeter counts it, generated from the column
-// maps of the queries that read them; the meter caps each chunk, and a chunk past it (a fault in R) is read again one
-// status at a time.
-// The chunks never change the answer.
+// RES-3, "Heap at 8 MiB per answer" in docs/threat-model.md: a chunk past the meter's cap (a fault in R) is read again
+// one status at a time. The chunks never change the answer.
 
 const TINY: Item = { kind: "status", text: 10, wide: false, mentions: 0, tags: 0, media: 0, poll: 0, viewer: false };
 
@@ -81,11 +78,10 @@ const itemArb = fc.record({
   poll: fc.integer({ min: 0, max: MAX_REMOTE_OPTIONS }),
   viewer: fc.boolean(),
   collections: fc.integer({ min: 0, max: MAX_TAGGED_COLLECTIONS }),
-  // Each status's author drawn apart: a boost's original or a quoted status may be local under a remote top level.
+  // A boost's original or a quoted status may be local under a remote top level.
   local: fc.boolean(),
   originalLocal: fc.boolean(),
   quotedLocal: fc.boolean(),
-  // Where the item's remote author moved, if anywhere.
   moved: fc.constantFrom(undefined, ...MOVED_KINDS),
 }) satisfies fc.Arbitrary<Item>;
 
@@ -101,8 +97,7 @@ describe("the cursor (RES-3)", () => {
       sql.exec(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000) INSERT INTO t SELECT i FROM n",
       );
-      // The 5,000th row fails to evaluate: a cursor that read ahead would fail on the first step. workerd's reads one
-      // row ahead of the one it returns (rowsRead is 2 after the first), so the 4,999th step fails.
+      // workerd reads one row ahead of the one it returns (rowsRead is 2 after the first), so the 4,999th step fails.
       const cursor = sql.exec<{ i: number; v: string }>(
         "SELECT i, CASE WHEN i = 5000 THEN json('not json') ELSE 'x' END AS v FROM t ORDER BY i",
       );
@@ -118,7 +113,7 @@ describe("the cursor (RES-3)", () => {
       } catch (error) {
         failure = String(error);
       }
-      // And a meter stops a statement at the row past its cap, the rest never read.
+      // A meter stops a statement at the row past its cap, the rest never read.
       const db = new Db(sql).metered(new RowMeter(10 * rowHeapBytes({ i: 1 })));
       let metered = 0;
       try {
@@ -141,21 +136,17 @@ describe("the cursor (RES-3)", () => {
 
 describe("R bounds the rows of a status (RES-3)", () => {
   it("is at least the meter's count of each status alone and of each chunk, for mixed sizes", async () => {
-    // Local authors too, among them the OAuth admin, whose lookup (the Owner role) one chunk of each answer reads, each
-    // with its images and statics at their bounds, which authors moved to the first read too, and each local original
-    // with its app's name and website at their raw bounds.
+    // The OAuth admin's lookup (the Owner role) is read by one chunk of each answer.
     const { h, f } = await fixture({ admin: true, statics: true, apps: true });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const small: ChunkPlan = { target: 256 * 1024, cap: 256 * 1024 };
     await fc.assert(
       fc.asyncProperty(fc.array(itemArb, { minLength: 1, maxLength: 12 }), async (items) => {
         const result = await runInDurableObject(h.store, (_instance, state) => {
-          // Two small statuses first, so each plan reads a chunk of several.
+          // So each plan reads a chunk of several.
           const ids = [TINY, TINY, ...items].map((item) => build(state.storage.sql, f, item));
-          // With the filter count the planner uses: the viewer's filter names statuses only once an item has had
-          // `viewer`, so it may be none.
+          // The viewer's filter names statuses only once an item has had `viewer`, so it may be none.
           const bounds = boundsOf(state, f.viewer, ids, plannedFilterRows(state, f.viewer));
-          // Each status alone, in a chunk of one.
           const alone = observedPresentation(state, f.viewer, ids, 1);
           const whole = observedPresentation(state, f.viewer, ids, ids.length);
           const planned = [small, PAGE_CHUNKS].map((plan) => ({
@@ -187,7 +178,6 @@ describe("R bounds the rows of a status (RES-3)", () => {
           for (const segment of segments) {
             expect(segment.heap).toBeLessThanOrEqual(segment.ids.reduce((sum, id) => sum + bounds.get(id)!, 0));
           }
-          // Chunks of several, each within the plan, so within the cap.
           const several = segments.filter((segment) => segment.ids.length > 1);
           expect(several.length).toBeGreaterThan(0);
           expect(
@@ -240,15 +230,14 @@ describe("R bounds the rows of a status (RES-3)", () => {
 });
 
 describe("the OAuth admin's lookup (RES-3)", () => {
-  // A local author's Owner role reads the OAuth admin once per answer (adminAccountIdOnce, keyed on the operation's
-  // root Db), in whichever metered chunk first shows an available local author; R counts that read for each item.
+  // adminAccountIdOnce is keyed on the operation's root Db; R counts that read for each item.
   it("is read once per answer, in a later metered chunk, within R and without the backstop", async () => {
     const { h, f } = await fixture({ admin: true });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const small: ChunkPlan = { target: 64 * 1024, cap: 64 * 1024 };
     const kinds = ["status", "quote", "boost", "boostOfQuote"] as const;
     const result = await runInDurableObject(h.store, (_instance, state) => {
-      // Remote authors first, so the first chunks read no lookup; then local ones, the admin among them.
+      // Remote authors first, so the first chunks read no lookup.
       const ids = Array.from({ length: 24 }, (_, i) =>
         build(state.storage.sql, f, {
           kind: kinds[i % 4]!,
@@ -272,7 +261,6 @@ describe("the OAuth admin's lookup (RES-3)", () => {
       return {
         same: JSON.stringify(planned.items) === JSON.stringify(whole.items),
         lookups: planned.reads.filter(lookup).length,
-        // The segment each lookup read falls in.
         at: planned.segments.flatMap((segment, i) => (segment.reads.some(lookup) ? [i] : [])),
         chunks: planned.segments.map((segment) => ({
           size: segment.ids.length,
@@ -302,9 +290,7 @@ describe("the OAuth admin's lookup (RES-3)", () => {
   }, 120_000);
 });
 
-// A local author below a remote top level: a boost's original, a quote's quoted status, a boost's original's quoted
-// status. Each case on a cold Db (its own presentation, so a fresh memo), after one small remote status so that the
-// chunk of the two is metered: its R must count the lookup the nested local author reads.
+// Each case on a cold Db, after one small remote status so that the chunk of the two is metered.
 describe("the OAuth admin's lookup for a nested local author (RES-3)", () => {
   const cases: [string, Item][] = [
     ["a remote boost of a local status", { ...TINY, kind: "boost", originalLocal: true }],
@@ -333,7 +319,6 @@ describe("the OAuth admin's lookup for a nested local author (RES-3)", () => {
           author: { id: author.id, roles: author.roles },
         };
       });
-      // One metered chunk of both, which reads the lookup.
       expect(result.segments).toEqual([2]);
       expect(result.lookups).toBe(1);
       expect(result.heap).toBeLessThanOrEqual(result.r);
@@ -386,8 +371,6 @@ describe("a page of many small rows (RES-3)", () => {
 });
 
 describe("the hydrate queries (RES-3)", () => {
-  // Every kind of row the presenter reads: quotes, boosts, polls with the viewer's votes, filter matches, mentions,
-  // hashtags, media, the viewer's flags and the OAuth admin's lookup for a local author.
   async function rich(): Promise<{ h: ApiHarness; f: Fixture; ids: string[] }> {
     const { h, f } = await fixture({ admin: true });
     const base: Item = {
@@ -411,9 +394,8 @@ describe("the hydrate queries (RES-3)", () => {
     return { h, f, ids };
   }
 
-  // The instance's domain, which the tagged collections' decision reads for a remote collection (instanceDomainOf, a
-  // hydrate query of its own), counts in R once for a status that tags a collection: a domain 100 bytes longer adds two
-  // bytes a byte (rowHeapSql), and nothing for a status that tags none.
+  // instanceDomainOf is a hydrate query of its own: two bytes a byte (rowHeapSql), and nothing for a status that tags
+  // none.
   it("count the instance's domain in R for a status that tags a collection", async () => {
     const { h, f } = await fixture();
     const grown = await runInDurableObject(h.store, (_instance, state) => {
@@ -426,10 +408,8 @@ describe("the hydrate queries (RES-3)", () => {
     expect(grown).toEqual([200, 0]);
   });
 
-  // #1815, #1589's D2: observedPresentation hydrates over a view of the Store's handle (storeSqlView), so the tagged
-  // collections are decided as the Store decides them, from one domain read: in one chunk, a status tagging a valid
-  // remote collection shows it, and one tagging a restored remote row whose id and owner are on the instance's own
-  // origin does not, as no remote collection is there.
+  // observedPresentation hydrates over a view of the Store's handle (storeSqlView), so the tagged collections are decided
+  // as the Store decides them.
   it("decides the tagged collections over an observed handle as the Store does", async () => {
     const { h, f } = await fixture();
     const seen = await runInDurableObject(h.store, (_instance, state) => {
@@ -485,8 +465,7 @@ describe("the hydrate queries (RES-3)", () => {
     expect([...used].toSorted()).toEqual(Object.keys(hydrateQueries()).toSorted());
   });
 
-  // The moved-to account of an author, each of its columns past every stored bound (an imported row): what leaves
-  // SQLite is within the caps its row heap rests on (MOVED_ACCOUNT_CAPS), in UTF-16 code units as RowMeter counts them.
+  // An imported row: MOVED_ACCOUNT_CAPS, in UTF-16 code units as RowMeter counts them.
   it("read a moved-to account within its declared caps, whatever the row stores", async () => {
     const { h, f } = await fixture();
     const measured = await runInDurableObject(h.store, (_instance, state) => {
@@ -498,9 +477,8 @@ describe("the hydrate queries (RES-3)", () => {
           id,
         )
         .one().t;
-      // The largest each column stores: 64 KiB of malformed UTF-8 (F0, then continuation bytes: one character to
-      // SQLite's length and substr, so the display name's stored cut keeps it whole), an actor id and username of 64
-      // KiB (read-time projections only), URLs at their stored bound and a full emoji snapshot.
+      // F0 then continuation bytes is one character to SQLite's length and substr, so the display name's stored cut keeps it
+      // whole.
       const malformed = new Uint8Array([0xf0, ...Array.from({ length: 64 * 1024 }, () => 0x80)]).buffer;
       const url = `https://new.example/${"x".repeat(PROFILE_URL_LIMIT - "https://new.example/".length)}`;
       sql.exec(
@@ -566,8 +544,7 @@ describe("the hydrate queries (RES-3)", () => {
         ),
         query,
       ).toEqual([]);
-      // A DISTINCT sorts ids (json_each's values), or the two host names of one account (the domain suspension check
-      // of the visibility rule, visibleSql).
+      // Or the two host names of one account (visibleSql's domain suspension check).
       for (const match of query.matchAll(
         /DISTINCT\s+(?:value\b|CASE pv\.n WHEN 1 THEN rtrim\(\w+\.domain, '\.'\))?/g,
       )) {
@@ -579,8 +556,7 @@ describe("the hydrate queries (RES-3)", () => {
     expect(POLL_COLUMN_MAP.options).toContain("ORDER BY");
   });
 
-  // The ordinary page: 40 short posts, every other one a quote, with a hashtag, a mention and typical emoji (3
-  // Misskey-shaped ones per status, 2 per author).
+  // 3 Misskey-shaped emoji per status, 2 per author.
   const ordinary = (emojis: Item["emojis"]): Item[] =>
     Array.from({ length: 40 }, (_, i) => ({
       kind: i % 2 === 0 ? "quote" : "status",
@@ -601,8 +577,7 @@ describe("the hydrate queries (RES-3)", () => {
       ]),
     );
 
-  // Its chunks are the ones its planned R packs (packed), each of the plain page's kinds of query: with the emoji, its
-  // R passes PAGE_CHUNKS' target, and without them it reads in one chunk.
+  // With the emoji its R passes PAGE_CHUNKS' target; without them it reads in one chunk.
   it("read an ordinary page of 40 statuses in the chunks its R plans, one chunk without emoji", async () => {
     const { h, f } = await fixture();
     const counts = await runInDurableObject(h.store, (_instance, state) => {
@@ -611,8 +586,7 @@ describe("the hydrate queries (RES-3)", () => {
       const plain = ordinary(undefined).map((item) => build(state.storage.sql, f, item));
       const planned = observedPresentation(state, f.viewer, ids, PAGE_CHUNKS);
       const plainPlanned = observedPresentation(state, f.viewer, plain, PAGE_CHUNKS);
-      // The planner's R counts a filter row for each of the viewer's active filters that name statuses
-      // (status-presenter.ts statusStream), the stated R one for each status.
+      // status-presenter.ts statusStream.
       const filterRows = plannedFilterRows(state, f.viewer);
       const bounds = (of: string[], rows: number) => {
         const r = boundsOf(state, f.viewer, of, rows);
@@ -641,14 +615,11 @@ describe("the hydrate queries (RES-3)", () => {
         `${counts.plainSum} without emoji (${counts.plainPlanned} as planned) in ${counts.plain.chunks} chunk of ${counts.plain.queries} queries`,
     );
     expect(counts.shown).toEqual(Array.from({ length: 40 }, () => 3));
-    // Without emoji: one chunk, 13 queries for the statuses (the window of R among them) and one each for their
-    // accounts' cached profile images, the viewer's feature_approval answers and the statuses' tagged collections
-    // (cachedImagesOf, featureApprovalReads and taggedCollectionsOf, which reads collections only for a status that
-    // tags one, one a chunk each).
+    // Without emoji: one chunk, 13 queries for the statuses and one each for cachedImagesOf, featureApprovalReads and
+    // taggedCollectionsOf.
     expect(counts.plainPlanned).toBeLessThanOrEqual(PAGE_CHUNKS.target);
     expect([counts.plain.windows, counts.plain.chunks, counts.plainPacked]).toEqual([1, 1, 1]);
     expect(counts.plain.queries).toBeLessThanOrEqual(13 + 3);
-    // With them: the chunks its R packs, each running the plain chunk's queries but its window.
     expect(counts.page.windows).toBe(1);
     expect(counts.page.chunks).toBe(counts.packed);
     expect(counts.page.queries).toBeLessThanOrEqual(
@@ -656,9 +627,7 @@ describe("the hydrate queries (RES-3)", () => {
     );
   });
 
-  // The same page with every status and author at the stored emoji caps: one window of R (40 of R_WINDOW's 80) whose
-  // chunks each stay within the target, as few as the target allows, of the ordinary page's kinds of query, with the
-  // backstop never fired.
+  // One window of R (40 of R_WINDOW's 80), its chunks each within the target, as few as the target allows.
   it("read a saturated page of 40 statuses in planned chunks", async () => {
     const { h, f } = await fixture();
     const warn = vi.spyOn(console, "warn");
@@ -700,12 +669,8 @@ describe("the hydrate queries (RES-3)", () => {
   }, 120_000);
 });
 
-// The chunk target's cost depends on the workload: a page whose statuses each take a little more than half the target
-// pairs no two of them. 80 statuses of R between half of PAGE_CHUNKS' target and half of a target 64 KiB larger (a
-// long post with 200 mentions) pair at the larger target, 40 hydrations, and stand alone at PAGE_CHUNKS, 80
-// hydrations. Each hydration's statements run in the same Store operation (no Store RPC more), and R's one query a
-// window is unchanged; a chunk of one is read without a RowMeter. The figures, logged, are what docs/threat-model.md
-// quotes.
+// RES-3: statuses each a little more than half the target pair at a target 64 KiB larger and stand alone at
+// PAGE_CHUNKS. The logged figures are what docs/threat-model.md quotes.
 describe("the chunk target at its threshold workload (RES-3)", () => {
   const LARGER: ChunkPlan = { target: PAGE_CHUNKS.target + 64 * 1024, cap: PAGE_CHUNKS.cap + 64 * 1024 };
   const LOW = PAGE_CHUNKS.target / 2;
@@ -730,7 +695,7 @@ describe("the chunk target at its threshold workload (RES-3)", () => {
         const id = build(state.storage.sql, f, item(text));
         return boundsOf(state, f.viewer, [id], 1).get(id)!;
       };
-      // The longest text whose R is at most the window's middle (R grows with the text).
+      // R grows with the text.
       const middle = (LOW + HIGH) / 2;
       let [low, high] = [0, 120_000];
       while (low < high) {
@@ -745,7 +710,6 @@ describe("the chunk target at its threshold workload (RES-3)", () => {
       const bounds = [...boundsOf(state, f.viewer, ids, 1).values()];
       const visible = ids as VisibleStatusId[];
       const options = { origin: ORIGIN, viewer: { accountId: f.viewer, now: VIEWER_NOW } };
-      // The page as an answer presents it, unobserved: its presentation, then its statuses.
       const present = (plan: ChunkPlan) => {
         const db = new Db(state.storage.sql);
         return presentStatusesWithin(db, presentation(db, visible, options), visible, Infinity, true, plan).items;
@@ -759,7 +723,7 @@ describe("the chunk target at its threshold workload (RES-3)", () => {
           items: observed.items.length,
         };
       };
-      // Alternate runs, so neither plan gains from the other's warm cache; the mean of each.
+      // Alternate runs, so neither plan gains from the other's warm cache.
       const ms = { atPage: 0, atLarger: 0 };
       const RUNS = 10;
       for (let i = 0; i < RUNS; i++) {
@@ -787,7 +751,6 @@ describe("the chunk target at its threshold workload (RES-3)", () => {
     expect([result.atPage.chunks, result.atLarger.chunks]).toEqual([80, 40]);
     expect([result.atPage.items, result.atLarger.items]).toEqual([80, 80]);
     expect([result.atPage.windows, result.atLarger.windows]).toEqual([1, 1]);
-    // Each hydration runs the same statements: twice the chunks, about twice the statements.
     const perChunk = (r: typeof result.atPage) => (r.queries - r.windows) / r.chunks;
     expect(perChunk(result.atPage)).toBeLessThanOrEqual(perChunk(result.atLarger));
     expect(result.atPage.ms).toBeGreaterThan(0);
@@ -819,11 +782,11 @@ describe("the order of the rows of a status (RES-3)", () => {
       const author = sql
         .exec<{ account_id: string }>("SELECT account_id FROM statuses WHERE id = ?", id)
         .one().account_id;
-      // Hashtags by UTF-8 bytes: U+FFE0 before U+20000, which UTF-16 code units order the other way.
+      // U+FFE0 sorts before U+20000 by UTF-8 bytes; UTF-16 code units order them the other way.
       for (const name of ["\u{20000}b", "\uffe0a", "zc", "Ab"]) {
         sql.exec("INSERT INTO status_tags (status_id, name, public) VALUES (?, ?, 1)", id, name);
       }
-      // Attachments by position, then id: two at position 0, written with the higher id first.
+      // Two at position 0, written with the higher id first.
       const media = [nextId(), nextId(), nextId()];
       for (const [mediaId, position] of [
         [media[2]!, 0],
@@ -839,7 +802,6 @@ describe("the order of the rows of a status (RES-3)", () => {
           position,
         );
       }
-      // Mentions by account id, written in another order.
       for (const account of [f.mentioned[2]!, f.mentioned[0]!, f.mentioned[1]!]) {
         sql.exec(
           "INSERT INTO status_mentions (status_id, account_id, silent, requires_mention, author_id) VALUES (?, ?, 0, 0, ?)",
@@ -848,7 +810,7 @@ describe("the order of the rows of a status (RES-3)", () => {
           author,
         );
       }
-      // Own votes in the order they were cast, not by choice.
+      // In the order cast, not by choice.
       sql.exec(
         `INSERT INTO polls (status_id, options, tallies, multiple, votes_count, voters_count, expires_at)
 				VALUES (?, '["a","b","c"]', '[1,1,1]', 1, 3, 1, ?)`,
@@ -898,7 +860,7 @@ describe("a boost (R35)", () => {
       const own = build(sql, f, plain);
       const ofQuote = build(sql, f, { ...plain, kind: "boostOfQuote" });
       const target = build(sql, f, { ...plain, kind: "status" });
-      // A quote row attached to the boost itself, as a converted row may hold one.
+      // As a converted row may hold one.
       sql.exec(
         `INSERT INTO quotes (status_id, quoted_uri, quoted_status_id, quoted_account_id, state, updated_at)
 				SELECT ?1, uri, id, account_id, 'accepted', ?3 FROM statuses WHERE id = ?2`,
@@ -926,7 +888,7 @@ describe("a boost (R35)", () => {
       const before = present();
       const bound = () => boundsOf(state, f.viewer, [boost], 1).get(boost);
       const boundBefore = bound();
-      // The boost row's own attachment, mention, hashtag and poll, as a converted row may hold them.
+      // As a converted row may hold them.
       const author = sql.exec<{ a: string }>("SELECT account_id AS a FROM statuses WHERE id = ?", boost).one().a;
       sql.exec(
         `INSERT INTO media_attachments (id, account_id, status_id, position, type, url)
@@ -955,7 +917,6 @@ describe("a boost (R35)", () => {
     expect(shown.after.reblog).toEqual(shown.before.reblog);
     expect(shown.before.reblog).toMatchObject({ media_attachments: [{}, {}], tags: [{}, {}] });
     expect(shown.after).toEqual(shown.before);
-    // R counts no rows the presenter does not read.
     expect(shown.boundAfter).toBe(shown.boundBefore);
   });
 });
@@ -977,7 +938,7 @@ describe("the backstop (RES-3)", () => {
           viewer: true,
         }),
       );
-      // A plan whose target any chunk meets, as a missing term in R would make it: every status in one chunk.
+      // As a missing term in R would make it.
       const cap = 256 * 1024;
       const low = observedPresentation(state, f.viewer, ids, { target: Infinity, cap });
       const whole = observedPresentation(state, f.viewer, ids, ids.length);
@@ -1001,13 +962,11 @@ describe("the backstop (RES-3)", () => {
   }, 120_000);
 });
 
-// How many chunks statusStream plans for statuses of R `bounds`, in order: per window of 80, a chunk closes before the
-// status that would pass PAGE_CHUNKS' target.
+// Per window of 80, a chunk closes before the status that would pass PAGE_CHUNKS' target.
 function packed(bounds: readonly number[]): number {
   return packedChunks(bounds).length;
 }
 
-// The chunks packed() counts, each as the positions in `bounds` it holds.
 function packedChunks(bounds: readonly number[]): number[][] {
   const chunks: number[][] = [];
   for (let start = 0; start < bounds.length; start += 80) {
@@ -1027,12 +986,10 @@ function packedChunks(bounds: readonly number[]): number[][] {
 describe("query ceilings (RES-3)", () => {
   it("a context of 200 statuses reads its statuses in planned chunks", async () => {
     const { h, f } = await fixture();
-    // Without keywords: the filter level's preparation pass reads text 4 statuses at a time (TEXT_CHUNK), apart.
+    // The filter level's preparation pass reads text 4 statuses at a time (TEXT_CHUNK).
     await sql(h.store, "DELETE FROM filter_keywords");
     const counted = await countedContext(h.store, f, await sha256Hex(f.token));
-    // 200 candidates of a few KB of R each: one window of R per 80, each packed into chunks within PAGE_CHUNKS'
-    // target, each about 13 queries (the cards' among them), and three a chunk for its accounts' cached profile
-    // images, the viewer's feature_approval answers and the statuses' tagged collections.
+    // One window of R per 80, each about 13 queries a chunk and three more.
     expect(counted.windows).toBe(3);
     expect(counted.chunks).toBe(packed(counted.bounds));
     expect(counted.queries).toBeLessThanOrEqual(65 + 3 * counted.chunks);
@@ -1047,8 +1004,7 @@ describe("query ceilings of grouped notifications (RES-3)", () => {
     const tokenHash = await sha256Hex(f.token);
     const counted = await runInDurableObject(h.store, (_instance, state) => {
       const real = state.storage.sql;
-      // 80 favourite groups, each of one of alice's own statuses (a group's status is the owner's), by remote
-      // accounts.
+      // A group's status is the owner's.
       for (let i = 0; i < 80; i++) {
         const id = nextId();
         real.exec(
@@ -1086,9 +1042,6 @@ describe("query ceilings of grouped notifications (RES-3)", () => {
       }
       return {
         groups: (answer.notification_groups as unknown[]).length,
-        // The presenter's reads but its authors': R and the hydrate queries, each by its map's select list (the
-        // sample accounts of each group are read by the account map too, apart from the statuses, each read with
-        // its cached profile images and the viewer's feature_approval answers).
         queries: reads.filter(
           (query) =>
             query === statusRowBoundSql() ||
@@ -1101,8 +1054,7 @@ describe("query ceilings of grouped notifications (RES-3)", () => {
       };
     });
     expect(counted.groups).toBe(80);
-    // One window of R and one chunk of 80 small statuses (LARGE_ITEM_CHUNKS), where a chunk of one read each status
-    // apart, about 9 queries each.
+    // LARGE_ITEM_CHUNKS: a chunk of one would read each status apart, about 9 queries each.
     expect(counted.windows).toBe(1);
     expect(counted.chunks).toBe(1);
     expect(counted.queries).toBeLessThanOrEqual(12);
@@ -1150,8 +1102,7 @@ async function countedContext(store: StoreStub, f: Fixture, tokenHash: string) {
 }
 
 describe("stale statistics (RES-7)", () => {
-  // The aliases a presentation's statements give the tables that grow (statuses, accounts, media, polls, votes, filter
-  // rules): R names its CTEs t, x and k, which no scan of a table may hide behind, so each list is the statement's own.
+  // R names its CTEs t, x and k, which no scan of a table may hide behind.
   const presentationAliases = (query: string): string[] =>
     query.includes("filter_keywords k")
       ? ["k"]
@@ -1163,18 +1114,18 @@ describe("stale statistics (RES-7)", () => {
           "a",
           "au",
           "m",
-          // Each attachment's account (status-rows.ts MEDIA_COLUMN_MAP remote).
+          // status-rows.ts MEDIA_COLUMN_MAP remote.
           "md",
-          // Each status's app (status-rows.ts STATUS_FROM, statusesOfSql).
+          // status-rows.ts STATUS_FROM, statusesOfSql.
           "ap",
           "y",
           "v",
           "p",
           "fs",
           "ms",
-          // The moved-to accounts' local rows (accounts.ts movedOf).
+          // accounts.ts movedOf.
           "ml",
-          // The visibility rule's account lookups (audience.ts).
+          // audience.ts.
           "pa",
           "pc",
           "pda",
@@ -1184,8 +1135,7 @@ describe("stale statistics (RES-7)", () => {
           ...(query.includes("statuses t ") ? ["t"] : []),
         ];
 
-  // The visibility rule's account lookups whose aliases are also CTE names in the same statements (ps, pv), or not
-  // (pa), each by its named index: one search at least wherever the statement reads it.
+  // ps and pv are also CTE names in the same statements.
   function expectVisibilityLookups(query: string, plan: readonly string[]): void {
     for (const [named, search] of [
       ["main.accounts pa ", "SEARCH pa USING INDEX accounts_deleted (id=?)"],
@@ -1198,7 +1148,6 @@ describe("stale statistics (RES-7)", () => {
     }
   }
 
-  // Every statement a presentation runs (filters, R, the graph, the hydrate queries), with its plan and rows read.
   function plannedPresentation(state: DurableObjectState, viewer: string, ids: readonly string[]) {
     const plans: PlannedStatement[] = [];
     const db = new Db(plannedSql(state.storage.sql, /./, plans));
@@ -1215,9 +1164,7 @@ describe("stale statistics (RES-7)", () => {
     return { items, plans };
   }
 
-  // The graph's two arms, read by key, against the one statement they replace (an OR that the planner may only scan):
-  // the same rows for any answer, its ids repeated, boosts of one original, originals among the ids, and originals the
-  // viewer may not see (from an author they do not follow, or by direct message to someone else).
+  // The one statement the arms replace is an OR the planner may only scan.
   it("reads the rows the OR of the statuses and their visible originals read", async () => {
     const h = await community(["alice"]);
     const viewer = h.users.alice.id;
@@ -1308,8 +1255,6 @@ describe("stale statistics (RES-7)", () => {
     );
   }, 120_000);
 
-  // Statistics taken while the Store holds one account besides the viewer's and one poll: the author and poll lookups
-  // of the presentation and of R still seek by key once thousands of others arrive.
   it("seeks authors and polls by key, statistics taken with one author and one poll", async () => {
     const h = await community(["alice"]);
     const viewer = h.users.alice.id;
@@ -1320,7 +1265,6 @@ describe("stale statistics (RES-7)", () => {
       f.filter,
       viewer,
     );
-    // A boost of a quote: the boost, its original and the quoted status, all by the one author, and one poll.
     const base: Item = {
       kind: "boostOfQuote",
       text: 10,
@@ -1332,7 +1276,6 @@ describe("stale statistics (RES-7)", () => {
       viewer: true,
     };
     const ids = await runInDurableObject(h.store, (_instance, state) => [build(state.storage.sql, f, base)]);
-    // The original's poll alone (its votes with it): the quoted status's goes.
     await sql(
       h.store,
       "DELETE FROM polls WHERE status_id <> (SELECT reblog_of_id FROM statuses WHERE id = ?)",
@@ -1344,7 +1287,6 @@ describe("stale statistics (RES-7)", () => {
       capture: () => runInDurableObject(h.store, (_instance, state) => plannedPresentation(state, viewer, ids)),
       grow: async () => {
         await remoteAccounts(h, 100, 200);
-        // Other accounts' statuses with polls.
         await sql(
           h.store,
           `INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -1378,9 +1320,7 @@ describe("stale statistics (RES-7)", () => {
     }
   }, 60_000);
 
-  // Each attachment's account (MEDIA_COLUMN_MAP remote, which says whether its URLs are remote) is sought by key in the
-  // presenter's media read and in R alike, statistics taken with one author and its attachments, once thousands of
-  // accounts and their media arrive.
+  // MEDIA_COLUMN_MAP remote says whether an attachment's URLs are remote.
   it("seeks each attachment's account by key after the accounts and media outgrow the statistics", async () => {
     const h = await community(["alice"]);
     const viewer = h.users.alice.id;
@@ -1430,8 +1370,7 @@ describe("stale statistics (RES-7)", () => {
     }
   }, 60_000);
 
-  // Each status's app (statuses.application_id, migration 0064_status_applications) is sought by key in the presenter's
-  // status reads and in R alike, statistics taken with one app, once thousands of apps arrive.
+  // Migration 0064_status_applications.
   it("seeks each status's app by key after the apps outgrow the statistics", async () => {
     const { h, f } = await fixture({ apps: true });
     const local = { ...TINY, local: true, originalLocal: true, quotedLocal: true };
@@ -1452,11 +1391,9 @@ describe("stale statistics (RES-7)", () => {
     expect(after.items).toEqual(before.items);
     expect(after.items.map((item) => (item.reblog ?? item).application)).toEqual(kinds.map(() => null));
     const reading = after.plans.filter((p) => p.query.includes("oauth_clients ap"));
-    // The presentation's status rows (its graph, the quoted statuses) and R.
     expect(reading.map((p) => p.query === statusRowBoundSql())).toContain(true);
     expect(reading.length).toBeGreaterThan(1);
     for (const { query, plan } of reading) {
-      // Every occurrence of the join in the statement is a key lookup.
       const occurrences = query.split("oauth_clients ap").length - 1;
       const lookups = plan.filter((detail) =>
         /^SEARCH ap USING INDEX sqlite_autoindex_oauth_clients_1 \(id=\?\)( LEFT-JOIN)?$/.test(detail),
@@ -1469,8 +1406,7 @@ describe("stale statistics (RES-7)", () => {
     }
   }, 60_000);
 
-  // The OAuth admin's lookup for a local author (oauthAdmin) and its term in R scan only the operator-sized
-  // local_accounts, each account sought by key, once accounts outgrow the statistics.
+  // local_accounts is operator-sized.
   it("seeks the OAuth admin's accounts by key after the Store grows past its statistics", async () => {
     const { h, f } = await fixture({ admin: true });
     const ids = await runInDurableObject(h.store, (_instance, state) => [
@@ -1498,25 +1434,21 @@ describe("stale statistics (RES-7)", () => {
   it("reads statuses, media, votes and filters by key after the Store grows past its statistics", async () => {
     const { h, f } = await fixture();
     const base: Item = { kind: "status", text: 300, wide: true, mentions: 3, tags: 5, media: 2, poll: 3, viewer: true };
-    // Every kind four times: 16 statuses, past the filter text level's allowance, so its preparation pass runs too;
-    // of each kind one by an author moved to a remote account and one moved to a local one.
+    // 16 statuses pass the filter text level's allowance, so its preparation pass runs too.
     const kinds = ["status", "quote", "boost", "boostOfQuote"] as const;
     const moves = [{ moved: "remote" }, { moved: "local" }, {}, {}] as const;
     const ids = await runInDurableObject(h.store, (_instance, state) =>
       kinds.flatMap((kind) => moves.map((moved) => build(state.storage.sql, f, { ...base, kind, ...moved }))),
     );
     const other = await seedAccount(h.store, { username: "bob", email: "bob@example.com" });
-    // Statistics of a small Store, not taken again after it grows.
     const { before, after } = await staleStatistics(h, {
       capture: () => runInDurableObject(h.store, (_instance, state) => plannedPresentation(state, f.viewer, ids)),
       grow: async () => {
         await runInDurableObject(h.store, (_instance, state) => {
           const real = state.storage.sql;
-          // Unrelated statuses of every kind with their accounts, attachments, mentions, hashtags and polls.
           for (let i = 0; i < 400; i++) {
             build(real, f, { ...base, viewer: false, kind: kinds[i % 4]! });
           }
-          // Other voters of the presented polls, and earlier generations of the viewer's own votes.
           real.exec(
             `INSERT INTO poll_votes (poll_id, account_id, choice, generation, created_at)
 						SELECT p.status_id, a.id, 0, 0, ?1 FROM polls p CROSS JOIN accounts a
@@ -1534,7 +1466,6 @@ describe("stale statistics (RES-7)", () => {
 						SELECT poll_id, account_id, choice, 1, created_at FROM poll_votes WHERE account_id = ?1`,
             f.viewer,
           );
-          // Another user's filters, with keywords and statuses.
           for (let i = 0; i < 200; i++) {
             const filter = nextId();
             real.exec(
@@ -1564,11 +1495,10 @@ describe("stale statistics (RES-7)", () => {
     for (const [i, { query, plan, rows }] of after.plans.entries()) {
       expect(scansOf(plan, presentationAliases(query)), `${query}\n${plan.join("\n")}`).toEqual([]);
       expectVisibilityLookups(query, plan);
-      // Rows read stay flat as the Store grows: at most the entry past a range, where one now follows it.
+      // At most the entry past a range, where one now follows it.
       expect(rows - before.plans[i]!.rows, `${query}\n${plan.join("\n")}`).toBeLessThanOrEqual(ids.length);
     }
     const graph = after.plans.filter((p) => p.query.includes("b.reblog_of_id AS value"));
-    // The presentation's graph of each chunk and the filter text level's preparation pass.
     const bounds = await runInDurableObject(h.store, (_instance, state) => boundsOf(state, f.viewer, ids, 1));
     const chunks = packed(ids.map((id) => bounds.get(id)!));
     expect(graph).toHaveLength(1 + chunks);
@@ -1579,10 +1509,9 @@ describe("stale statistics (RES-7)", () => {
     const bound = after.plans.find((p) => p.query === statusRowBoundSql())!.plan;
     expect(bound).toContain("SEARCH b USING INDEX sqlite_autoindex_statuses_1 (id=?)");
     expect(bound).toContain("SEARCH w USING INDEX sqlite_autoindex_statuses_1 (id=?)");
-    // M's moved-to account, sought by its key.
     expect(bound).toContain("SEARCH m USING INDEX sqlite_autoindex_accounts_1 (id=?)");
     const moved = after.plans.filter((p) => p.query.includes(selectSql(MOVED_ACCOUNT_COLUMNS.columns)));
-    // One read of the moved-to accounts a chunk that holds a moved author (the first two of each kind's four).
+    // One read of the moved-to accounts a chunk that holds a moved author.
     const movedChunks = packedChunks(ids.map((id) => bounds.get(id)!)).filter((chunk) =>
       chunk.some((i) => i % moves.length < 2),
     );
