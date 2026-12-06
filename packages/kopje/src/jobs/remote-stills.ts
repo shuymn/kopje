@@ -10,33 +10,15 @@ import { remoteFileKey } from "../platform/media-files";
 import { type RemoteStillMaker, STILL_CALL_MS, type StillOutcome } from "../platform/media-transcoder";
 import type { StoreStub } from "../platform/store-client";
 
-// The remote stills' round (#1828 PR5; MEDIA-6, MEDIA-7, MEDIA-8 and RES-6 in docs/threat-model.md): at most one still a
-// cron tick, on its own (jobs/scheduled.ts scheduledRemoteStills), for a cached remote video or gifv the Store queued
-// (domain/remote-media.ts queueStill). Without the processor's binding or with MEDIA_STILL_MONTHLY_JOBS 0 it returns
-// before any Store call. Otherwise, each step started only when its budget fits what is left of STILL_ROUND_MS from the
-// round's start (which precedes the claim's Store time, so the record's Store fence, claimed_at + STILL_ROUND_MS, is
-// never the tighter one in the normal case):
-//   claim       claimRemoteStill (STORE_MS): one unit, the reservation, a fresh attempt, the lease (remote-media-stills.ts)
-//   make        StillMaker.remote on s:<token>:<attempt>, input remote/<token>/full (STILL_CALL_MS and its way back)
-//   check       verifyStill before any Images call (MEDIA-9), then Images' WebP and RGBA (stillPreview, at most two
-//               calls, IMAGES_MS, uncounted by IMAGES_MONTHLY_TRANSFORMS: the claim's unit covers them), the WebP held to
-//               stillWebpSize inside it before any put (MEDIA-6)
-//   admission   admitRemoteStill, the Worker's clock read before the call: its grant starts one put only within
-//               STILL_PUT_GRANT_MS of that reading, read again at the put's start, and with the invocation's env
-//               not in maintenance
-//   put         remote/<token>/s<attempt>, image/webp, a plain put (a key per attempt: nothing is adopted), within PUT_MS
-//   record      recordRemoteStill, the slot naming the still
-// and a failure settled once, with the disposition `disposition` gives (design 4.14), the lease kept only when the
-// container's stop is not known. Two Store calls are kept for the end: the record, and the failure after a refused
-// record. A put given up may still land: its key is one no row names, which the hourly sweep deletes (MEDIA-2).
+// The remote stills' round (MEDIA-6 to MEDIA-9, RES-6; docs/media-processor.md, "Remote stills"): at most one still a
+// cron tick for a cached remote video or gifv the Store queued, each step started only when its budget fits what is left
+// of STILL_ROUND_MS. A put given up may still land under a key no row names, which the hourly sweep deletes (MEDIA-2).
 
-// The admission's grant: a put starts only within this of the Worker's reading before the call (as AV_GRANT_MS).
+// As AV_GRANT_MS.
 export const STILL_PUT_GRANT_MS = 2_000;
-// A Store call of the round: the claim, the admission, the record or the failure.
 const STORE_MS = 5_000;
-// The still's call is STILL_CALL_MS (its object bounds it so), plus its way back over the RPC.
+// STILL_CALL_MS, which its object bounds, plus its way back over the RPC.
 const CALL_WAY_MS = 5_000;
-// Images' two calls, 10 s each.
 const IMAGES_MS = 20_000;
 const PUT_MS = 15_000;
 
@@ -47,21 +29,16 @@ export type RemoteStillsDeps = {
   build: string;
   store: StoreStub;
   bucket: Pick<R2Bucket, "put">;
-  // null without the processor's binding.
   stills: RemoteStillMaker | null;
   images: ImageCodec;
-  // MEDIA_STILL_MONTHLY_JOBS and REMOTE_MEDIA_CACHE_BYTES.
   budget: number;
   cap: number;
-  // The invocation's env holds it in maintenance (its snapshot, jobs/scheduled.ts remoteStillsDeps): rechecked right
-  // before the put.
+  // The invocation's fixed env, rechecked right before the put.
   maintenance: () => boolean;
   now: () => number;
 };
 
-// What a failed attempt is settled as: retried or parked (design 4.14), whether the lease is kept (the container's stop
-// unknown: a lost answer or an unconfirmed destroy), and whether it records an infrastructure failure of
-// still@standard-1 (the build's or the platform's evidence, which makes the profile due for a probe).
+// The lease is kept when the container's stop is unknown (a lost answer or an unconfirmed destroy).
 type Disposition = {
   outcome: "retry" | "park";
   keepLease: boolean;
@@ -69,7 +46,6 @@ type Disposition = {
   reason: string;
 };
 
-// The disposition of the container's answer for a still that failed (#1828 PR5 plan, 1.4).
 function disposition(out: Extract<StillOutcome, { ok: false }>): Disposition {
   const reason = out.failure;
   const settle = (outcome: "retry" | "park", infrastructure = false, keepLease = false): Disposition => ({
@@ -104,7 +80,6 @@ function disposition(out: Extract<StillOutcome, { ok: false }>): Disposition {
 }
 
 type RemoteStillsRound =
-  // No binding, or no budget: no Store call.
   | { status: "off" }
   | { status: "unclaimed"; claim: RemoteStillClaim }
   | { status: "recorded"; token: string; attempt: string; bytes: number }
@@ -113,7 +88,6 @@ type RemoteStillsRound =
       token: string;
       attempt: string;
       disposition: Disposition;
-      // The Store's answer to the failure, or null when it did not answer in time.
       settled: RemoteStillFailure | null;
     }
   // The record's answer did not come in time: committed or not, the Store decides (a repeat answers `recorded`).
@@ -126,7 +100,6 @@ export async function remoteStillsRound(deps: RemoteStillsDeps): Promise<RemoteS
   }
   const { build, now } = deps;
   const end = now() + STILL_ROUND_MS;
-  // The record's call and the failure's after it are kept from the work.
   const recordEnd = end - STORE_MS;
   const workEnd = recordEnd - STORE_MS;
   const store = <T>(call: () => Promise<T>, until: number): Promise<T> => {
@@ -185,10 +158,8 @@ export async function remoteStillsRound(deps: RemoteStillsDeps): Promise<RemoteS
     }
     return { status: "failed", token, attempt, disposition: settle, settled };
   };
-  // A retry whose container's stop is known (none started, or its stop confirmed): the lease goes with it.
   const retried = (reason: string) => fail({ outcome: "retry", keepLease: false, infrastructure: false, reason });
 
-  // ---- make
   const callEnd = admitted(STILL_CALL_MS + CALL_WAY_MS, workEnd, now);
   if (callEnd === null) {
     return retried("budget");
@@ -206,7 +177,6 @@ export async function remoteStillsRound(deps: RemoteStillsDeps): Promise<RemoteS
     return fail(disposition(out));
   }
 
-  // ---- check: the PNG before any Images call, then Images' WebP (held to stillWebpSize) and RGBA
   const png = out.png;
   if (verifyStill(png) !== null) {
     return fail({ outcome: "park", keepLease: false, infrastructure: true, reason: "verify" });
@@ -234,7 +204,6 @@ export async function remoteStillsRound(deps: RemoteStillsDeps): Promise<RemoteS
   }
   const webp = made.small.bytes;
 
-  // ---- admission, then the put within its grant
   if (admitted(STORE_MS + PUT_MS, workEnd, now) === null) {
     return retried("budget");
   }
@@ -274,7 +243,6 @@ export async function remoteStillsRound(deps: RemoteStillsDeps): Promise<RemoteS
     return retried("put");
   }
 
-  // ---- record
   let recorded: { status: "recorded" | "refused" };
   try {
     recorded = await store(

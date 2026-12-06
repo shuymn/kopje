@@ -31,38 +31,16 @@ import {
 } from "../platform/media-transcoder";
 import type { StoreStub } from "../platform/store-client";
 
-// The media processor's upload work and rounds (#1828; the PR4 plan's section 1.3 and section 3 "PR4-2").
-//
-// runUpload is an upload's D3-D7, run by the processor's Durable Object (src/media-processor.ts, UploadUnit) in the
-// alarm that started the job (S4), on the Durable Object's clock: the container started on the normalize profile and
-// ready, the input read once from incoming/<id> and streamed into /normalize with the work deadline the allocation
-// leaves (the still's cut, T_STILL of it held for a video's still), the output streamed through the verifier
-// (avVerifier, held to the declared duration) into two multipart uploads, originals/<id> and files/<token>/full, parts
-// written and not completed; for a video the container's still through verifyStill, the poster's Images charge
-// (TRANSFORMS_PER_POSTER, chargeAvPoster) and stillPreview (its blurhash given up at the preview stage's cut); then the
-// confirmed stop (D4); then each final write after its own grant (S5, D6), and completion (S6) or failure (S7, D7).
-// A failure before the writes stops the container first and records its cause: `refused` (the container refused the
-// input, or failed it as A5 states), `envelope`, `verifier` (the output refused: no upload is completed), `timeout` (a
-// stage cut passed before the job's deadline), `unavailable` (any other failure: the processor, R2, or an unconfirmed
-// stop). Nothing is retried. Every wait from the container's start to D4 (R2, the Store, the container: R9 chooses its
-// timing) goes through one race against the current stage's cut on the processor's clock (`race`): the input and the
-// reply by the work deadline (the still's cut), the multipart creations, the body and its parts by the transfer's cut,
-// and the still, the poster's charge and its preview by the preview's cut (transferCut, previewCut, allocated backwards from the
-// deadline: the transfer until T_FINISH before it, the optional preview T_PREVIEW from its start within the same
-// bound, skipped with less than T_PREVIEW_MIN left). A result that arrives at or after its cut is cleaned up when it
-// does (an upload aborted, a body cancelled, a Store answer ignored). Past a required wait's cut the container's requests
-// are aborted and the job ends as `timeout` (the Store records `deadline` instead once deadline_at has passed, K4); past
-// the poster's, the upload goes on with its poster.
-//
-// The rounds, each its own error boundary (jobs/scheduled.ts): the dispatch round (S12, S13), the probe round
-// (normalize@standard-4's activation probe when it is due), and the incoming/ orphan pass. Logs carry codes and stage
-// times, never a body (DATA-5).
+// The media processor's upload work and rounds (docs/media-processor.md, spec/media-upload). runUpload is an upload's
+// D3-D7 in the processor's alarm (S4), on its clock: every wait from the container's start to D4 races the current
+// stage's cut (`race`), and a result that arrives at or after its cut is cleaned up when it does. Nothing is retried.
+// The rounds (jobs/scheduled.ts): dispatch (S12, S13), the probe round and the incoming/ orphan pass. Logs carry codes
+// and stage times, never a body (DATA-5).
 
 const MIB = 1024 * 1024;
 // The multipart part size of the two output uploads (R2 parts but the last are of one size).
 const PART_BYTES = 8 * MIB;
 
-// The Store calls an upload makes, as the processor reaches the Store.
 type UploadStore = Pick<
   StoreStub,
   "chargeAvPoster" | "completeAvUpload" | "confirmAvWrite" | "failNormalize" | "recordMediaInfrastructureFailure"
@@ -75,20 +53,16 @@ export type UploadDeps = ContainerControl & {
   images: ImageCodec;
   monthlyTransforms: MonthlyTransforms;
   now: () => number;
-  // Resolves `ms` later on the processor's clock (scheduler.wait), for the cuts on the container's waits.
   wait: (ms: number) => Promise<void>;
 };
 
 export { R2_CALL_MS, STORE_CALL_MS } from "../domain/media-processing";
 
-// A wait on the container that reached its cut.
 class StageCut extends Error {}
 
 const CUT: unique symbol = Symbol("cut");
 
-// `work` raced against `end` on the processor's clock: its value, or CUT when the cut came first or `work` settled (or
-// rejected) at or after `end`. On CUT, `late` is attached to `work` itself, so a value that arrives after the cut, or
-// arrived with it before the timer ran, is cleaned up either way.
+// On CUT, `late` is attached to `work` itself, so a value that arrives after the cut is cleaned up either way.
 async function race<T>(
   deps: Pick<UploadDeps, "now" | "wait">,
   work: Promise<T>,
@@ -113,8 +87,6 @@ async function race<T>(
   return settled;
 }
 
-// A wait the job needs: past its cut, `cut` is aborted, which ends the container's requests and the bodies they
-// stream, and StageCut is thrown.
 async function bounded<T>(
   deps: Pick<UploadDeps, "now" | "wait">,
   work: Promise<T>,
@@ -130,8 +102,6 @@ async function bounded<T>(
   return settled;
 }
 
-// A job S4 started: its start_id, and its deadline on the processor's clock (the reading taken before S4 plus the time
-// left S4 answered).
 export type UploadJob = {
   id: string;
   token: string;
@@ -141,13 +111,11 @@ export type UploadJob = {
   deadline: number;
 };
 
-// Whether the container's stop was confirmed: the processor then deletes the input and confirms it (D8, D9).
 export type UploadEnd = { stopped: boolean };
 
 type Verified = { facts: AvFacts; parts: [R2UploadedPart[], R2UploadedPart[]] };
 type Preview = Size & { bytes: Uint8Array; blurhash: string | null };
 
-// D3-D7 of one started job (above). It never throws.
 export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<UploadEnd> {
   const allocation = allocate(
     job.endpoint,
@@ -155,10 +123,9 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
     job.deadline + (job.endpoint === "v1" ? T_REPLY : 0),
     job.inputBytes,
   );
-  // The two multipart uploads begun, by their fixed variant (what logs name: full's key holds the file token, DATA-5).
+  // By fixed variant, which logs name: full's key holds the file token (DATA-5).
   const uploads: { variant: "original" | "full"; upload: R2MultipartUpload }[] = [];
   const stage = { name: "start", at: deps.now() };
-  // Where the job is, for its log events: the stage and the time since it began.
   const at = () => ({ id: job.id, stage: stage.name, ms: deps.now() - stage.at });
   const fail = async (cause: ProcessorFailure) => {
     try {
@@ -172,8 +139,7 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
   const failLive = async () => {
     await race(deps, fail("unavailable"), deps.now() + STORE_CALL_MS);
   };
-  // Each multipart upload begun aborted at once, each awaited at most R2_CALL_MS; one that fails or does not answer
-  // is logged by the job's id and its variant, and left to the bucket's lifecycle rule.
+  // One that fails or does not answer within R2_CALL_MS is left to the bucket's lifecycle rule.
   const abortOne = async ({ variant, upload }: (typeof uploads)[number]) => {
     try {
       if ((await race(deps, upload.abort(), deps.now() + R2_CALL_MS)) === CUT) {
@@ -186,7 +152,6 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
   const abortUploads = async () => {
     await Promise.all(uploads.splice(0).map(abortOne));
   };
-  // A multipart upload begun by `end`; one whose creation answers at or after the cut is aborted when it does.
   const begin = async (
     variant: "original" | "full",
     key: string,
@@ -200,9 +165,7 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
     uploads.push({ variant, upload });
     return upload;
   };
-  // D4 and the aborts together, neither waiting on the other; then the cause: an unconfirmed stop records
-  // `unavailable` whatever the cause was, and ends the invocation.
-  // The container's output body until the verifier reads it: an exit before that cancels it, and its request with it.
+  // An unconfirmed stop records `unavailable` whatever the cause was.
   let unread: { file: ReadableStream<Uint8Array>; cut: AbortController } | null = null;
   const stopThen = async (cause: ProcessorFailure): Promise<UploadEnd> => {
     if (unread !== null) {
@@ -232,7 +195,6 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
     }
     stage.name = "input";
     stage.at = deps.now();
-    // Every wait from here while the container runs ends at a cut; past one, `cut` aborts what is still asked of it.
     const cut = new AbortController();
     const object = await bounded(deps, deps.bucket.get(incomingKey(job.id)), allocation.cuts.still, cut, (late) =>
       late?.body.cancel(),
@@ -256,7 +218,6 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
       }),
       allocation.cuts.still,
       cut,
-      // A successful reply at or past the cut: its body is cancelled when it arrives.
       (late) => (late.ok ? late.file.cancel().catch(() => {}) : undefined),
     );
     if (!result.ok) {
@@ -285,9 +246,7 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
     stage.name = "still";
     stage.at = deps.now();
     const previewEnd = previewCut(allocation, stage.at);
-    // The still and its preview are optional: begun only with T_PREVIEW_MIN left; past their cut the upload goes on with
-    // its poster, the container's still request aborted, and so it does when the still fails before it (a reply, a
-    // body or a read outside the still's contract). The activation probe holds the still to its contract instead.
+    // Optional: begun only with T_PREVIEW_MIN left; past its cut, or on its failure, the upload goes on with its poster.
     let preview: Preview | null = null;
     if (previewEnd - deps.now() >= T_PREVIEW_MIN) {
       const asked = result.still().catch((error: unknown) => {
@@ -306,7 +265,7 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
         preview = await poster(deps, job, previewEnd, png);
       }
     }
-    // D4: the container stops before any final write.
+    // D4.
     stage.name = "commit";
     stage.at = deps.now();
     if (!(await deps.stop())) {
@@ -372,8 +331,6 @@ function previewFacts({ width, height, blurhash }: Preview): NonNullable<AvFacts
   return { width, height, blurhash };
 }
 
-// S5 before one write: a grant counted on the processor's clock from the reading taken before the call, asked again
-// when it ran out before the write could start. False when refused (or the Store refuses writes).
 async function granted(deps: UploadDeps, job: UploadJob, write: AvWrite): Promise<boolean> {
   // Ends when S5 refuses, as it does from the job's deadline_at on the Store's clock (one media clock).
   for (;;) {
@@ -388,12 +345,9 @@ async function granted(deps: UploadDeps, job: UploadJob, write: AvWrite): Promis
   }
 }
 
-// The output through the verifier into both uploads, PART_BYTES a part, parts uploaded and not completed: the facts,
-// or the verifier's refusal (a refused stream, an early end or a length that differs from the declared one).
 async function verifyInto(
   result: Extract<NormalizeResult, { ok: true }>,
   [original, full]: [R2MultipartUpload, R2MultipartUpload],
-  // Each part write's wait, raced against the transfer's cut.
   within: <T>(write: Promise<T>) => Promise<T>,
 ): Promise<Verified | { rule: string }> {
   const { stream, verdict, abort } = avVerifier(result.type, result.length, { expectedDuration: result.duration });
@@ -464,11 +418,8 @@ async function verifyInto(
   return { rule: "kind" };
 }
 
-// A video's preview from its still: charged right before stillPreview, or none (the poster) when the budgets have no
-// room or Images does not make it. Images refusing a PNG verifyStill passed (9412, 9413, 9520) says the profile's
-// stills are not usable: recorded as an infrastructure failure, which has the probe round probe again; 9422 is not.
-// Every Store and Images call is raced against the preview's cut `end`: past it the poster stands, and an answer
-// settling at or past it is ignored, even before the timer fires.
+// Images refusing a PNG verifyStill passed (9412, 9413, 9520) is an infrastructure failure, which has the probe round
+// probe again; 9422 is not.
 async function poster(deps: UploadDeps, job: UploadJob, end: number, png: Uint8Array): Promise<Preview | null> {
   const charging: Promise<{ status: string }> = deps.store.chargeAvPoster(deps.build, {
     id: job.id,
@@ -500,24 +451,17 @@ async function poster(deps: UploadDeps, job: UploadJob, end: number, png: Uint8A
   return null;
 }
 
-// ---- The rounds
-
 export type MediaRoundDeps = {
   build: string;
   store: StoreStub;
   bucket: R2Bucket;
-  // null without the processor's binding.
   processor: UploadProcessor | null;
-  // MEDIA_UPLOAD_MONTHLY_JOBS.
   budget: number;
-  // The still maker (null without the binding), Images for its probe's still, and MEDIA_STILL_MONTHLY_JOBS.
   stills: Pick<StillMaker, "probe" | "probeInput"> | null;
   images: ImageCodec;
   stillsBudget: number;
 };
 
-// The dispatch round (S12 with S13): the Store's transitions, then a `run` for each pending upload it hands back
-// (under the same object name, with its teardown_id). Without the binding the Store's transitions still run.
 export async function mediaDispatchRound(deps: Pick<MediaRoundDeps, "build" | "store" | "processor">): Promise<void> {
   const round = await deps.store.mediaDispatchRound(deps.build);
   if ("status" in round) {
@@ -532,11 +476,8 @@ export async function mediaDispatchRound(deps: Pick<MediaRoundDeps, "build" | "s
   }
 }
 
-// The probe round: each profile's activation probe when it needs one for this build (the claim decides: no pass for
-// it, an infrastructure failure since, or an unverified pass past PROBE_RETRY_MS), only with the binding and that
-// profile's own budget positive (normalize@standard-4 MEDIA_UPLOAD_MONTHLY_JOBS, still@standard-1
-// MEDIA_STILL_MONTHLY_JOBS), so an instance that has not turned a kind on starts no container for it. One profile's
-// probe that throws does not keep the other's from running; the round then throws the first error.
+// Only with the binding and that profile's own budget positive, so an instance that has not turned a kind on starts no
+// container for it.
 export async function mediaProbeRound(deps: MediaRoundDeps): Promise<void> {
   const probes: (() => Promise<unknown>)[] = [];
   const { processor, stills } = deps;
@@ -555,13 +496,9 @@ export async function mediaProbeRound(deps: MediaRoundDeps): Promise<void> {
   }
 }
 
-// One R2 list page of incoming/.
 const INCOMING_PAGE = 1000;
 
-// The incoming/ orphan pass (hourly): the claim and its cursor, one list page of at most INCOMING_PAGE keys, the
-// Store's classification under the claim, the delete of the orphans, then the checkpoint, which wraps to the start
-// after the last page. A failed delete throws before the checkpoint, so the cursor stays; a round that dies between
-// its delete and its checkpoint is repeated harmlessly (the delete is idempotent).
+// A failed delete throws before the checkpoint, so the cursor stays; the delete is idempotent.
 export async function incomingOrphans(deps: Pick<MediaRoundDeps, "build" | "store" | "bucket">): Promise<void> {
   const claimed = await deps.store.incomingSweepClaim(deps.build);
   if (claimed.status !== "claimed") {

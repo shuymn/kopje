@@ -22,29 +22,10 @@ import type { StoreResolver, StoreStub } from "../platform/store-client";
 import type { DumpCursor } from "../platform/store-dump";
 import { StoreUnavailableError, toStoreUnavailable } from "../platform/store-errors";
 
-// The daily encrypted backup (docs/backup.md). Each 5-minute cron asks whether a backup is due or running, and if so
-// takes the runner lease (in the Store) and moves the run forward within one invocation deadline:
-//
-//   dump      the Store's dump (its chunked RPCs, the import format), age-encrypted as it streams into one S3
-//             multipart upload. The Store is frozen (readonly, inbound spooled) from dumpStart until the last chunk is
-//             read; then the job records which originals the dump references and ends the freeze at once. The freeze
-//             also ends on any failure (by opId, even when dumpStart's answer was lost) and by its lease if the Worker
-//             dies. age's stream state cannot be saved, so an interrupted dump is restarted, never continued.
-//   media     each referenced original not yet in this bucket, encrypted on its own; progress is in the Store's
-//             media index (backup_media) and the stage spans invocations. An original of at most STREAM_COPY_BYTES is
-//             read whole and put; a larger one (a video or audio file, #1828) streams through age into a multipart
-//             upload as the dump does, so what it holds is a part and a few chunks, whatever its size.
-//   index     the complete media index: every original the dump references, with its object and digests, or why it
-//             is missing.
-//   manifest  written last, with the digests of the dump and the index, so its presence marks a complete backup.
-//   retention keeps the newest BACKUP_RETENTION complete backups and deletes older ones, only under backups/.
-//
-// Fencing (OPS-5): every object a run writes is named <run id>/<attempt>, the attempt being the invocation that holds
-// the lease. An invocation that lost the lease can finish a request already in flight, but only into its own names,
-// never into objects another invocation recorded. Every Store write checks the lease in its transaction.
-//
-// Nothing is ever deleted from R2. Every byte sent to the bucket is ciphertext (DATA-4), and neither secrets nor error
-// messages reach logs, the saved state or health: failures are recorded as fixed reason codes (DATA-5, DATA-9).
+// The daily encrypted backup (docs/backup.md): dump, media, index, the manifest written last to mark a complete backup,
+// then retention. Every object a run writes is named <run id>/<attempt>, so an invocation that lost the lease writes
+// only into its own names (OPS-5). Every byte sent is ciphertext (DATA-4), and failures are fixed reason codes (DATA-5,
+// DATA-9). age's stream state cannot be saved, so an interrupted dump is restarted, never continued.
 
 const DUMP_NAME = "dump.kopje.age";
 const INDEX_NAME = "media-index.json.age";
@@ -59,26 +40,20 @@ const PART_BYTES = 8 * MIB;
 const CHUNK_BYTES = 4 * MIB;
 // The freeze lease, renewed by every dump chunk. It bounds how long a dead job keeps the Store frozen.
 const DUMP_LEASE_SECONDS = 180;
-// The runner lease, renewed by every save. It is the platform's wall-time limit of a cron invocation, so a live runner
-// never loses it between two saves (one request and its retries end by the invocation deadline).
+// The platform's wall-time limit of a cron invocation, so a live runner never loses it between two saves.
 const RUNNER_LEASE_MS = 15 * 60 * 1000;
 // Of the cron's 15 minutes of wall time; the reserve is kept for the last checkpoint and cleanup.
 const INVOCATION_MS = 13 * 60 * 1000;
 const RESERVE_MS = 60 * 1000;
-// Plaintext bytes one invocation may encrypt, to stay inside the cron's 30 seconds of CPU: age, both SHA-256 digests
-// and the copies cost about 4-6 ms of CPU per MiB measured on a 2026 desktop CPU (docs/backup.md), so this leaves room
-// for a slower machine. Media copying and the index wait for the next cron at the budget; a dump cannot be split, so a
-// dump larger than the budget fails as dump-too-large.
+// To stay inside the cron's 30 seconds of CPU (about 4-6 ms per MiB measured, docs/backup.md); a dump cannot be split,
+// so one larger fails as dump-too-large.
 export const WORK_BYTES = 512 * MIB;
 const MEDIA_PAGE = 100;
 export const MAX_MEDIA_PER_RUN = 2000;
 // An original is an image of at most 16 MiB (platform/images.ts) or a verified video or audio file of at most
 // AV_OUTPUT_LIMIT (platform/av-bytes.ts, below this); anything larger is not a Kopje upload.
 export const MAX_MEDIA_BYTES = 64 * MIB;
-// Originals larger than this are copied by streaming (copyStreamed) rather than read whole.
 export const STREAM_COPY_BYTES = 16 * MIB;
-// The stray multipart uploads a run lists and aborts (abortStrayUploads), and the listing pages it reads for them per
-// prefix, whatever those pages list; the lifecycle rule bounds what is left.
 export const MAX_STRAY_ABORTS = 100;
 export const MAX_STRAY_PAGES = 4;
 // Invocations that may die holding one run before it is recorded as failed.
@@ -130,13 +105,10 @@ class BackupError extends Error {
   }
 }
 
-// A simulated death of the Worker (deps.inject): it propagates past every cleanup.
 class Crash extends Error {}
 
-// Another invocation holds the run now; this one stops without recording anything.
 class LostRunner extends Error {}
 
-// The invocation deadline is near: the run is saved and continues at the next cron.
 class OutOfTime extends Error {}
 
 const SAFE_CODE = /^[a-z0-9-]{1,64}$/;
@@ -204,11 +176,9 @@ class BackupJob {
   readonly #store: StoreStub;
   readonly #s3: S3Client;
   readonly #log: LogSink;
-  // This invocation: the runner lease holder, and the attempt segment of every object name it writes.
   readonly #attempt = randomHex(8);
   readonly #partBytes: number;
   readonly #deadline: number;
-  // Plaintext bytes encrypted by this invocation.
   #work = 0;
   readonly #workLimit: number;
   readonly #maxMedia: number;
@@ -228,7 +198,6 @@ class BackupJob {
     this.#maxMedia = deps.maxMediaPerRun ?? MAX_MEDIA_PER_RUN;
   }
 
-  // Time left for requests, keeping the reserve for the last checkpoint and cleanup.
   #budget(): number {
     return this.#deadline - RESERVE_MS - this.#deps.now();
   }
@@ -341,8 +310,7 @@ class BackupJob {
     return last === undefined || utcDate(now) > last;
   }
 
-  // The bucket (endpoint, bucket, region, prefix) and the recipients: a run, and every media copy, is valid only for
-  // the fingerprint it was made under.
+  // A run, and every media copy, is valid only for the fingerprint it was made under.
   async #fingerprint(): Promise<string> {
     const { endpoint, bucket, region, prefix, recipients } = this.#config;
     return sha256Of(
@@ -350,7 +318,6 @@ class BackupJob {
     );
   }
 
-  // Saves a copy of the state if this invocation still holds the lease (checked in the Store), renewing it.
   async #save(
     mutate: (state: BackupState) => void,
     { release = false, pruneTo = null }: { release?: boolean; pruneTo?: string | null } = {},
@@ -458,11 +425,8 @@ class BackupJob {
     });
   }
 
-  // Multipart uploads under backups/ and media/ that no live invocation is writing: this one holds the lease, so any
-  // upload there is from an invocation that died or lost the lease. A media copy is recorded only once its upload
-  // completed, so no recorded object is an incomplete upload.
-  // Each prefix is listed on its own, so a listing that fails leaves the other's strays to be aborted; at most
-  // MAX_STRAY_ABORTS are listed and aborted a run, and the rest are left to the next.
+  // This invocation holds the lease, so any upload under backups/ and media/ is from one that died or lost it; a media
+  // copy is recorded only once its upload completed. At most MAX_STRAY_ABORTS a run.
   async #abortStrayUploads(): Promise<void> {
     let left = MAX_STRAY_ABORTS;
     for (const prefix of [backupPrefix(this.#config), mediaPrefix(this.#config)]) {
@@ -485,10 +449,8 @@ class BackupJob {
     }
   }
 
-  // Streams `next` through age into a multipart upload. Each part is preceded by a save, so a part is uploaded only
-  // while this invocation holds the lease. The plaintext counts toward the invocation's byte budget, and crossing it
-  // throws `overBudget()`. On failure, `release` runs first (the dump's freeze), then the stream is cancelled and the
-  // upload aborted.
+  // Each part is preceded by a save, so a part is uploaded only while this invocation holds the lease. On failure,
+  // `release` runs first (the dump's freeze).
   async #upload({
     key,
     next,
@@ -609,8 +571,6 @@ class BackupJob {
       const encoder = new TextEncoder();
       const pending: Uint8Array[] = [encoder.encode(started.headerLine)];
       let ended = false;
-      // The dump file, piece by piece: header, chunks, trailer. When the last chunk has been read, the originals
-      // it references are recorded and the freeze ends at once; the last chunk and the trailer are kept here.
       const next = async (): Promise<Uint8Array | null> => {
         const piece = pending.shift();
         if (piece !== undefined) {
@@ -687,8 +647,7 @@ class BackupJob {
       this.#log({ event: "kopje.backup.dump.uploaded", id: run.id, bytes: digest.size });
     } catch (error) {
       if (!(error instanceof Crash)) {
-        // Released at once, whatever failed; a no-op if the dump already finished. The handles stay in the run
-        // for the next invocation in case this fails too.
+        // Released at once, whatever failed; the handles stay in the run in case this fails too.
         await this.#store.dumpAbort(this.#build, opId).catch(() => {});
       }
       throw error;
@@ -718,7 +677,6 @@ class BackupJob {
     this.#log({ event: "kopje.backup.media.done", id: run.id, copied, total: this.#run().copied });
   }
 
-  // Copies one original, encrypted, to media/<run>/<attempt>/<key>.age, or records that R2 no longer has it.
   async #copyOriginal(run: BackupRun, row: MediaRow): Promise<void> {
     const object = await this.#env.MEDIA.get(row.source);
     let copy: ObjectDigest | null = null;
@@ -766,7 +724,6 @@ class BackupJob {
     };
   }
 
-  // The original as it streams from R2, through #upload. A body whose length differs from the size R2 states fails.
   async #copyStreamed(run: BackupRun, key: string, object: R2ObjectBody): Promise<ObjectDigest> {
     const reader = (object.body as ReadableStream<Uint8Array>).getReader();
     let read = 0;
@@ -801,7 +758,6 @@ class BackupJob {
           this.#fault("media-part");
         },
         recipients: run.recipients,
-        // copyOriginal admitted the object's size within the budget, and a body past its size is refused above.
         overBudget: () => new OutOfTime(),
       });
       this.#fault("media-copied");
@@ -811,7 +767,6 @@ class BackupJob {
     }
   }
 
-  // The complete media index of this run, streamed from backup_media.
   async #index(): Promise<void> {
     this.#fault("index-stage");
     this.#checkTime();
@@ -876,7 +831,6 @@ class BackupJob {
     const manifest = buildManifest(run, this.#attempt, result, index);
     const key = `${this.#runBase(run)}${MANIFEST_NAME}`;
     const ciphertext = await encryptBytes(run.recipients, new TextEncoder().encode(JSON.stringify(manifest)));
-    // The lease is checked right before the write.
     await this.#save(() => {});
     await this.#s3.put(key, ciphertext, "application/octet-stream");
     this.#fault("manifest-written");
@@ -928,10 +882,8 @@ class BackupJob {
     );
   }
 
-  // Keeps the newest `retention` complete backups: runs with at least one manifest, selected by manifest only. Every
-  // run older than the oldest one kept is deleted, complete or not; only the three object names this job writes, only
-  // under backups/, all manifests of a run first, so a half-deleted run never looks complete. The newest complete
-  // backup is never deleted (retention is at least 1). media/ is never deleted: the kept indexes refer to it.
+  // Every run older than the oldest kept is deleted, its manifests first, so a half-deleted run never looks complete.
+  // Only under backups/: media/ is never deleted, as the kept indexes refer to it.
   async #retention(): Promise<number> {
     const base = backupPrefix(this.#config);
     const runs = new Map<string, { manifests: string[]; others: string[] }>();
