@@ -174,7 +174,7 @@ async function checkLink(
 }
 
 // One round (above). A Store refusal (maintenance) surfaces as StoreUnavailableError: the claim, open, is claimed
-// again after its hold. Returns what it did, for the logs and tests.
+// again after its hold.
 export async function fieldLinksRound(env: Env, deps: FieldLinksDeps): Promise<FieldLinksRound> {
   const build = deps.build(env);
   const rpc = storeRpc(deps.store, env);

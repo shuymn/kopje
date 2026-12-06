@@ -14,7 +14,6 @@ import { isSnapshotKey, type RescuedSnapshot, sha256, type Snapshot, snapshotKin
 const NODEINFO_PATHS = new Set(["/.well-known/nodeinfo", "/nodeinfo/2.0", "/nodeinfo/2.1"]);
 const ACTOR_PATH = /^\/ap\/users\/[^/]+$/;
 
-// The snapshot key of a request, or null for requests that never have one.
 export function snapshotKey(url: URL): string | null {
   if (url.pathname === "/.well-known/webfinger") {
     const resource = url.searchParams.get("resource");

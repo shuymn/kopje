@@ -1,5 +1,5 @@
-// The shapes of compacted ActivityStreams JSON as remote objects are read (remote-status.ts, remote-emoji.ts): an
-// object, a value or an array of values, a type that may be a list, and an actor's `published` (railsTime).
+// The shapes of compacted ActivityStreams JSON as remote objects are read: an object, a value or an array of values, a
+// type that may be a list, and an actor's `published` (railsTime).
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -28,8 +28,8 @@ const RAILS_TIME = new RegExp(
 // `TimeZone#parse`, which reads the string with Date._parse and builds it with Ruby 4.0.9's `Time.new`, always with an
 // offset, 0 when the string gives none), on the forms of RAILS_TIME, as rubyTime builds it. The fraction is cut to
 // milliseconds, as the Store keeps them (Rails keeps microseconds). The instant as ISO 8601, or null for anything else:
-// a value that is not a string, another form (one only Rails reads, test/fixtures/rails-time.json,
-// docs/mastodon-deviations.md), a field `Time.new` refuses, or a string past DATE_PARSE_LIMIT UTF-16 code units.
+// a value that is not a string, another form (one only Rails reads, docs/mastodon-deviations.md), a field `Time.new`
+// refuses, or a string past DATE_PARSE_LIMIT UTF-16 code units.
 export function railsTime(value: unknown): string | null {
   if (typeof value !== "string" || value.length > DATE_PARSE_LIMIT) {
     return null;
@@ -61,7 +61,7 @@ type TimeFields = { year: number; month: number; day: number; hour: number; minu
 // (vtm_add_day for a day it crosses) before timegmw counts them linearly (a day past the month's end, hour 24 and
 // second 60 roll over; the image's time zone knows no leap second). vtm_add_day moves a day 31 of a shorter month to
 // day 32, which struct vtm's 5-bit `mday` holds as 0, the last day of the month before (`2020-04-31T23:59:60-00:01` is
-// 2020-03-31T00:01Z). test/fixtures/rails-time.json holds every such crossing.
+// 2020-03-31T00:01Z).
 function rubyTime(input: TimeFields, offsetMinutes: number | null): number | null {
   const t = { ...input };
   if (

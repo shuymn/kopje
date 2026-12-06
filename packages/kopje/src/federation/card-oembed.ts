@@ -16,10 +16,9 @@ import { cardImageSource } from "./link-details";
 import { webPageUrlRefusal } from "./web-page";
 
 // A link card's oEmbed endpoint, as Mastodon's FetchOEmbedService and FetchLinkCardService#attempt_oembed read it
-// (app/services/fetch_oembed_service.rb, fetch_link_card_service.rb:108-150, v4.5.11). Pure: the round
-// (link-cards.ts) fetches through the sink's JSON mode (web-page.ts fetchWebJson) and the Store keeps the endpoint
-// cache (domain/link-cards.ts). Rule ids: docs/mastodon-deviations.md, "Link previews"; the transition and conversion
-// tables of the card round (link-cards.ts).
+// (app/services/fetch_oembed_service.rb, fetch_link_card_service.rb:108-150, v4.5.11). Pure: the round (link-cards.ts)
+// fetches through the sink's JSON mode and the Store keeps the endpoint cache (domain/link-cards.ts). Rule ids:
+// docs/mastodon-deviations.md, "Link previews"; the transition and conversion tables of the card round (link-cards.ts).
 //   - discovery: the first <link> of the scan (its first CARD_SCAN.links) whose type is exactly application/json+oembed
 //     or text/json+oembed (no XML), its decoded href resolved against the page's final URL, http upgraded to https (the
 //     page is https); another scheme or a URL the sink refuses means no endpoint (declared: Mastodon tries it);
@@ -35,7 +34,6 @@ const DISCOVERED_TYPES = new Set(["application/json+oembed", "text/json+oembed"]
 const URL_REGEX = /=https?(?:%3A|:)(?:\/\/|%2F%2F)[^&]*/gi;
 const PLACEHOLDER = OEMBED_PLACEHOLDER.slice(1);
 
-// The endpoint a page declares (above), or null.
 export function discoverOembed(links: readonly PageLink[], finalUrl: string): string | null {
   const link = links.find((l) => l.type !== null && DISCOVERED_TYPES.has(l.type));
   if (link?.href === null || link?.href === undefined || railsBlank(link.href)) {

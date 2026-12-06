@@ -6,17 +6,15 @@ import { requestBudget } from "./loader";
 import { idOf, parseRemoteStatus } from "./remote-status";
 import type { ResolverDeps } from "./resolve";
 
-// The fetch of a remote poll's refresh on read (#1655; Mastodon 4.7.5's FetchRemotePollService, which fetches the
-// status's uri with allow_redirects: false and takes the document only when its id is that uri): one request for the
-// status's document after its reservation (domain/polls.ts reservePollRefresh), signed by the
-// reservation's signer (DATA-7: the instance actor for a public or unlisted status, the reader otherwise; the RFC 9421
-// retry of a 400 or 401 by the same key), within the request's fetch budget (RES-6), through the per-request memo of
-// createRemoteLoaders, never the cached signed loader (NET-4), at no redirect (a 3xx ends the load with
-// CappedFetchError). The document is read as JSON (parseRemoteStatus), so no JSON-LD context and no actor is
-// fetched. It is taken only when its id is the status's uri and its attributedTo the stored author's (ID-2, ID-6);
-// anything else, a failure of any kind included, is nothing fetched, and the reservation stays the attempt's record.
-// A Store refusal met on the way (the instance key's creation while writes are refused) is thrown, for the caller to
-// answer as it answers a refused refresh.
+// The fetch of a remote poll's refresh on read, as Mastodon 4.7.5's FetchRemotePollService (the status's uri with
+// allow_redirects: false, the document taken only when its id is that uri): one request after the reservation
+// (domain/polls.ts reservePollRefresh), signed by the reservation's signer (DATA-7), within the request's fetch budget
+// (RES-6), through createRemoteLoaders' per-request memo, never the cached signed loader (NET-4), following no
+// redirect (a 3xx ends the load with CappedFetchError). The document is read as JSON (parseRemoteStatus), so no
+// JSON-LD context or actor is fetched. It is taken only when its id is the status's uri and its attributedTo the
+// stored author's (ID-2, ID-6); anything else, any failure included, is nothing fetched, and the reservation stays the
+// attempt's record. A Store refusal on the way (the instance key's creation while writes are refused) is thrown, for
+// the caller to answer as a refused refresh.
 export type PollFetcher = (env: Env, reservation: PollReservation) => Promise<RemoteStatusInput | null>;
 
 export function createPollFetcher(deps: Omit<ResolverDeps, "requestJobs">): PollFetcher {
