@@ -8,8 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { INPUTS, inputDigest } from "../bench/migration-cpu/inputs.mjs";
 
-// The input digest of a measure of the upgrade's steps (bench/migration-cpu/inputs.mjs, #1761): over a fixture
-// repository, a byte changed in any input changes it, a change elsewhere does not, and the command prints it.
+// bench/migration-cpu/inputs.mjs.
 
 const SCRIPT = fileURLToPath(new URL("../bench/migration-cpu/inputs.mjs", import.meta.url));
 const GIT = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
@@ -64,7 +63,6 @@ describe("the input digest", () => {
       const changed = commit(`change ${path}`);
       expect(inputDigest(repo, changed)).not.toBe(inputDigest(repo, base));
       write(path, `${path}\n`);
-      // The same inputs again, in another commit: the same digest.
       expect(inputDigest(repo, commit(`restore ${path}`))).toBe(inputDigest(repo, base));
     });
   }

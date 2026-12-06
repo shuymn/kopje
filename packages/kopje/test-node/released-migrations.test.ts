@@ -8,9 +8,7 @@ import { describe, expect, it } from "vitest";
 import { releasedMigrations } from "../scripts/released-migrations.mjs";
 import { gitFixture } from "./git-fixture.js";
 
-// A released migration is never changed (scripts/released-migrations.mjs): every .sql file under
-// packages/kopje/migrations/ in any kopje-v* tag stays in the working tree with the same bytes. Each case drives a real
-// repository with kopje-v* tags, laid out as the repository is.
+// Each case drives a real repository with kopje-v* tags, laid out as the repository is.
 
 const CLI = fileURLToPath(new URL("../scripts/released-migrations.mjs", import.meta.url));
 

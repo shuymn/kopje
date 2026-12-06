@@ -6,8 +6,6 @@ import { describe, expect, it } from "vitest";
 import { fedifyUsage } from "../lint/fedify-usage.js";
 import { parse, sources } from "./source-scan.js";
 
-// The kopje/fedify-usage rule (lint/fedify-usage.js): the sources never send or queue through Fedify, verify author
-// proofs in author-proof.ts only, and sign Linked Data in ld-sign.ts only.
 RuleTester.describe = describe;
 RuleTester.it = it;
 

@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { jsonRefusal, jsonTextMalformed, MAX_JSON_DEPTH, MAX_JSON_NODES } from "../src/platform/json-bounds.js";
 import verdicts from "../test/fixtures/json-surrogates/verdicts.json" with { type: "json" };
 
-// The JSON walk's refusal of unpaired surrogates (#1718) on Node, beside the Workers runtime's check in
-// test/inbox-json.test.ts: String.prototype.isWellFormed, and the walk over every string and key.
+// The JSON walk's refusal of unpaired surrogates on Node, beside the Workers runtime's check in
+// test/inbox-json.test.ts.
 
 // JSON texts as a remote sends them, each escape written out.
 const parse = (text: string): unknown => JSON.parse(text);

@@ -5,11 +5,10 @@ import { describe, expect, it } from "vitest";
 import { createKopjeDatabase } from "../cli/lib/cutover/kopje-db.js";
 import { countingInstr } from "./instr-counter.js";
 
-// The no-block fast path of R38's domain coverage (audience.ts guardedSql), by what SQLite executes: the walk of a
-// host's suffixes calls instr() at every label, so the calls of a counting instr() (instr-counter.ts) are the execution
-// measure. Each projection's values are read in full. This pins that no host is walked without a suspend block; it cannot tell the CASE from an AND here: node's
-// SQLite (3.53) skips the walk's EXISTS under a false AND, where the sqlite3 3.51 shell ran it (31,042 against 178,042
-// virtual machine steps over 1,000 accounts), so the CASE is what holds on either.
+// The no-block fast path of R38's domain coverage (audience.ts guardedSql), measured by the instr() calls of the
+// suffix walk (instr-counter.ts), each projection's values read in full. This pins that no host is walked without a
+// suspend block; it cannot tell the CASE from an AND here: node's SQLite (3.53) skips the walk's EXISTS under a false
+// AND, where the sqlite3 3.51 shell ran it, so the CASE is what holds on either.
 
 const ACCOUNTS = 200;
 
