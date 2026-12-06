@@ -157,12 +157,33 @@ protocol-visible data is a departure from Mastodon, decided as [mastodon-deviati
 
 ## Documents and comments
 
-Each kind of fact has one home, and the other side points at it. A passage follows this when it is next touched.
+Code, types, tests and lint rules hold what the code does; prose holds only what they cannot. Each fact has one home,
+and the other side points at it. A passage follows this when it is next touched.
 
-- **A rule** lives in a document under its ID. A comment carries the ID and only what is local to that code.
-- **A mechanism** lives in its module's header. A document points at the module and keeps what an operator or a
-  reviewer needs without the code: limits, timings, accepted risks.
+**Comments.** Code carries none by default. An invariant is a type (a branded id such as `VisibleStatusId`), a
+constant, a CHECK constraint, a rule in `lint/` or a test. A comment is one of:
+
+- a directive with its reason (`oxlint-disable-next-line <rule> -- <reason>`, `@ts-expect-error <reason>`);
+- a rule citation: the id of a threat-model invariant, a visibility rule or a Mastodon deviation, which
+  `test-node/docs-ids.test.ts` checks, with at most one line on what is local to this code;
+- a trap: one or two lines on an outside behaviour the code depends on that no type or test can pin (Mastodon, a
+  client, a remote server, workerd, SQLite, Fedify, a specification), with its reference.
+
+A module header, when present, says in a line or two what the module owns and which documents it implements. A
+comment restates neither a document nor the code, and a change's history stays in git and `CHANGELOG.md`.
+
+**Documents.** `docs/` holds what a reader needs without the code: Mastodon-visible behaviour and its departures,
+security invariants, visibility rules, limits and their reasons, accepted risks, and operator steps and values.
+
+- **A rule** lives in a document under its id. Code cites the id.
+- **A mechanism** lives in the code and its tests. A document names the module and keeps what an operator or a
+  reviewer needs without the code: limits, timings, accepted risks. Helper names, call and lock order, queue steps and
+  how a bug was found stay out.
 - **An inventory** lives in the code's data structure. Prose names the structure.
 - **A number** is written as its constant's name, with the value only where a check ties the two.
+- **A decision** states the product reason that settles it: security, Mastodon compatibility, a platform limit or an
+  operator need. A choice made for now (a tuned value, an answer given in passing) says so and names what reopens it.
+- **A paragraph or list item** makes one point and stays under about 1,000 characters, so a person can read the
+  document through.
 - Two exceptions: the [threat model](threat-model.md) keeps complete invariant statements and their citations, and the
   operator documents keep values, because their readers do not have the code.

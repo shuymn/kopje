@@ -54,8 +54,8 @@ Paths in this section are under `packages/kopje/`.
 - **Visibility.** Who may see what, and who is addressed, is decided in `src/domain/audience.ts`
   (`docs/visibility.md`).
 - **Security.** Changes keep the invariants in `docs/threat-model.md`.
-- **Engineering.** Code and tests follow `docs/engineering.md`: fences, rounds, bounds, stored values, queries and
-  concurrency tests.
+- **Engineering.** Code and tests follow `docs/engineering.md`: fences, rounds, bounds, stored values, queries,
+  concurrency tests, and what goes in a comment or a document.
 - **Public pages.** `docs/web-pages.md`.
 - **Changelog and releases.** `RELEASING.md`.
 - **Style.** oxfmt (`.oxfmtrc.json`: its defaults with 120 columns, and sorted imports) and oxlint (`.oxlintrc.json`).
