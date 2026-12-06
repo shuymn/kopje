@@ -40,8 +40,7 @@ import { community, remoteAccount, seedStatus, type SeedStatus } from "./status-
 import { accessibleName, attr, one, parseHtml, query, text } from "./web-dom";
 import { render } from "./web-fixtures";
 
-// The profile's tabs: Posts with boosts (VIS-6) and pins, Posts and replies, Media and a featured hashtag's posts,
-// each an anonymous page (VIS-4) paged both ways by status id.
+// VIS-4, VIS-6.
 
 type Harness = Awaited<ReturnType<typeof community>>;
 
@@ -56,10 +55,8 @@ const TABS: Record<TabName, { path: string; tab: ProfileTab }> = {
 
 const SITE: Site = { domain: "kopje.test", documents: { privacyPolicy: false, termsOfService: false } };
 
-// A seeded status as a page shows it: the link of its card (a boost's original's), and the tabs that list it.
 type Seed = { id: string; href: string; tabs: TabName[] };
 
-// The page a URL of alice's names, as the route reads it.
 function tabOf(url: URL): ProfileTab {
   const rest = url.pathname.replace(/^\/@alice/, "");
   if (rest === "") {
@@ -75,7 +72,6 @@ function tabOf(url: URL): ProfileTab {
   return { kind: "tagged", tag: decodeURIComponent(tagged[1]!) };
 }
 
-// A walk of the read within `answerBytes`, rendered as the route renders it; each answer within its budget.
 function within(h: Harness, answerBytes: number) {
   return async (path: string) => {
     const url = new URL(path, "https://kopje.test");
@@ -105,12 +101,12 @@ function within(h: Harness, answerBytes: number) {
   };
 }
 
-// Seeds statuses in time order, one second apart, and records how each shows.
+// One second apart.
 function seeder(h: Harness) {
   let published = NOW - 86_400_000;
   const seeds: Seed[] = [];
-  // Hidden by their visibility, so never a candidate: no page names them. Hidden only by availability (a boost of an
-  // unavailable account's post): a candidate, whose id a pager may name, never a card.
+  // Hidden by visibility: never a candidate, so no page names them. Hidden only by availability: a candidate whose id a
+  // pager may name, never a card.
   const hidden: string[] = [];
   const unavailable: string[] = [];
   const add = async (
@@ -149,11 +145,7 @@ async function replyOf(h: Harness, reply: string, partner: string) {
   await sql(h.store, "UPDATE statuses SET in_reply_to_account_id = ? WHERE id = ?", partner, reply);
 }
 
-// alice's statuses of every kind a tab lists or leaves out, with hidden ranges longer than a candidate window (60):
-// her originals, some with media and some with #cats; self-replies and replies to bob; boosts of public originals of
-// bob (local) and carol (remote); boosts of a suspended account's and of a blocked domain's posts, 200 in a row (the
-// Posts tab's candidates, so its windows pass empty); 130 private posts in a row, and direct and limited ones; a boost
-// of a private original; pins, one of them private.
+// Hidden ranges longer than a candidate window (60), so the Posts tab's windows pass empty.
 async function world() {
   const h = await community(["alice", "bob"]);
   const { alice, bob } = h.users;
@@ -262,7 +254,7 @@ async function world() {
     }
     previous = id;
   }
-  // Pins, newest pin first: the order they were pinned in, reversed.
+  // Newest pin first: the order they were pinned in, reversed.
   await pinStatuses(h.store, alice.id, pinned);
   const pins = pinned
     .toReversed()
@@ -282,17 +274,12 @@ describe("the profile tabs", () => {
       expect([name, walked.down]).toEqual([name, expected]);
       expect([name, walked.up]).toEqual([name, expected]);
       if (name === "posts") {
-        // The 200 boosts of unavailable accounts' posts pass more than one window (60) with nothing shown, and
-        // each such page still links on.
         expect(walked.sizes.join(" ")).toMatch(/\b0 0\b/);
       }
-      // Pins on the Posts tab's first page only, and in the list too.
       expect([name, walked.pins]).toEqual([name, name === "posts" ? w.pins : []]);
       for (const pin of walked.pins) {
         expect(expected).toContain(pin);
       }
-      // The whole HTML of every page names nothing hidden by visibility, and no card names a boost of an
-      // unavailable account's post.
       for (const html of walked.pages) {
         for (const id of [...w.hidden, ...w.hiddenOriginals]) {
           expect(html.includes(id) ? `${name}: ${id}` : null).toBeNull();
@@ -309,14 +296,11 @@ describe("the profile tabs", () => {
   }, 300_000);
 });
 
-// A post of `chars` characters of content.
 const sized = (chars: number, label: string) => `<p>${label} ${"x".repeat(chars)}</p>`;
 
 describe("the profile tabs within a page budget", () => {
-  // A budget that holds the account and about 25 kB: small posts (about 2 kB of JSON) fill a page before 20, so pages
-  // are cut by bytes, underfilled; large ones (about 30 kB) are stubbed when they come first and end a page when they
-  // come later. A large boost is stubbed by its original; of three pins, the second does not fit and ends them,
-  // strictly.
+  // Small posts (about 2 kB of JSON) fill a page before 20; large ones (about 30 kB) are stubbed when they come first and
+  // end a page when they come later; of three pins, the second does not fit and ends them, strictly.
   it("walks every tab to both ends through byte cuts and stubs, and admits pins strictly", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -388,12 +372,10 @@ describe("the profile tabs within a page budget", () => {
       const expected = s.expected(name);
       expect([name, walked.down]).toEqual([name, expected]);
       expect([name, walked.up]).toEqual([name, expected]);
-      // Cut by bytes: pages that link on with fewer than 20.
       expect([name, walked.sizes.slice(0, -1).some((size) => size > 0 && size < PROFILE_PAGE_SIZE)]).toEqual([
         name,
         true,
       ]);
-      // The pins that fit before the one that does not, on the Posts tab's first page.
       expect([name, walked.pins]).toEqual([name, name === "posts" ? [`/@alice/${pinned[2]!}`] : []]);
       const stubs = walked.pages.flatMap((html) =>
         query(one(parseHtml(html), "main"), "article")
@@ -402,7 +384,6 @@ describe("the profile tabs within a page budget", () => {
       );
       expect([name, stubs.length > 0]).toEqual([name, true]);
       if (name === "posts") {
-        // The large boost is stubbed by its original, on another server.
         expect(stubs).toContain(remoteStub);
       }
     }
@@ -410,11 +391,8 @@ describe("the profile tabs within a page budget", () => {
 });
 
 describe("the profile tabs at large posts (RES-3)", () => {
-  // Inputs at their cap: the account's bio and display name; PIN_LIMIT pins; each post's, pin's and boosted
-  // original's emoji, with an eighth of its content, poll and attachments' bounds (pageStatus, about 0.13 MB of JSON
-  // each, so a page of them passes WEB_PAGE_BYTES); every other post a reply to the one before, so pages reserve
-  // parent links. Not at its cap: a post's unit maximum (a quote of a quote, the maxima test in
-  // status-bounds.test.ts), which no admission figure here depends on.
+  // pageStatus is about 0.13 MB of JSON each, so a page of them passes WEB_PAGE_BYTES; every other post replies to the one
+  // before, so pages reserve parent links. A post's unit maximum is status-bounds.test.ts's.
   it("keeps every real RPC answer within WEB_PAGE_BYTES with pins and boosts, and every walk advances", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -453,8 +431,7 @@ describe("the profile tabs at large posts (RES-3)", () => {
         }
         expect(jsonBytes(read)).toBeLessThanOrEqual(WEB_PAGE_BYTES);
         if (cursor === null) {
-          // The pins that fit beside the account at its caps, newest pin first: a prefix of them, cut by
-          // WEB_PAGE_BYTES before the last.
+          // A prefix of the pins, cut by WEB_PAGE_BYTES before the last.
           const shown = read.pins.map((pin) => pin.id);
           if (name === "posts") {
             expect(shown.length).toBeGreaterThan(0);
@@ -471,7 +448,6 @@ describe("the profile tabs at large posts (RES-3)", () => {
   }, 300_000);
 });
 
-// alice with exactly two full pages of public posts, oldest first.
 async function twoFullPages() {
   const h = await community(["alice"]);
   const ids: string[] = [];
@@ -523,7 +499,6 @@ describe("the profile tabs as pages", () => {
         ].map(([href, label]) => [href, label, href === current[name] ? "page" : null]),
       );
     }
-    // The component alone: one link a section, the current one marked, and none when no section is current.
     const tabs = async (items: { href: string; text: string; current: boolean }[]) =>
       parseHtml(await render(jsx(Tabs, { label: "Sections", items })));
     const none = await tabs([
@@ -568,15 +543,12 @@ describe("the profile tabs as pages", () => {
         ),
       };
     };
-    // No media: nothing either way.
     expect(await parts("/@alice/media")).toEqual({ empty: ["No posts yet."], cards: 0, pager: [] });
-    // Past the oldest (no pager links there): only its pager, back to the posts above it.
     expect(await parts(`/@alice?max_id=${ids[0]!}`)).toEqual({
       empty: [],
       cards: 0,
       pager: [["Newer posts", `/@alice?min_id=${(BigInt(ids[0]!) - 1n).toString()}`]],
     });
-    // Above the newest: only its pager, to the first page.
     expect(await parts(`/@alice?min_id=${ids.at(-1)!}`)).toEqual({
       empty: [],
       cards: 0,
@@ -585,20 +557,17 @@ describe("the profile tabs as pages", () => {
   });
 
   it("offers a side only when a post lies there, at both ends of exact pages", async () => {
-    // Exactly two full pages, so each end is reached by a full page, by either cursor.
     const { h, ids } = await twoFullPages();
     const pager = async (path: string) => {
       const page = shownFeed(await (await h.request(path)).text());
       return { items: page.items.length, newer: page.newer, older: page.older };
     };
     expect(await pager("/@alice")).toEqual({ items: 20, newer: null, older: `/@alice?max_id=${ids[20]!}` });
-    // The oldest posts, below max_id: no older page.
     expect(await pager(`/@alice?max_id=${ids[20]!}`)).toEqual({
       items: 20,
       newer: `/@alice?min_id=${ids[19]!}`,
       older: null,
     });
-    // The newest posts, above min_id: no newer page.
     expect(await pager(`/@alice?min_id=${ids[19]!}`)).toEqual({
       items: 20,
       newer: null,
@@ -610,8 +579,7 @@ describe("the profile tabs as pages", () => {
   });
 
   it("walks back from an empty page past either end through every page, to a full page at the other", async () => {
-    // Exactly two full pages. Past the oldest, the newer page starts at the page's own cursor, so walking back passes
-    // over nothing (the first page there would skip the second); past the newest, the older page is the first page.
+    // Past the oldest, the newer page starts at the page's own cursor, so walking back passes over nothing.
     const { h, ids } = await twoFullPages();
     const expected = ids.toReversed().map((id) => `/@alice/${id}`);
     const pastOldest = await walk(viaRoute(h), `/@alice?max_id=${ids[0]!}`);
@@ -629,8 +597,7 @@ describe("the profile tabs as pages", () => {
 
 describe("the profile tabs at the lowest ids", () => {
   it("walks both ways through statuses imported with ids from 0, and offers no page below 0", async () => {
-    // A restored Store may hold ids from 000000000000000000 (the schema allows it): two full pages end at id 0, so
-    // an older link there would open an empty page whose newer link could only be the first page, past the second.
+    // The schema allows ids from 000000000000000000, as a restored Store may hold.
     const h = await community(["alice"]);
     await sql(
       h.store,
@@ -659,7 +626,7 @@ describe("the newest-first pager", () => {
       [{ minId: "3" }, paging("9", "5", true), "/p?min_id=9", "/p?max_id=5"],
       [{ minId: "3" }, paging("9", "5", false), null, "/p?max_id=5"],
       [{ minId: "3" }, paging(null, null, false), null, "/p"],
-      // Nothing lies below id 0: no older page is offered at it, from either direction.
+      // Nothing lies below id 0.
       [null, paging("9", "0", true), null, null],
       [{ maxId: "20" }, paging("9", "000000000000000000", true), "/p?min_id=9", null],
       [{ minId: "3" }, paging("9", "0", true), "/p?min_id=9", null],
@@ -670,19 +637,11 @@ describe("the newest-first pager", () => {
   });
 });
 
-// The walk's statements, the pins', those over its candidates by key (the conditions' and the rule's), and the
-// account's (the page's account by username, the presenter's by id).
 const WALK =
   /FROM (?:main\.)?statuses s\b|status_pins|FROM json_each\(\?\d\) c\s+CROSS JOIN (?:main\.)?statuses s\b|\baccounts a\b/;
 
 describe('the profile tabs’ reads (RES-7, docs/visibility.md "Read bounds")', () => {
-  // Each tab's statements on statuses and accounts, and those over the candidates by key (the conditions' and the
-  // rule's), with statistics taken before the Store grew: the account's walk seeks statuses_account (or its originals'
-  // index) from the cursor, no statement scans statuses, accounts or their local rows, status_tags or
-  // media_attachments, the page's account is found by its username and presented by its key with its local row, and a
-  // page below a fixed cursor reads the same rows with 20 or 2,000 newer posts (of every kind the tabs filter) above it,
-  // the growth of growConditionWorld (rows each condition rejects, unrelated accounts, media and hashtags) and 600 more
-  // accounts, half of them local.
+  // Statistics taken before the Store grew (growConditionWorld and 600 more accounts, half of them local).
   it("seek from the cursor through the account’s index, with stale statistics", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -726,8 +685,8 @@ describe('the profile tabs’ reads (RES-7, docs/visibility.md "Read bounds")', 
         });
         expect(run.page.status).toBe("ok");
         for (const statement of run.plans) {
-          // A bare SCAN l is OAUTH_ADMIN_HEAP_SQL's count over every local account (admin-authority.ts), which runs only
-          // with admin_email set; a local row joined to its account is SCAN l LEFT-JOIN.
+          // A bare SCAN l is OAUTH_ADMIN_HEAP_SQL's count over every local account (admin-authority.ts), which runs only with
+          // admin_email set.
           const scans = scansOf(statement.plan, [...WALKED_TABLES, "a", "l"]).filter((detail) => detail !== "SCAN l");
           expect([name, scans]).toEqual([name, []]);
         }

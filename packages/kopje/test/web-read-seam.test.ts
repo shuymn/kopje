@@ -32,10 +32,6 @@ import { attr, one, parseHtml, query, text } from "./web-dom";
 import { render } from "./web-fixtures";
 import { countedHarness, olderOf, postsTab, signIn } from "./web-helpers";
 
-// The read seam of the public pages: one Store call a page, the site facts with it, the composite budget and its
-// stubs, parent links an anonymous viewer may see, the HTML 404 for every page shape no route serves, and the
-// stylesheet preload.
-
 type Harness = Awaited<ReturnType<typeof community>>;
 
 function statusPath(status: Record<string, unknown>): string {
@@ -53,7 +49,6 @@ describe("one Store call a page", () => {
     const path = statusPath(status);
     // A reply, so the status page reads its replies and the reply's page its ancestors, in the same one call.
     const reply = await post(h, alice, { status: "a reply", in_reply_to_id: status.id });
-    // Each page, its answer and the calls it makes.
     const expected: [string, number, string[]][] = [
       ["/", 302, []],
       ["/about", 200, ["webAbout"]],
@@ -146,7 +141,6 @@ describe("headers", () => {
       expect([path, response.headers.get("link")]).toEqual([path, preload]);
       expect(response.headers.get("cache-control"), path).toBe(cache);
       expect(response.headers.get("vary"), path).toBe(vary);
-      // The page links the stylesheet its header preloads.
       expect(
         [...html.matchAll(/<link rel="stylesheet" href="([^"]*)"/g)].map((m) => m[1]),
         path,
@@ -156,7 +150,7 @@ describe("headers", () => {
           "default-src 'none'; script-src https://kopje.test/assets/embed-status.js; style-src 'self'; img-src 'self' https:; media-src 'self' https:; form-action 'self'; base-uri 'none'",
         );
       } else if (path === "/@alice" || path === statusPath(status)) {
-        // The pages that load the L1 bundle: web-pages.test.ts pins each page type's policy.
+        // web-pages.test.ts pins each page type's policy.
         expect(response.headers.get("content-security-policy"), path).toMatch(/^default-src 'none'; script-src /);
       } else if (cookie === null) {
         expect(response.headers.get("content-security-policy"), path).toBe(
@@ -174,13 +168,11 @@ describe("headers", () => {
   it("serves the same page with and without a session", async () => {
     const h = await community(["alice"]);
     const status = await post(h, h.users.alice, { status: "hello" });
-    // What only the session's own account may see: a page that read as the session would show these.
     const own = await post(h, h.users.alice, { status: "only for followers", visibility: "private" });
     await post(h, h.users.alice, { status: "only for the mentioned", visibility: "direct" });
     await post(h, h.users.alice, { status: "a private reply", visibility: "private", in_reply_to_id: own.id });
     await setSetting(h.store, "privacy_policy", "<p>Policy</p>");
     const browser = await signIn(h);
-    // The session is the author's: the API shows it the private post.
     expect((await h.request(`/api/v1/statuses/${own.id}`, bearer(h.users.alice.token))).status).toBe(200);
     for (const path of [
       "/",
@@ -242,8 +234,7 @@ describe("the HTML 404", () => {
     const bytes = await missing.text();
     expect(missing.status).toBe(404);
     expect(text(one(parseHtml(bytes), "h1"))).toBe("Not found");
-    // Where Mastodon serves its web app's shell, the same page with `noindex`, whatever the target
-    // (test/web-robots.test.ts).
+    // Where Mastodon serves its web app's shell, whatever the target (test/web-robots.test.ts).
     const shellBytes = bytes.replace("</head>", '<meta name="robots" content="noindex"/></head>');
     expect(shellBytes).not.toBe(bytes);
     const paths = [
@@ -257,7 +248,6 @@ describe("the HTML 404", () => {
       "/@nobody/media",
       "/privacy-policy",
       "/terms-of-service/2026-11-01",
-      // Shapes no route serves.
       "/@",
       "/@/x",
       "/@alice/",
@@ -267,8 +257,7 @@ describe("the HTML 404", () => {
       "/@alice/123x",
       "/tags",
       "/tags/cats/x",
-      // A hashtag page for a name that normalizes to nothing, a format Kopje does not serve, or a name past the bound of
-      // the hashtags Kopje lists.
+      // A name that normalizes to nothing, a format Kopje does not serve, or a name past the bound.
       "/tags/-",
       "/tags/cats.rss",
       "/tags/%20",
@@ -280,7 +269,6 @@ describe("the HTML 404", () => {
       "/@zed@nowhere.example/tagged/cats",
       "/@carol@carol.example/with_replies",
       "/@carol@carol.example/media",
-      // Shapes no route serves.
       "/@alice/with_replies/x",
       "/@alice/media/x",
       `${statusPath(hidden)}/reblogs-nothing`,
@@ -311,7 +299,6 @@ describe("parent links", () => {
     const remote = await seedStatus(h.store, { accountId: carol, visibility: "public" });
     const toRemote = await post(h, alice, { status: "@carol@carol.example hi", in_reply_to_id: remote });
 
-    // The profile's feed: a reply-to line for the visible parent only, by its local path.
     const profile = await (await h.request("/@alice")).text();
     const cards = query(one(parseHtml(profile), "main"), "article");
     const replyTo = (needle: string) => {
@@ -321,11 +308,10 @@ describe("parent links", () => {
     };
     expect(replyTo("reply to the visible one")).toEqual([statusPath(shown)]);
     expect(replyTo("reply to the private one")).toEqual([]);
-    // The private parent leaves nothing in the page: not its id, its text or its URL.
     for (const trace of [secret.id, "the private parent", statusPath(secret)]) {
       expect(profile, trace).not.toContain(trace);
     }
-    // The status pages: the focal post's parent by the same rule, a remote one linked at its origin.
+    // A remote parent is linked at its origin.
     const remotePage = parseHtml(await (await h.request(statusPath(toRemote))).text());
     const external = query(one(one(remotePage, "main"), "p", "reply-to"), "a");
     expect(external.map((a) => [attr(a, "href"), attr(a, "rel")])).toEqual([
@@ -340,34 +326,30 @@ describe("parent links", () => {
       statusPath(shown),
     ]);
 
-    // The read itself: an entry for the visible parent only, and none for the private one.
     const read = await h.store.webProfilePage(BUILD, postsTab("alice", null, NOW));
     expect(read.status === "ok" ? Object.keys(read.parents) : null).toEqual([shown.id]);
   });
 });
 
-// A local account whose profile is at the bounds its columns take (RES-2): the bio of MAX_BIO and a display name of
-// 2,048 escaping characters.
+// RES-2.
 async function largeProfile(h: Harness, id: string) {
   await sql(h.store, "UPDATE accounts SET note = ?, display_name = ? WHERE id = ?", MAX_BIO, C.repeat(2048), id);
 }
 
 describe("the composite budget (RES-3)", () => {
-  // Inputs at their cap: the account's bio and display name; each post's emoji, with an eighth of its content, poll
-  // and attachments' bounds (pageStatus, about 0.13 MB of JSON each, so a page of them passes WEB_PAGE_BYTES). Not at
-  // its cap: a post's unit maximum (a quote of a quote, "Maxima of presented units"), which no admission figure here
-  // depends on, since every part is admitted only while it fits.
+  // pageStatus is about 0.13 MB of JSON each, so a page of them passes WEB_PAGE_BYTES. A post's unit maximum is "Maxima of
+  // presented units"'s.
   it("keeps the real RPC answer within WEB_PAGE_BYTES at large posts, and every page walk advances", async () => {
     const h = await community(["bob"]);
     const { bob } = h.users;
     await largeProfile(h, bob.id);
     const posts: string[] = [];
     for (let i = 0; i < 24; i++) {
-      // Every other post a reply to the one before it, so each page reserves parent links.
+      // So each page reserves parent links.
       const reply = i % 2 === 1 ? { inReplyToId: posts.at(-1) } : {};
       posts.push(await pageStatus(h, bob.id, NOW - (30 - i) * 60_000, reply));
     }
-    // Self-replies, which the posts tab keeps (a seeded reply names no parent account).
+    // A seeded reply names no parent account.
     await sql(h.store, "UPDATE statuses SET in_reply_to_account_id = account_id WHERE in_reply_to_id IS NOT NULL");
     const walked = await walkProfile(async (maxId) => {
       const read = await h.store.webProfilePage(BUILD, postsTab("bob", maxId, NOW));
@@ -378,7 +360,6 @@ describe("the composite budget (RES-3)", () => {
       return read;
     });
     expect(walked.seen).toEqual(posts.toReversed());
-    // Cut by bytes: no page holds all 20 of a full page.
     expect(walked.pages.every((page) => page.shown < 20 && !page.stub)).toBe(true);
     expect(walked.pages.length).toBeGreaterThan(2);
   }, 300_000);
@@ -395,8 +376,7 @@ describe("the composite budget (RES-3)", () => {
           : await seedStatus(h.store, { accountId: bob.id, visibility: "public", published: NOW - (10 - i) * 60_000 }),
       );
     }
-    // A budget that fits the account and small posts, but no big one: each big post is stubbed when it comes
-    // first, and ends the page when it comes later.
+    // Each big post is stubbed when it comes first, and ends the page when it comes later.
     const answerBytes = 400_000;
     const walked = await walkProfile((maxId) =>
       runInDurableObject(h.store, (_instance, state) => {
@@ -410,9 +390,6 @@ describe("the composite budget (RES-3)", () => {
     );
     expect(walked.seen).toEqual(posts.toReversed());
     expect(walked.pages.filter((page) => page.stub)).toHaveLength(2);
-    // Rendered: the stub's row names the author and links the post twice (its date and "Open"); the page offers the
-    // posts after it.
-    // The second page starts at the newer big post (posts[3]).
     const page = await runInDurableObject(h.store, (_instance, state) =>
       profilePageWithin(new Db(state.storage.sql), postsTab("bob", posts[4]!, NOW), SITE, answerBytes),
     );
@@ -456,7 +433,6 @@ describe("the composite budget (RES-3)", () => {
       const seen: unknown[] = [];
       let maxId: string | undefined;
       for (let i = 0; i < 4; i++) {
-        // Nothing fits beside the head: each page is its first item's stub.
         const list = statusList(pageBudget({}, 2));
         const read = accountStatusesWithin(
           db,
@@ -494,7 +470,6 @@ describe("the composite budget (RES-3)", () => {
       },
       { id: expect.any(String), url: String(local.url), acct: "alice", created_at: String(local.created_at) },
     ]);
-    // The stub's figure in the frame bounds every stub.
     for (const stub of stubs) {
       expect(jsonBytes(stub)).toBeLessThanOrEqual(jsonBytes(LONGEST_STATUS_STUB));
     }
@@ -538,11 +513,10 @@ describe("the composite budget at its boundaries", () => {
     const below = await profileWithin(h, fits - 1);
     expect(below.status === "ok" && [below.statuses, below.stub?.id, olderOf(below)]).toEqual([[], reply, reply]);
     expect(jsonBytes({ ...below, site: SITE })).toBeLessThanOrEqual(fits - 1);
-    // The head is admitted whatever the page budget leaves (docs/response-inventory.md): one byte less still
-    // answers the account, with the first post as its stub.
+    // docs/response-inventory.md: the head is admitted whatever the page budget leaves.
     const short = await profileWithin(h, head - 1);
     expect(short.status === "ok" && [short.statuses, short.stub?.id]).toEqual([[], reply]);
-    // Only the answer's ceiling, ANSWER_BYTES, refuses a head.
+    // Only ANSWER_BYTES refuses a head.
     expect(() => admitMandatory({ remaining: 10, ceiling: 10 }, "x".repeat(9))).toThrow(
       "a page head passed its answer budget",
     );
@@ -552,8 +526,7 @@ describe("the composite budget at its boundaries", () => {
   });
 
   it("charges a stub its measured bytes past the reservation", () => {
-    // Stored status ids are 18 digits (their CHECK), so no stored stub passes LONGEST_STATUS_STUB; the charge holds
-    // the budget even when a reservation is short, as here: a stub of 100 bytes against a reservation of 40.
+    // Stored status ids are 18 digits (their CHECK), so no stored stub passes LONGEST_STATUS_STUB.
     const stub = { of: () => "x".repeat(98), reserved: 40 };
     const roomy = { remaining: 60, ceiling: 60 };
     expect(admitHead(roomy, "item", stub, () => 1_000)).toEqual({ stub: "x".repeat(98) });
@@ -561,11 +534,9 @@ describe("the composite budget at its boundaries", () => {
     expect(() => admitHead({ remaining: 59, ceiling: 59 }, "item", stub, () => 1_000)).toThrow(
       "a stub passed its answer budget",
     );
-    // Past a head that passed the page budget, a stub is charged against the ceiling.
     const after = { remaining: -100, ceiling: 60 };
     expect(admitHead(after, "item", stub, () => 1)).toEqual({ stub: "x".repeat(98) });
     expect(after).toEqual({ remaining: -160, ceiling: 0 });
-    // An item that fits is admitted and charged its size; no stub is made.
     const fits = { remaining: 1_000, ceiling: 1_000 };
     expect(admitHead(fits, "item", stub, () => 1_000)).toEqual({ item: "item", bytes: 1_000 });
     expect(fits.remaining).toBe(0);
@@ -607,7 +578,7 @@ describe("the composite budget at its boundaries", () => {
           expect(read?.page.items).toEqual([]);
           break;
         }
-        // Ascending, the continuation is the page's newest end: the stubbed post.
+        // Ascending, the continuation is the page's newest end.
         expect(read?.page.newest).toBe(stub.id);
         seen.push(stub.id);
         minId = stub.id;
@@ -623,8 +594,7 @@ describe("imported values in a page’s links (docs/engineering.md, stored value
     const h = await community(["bob"]);
     const { bob } = h.users;
     const id = await seedStatus(h.store, { accountId: bob.id, visibility: "public" });
-    // A converted row's published_at, which no stored bound holds: 1,500,000 control characters, each six bytes as
-    // JSON, which as stored would pass the answer budget alone. It reads as the status's arrival (statusPublishedSql).
+    // No stored bound holds a converted row's published_at; it reads as the status's arrival (statusPublishedSql).
     await sql(h.store, "UPDATE statuses SET published_at = ? WHERE id = ?", "\u0001".repeat(1_500_000), id);
     const arrival = (
       await sql<{ arrival: string }>(h.store, "SELECT created_at AS arrival FROM statuses WHERE id = ?", id)
@@ -643,8 +613,7 @@ describe("imported values in a page’s links (docs/engineering.md, stored value
   it("links no parent whose author’s domain passes the link bound", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // A domain whose acct passes LINK_ACCT_JSON_BYTES (a username and an actor id's host, each byte escaped to six),
-    // which no stored bound refuses: accounts.domain has none.
+    // accounts.domain has no stored bound.
     const domain = `${"d".repeat(20_000)}.example`;
     expect(jsonBytes(`carol@${domain}`)).toBeGreaterThan(LINK_ACCT_JSON_BYTES);
     const carol = await remoteAccount(h.store, "carol", "carol.example");
@@ -654,8 +623,6 @@ describe("imported values in a page’s links (docs/engineering.md, stored value
     await sql(h.store, "UPDATE statuses SET in_reply_to_account_id = ? WHERE id = ?", carol, reply);
     const page = await h.store.webStatusPage(BUILD, { handle: "alice", id: reply, now: NOW, tab: null });
     expect(page.status === "ok" && page.parent).toBeNull();
-    // The status itself shows no reply-to line and names nothing of the parent's author; the parent, which an
-    // anonymous viewer may see, is the page's ancestor, shown as a post of its own.
     const html = await (await h.request(`/@alice/${reply}`)).text();
     const focal = one(parseHtml(html), "article", "focal");
     expect(query(focal, "p", "reply-to")).toEqual([]);
@@ -664,7 +631,7 @@ describe("imported values in a page’s links (docs/engineering.md, stored value
     const embed = await (await h.request(`/@alice/${reply}/embed`)).text();
     expect(embed).not.toContain("In reply to");
     expect(embed).not.toContain(domain);
-    // The same parent in a list: no entry, and the reservation comes back whole.
+    // The reservation comes back whole.
     const listed = await runInDurableObject(h.store, (_instance, state) => {
       const db = new Db(state.storage.sql);
       const budget = pageBudget({});
@@ -694,7 +661,6 @@ describe("imported values in a page’s links (docs/engineering.md, stored value
         refund: { remaining: budget.remaining - after.remaining, ceiling: budget.ceiling - after.ceiling },
       };
     });
-    // Back to the page budget and to the answer's ceiling alike.
     expect(listed).toEqual({
       ids: [reply],
       parents: {},
