@@ -78,29 +78,47 @@ import { normalizeTag, tagDisplayName } from "./tag-name";
 import { TREND_LANGUAGES } from "./trend-languages";
 import { ABOVE_EVERY_ID, BELOW_EVERY_ID, readWindow, statusCursor, windowOf, windowPage } from "./windows";
 
-// Collections (Mastodon 4.6's Collection and CollectionItem, served as 4.7.5 serves them). Who sees what is R45
-// (audience.ts, docs/visibility.md); notifications follow R15.
+// Collections (Mastodon 4.6's Collection and CollectionItem, served as 4.7.5 serves them: Api::V1::CollectionsController,
+// CollectionItemsController and InCollectionsController; REST::CollectionSerializer, CollectionItemSerializer and
+// CollectionWithAccountsSerializer). A local account features up to COLLECTION_MAX_ITEMS accounts in each of up to
+// COLLECTION_LIMIT collections; who sees what is R45 (audience.ts, docs/visibility.md). Only local accounts can be
+// featured yet: a remote one fails the consent rule (mayFeatureSql). The stored bounds are migration 0100's CHECKs and
+// triggers (stored-bounds.ts, stored-triggers.ts). A member added is notified added_to_collection, and the accepted
+// members of a collection whose name, description, sensitivity or tag changes collection_update (notifications.ts:
+// local recipients only, R15); each notification goes with its item or collection (migration
+// 0107_collection_notifications), its pushes with it.
 
-// docs/mastodon-deviations.md, "Collections"
+// in_collections honours `offset` as a raw skip of candidates up to this many (ten default pages); past it the page is
+// empty (docs/mastodon-deviations.md, "Collections").
 const IN_COLLECTIONS_MAX_OFFSET = 400;
 
-// CollectionItemCleanupScheduler: a re-add within it is the same uniqueness error, and in_collections still lists them.
+// CollectionItemCleanupScheduler: rejected and revoked items are kept this long after their last change, so a re-add
+// within it is the same uniqueness error and in_collections still lists them.
 const RETIRED_ITEM_TTL_MS = 24 * 60 * 60 * 1000;
 
-// RES-4
+// The rows the cleanup writes per round (RES-4): the retired items and their notifications' pushes and notifications.
 export const RETIRED_ROWS_PER_ROUND = 500;
 
-// Mastodon has no English text for Collection#user_does_not_exceed_limit's error and answers a missing-translation
-// message; Kopje answers the sentence of the sibling key (docs/mastodon-deviations.md, "Collections").
+// Collection#user_does_not_exceed_limit's error (errors.add(:base, :too_many, count: limit)). Mastodon has no English
+// text for it and answers a missing-translation message; Kopje answers the sentence of the sibling key
+// (docs/mastodon-deviations.md, "Collections").
 const COLLECTION_LIMIT_MESSAGE = `Collections are too many, no more than ${COLLECTION_LIMIT} are allowed`;
 
-// RES-3, measured by test/collections.test.ts.
+// The most JSON a Collection presents (RES-3), each derived from the bounds and measured by test/collections.test.ts: a
+// local one's name and description at their CHECKs' widest decoding, as a restored row may hold them (all characters
+// but one JSON escapes to six bytes, then a lead byte and continuation bytes up to the CHECK's four bytes a character,
+// which it counts as one character and the read decodes to a U+FFFD each, three bytes: 15 bytes a character of the
+// bound, less 3), its tag at the tag-name bound (its URL encoding each byte in three), 25 accepted items, its url on an
+// instance domain of 253 octets and its uri under its owner's actor id at ACTOR_URI_LIMIT as JSON (localCollectionUri);
+// a remote one's longer name and description at six bytes a character, and its stored uri and url at their bounds of
+// printable ASCII, which JSON escapes to two bytes at most. COLLECTION_JSON_MAX is the larger, a remote one's.
 export const LOCAL_COLLECTION_JSON_MAX = 12_166;
 export const COLLECTION_JSON_MAX = 29_701;
 
+// REST::CollectionWithAccountsSerializer.
 export type CollectionWithAccounts = { collection: Collection; accounts: Account[] };
 
-// ActiveModel::Error
+// One error of a Rails model (ActiveModel::Error), as mastodon/errors.ts formats it.
 export type Problem = { attribute: string; type: string; description: string };
 
 const ITEMS_TOO_MANY: Problem = {
@@ -111,6 +129,7 @@ const ITEMS_TOO_MANY: Problem = {
 
 const ACCOUNT_TAKEN: Problem = { attribute: "account_id", type: "taken", description: "has already been taken" };
 
+// The collection `id` (as the route names it) when R45 finds it.
 function foundCollection(db: Db, id: string): CollectionRow | undefined {
   return db.first<CollectionRow>(
     `SELECT ${COLLECTION_COLUMNS} FROM collections c INDEXED BY ${COLLECTIONS_ID_INDEX}
@@ -120,7 +139,8 @@ function foundCollection(db: Db, id: string): CollectionRow | undefined {
   );
 }
 
-// Account.without_requested_deletion.find, the id read as Ruby's to_i reads it; R1.
+// The account an account id parameter names (Account.without_requested_deletion.find: as the account routes name it,
+// else read as Ruby's to_i reads it), unless it is unavailable (R1): Kopje features no unavailable account.
 function availableAccount(db: Db, raw: string): string | null {
   const id = routeAccountId(db, raw) ?? routeAccountId(db, storedIdOf(requestedId(raw)));
   return id === null || !available(db, id) ? null : id;
@@ -134,7 +154,11 @@ function mayFeature(db: Db, owner: string, member: string): boolean {
   return db.first(`SELECT 1 AS x WHERE ${mayFeatureSql("?1", "?2")}`, owner, member) !== undefined;
 }
 
-// R45; R1 (Account.without_suspended in Mastodon 4.7.7's set_account).
+// GET /api/v1/accounts/:account_id/collections: the account's collections R45 lists to the viewer, newest first,
+// `offset` and `limit` as Mastodon reads them (LIMIT/OFFSET over at most MAX_STORED_COLLECTIONS index entries). Null
+// for an account not found or unavailable (R1; Account.without_suspended in Mastodon 4.7.7's set_account); no
+// collections when R45 refuses the viewer. `owner`: the account's id, which the links name; `full`: the page holds
+// `limit` collections, so a next page may follow.
 export const accountCollections = optionalUserReadOperation<
   { account: string; offset: number; limit: number; present: PresentInput },
   { owner: string; collections: Collection[]; full: boolean } | null
@@ -169,7 +193,11 @@ export type InCollectionsResult =
   | { status: "forbidden" }
   | { status: "ok"; page: Page<Collection> };
 
-// R45; offset past IN_COLLECTIONS_MAX_OFFSET gives an empty page.
+// GET /api/v1/accounts/:account_id/in_collections: the collections holding an item of the viewer, who must be the
+// account, in any state, newest item first (R45 inCollectionsSql). A candidate window (windows.ts): from the cursor (an
+// item id) at most readWindow(limit) of the viewer's items through collection_items_account, `offset` skipped inside
+// the same walk (at most IN_COLLECTIONS_MAX_OFFSET; past it the page is empty), the owner's availability tested on
+// those alone, outside the window's LIMIT. A page cut at its window links on from its last candidate.
 export const inCollections = optionalUserReadOperation<
   { account: string; page: PageQuery; offset: number; present: PresentInput },
   InCollectionsResult
@@ -240,17 +268,19 @@ export type ShowResult =
   | { status: "forbidden" }
   | { status: "ok"; value: CollectionWithAccounts };
 
-// CollectionWithAccountsSerializer
+// The collection with its accounts as CollectionWithAccountsSerializer presents it: the owner, then each shown item's
+// account in item order (the owner again when it features itself), within ANSWER_BYTES.
 function withAccounts(db: Db, row: CollectionRow, viewer: string | null, present: Present): CollectionWithAccounts {
   const items = shownItems(db, [row.id], viewer).get(row.id) ?? [];
   const collection = presentCollection(row, items, present.origin);
   const ids = [row.account_id, ...items.flatMap((item) => (item.account_id === null ? [] : [item.account_id]))];
+  // The answer's frame around the accounts array: {"collection":…,"accounts":[…]}.
   const frame = jsonBytes({ collection, accounts: [] });
   const { items: accounts } = presentAccountsWithin(db, ids, present, ANSWER_BYTES - frame, true);
   return { collection, accounts };
 }
 
-// R45
+// Whether R45 shows the collection `id` to `viewer` (a found one).
 function shown(db: Db, id: string, viewer: string | null): boolean {
   return (
     db.first(
@@ -261,7 +291,7 @@ function shown(db: Db, id: string, viewer: string | null): boolean {
   );
 }
 
-// R45
+// GET /api/v1/collections/:id: 404 unless R45 finds it, 403 unless it shows it to the viewer.
 export const showCollection = optionalUserReadOperation<{ id: string; present: PresentInput }, ShowResult>(
   (db, input, { accountId: viewer }) => {
     const row = foundCollection(db, input.id);
@@ -275,7 +305,8 @@ export const showCollection = optionalUserReadOperation<{ id: string; present: P
   },
 );
 
-// Undefined: not sent; null: sent as nil (JSON null, or a boolean sent blank), which Rails assigns.
+// What a create or an update sends: undefined when a field is not sent, null when it is sent as nil (JSON null, or a
+// boolean sent blank), which Rails assigns.
 export type CollectionFields = {
   name?: string | null | undefined;
   description?: string | null | undefined;
@@ -300,7 +331,9 @@ export type CollectionResult =
   | { status: "invalid"; problems: Problem[] }
   | { status: "ok"; collection: Collection };
 
-// Collection#tag_name= (Tag.find_or_create_by_names).
+// Collection#tag_name= (Tag.find_or_create_by_names): the display name with the characters a hashtag cannot hold
+// dropped, refused with the Tag's errors (its name normalized present and a hashtag, its display name a hashtag), or,
+// past Kopje's tag-name bound, the name too long (as the featured hashtags answer it).
 function tagProblems(tagName: string): { display: string; problems: Problem[] } {
   const display = tagDisplayName(storedText(tagName));
   const name = normalizeTag(display);
@@ -320,13 +353,15 @@ function tagProblems(tagName: string): { display: string; problems: Problem[] } 
   return { display, problems };
 }
 
-// ProcessFeaturedCollectionService's `topic.name`: a Tag that would refuse it refuses the collection.
+// A remote collection's topic as tag_name= takes it (ProcessFeaturedCollectionService's `topic.name`): its display
+// name, or null when the Tag would refuse it, which refuses the collection (its update! raises).
 export function remoteCollectionTag(name: string): string | null {
   const { display, problems } = tagProblems(name);
   return problems.length === 0 ? display : null;
 }
 
-// Mastodon's order (collection.rb:42-61) and Rails' messages; lengths in code points.
+// Collection's validations of a local collection, in Mastodon's order (collection.rb:42-61), with Rails' messages.
+// Lengths are in characters (code points).
 function valueProblems(values: CollectionValues): Problem[] {
   const problems: Problem[] = [];
   if (values.name === null || railsBlank(values.name)) {
@@ -357,6 +392,7 @@ function valueProblems(values: CollectionValues): Problem[] {
   return problems;
 }
 
+// The values the fields give, over `base` (a stored collection's, or none on create), and the tag's problems.
 function valuesOf(fields: CollectionFields, base: CollectionValues): { values: CollectionValues; tag: Problem[] } {
   const text = (value: string | null | undefined, kept: string | null) =>
     value === undefined ? kept : value === null ? null : storedText(value);
@@ -393,6 +429,7 @@ const NONE: CollectionValues = {
   tag: null,
 };
 
+// The collection `id` as its owner sees it, after a write.
 function ownView(db: Db, id: string, owner: string, origin: string): Collection {
   const row = foundCollection(db, id);
   if (row === undefined) {
@@ -401,8 +438,13 @@ function ownView(db: Db, id: string, owner: string, origin: string): Collection 
   return presentCollections(db, [row], owner, origin)[0]!;
 }
 
-// CreateCollectionService, in its order (docs/mastodon-deviations.md, "Collections"). CollectionItem#set_position reads
-// no collection yet, so every item is at position 1.
+// POST /api/v1/collections (CreateCollectionService), in its order: account_ids[] (duplicates dropped; an unknown or
+// unavailable account is not found), tag_name (the Tag's errors), consent per account in the order given (403), then
+// the collection's validations with the counts (422). Past COLLECTION_MAX_ITEMS distinct ids the request is refused
+// before any is read (docs/mastodon-deviations.md, "Collections"). Every item is at position 1
+// (CollectionItem#set_position reads no collection yet): a local member's accepted and notified, a remote member's
+// pending (insertItem). The collection's Add is recorded with them (collection-documents.ts recordCollectionAdd), then
+// each remote member's FeatureRequest (recordFeatureRequest), in Mastodon's order.
 export const createCollection = userWriteOperation<
   CollectionFields & { accountIds: readonly string[]; now: number; present: PresentInput },
   CollectionResult
@@ -481,7 +523,9 @@ export const createCollection = userWriteOperation<
   return { status: "ok", collection: ownView(db, id, owner, input.present.origin) };
 });
 
-// CreateCollectionService and AddAccountToCollectionService (LocalNotificationWorker, added_to_collection); R15.
+// CreateCollectionService and AddAccountToCollectionService notify a local member of its new item
+// (LocalNotificationWorker, added_to_collection), and so does a remote owner's FeatureRequest the member accepts
+// (inbound-feature-requests.ts); notify writes it for a local recipient other than the owner (R15).
 export function notifyAdded(db: Db, owner: string, member: string, item: string, now: number): void {
   notify(db, {
     recipientId: member,
@@ -493,8 +537,10 @@ export function notifyAdded(db: Db, owner: string, member: string, item: string,
   });
 }
 
-// CreateCollectionService#build_items, AddAccountToCollectionService#create_collection_item,
-// CollectionItem#set_activity_uri.
+// A new item of `member` in the local collection `collection` (CreateCollectionService#build_items,
+// AddAccountToCollectionService#create_collection_item): a local member's accepted; a remote member's pending, its
+// activity_uri the id of the FeatureRequest that asks the member (CollectionItem#set_activity_uri: the owner's uri,
+// /feature_requests/ and a UUID), which the member's Accept or Reject names (feature-requests.ts).
 function insertItem(
   db: Db,
   collection: string,
@@ -535,19 +581,24 @@ function insertItem(
   return { id, pending: request !== null };
 }
 
-// D17, D23: no Add named a pending remote member's item, so no Remove can name it on the member's server (the state
-// model's F2).
+// Whether the item `i` was announced to its collection's reach (D17, D23): a local member's by its Add when it was
+// added, a remote member's only once accepted, which set its approval_uri (its Accept, or a check's match) and keeps
+// it after a Reject or a revocation. A removal sends its Remove only then: no Add named a pending remote member's item,
+// so no Remove can name it on the member's server (the state model's F2).
 const ANNOUNCED_SQL = `(i.state = ${COLLECTION_ITEM_STATES.accepted} OR i.approval_uri IS NOT NULL
 	OR NOT EXISTS (SELECT 1 FROM accounts am INDEXED BY ${ACCOUNTS_ID_INDEX}
 		WHERE am.id = i.account_id AND am.domain IS NOT NULL))`;
 
-// R45 (CollectionPolicy#update?, #destroy?)
+// The collection `id` the viewer owns: not found unless R45 finds it, forbidden unless it is the viewer's
+// (CollectionPolicy#update?, #destroy?).
 function ownCollection(db: Db, id: string, viewer: string): CollectionRow | "not_found" | "forbidden" {
   const row = foundCollection(db, id);
   return row === undefined ? "not_found" : row.account_id === viewer ? row : "forbidden";
 }
 
-// UpdateCollectionService; UPDATEABLE_PARAMS.
+// PATCH and PUT /api/v1/collections/:id (UpdateCollectionService): what is sent changes, the rest stays; tag_name's
+// errors before the collection's validations; updated_at moves only when a value changes, and only then is the
+// collection's Update recorded: every value is one its FeaturedCollection carries (UPDATEABLE_PARAMS).
 export const updateCollection = userWriteOperation<
   CollectionFields & { id: string; now: number; present: PresentInput },
   CollectionResult
@@ -596,10 +647,14 @@ export const updateCollection = userWriteOperation<
   return { status: "ok", collection: ownView(db, row.id, viewer, input.present.origin) };
 });
 
-// NotifyOfCollectionUpdateService#significantly_changed?
+// The changes a collection's members are notified of (NotifyOfCollectionUpdateService#significantly_changed?:
+// description, description_html, name, sensitive, tag_id): not its language or discoverability.
 const NOTIFIED_CHANGES: readonly (keyof CollectionValues)[] = ["name", "description", "sensitive", "tag"];
 
-// NotifyOfCollectionUpdateService
+// NotifyOfCollectionUpdateService: each accepted member of the collection `id` is notified collection_update, which
+// replaces its earlier one of the collection (notify); a local one only. At most COLLECTION_MAX_ITEMS live items, read
+// through collection_items_order. A remote collection's change notifies the same way
+// (remote-featured-collections.ts).
 export function notifyUpdated(db: Db, id: string, owner: string, now: number): void {
   const members = db.all<{ account_id: string }>(
     `SELECT account_id FROM collection_items INDEXED BY collection_items_order
@@ -619,7 +674,9 @@ export function notifyUpdated(db: Db, id: string, owner: string, now: number): v
   }
 }
 
-// DeleteCollectionService
+// DELETE /api/v1/collections/:id (DeleteCollectionService): the collection and, by the foreign keys, its items, their
+// notifications, its collection_update notifications and their pushes (at most MAX_PUSH_BACKLOG in all), after
+// recording its Remove, which reads its members.
 export const deleteCollection = userWriteOperation<{ id: string; now: number }, "ok" | "not_found" | "forbidden">(
   (db, input, { accountId: viewer }) => {
     const row = ownCollection(db, input.id, viewer);
@@ -639,7 +696,12 @@ export type ItemResult =
   | { status: "invalid"; problems: Problem[] }
   | { status: "ok"; item: CollectionItem };
 
-// AddAccountToCollectionService, in the controller's order; CollectionItem#set_position.
+// POST /api/v1/collections/:collection_id/items (AddAccountToCollectionService), in the controller's order: the
+// collection (404), a blank account_id (422), the account (404, unavailable included), the owner (403), consent (403),
+// then the item's uniqueness in any state and the live bound (422). At MAX_STORED_ITEMS stored rows the oldest retired
+// row of the collection is deleted first, with its notification and that notification's pushes (by the foreign keys).
+// The new item comes after every other (CollectionItem#set_position): a local member's accepted, notified and its Add
+// recorded; a remote member's pending and its FeatureRequest recorded (insertItem).
 export const addCollectionItem = userWriteOperation<{ collection: string; account: string; now: number }, ItemResult>(
   (db, input, { accountId: viewer }) => {
     const row = foundCollection(db, input.collection);
@@ -691,7 +753,7 @@ export const addCollectionItem = userWriteOperation<{ collection: string; accoun
   },
 );
 
-// CollectionItemsController#set_collection_item
+// The item `item` of the found collection `collection` (CollectionItemsController#set_collection_item), any state.
 function collectionItem(
   db: Db,
   collection: string,
@@ -711,7 +773,9 @@ function collectionItem(
   return found === undefined ? null : { row, item: found };
 }
 
-// DeleteCollectionItemService; D23.
+// DELETE /api/v1/collections/:collection_id/items/:id (DeleteCollectionItemService): the owner deletes any item, and
+// by the foreign keys its notification and that notification's pushes, after recording its Remove when it was
+// announced (ANNOUNCED_SQL): a pending remote member's item goes silently (D23).
 export const removeCollectionItem = userWriteOperation<
   { collection: string; item: string; now: number },
   "ok" | "not_found" | "forbidden"
@@ -730,7 +794,8 @@ export const removeCollectionItem = userWriteOperation<
   return "ok";
 });
 
-// D24 (RevokeCollectionItemService)
+// The member's Delete of its authorization for a remote collection's item it has not revoked yet (#1589's D24,
+// RevokeCollectionItemService), as the Worker LD-signs it with the member's key, or null for any other item.
 function remoteRevocation(
   db: Db,
   found: NonNullable<ReturnType<typeof collectionItem>>,
@@ -751,11 +816,14 @@ function remoteRevocation(
       };
 }
 
-// Signing before recording keeps the Store free of keys (DATA-1) and gives every destination one body.
+// What the Worker signs before a revoke is recorded: the member's Delete of its authorization in a remote collection
+// (remoteRevocation) with the member's key, or null; 'unsignable' when the member has no key. Signing once, before
+// recording, keeps the Store free of keys (DATA-1) and gives every destination one body.
 export type ItemRevokePreparation =
   | { refused: null; sign: { activity: Record<string, unknown>; keyId: string; key: StoredKey } | null }
   | { refused: "not_found" | "forbidden" | "unsignable" };
 
+// The first step of a revoke, a read (revokeCollectionItem records it).
 export const prepareItemRevoke = userReadOperation<{ collection: string; item: string }, ItemRevokePreparation>(
   (db, input, { accountId: viewer }) => {
     const found = collectionItem(db, input.collection, input.item);
@@ -774,8 +842,13 @@ export const prepareItemRevoke = userReadOperation<{ collection: string; item: s
   },
 );
 
-// RevokeCollectionItemService, CollectionItemPolicy#revoke?; D24. Mastodon sends to the collection's reach; Kopje has
-// no reach of a remote collection.
+// POST /api/v1/collections/:collection_id/items/:id/revoke (RevokeCollectionItemService): the item's own account
+// revokes it, in any state (CollectionItemPolicy#revoke?); the row stays, revoked, for RETIRED_ITEM_TTL_MS. In a local
+// collection its owner's Remove of the item is recorded, once. In a remote collection (#1589's D24) the member's
+// Delete of its authorization, `signed` by the Worker from prepareItemRevoke and checked to be that activity
+// (signedAs), is recorded once, immutable, to the owner's personal inbox and the member's followers (Mastodon: the
+// owner's inbox and the collection's reach; Kopje has no reach of a remote collection); a revoke needing one without
+// it is 'unsigned' and changes nothing.
 export const revokeCollectionItem = userWriteOperation<
   { collection: string; item: string; now: number; signed?: Record<string, unknown> | null },
   "ok" | "not_found" | "forbidden" | "unsigned"
@@ -815,7 +888,15 @@ export const revokeCollectionItem = userWriteOperation<
   return "ok";
 });
 
-// BlockService#handle_collections; Mastodon's CollectionRawDistributionWorker reaches the targets after the block.
+// BlockService#handle_collections, in the block's transaction: the blocker's items in the target's collections are
+// revoked, and the target's items in the blocker's collections deleted, with their notifications and those
+// notifications' pushes (by the foreign keys), each item's Remove as its revoke or removal sends it (a local
+// collection's only, and of a remote target's item only once announced, ANNOUNCED_SQL), recorded with its members'
+// targets and its owner's followers left to a collection job
+// (collection-jobs.ts), as Mastodon's CollectionRawDistributionWorker reaches them after the block. Each reads one
+// account's collections (at most MAX_STORED_COLLECTIONS) and one item of each by its member key, so at most that many
+// rows and Removes each, and each Remove reads its collection's items (at most MAX_STORED_ITEMS) and no follower.
+// Returns whether it left a job.
 export function severCollections(db: Db, blocker: string, target: string, now: number): boolean {
   const revoked = db.all<{ id: string; collection_id: string }>(
     `UPDATE collection_items INDEXED BY collection_items_member
@@ -833,8 +914,11 @@ export function severCollections(db: Db, blocker: string, target: string, now: n
       `SELECT domain IS NOT NULL AS remote FROM accounts INDEXED BY ${ACCOUNTS_ID_INDEX} WHERE id = ?`,
       target,
     )?.remote === 1;
-  // D24, D25. Not LD-signed (DATA-1): Mastodon applies a Delete of a feature authorization by its HTTP signer
-  // (delete.rb:6, :68-81), so it goes to the owner's personal inbox alone.
+  // A local blocker's items in a remote target's collections (#1589's D24 and D25): the member's Delete of each
+  // authorization, as its revoke sends it but not LD-signed (no key is unwrapped in the Store, DATA-1): Mastodon
+  // applies a Delete of a feature authorization by its HTTP signer (delete.rb:6, :68-81), so it goes to the owner's
+  // personal inbox alone, never where it could be relayed, immutable as the revoke's is. At most one a collection
+  // (MAX_STORED_COLLECTIONS).
   const severed = !remote
     ? []
     : db.all<{ id: string; collection: string; member: string; owner: string }>(
@@ -877,6 +961,7 @@ export function severCollections(db: Db, blocker: string, target: string, now: n
     blocker,
     target,
   );
+  // ANNOUNCED_SQL for the target's items: a local target's always, a remote one's once accepted.
   for (const item of deleted) {
     if (!remote || item.state === COLLECTION_ITEM_STATES.accepted || item.approval_uri !== null) {
       stage(item, target);
@@ -885,10 +970,22 @@ export function severCollections(db: Db, blocker: string, target: string, now: n
   return beginCollectionJobs(db, removes);
 }
 
+// The retired items unchanged since ?1, oldest first, at most ?2 (the rows a round has left): one bounded range of
+// collection_items_retired.
 const RETIRED_WINDOW = `SELECT id FROM collection_items INDEXED BY collection_items_retired
 	WHERE state IN (2, 3) AND updated_at < ?1 ORDER BY updated_at, id LIMIT ?2`;
 
-// CollectionItemCleanupScheduler, child-first so no delete cascades. D21, ID-9.
+// The cron's cleanup (CollectionItemCleanupScheduler): rejected and revoked items unchanged for RETIRED_ITEM_TTL_MS,
+// oldest first, child-first so that no delete cascades (as inbox.ts purgeReports): within the window of the oldest
+// (RETIRED_WINDOW), the pushes of their notifications (pending or leased: a leased push whose row is gone completes as
+// nothing), then the notifications left without one, then the items left without a notification. Each statement reads
+// only the window and takes what the round has left, so a round writes at most RETIRED_ROWS_PER_ROUND rows, and the
+// next one continues from the oldest left. A local member's retired row in a remote collection also asks for a read of
+// the collection's owner (requestCollectionSync: one pending per owner), which deletes the collection if it no longer
+// lists it and no local member's row is left (#1589's D21, threat-model.md ID-9: remote-featured-collections.ts
+// deleteUnlisted keeps it while one is); such a row takes two writes (the round's budget counts the request), so it is
+// deleted only while two are left. `deleted`: the rows written; `syncDue`: a read it asked for is due, which the cron
+// rings the jobs queue for once this commits (jobs/scheduled.ts).
 type Pruned = { deleted: number; syncDue: boolean };
 export const pruneCollectionItems = writeOperation<{ now: number }, Pruned>((db, { now }) => {
   const budget = new RowBudget(db, RETIRED_ROWS_PER_ROUND);
@@ -943,11 +1040,18 @@ export const pruneCollectionItems = writeOperation<{ now: number }, Pruned>((db,
 
 // ---- Collections named by URL: reports, search, and a status's links and tags.
 
-// What a URL names among stored collections is decided by namedCollection alone (D1, D2, D3), before any caller's
-// filter. An address a collection route serves on the instance's domain is Kopje's own, which search never fetches.
+// What a URL names among the collections Kopje stores is decided by namedCollection alone (#1589's D1, D3), for every
+// caller and before any caller's filter: a local collection by its id as localCollectionUri builds it (D1), on any host,
+// or, over http or https on the instance's domain, by an address whose GET serves it (platform/collection-address.ts,
+// the routes' own parser); nothing else on that domain, where no remote collection's id is (D2); elsewhere what the
+// caller finds among the remote collections. An address a collection route serves on that domain is Kopje's own, which
+// search never fetches.
 
+// A local collection as namedCollection reads it by its key, with its owner, whatever its state.
 type LocalCandidate = CollectionOwner & { id: string; account_id: string };
 
+// `text` as a URL a lookup compares (the WHATWG href without its fragment, as a status's links are read); null when it
+// is none.
 function comparedUrl(text: string): URL | null {
   const url = URL.parse(text);
   if (url !== null) {
@@ -956,20 +1060,26 @@ function comparedUrl(text: string): URL | null {
   return url;
 }
 
-// Mastodon's Addressable finds no host in `https:host/…`, `https:/host/…` or `https:\\host\…`, which URL parsing
-// would read as a URL on that host.
+// `text`, a raw input (a search query, a status's link, a Note's tag id, a Flag's object), as a URL a lookup compares
+// (comparedUrl), or null when, as URL parsing reads it (urlPreprocessed), it begins with an http or https scheme not
+// followed by `//` (isHttpUrlText): Mastodon's Addressable finds no host in `https:host/…`, `https:/host/…` or
+// `https:\\host\…`, which URL parsing would read as a URL on that host. Any other text is compared as it parses.
 function lookedUpUrl(text: string): URL | null {
   const read = urlPreprocessed(text);
   return /^https?:/i.test(read) && !isHttpUrlText(read) ? null : comparedUrl(text);
 }
 
+// The address whose GET serves a local collection that `url` is, over http or https on the instance's `domain`
+// (servedCollectionAddress); null elsewhere.
 function domainAddress(url: URL, domain: ConfiguredDomain): CollectionAddress | null {
   return (url.protocol === "http:" || url.protocol === "https:") && onConfiguredDomain(url, domain)
     ? servedCollectionAddress(url)
     : null;
 }
 
-// D1
+// Whether `url` names the local collection `row`: it is its id as localCollectionUri builds it from its owner's stored
+// actor id, compared as hrefs, whatever its host (D1); or its `address` (domainAddress) serves it, a FeaturedCollection's
+// under its owner's username as the route takes it (collection-documents.ts localAccountId).
 function namesLocalCollection(db: Db, url: URL, address: CollectionAddress | null, row: LocalCandidate): boolean {
   const id = localCollectionUri(row.owner_uri, row.id);
   if (id !== null && comparedUrl(id)?.href === url.href) {
@@ -981,6 +1091,11 @@ function namesLocalCollection(db: Db, url: URL, address: CollectionAddress | nul
   return address.kind === "page" || localAccountId(db, address.username) === row.account_id;
 }
 
+// What `url` (comparedUrl) names, read and decided before any caller's filter: the local collection it names
+// (namesLocalCollection; its row by key, the id its address serves or localCollectionKey's), whatever its state, which
+// the caller then shows, tags or reports, or not, never looking further, for a URL naming a local collection names no
+// remote one; else nothing on the instance's domain; elsewhere "remote", for the caller's lookup among the remote
+// collections. `domain`: the instance's, read once for the whole resolution.
 function namedCollection(db: Db, url: URL, domain: ConfiguredDomain): LocalCandidate | "remote" | null {
   const address = domainAddress(url, domain);
   const key = address?.id ?? localCollectionKey(url.href);
@@ -999,20 +1114,26 @@ function namedCollection(db: Db, url: URL, domain: ConfiguredDomain): LocalCandi
   return onConfiguredDomain(url, domain) ? null : "remote";
 }
 
+// Whether `url` is an address a collection route serves on the instance's `domain` (domainAddress), whatever
+// collection it names: Kopje's own, which search never fetches.
 function ownCollectionRoute(url: URL, domain: ConfiguredDomain): boolean {
   return domainAddress(url, domain) !== null;
 }
 
+// A search query as a URL that could name a local collection (lookedUpUrl; an address whose GET would serve one, or a
+// URL ending as a local collection's id does), host-free; null otherwise.
 function searchCandidate(query: string): URL | null {
   const url = lookedUpUrl(query);
   return url !== null && (servedCollectionAddress(url) !== null || localCollectionKey(url.href) !== null) ? url : null;
 }
 
+// Whether a search query could name a local collection (searchCandidate), so the Worker asks the Store
+// (resolvedCollection) before it resolves the query over the network; the Store decides.
 export function mayNameCollection(query: string): boolean {
   return searchCandidate(query) !== null;
 }
 
-// R45 (CollectionPolicy#show?)
+// The collection `id` when R45 shows it to `viewer` (CollectionPolicy#show?), as the viewer sees it; null otherwise.
 export function shownCollection(db: Db, id: string, viewer: string | null, origin: string): Collection | null {
   const row = foundCollection(db, id);
   return row === undefined || !shown(db, row.id, viewer)
@@ -1020,7 +1141,10 @@ export function shownCollection(db: Db, id: string, viewer: string | null, origi
     : (presentCollections(db, [row], viewer, origin)[0] ?? null);
 }
 
-// ResolveURLService#process_local_url and #check_collection; R45.
+// Search with resolve=true of a URL that may name a local collection (ResolveURLService#process_local_url and
+// #check_collection): `named` when it names a local collection (namedCollection) or is one of Kopje's own collection
+// routes (ownCollectionRoute), which the Worker then does not fetch; `collection` the one it names when R45 shows it to
+// the viewer (shownCollection), presented on the request's origin.
 export const resolvedCollection = userReadOperation<
   { url: string; present: PresentInput },
   { named: boolean; collection: Collection | null }
@@ -1038,8 +1162,10 @@ export const resolvedCollection = userReadOperation<
   };
 });
 
-// ReportService#reported_collection_ids (`@target_account.collections.find(ids)`): ActiveRecord's find counts the
-// records found against the distinct ids sent.
+// ReportService#reported_collection_ids (`@target_account.collections.find(ids)`): the target's collections the
+// `raw` ids name, in any visibility, each read as Ruby's to_i reads it, in the order given; null unless each names one
+// of them, and a different one (ActiveRecord's find counts the records found against the distinct ids sent). At most
+// `raw.length` rows read, each by key.
 export function reportedCollectionIds(db: Db, target: string, raw: readonly string[]): string[] | null {
   const found = db.all<{ id: string }>(
     `SELECT c.id FROM json_each(?1) w CROSS JOIN collections c INDEXED BY ${COLLECTIONS_ID_INDEX} ON c.id = w.value
@@ -1051,7 +1177,8 @@ export function reportedCollectionIds(db: Db, target: string, raw: readonly stri
   return ids.length === raw.length ? ids : null;
 }
 
-// ActivityPub::FlagSerializer#collection_uris
+// The ActivityPub ids of the collections `ids`, in that order (ActivityPub::FlagSerializer#collection_uris), each read
+// by key; a local one whose owner has no actor id is left out (collectionUri).
 export function collectionUris(db: Db, ids: readonly string[]): string[] {
   return db
     .all<CollectionOwner & Pick<CollectionRow, "id" | "local" | "uri">>(
@@ -1064,7 +1191,11 @@ export function collectionUris(db: Db, ids: readonly string[]): string[] {
     .flatMap((row) => collectionUri(row) ?? []);
 }
 
-// ActivityPub::Activity::Flag#perform's collection_from_uri, TagManager#uri_to_resource.
+// The collections an inbound Flag names among its objects (ActivityPub::Activity::Flag#perform's collection_from_uri,
+// TagManager#uri_to_resource), with their owners, in the objects' order, as a status's links resolve them
+// (namedCollection, the instance's domain read once): a local one, in any visibility, read by key; none for another
+// URL on the instance's domain; elsewhere, or for an object lookedUpUrl does not read, a remote one by its stored uri,
+// the object's fragment removed.
 export function flaggedCollections(db: Db, objects: readonly string[]): { id: string; account_id: string }[] {
   if (objects.length === 0) {
     return [];
@@ -1094,10 +1225,18 @@ export function flaggedCollections(db: Db, objects: readonly string[]): { id: st
   return [...owners].map(([id, account_id]) => ({ id, account_id }));
 }
 
-// ---- The collections a status tags (D26). Mastodon's ProcessLinksService and the Note's FeaturedCollection tags
-// resolve them as TagManager#uri_to_resource does, here without a fetch (docs/mastodon-deviations.md, "Collections").
-// The presenters apply R45 to each viewer.
+// ---- The collections a status tags (#1589's D26; migration 0120_tagged_collections).
+//
+// A status references up to MAX_TAGGED_COLLECTIONS collections Kopje stores, each referenced by at most
+// MAX_TAGGING_STATUSES statuses (the triggers status_collections_per_status and _per_collection, which the writer's
+// count shares). Mastodon's ProcessLinksService (a local post's links) and the Note's FeaturedCollection tags (a remote
+// post) resolve them as TagManager#uri_to_resource does, here without a fetch: a link or tag naming a collection Kopje
+// does not store references nothing, and nothing of a tag but its id is read (docs/mastodon-deviations.md,
+// "Collections"). No R45 test applies to the author: the presenters apply R45 to each viewer.
 
+// The collection `id` when a status can tag it whatever the viewer (taggableCollections, the readers' decision: its
+// owner available, its id served or its validity, its text), read by key with its owner, so one no surface would show
+// takes no slot; null otherwise.
 function taggableId(db: Db, domain: ConfiguredDomain, id: string): string | null {
   return (
     taggableCollections(db, {
@@ -1110,11 +1249,16 @@ function taggableId(db: Db, domain: ConfiguredDomain, id: string): string | null
   );
 }
 
+// The collection a status's link or tag `url` (lookedUpUrl) names, when a status can tag it: the local one
+// namedCollection names, when taggableId admits it (else none: a URL naming a local collection names no remote one);
+// elsewhere `remote`'s, the lookups among the remote collections. `domain`: the instance's, read once for the status.
 function taggedBy(db: Db, url: URL, domain: ConfiguredDomain, remote: () => string | null): string | null {
   const named = namedCollection(db, url, domain);
   return named === "remote" ? remote() : named === null ? null : taggableId(db, domain, named.id);
 }
 
+// The remote collection stored under the id `uri`, byte for byte (collections_uri, one entry), read by key with its
+// owner (taggableId: a restored owner id past ACTOR_URI_LIMIT, as actorUriSql reads it, makes it invalid).
 function collectionByStoredUri(db: Db, domain: ConfiguredDomain, uri: string): string | null {
   const row = db.first<{ id: string }>(
     "SELECT id FROM collections INDEXED BY collections_uri WHERE uri = ?1 AND local = 0",
@@ -1123,8 +1267,12 @@ function collectionByStoredUri(db: Db, domain: ConfiguredDomain, uri: string): s
   return row === undefined ? null : taggableId(db, domain, row.id);
 }
 
-// D26, c2a: the prefix puts the id on the link's origin, so no other server claims the URL. `local = 0` is a literal:
-// the partial index serves only a statement whose terms imply its condition.
+// The remote collection whose stored url is `url` byte for byte and whose stored uri begins with `linked` (the link's
+// origin, as WHATWG serializes it) and `/`, when it is the only one of the first two such rows and a status can tag
+// it (taggableId; #1589's D26, c2a): the prefix puts its id, and validity its owner, on the link's origin, so no other
+// server claims the URL. collections_url walks at most 2 entries (the LIMIT, before any test, so a row no status can
+// tag still makes the URL ambiguous), and the one is read by key with its owner. `local = 0` is a literal: the partial
+// index serves only a statement whose terms imply its condition.
 function collectionByStoredUrl(db: Db, domain: ConfiguredDomain, url: string, linked: string): string | null {
   const rows = db.all<{ id: string }>(
     `SELECT id FROM collections INDEXED BY collections_url
@@ -1137,6 +1285,9 @@ function collectionByStoredUrl(db: Db, domain: ConfiguredDomain, url: string, li
   return rows.length === 1 && row !== undefined ? taggableId(db, domain, row.id) : null;
 }
 
+// The ids of the first MAX_TAGGED_COLLECTIONS distinct collections `candidates` name, in their order, each resolved by
+// `resolve` (null: none, a collection no status can tag included, so it takes no slot); resolution stops once the
+// slots are taken.
 function distinctCollections<T>(candidates: readonly T[], resolve: (candidate: T) => string | null): string[] {
   const ids: string[] = [];
   for (const candidate of candidates) {
@@ -1151,7 +1302,11 @@ function distinctCollections<T>(candidates: readonly T[], resolve: (candidate: T
   return ids;
 }
 
-// ProcessLinksService#call; D3.
+// The collections a local status's text links (ProcessLinksService#call), for a post or an edit: the http(s) links
+// parseStatusText finds, in text order, the first MAX_TAG_LINK_CANDIDATES, each as its WHATWG href without its
+// fragment (lookedUpUrl). A link names a local collection by its id or web page (namedCollection, with the instance's
+// domain read once when the text has a link: #1589's D3, never the author's actor id's or the request's host);
+// elsewhere a valid remote collection by its stored uri, else (c2a) by its stored url on the link's origin.
 export function linkedCollections(db: Db, source: string): string[] {
   const links = parseStatusText(source).segments.flatMap((segment) => {
     const url = segment.kind === "url" ? lookedUpUrl(segment.url) : null;
@@ -1171,7 +1326,11 @@ export function linkedCollections(db: Db, source: string): string[] {
   );
 }
 
-// D3; a tag only references (b1): nothing is fetched, stored or notified from it.
+// The collections a remote Note's FeaturedCollection tags name (federation/remote-status.ts collectionTags: their ids,
+// in tag order, at most MAX_TAG_LINK_CANDIDATES, each read by lookedUpUrl, else naming none): a local collection by any address its routes serve, http included
+// (namedCollection, with the instance's domain read here: #1589's D3, never the host the Note was fetched through),
+// elsewhere a valid remote collection by its stored uri (https, as the schema stores one), the id before any `#`. A tag
+// only references (b1): nothing is fetched, stored or notified from it.
 export function taggedCollections(db: Db, ids: readonly string[]): string[] {
   if (ids.length === 0) {
     return [];
@@ -1183,6 +1342,11 @@ export function taggedCollections(db: Db, ids: readonly string[]): string[] {
   });
 }
 
+// The status `statusId`'s references made `slots` (linkedCollections' or taggedCollections': at most
+// MAX_TAGGED_COLLECTIONS, distinct): those no longer named deleted first, by key; a kept one stays whatever its
+// collection's count; each new one written only while its collection holds fewer than MAX_TAGGING_STATUSES references
+// (the trigger's count: at most that many entries of status_collections_collection), so a full collection keeps its
+// slot unwritten and the status is never refused.
 export function writeTaggedCollections(db: Db, statusId: string, slots: readonly string[]): void {
   const held = db
     .all<{ collection_id: string }>("SELECT collection_id FROM status_collections WHERE status_id = ?", statusId)
@@ -1207,6 +1371,9 @@ export function writeTaggedCollections(db: Db, statusId: string, slots: readonly
 
 // ---- The public page of a local collection (web-pages/collection.ts).
 
+// The route path of the local collection `id`'s FeaturedCollection (collection-documents.ts), by key, which the page
+// forwards an ActivityPub client to: the route takes the owner's username; the document there names the collection by
+// its id (localCollectionUri). null for any other.
 export function localCollectionPath(db: Db, id: string): string | null {
   const row = db.first<{ username: string }>(
     `SELECT a.username FROM collections c INDEXED BY ${COLLECTIONS_ID_INDEX}
@@ -1219,7 +1386,11 @@ export function localCollectionPath(db: Db, id: string): string | null {
 
 type PageOwner = { id: string; account: Account } | { status: "not_found" } | { status: "suspended" };
 
-// Mastodon's CollectionsController#show, as HTML; VIS-4, R45.
+// A local collection's page (Mastodon's CollectionsController#show, as HTML), as an anonymous viewer reads it (VIS-4):
+// the local collection `id` (as the route names it), its owner answered for first by `owner` (the page's account read,
+// by key: a suspended owner's page is gone, as its profile), then R45 with no viewer, discoverable or not
+// (discoverable governs listings only). Not found for an unknown id or a remote collection's: its url is its own
+// server's. Each row read by key, the items as shownItems reads them.
 export function localCollectionOf(
   db: Db,
   id: string,
