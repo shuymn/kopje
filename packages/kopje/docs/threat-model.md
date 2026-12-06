@@ -1912,8 +1912,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     one only for its owner's suspension, as `require_not_suspended!` does.
   - For a suspended owner's token every answer is 403 `Your login is currently disabled`, early 4xx and errors included,
     without the replaced answer's headers, `private, no-store` and varying by `Authorization` (WEB-7). Any other token
-    changes nothing and records no activity (RES-6). The judgment precedes every Store write such a request can make.
-    `src/mastodon/access.ts`; `test/suspended-tokens.test.ts` ("drops the replaced answer's headers"),
+    changes nothing and records no activity (RES-6). The judgment precedes every Store write such a request can make:
+    the routes the access middleware judges after the handler only read, so a write added to one is judged in its
+    operation. `src/mastodon/access.ts`; `test/suspended-tokens.test.ts` ("drops the replaced answer's headers"),
     `test/api-caching.test.ts` ("a token-reading instance route varies by Authorization").
   - `public` (no token read) is left to the OAuth endpoints, `/.well-known` and five reads where Mastodon reads no user:
     `GET /api/v1/instance`, `/api/v2/instance`, `/api/v1/instance/rules`, `/api/v1/instance/peers` and
@@ -1965,13 +1966,14 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - A non-empty `sub` is refused whatever the `common_name`: Cloudflare documents a service token's `sub` as `""`
     (observed absent, 2026-11), and an mTLS client certificate's JWT is reported (not documented) to carry its
     `common_name` in `sub` too. No claim marks a service token positively, so the admin application's policies admit
-    only the admin's email and that service token, as setup creates them.
+    only the admin's email and that service token, as setup creates them; a certificate rule under the admin AUD would
+    rest on the reported claim alone.
   - `IMPORT_TOKEN` only begins an import into an empty Store without usable admin access, or configures the Store while
     admin access is not usable; the Store checks this, not only the Worker.
   - A token import continues only with the one-time session credential `begin` returned, of which the Store keeps the
     SHA-256. An unverified token import idle for 15 minutes may be reset with `IMPORT_TOKEN`; an Access import never. In
-    the cutover the token only configures the Store and is deleted before the import, which runs through Access
-    (`test/cutover-token.test.ts`).
+    the cutover the token only configures the Store and is deleted before the import, which runs through Access. The
+    token begins at most one import, into an empty Store, and nothing after it (`test/cutover-token.test.ts`).
   - Secrets are compared as fixed-size SHA-256 digests, in time independent of their contents and lengths:
     `src/security/tokens.ts`, `src/platform/store-admin.ts`; `test/ops-authority.test.ts` ("constantTimeEqual").
   - The OAuth admin of the Mastodon admin API (VIS-29) is not an admin here: it never holds an `ImportAuthority`, and
@@ -2154,9 +2156,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     immutable").
   - The copy control: _Enforced (main):_ every public page works without script. The bundle's controls copy a handle,
     status URL or embed code with `navigator.clipboard.writeText`, writing the catalogue's result text from `data-*`
-    attributes as `textContent`, so it holds no UI text, fetches nothing and needs no Trusted Types policy. Its other
-    DOM writes are local times (`createElement`, `textContent`) and `focus()`. `src/client/copy.ts`,
-    `src/client/local-time.ts`, `src/client/dialogs.ts`.
+    attributes as `textContent`, so it holds no UI text, fetches nothing and needs no Trusted Types policy.
+    `src/client/copy.ts`, `src/client/local-time.ts`, `src/client/dialogs.ts`.
   - `test-node/copy.test.ts` ("shows each control and copies its value, writing the page’s result text, again on every
     click", "writes the page’s failure text when the clipboard refuses", "leaves the controls hidden without the
     Clipboard API, and a control without a status element"), `test-node/client-assets.test.ts` ("holds no UI text of the
@@ -2210,11 +2211,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `src/platform/domain-name.ts`, `src/domain/web-pages/interact.ts`.
   - The target is read as its page reads it, so what an anonymous viewer may not see is the ordinary 404 (VIS-4). The
     page reads no session, fetches, stores and signs in nothing, is script-free and sends
-    `Cache-Control: private, no-cache`. `test/web-handoff.test.ts` ("render the dialog’s form without a server:
-    script-free, never kept by a shared cache", "link to the server’s /authorize_interaction with the read’s actor or
-    status URI, writing and fetching nothing", "refuse every server that is not a bounded DNS name with the same 400
-    bytes, showing nothing given", "answer the ordinary 404 for every target its page would not show, a suspended
-    account’s included", "read no session: the same answer with and without one").
+    `Cache-Control: private, no-cache`. It still shows the address to search for, for servers whose interaction path is
+    another. `test/web-handoff.test.ts` ("render the dialog’s form without a server: script-free, never kept by a shared
+    cache", "link to the server’s /authorize_interaction with the read’s actor or status URI, writing and fetching
+    nothing", "refuse every server that is not a bounded DNS name with the same 400 bytes, showing nothing given",
+    "answer the ordinary 404 for every target its page would not show, a suspended account’s included", "read no
+    session: the same answer with and without one").
 - **WEB-5: responses declare their type.** API and federation responses carry their exact JSON media type and
   `X-Content-Type-Options: nosniff`. _Enforced (main):_ one middleware sets `nosniff` on every response;
   `src/app/app.ts`; `test/inbox-statuses.test.ts` ("WEB-5: responses declare their type").
@@ -2231,16 +2233,16 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   request whose URL host is not it (no header is read) gets no content, sets no cookie, writes nothing and issues no
   code or token: GET and HEAD get a 301 to the same path and query on `https://<domain>` (`no-store`, so a later domain
   change is not shadowed), any other method 421. Before setup nothing changes (SETUP-1).
-  - The request's first Store read that answers the domain decides; a route with none reads it once first.
-    `src/platform/instance-host.ts`, `src/app/app.ts`.
+  `src/platform/instance-host.ts`, `src/app/app.ts`.
   - Answered on any host: `/health`; the admin API, which authenticates itself and which the CLI reaches on its own
     hostname ([cutover-runbook.md](cutover-runbook.md)); media's capability URLs, the media proxy's 404 and `/`, which
     read no Store; a request no route serves; and the static assets.
   - Answered before the host: the env's maintenance and configuration 503s; a CORS preflight on an API or document path
     (204, as Mastodon's `Rack::Cors` answers before its host authorization); `/oauth/authorize`'s checks (WEB-1); an
     inbox POST's body within `INBOX_BODY_LIMIT`, and in spool mode the spool (202).
-  - A spooled inbox request goes to the legacy instance while a cutover is rolled back, waits out maintenance, and is
-    otherwise dropped for its host (`kopje.inbox.refused`, 421) before any signature, signed fetch or activity.
+  - A spooled inbox request goes to the legacy instance while a cutover is rolled back, is requeued while the env is in
+    maintenance or the Store refuses writes or has no domain, and is otherwise dropped for its host
+    (`kopje.inbox.refused`, 421) before any signature, signed fetch or activity.
   - A snapshot rescue serves only on the domain the snapshot records, or for a row without one the stored domain, never
     inferred from the row; without a domain the row is not served (503). The cron, the Queue's other work and the Store
     have no request host. _Enforced (main):_ `src/federation/inbox.ts`, `src/federation/snapshot.ts`,
@@ -2367,16 +2369,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - `test/deliveries.test.ts` ("the shared-inbox fallback by the row's provenance", "reads the provenance's candidates
     by key, flat as other rows grow", "moves a Follow and its Undo to the personal inbox once when the shared inbox
     answers 404").
-  - Claims serialize each lane. The path from claim to POST (key loading, DNS, signing, each POST) runs under one
-    absolute deadline, the earlier of 30 s and 10 s before the 60 s lease ends, checked after the key loads and right
-    before each POST; completion requires the current lease token, so a stale completion cannot settle a later claim.
+  - The path from claim to POST (key loading, DNS, signing, each POST) runs under one deadline, the earlier of 30 s and
+    10 s before the 60 s lease ends, checked after the key loads and right before each POST; a stale lease's completion
+    settles nothing.
   - A lane is `(actor, inbox origin)`: everything an actor sends one server arrives in order, so a later `Update` or
     `Delete` cannot overtake the `Create`. A forwarded `Delete` (VIS-3) is one intent per local booster or quoter,
-    signed by it in its own lanes, never by one owner for another's audience.
+    signed by it in its own lanes, never by one owner for another's audience. It stays behind the `Create` of its
+    quoting statuses in each lane, and its shared-inbox fallback moves a row in place for a single recipient behind the
+    inbox only.
   - A POST answered 400 or 401 is sent once more, signed with RFC 9421 (`@method`, `@target-uri`, `content-digest`) as
     Mastodon 4.7's `Request#perform` does, after the deadline, host and Store checks again; its answer settles the
-    delivery. A 413 to a `Create` or `Update` of a local public or unlisted Note resends once to the same inbox with the
-    Note by its id (at most three POSTs an attempt); any other 413 is permanent; the stored intent is never rewritten
+    delivery, and a retry the deadline leaves no room for fails as transient, never as the first answer. A 413 to a
+    `Create` or `Update` of a local public or unlisted Note resends once to the same inbox with the Note by its id (at
+    most three POSTs an attempt); any other 413 is permanent; the stored intent is never rewritten
     (`test/delivery-reference.test.ts`).
   - `test/delivery-post.test.ts` ("the RFC 9421 retry", "sends no retry past the deadline", "NET-2: never follows a
     redirect", "NET-2: times out the POST before the lease ends"), `test/deliveries.test.ts` ("NET-2: delivers a public
@@ -2402,9 +2407,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `Follow` or `Undo` committed still goes (see the accepted risks); `kopje.delivery.stale_follow_answer` records each
     by type and step only (DATA-5).
   - A replayed `Accept` (VIS-30) is cancelled as any other answer (`test/handshake-replays.test.ts` ("a replayed Accept
-    is the pair's answer")). A held `Reject` is owed only while its pair holds no follow: a stored follow, or an `Undo`
-    naming the held `Follow` id or a Misskey pair id, ends it; once replayed it is an ordinary queued answer under the
-    keep rule (`test/reject-replays.test.ts` ("a replayed Reject under NET-2's keep rule")).
+    is the pair's answer")).
+  - A held `Reject` is owed only while its pair holds no follow: a stored follow, or an `Undo` naming the held `Follow`
+    id or a Misskey pair id, ends it. An `Undo` naming no local target reaches only the pairs a named answer or hold
+    finds, so a pair id reaches no other local account's pair by its shape alone.
+  - Once replayed, a `Reject` is an ordinary queued answer under the keep rule, with its accepted window: a newer
+    `Follow` arriving before its claim keeps it, and an `Undo` of its generation before the claim cancels it
+    (`test/reject-replays.test.ts` ("a replayed Reject under NET-2's keep rule")).
   - `src/domain/inbox.ts`; `test/follow-answers.test.ts` ("a Follow keeps the Reject of a generation Kopje no longer
     holds", "a renewal cancels every answer of the pair that is not leased, claimed before or not", "a superseded answer
     under lease gets no further attempt", "a superseded imported answer without an activity type gets no further
@@ -2630,8 +2639,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     is fetched again and its handle confirmed as on a direct URL (`test/resolve-alternate.test.ts` ("stores an actor an
     alternate names under its handle only as a direct URL would")).
   - Nothing is resolved, and the search answers as without `resolve=true`, while the env's `MAINTENANCE` is not `off` or
-    the Store refuses writes (OPS-8), which the Store decides before any DNS check or fetch (`src/domain/inbox.ts`); a
-    write refused while resolving also leaves the plain search (`src/mastodon/search.ts`).
+    the Store refuses writes (OPS-8), which the Store decides before any DNS check or fetch, a failing token answered
+    first and a refusal handing over no signer or key (`src/domain/inbox.ts`); a write refused while resolving also
+    leaves the plain search (`src/mastodon/search.ts`).
   - An account's handle is decided as Mastodon 4.7.7's `ActivityPub::ProcessAccountService#check_webfinger!`. The actor
     claims one: its FEP-2c59 `webfinger`, else its `preferredUsername` at the actor id's host. WebFinger for
     `acct:<claim>`, unsigned within the request's budget, must name the claim as subject and the actor id as `self`;
@@ -2697,10 +2707,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `hono/html`, and a route hands Hono's `c.html` only JSX: _Enforced (main):_ `test-node/raw-html.test.ts`.
   - Custom emoji in that HTML are added in the same pass: sanitize-html hands each kept text run, already escaped, to a
     filter whose output it writes unescaped; the filter keeps the text and adds only an image whose attributes it
-    escapes, for a shortcode and url that pass the stored bounds again at the sink. In names, warnings, field names and
-    poll choices an emoji is an element hono/jsx escapes. _Enforced (main):_ `src/security/html.ts`,
-    `src/web/view/emoji.ts`; `test/web-emoji.test.ts` ("gets each run of text escaped and writes what it returns
-    unescaped", "are refused at the sink for a shortcode or url the stored bounds would refuse").
+    escapes, for a shortcode and url that pass the stored bounds again at the sink; attribute values and dropped
+    elements never reach it. In names, warnings, field names and poll choices an emoji is an element hono/jsx escapes.
+    _Enforced (main):_ `src/security/html.ts`, `src/web/view/emoji.ts`; `test/web-emoji.test.ts` ("gets each run of text
+    escaped and writes what it returns unescaped", "are refused at the sink for a shortcode or url the stored bounds
+    would refuse").
   - The operator's documents (extended description, privacy policy, terms of service) are stored as written or converted
     and sanitized once per sink with the same allowlist, h2 to h4 kept as headings without attributes
     ([mastodon-deviations.md](mastodon-deviations.md), Instance and apps): in the Store for the API, at the page for the
@@ -2850,11 +2861,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     token only, and writes only while nothing deletes media: while a verified import is unpublished, or once the Store's
     readonly maintenance has lasted `REBUILD_SETTLE_MS` (longer than any cron invocation or post-delete sweep that may
     still run). The env `MAINTENANCE` alone is not enough, since the Store records no start for it.
-  - While the rebuild's lease is live, `delete_media`, the sweep, reconciliation, an upload's cleanup, a thumbnail's
-    retirement, leaving maintenance and a PITR restore are refused. Every R2 write starts only after the Store confirms
-    the lease, renewals name the take's generation so a late one changes nothing, and a confirmation leaving less than a
-    minute starts nothing. A restore is recorded outside the database (`restoreMarkerKey`), and readiness counts only
-    from it. The rebuild deletes nothing but files it wrote for a row that went meanwhile.
+  - While the rebuild's lease is live, every media-deleting write, leaving maintenance and a PITR restore are refused.
+    Every R2 write starts only after the Store confirms the lease, renewals name the take's generation so a late one
+    changes nothing, and a confirmation leaving less than a minute starts nothing. A restore is recorded outside the
+    database (`restoreMarkerKey`), and readiness counts only from it. The rebuild deletes nothing but files it wrote for
+    a row that went meanwhile.
   - `test/media-rebuild.test.ts` ("leaves out remote, doomed and unfinished rows", "runs only where delete_media, the
     sweep and reconciliation cannot delete media", "is refused in a writable Store and under the env maintenance alone",
     "waits for maintenance to settle", "refuses leaving maintenance and every media-deleting write while the lease is
@@ -2874,8 +2885,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - A video or audio row is rebuilt under the same lease, one a call within `REBUILD_AV_MS`: its `full` is the original
     streamed through the output verifier (MEDIA-3), the last chunk held until the whole stream passes; its `small` is an
     existing object adopted only after a bounded read shows a still WebP without metadata, or a still made by the media
-    processor; with no still the preview is cleared. The probe's input copy goes under `incoming/probe-<nonce>`, never
-    served. `src/mastodon/media-rebuild-av.ts`.
+    processor; with no still the preview is cleared. `src/mastodon/media-rebuild-av.ts`.
   - `test/media-rebuild-av.test.ts` ("publishes nothing the verifier refuses", "a call that loses its lease after
     `full`", "a call held right after its still's put loses the lease", "a restored row whose preview metadata predates
     the small", "falls back without the processor"), `test/media-processor.test.ts` ("MediaProcessor stillNow").
@@ -3227,10 +3237,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   otherwise 404 (403 for a voter who blocks the author, as Mastodon). A remote vote passes the same rule (Mastodon
   checks none).
   - Only counts and the viewer's own votes are shown; `hide_totals` hides each choice's count from everyone until the
-    poll ends, in the API and in the Question (no `totalItems`). `poll_votes` is read outside the policy module only for
-    the viewer's own votes (`test-node/policy-boundary.test.ts`, R27). _Enforced (main):_ `test/polls.test.ts` ("shows a
-    poll only to whoever may see its status", "refuses a voter who blocks the author (R27)", "hides the counts … from
-    everyone"), `test/polls-federation.test.ts` ("is refused from an account the author blocks (R27)").
+    poll ends, in the API and in the Question (no `totalItems`). `poll_votes` is read outside the policy module only in
+    `polls.ts` and, for the viewer's own votes of the current generation, in `status-rows.ts`
+    (`test-node/policy-boundary.test.ts`, R27). _Enforced (main):_ `test/polls.test.ts` ("shows a poll only to whoever
+    may see its status", "refuses a voter who blocks the author (R27)", "hides the counts … from everyone"),
+    `test/polls-federation.test.ts` ("is refused from an account the author blocks (R27)").
   - Public pages: _Enforced (main):_ the status page, the feeds and the embed show a poll as it is presented to an
     anonymous viewer: each choice's share only when every count is shown, so none while `hide_totals` holds, and never a
     vote form. `src/web/view/poll.ts`; `test/web-status-content.test.ts` ("holds every choice’s count until a
