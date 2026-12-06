@@ -662,8 +662,8 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       },
     );
 
-    // The compaction writes such a value under the name's IRI. Mastodon's StatusParser#legacy_quote? asks for a quote key;
-    // its PollParser closes a poll for any object.
+    // The compaction writes such a value under the name's IRI. Mastodon's StatusParser#legacy_quote? asks for a quote
+    // key; its PollParser closes a poll for any object.
     it.each([
       ["Note, its quote given as true", (r: Reading) => (statusOf(r).quote as Json).legacy, true],
       [
@@ -690,8 +690,9 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(applied(name).effect.statuses).toMatchObject([{ sensitive: marked, media: 1 }]);
     });
 
-    // sensitive-shapes.json: a list, an array (empty too) and a float 0 are true to Mastodon. Mastodon's json-ld refuses a
-    // datatype given as xsd:, and 5.0 reads a one-element array of false typed @id as false; Kopje marks those, as 4.7 does.
+    // sensitive-shapes.json: a list, an array (empty too) and a float 0 are true to Mastodon. Mastodon's json-ld
+    // refuses a datatype given as xsd:, and 5.0 reads a one-element array of false typed @id as false; Kopje marks
+    // those, as 4.7 does.
     const MARKED_BY_47 = [
       "typed @id, given 0",
       "typed @id, given [false, false]",
@@ -1319,8 +1320,8 @@ describe("D1 through the inbox: what the received form stores", () => {
   });
 
   // undo.rb undo_block seeks the account by the Block's object and lifts the signer's block (raising on an object the
-  // patch makes an array); handle_reference seeks a block by the id (try_undo_block). 200 where the block is lifted, 404
-  // where it stays.
+  // patch makes an array); handle_reference seeks a block by the id (try_undo_block). 200 where the block is lifted,
+  // 404 where it stays.
   async function seenAfter(name: string): Promise<number> {
     const { t, bob, status } = await world();
     const id = await blockedStatus(t, bob);
@@ -2563,8 +2564,8 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       }
       return dataIntegrity(proof);
     };
-    // Other paths by which a context applies in a proof: property-scoped (`service` under cid/v1), DataIntegrityProof, and
-    // nodes in an array under a language map's name.
+    // Other paths by which a context applies in a proof: property-scoped (`service` under cid/v1), DataIntegrityProof,
+    // and nodes in an array under a language map's name.
     const wrapped = (depth: number, count: number, wrap: (inner: Json) => Json, outer: Json = {}) => {
       let proof: Json = names(count);
       for (let level = 0; level < depth; level++) {
@@ -2632,8 +2633,8 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       expect(elapsed).toBeLessThan(GENEROUS_MS);
     });
 
-    // jsonld.js fetches at most 11 context URLs for one @context, and data-integrity/v1 redefines terms v2 protects: past
-    // either the expansion raises.
+    // jsonld.js fetches at most 11 context URLs for one @context, and data-integrity/v1 redefines terms v2 protects:
+    // past either the expansion raises.
     const proofOfNames = (count: number) => dataIntegrity({ type: "DataIntegrityProof", ...names(count) });
     const EXPANDABLE = ANYWHERE.filter((url) => url !== "https://w3id.org/security/data-integrity/v1");
     const proofUnderEveryContext = (count: number) => {
@@ -3196,7 +3197,8 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       expect(ldSignedBodyReadable(referencesDelete(494))).toBe(false);
     });
 
-    // JSON-LD refuses a language map holding a reference; Mastodon's inbox raises on a plain-named Delete's array (`inbox`).
+    // JSON-LD refuses a language map holding a reference; Mastodon's inbox raises on a plain-named Delete's array
+    // (`inbox`).
     const entry = (name: string) => retractionEntries().find((other) => other.name === name)!.body;
     it.each([
       ["Undo(Follow)", 'Undo(Follow), its Follow\'s object as {"@id": its id}'],

@@ -120,7 +120,8 @@ describe("GET /api/v1/timelines/link", () => {
     );
     await sql(h.store, "UPDATE statuses SET sensitive = 1, spoiler_text = 'cw' WHERE id = ?", sensitive!);
     const expected = [sensitive!, reply!, older!];
-    // An import may hold a public copy of a boost before it links reblog_of_id, and the invariant allows a held-out copy.
+    // An import may hold a public copy of a boost before it links reblog_of_id, and the invariant allows a held-out
+    // copy.
     const [hider] = await authors(h.store, 1, 710_000_000_000_000_000n);
     for (const [visibility, count, seq] of [
       ["unlisted", 1000, 1],

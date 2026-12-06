@@ -541,7 +541,8 @@ describe("the nested account at its caps (RES-2)", () => {
     expect((await shown(target)).emojis).toHaveLength(6);
   });
 
-  // Eight unreferenced entries whose URLs hold 150 '{' each (three bytes each when normalized), then the referenced one.
+  // Eight unreferenced entries whose URLs hold 150 '{' each (three bytes each when normalized), then the referenced
+  // one.
   it("keeps a referenced emoji behind unreferenced ones that grow past the snapshot bound when normalized", async () => {
     const { account, move, shown } = await fixture();
     const braces = (i: number) => `https://remote.example/${i}/${"{".repeat(150)}`;

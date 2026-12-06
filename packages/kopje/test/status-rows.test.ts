@@ -408,8 +408,8 @@ describe("the hydrate queries (RES-3)", () => {
     expect(grown).toEqual([200, 0]);
   });
 
-  // observedPresentation hydrates over a view of the Store's handle (storeSqlView), so the tagged collections are decided
-  // as the Store decides them.
+  // observedPresentation hydrates over a view of the Store's handle (storeSqlView), so the tagged collections are
+  // decided as the Store decides them.
   it("decides the tagged collections over an observed handle as the Store does", async () => {
     const { h, f } = await fixture();
     const seen = await runInDurableObject(h.store, (_instance, state) => {
@@ -477,8 +477,8 @@ describe("the hydrate queries (RES-3)", () => {
           id,
         )
         .one().t;
-      // F0 then continuation bytes is one character to SQLite's length and substr, so the display name's stored cut keeps it
-      // whole.
+      // F0 then continuation bytes is one character to SQLite's length and substr, so the display name's stored cut
+      // keeps it whole.
       const malformed = new Uint8Array([0xf0, ...Array.from({ length: 64 * 1024 }, () => 0x80)]).buffer;
       const url = `https://new.example/${"x".repeat(PROFILE_URL_LIMIT - "https://new.example/".length)}`;
       sql.exec(

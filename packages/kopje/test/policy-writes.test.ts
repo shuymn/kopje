@@ -224,8 +224,8 @@ const original = (s: number, author: number, visibility: World["statuses"][numbe
 
 const WITNESSES: { name: string; scenarios: Scenario[]; case: Case }[] = [
   {
-    // The counterexample seed 20261015 gave: quoters' reach (statusAudience) sends the edit to a remote quoter that neither
-    // follows L0 nor is mentioned.
+    // The counterexample seed 20261015 gave: quoters' reach (statusAudience) sends the edit to a remote quoter that
+    // neither follows L0 nor is mentioned.
     name: "an edit and a delete of a status a remote account quotes through an accepted legacy quote",
     scenarios: ["content reaches a quoter", "retraction reaches what was delivered"],
     case: witness(
@@ -585,8 +585,8 @@ function readWorld(sql: SqlStorage, base: World): Snapshot {
           .map((m) => ({ account: account(m.account_id), silent: m.silent === 1 })),
         reblogOf: row.reblog_of_id === null ? null : (byId.get(row.reblog_of_id) ?? null),
         replyTo: row.in_reply_to_id === null ? null : (byId.get(row.in_reply_to_id) ?? null),
-        // A reply whose parent was deleted keeps its partner in the Store, which the model cannot state; read as no reply, the
-        // model allows at least what the Store shows.
+        // A reply whose parent was deleted keeps its partner in the Store, which the model cannot state; read as no
+        // reply, the model allows at least what the Store shows.
         replyToUnknown: false,
         tagged: false,
         withdrawn: row.withdrawn === 1,
@@ -877,8 +877,8 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
   for (const action of c.actions) {
     // A leased delivery may have been POSTed.
     const outstanding = outstandingTargets(sql);
-    // outbound_activities reuses the id of a dropped row, and an edit replaces a waiting Create under the same id, so a row
-    // is told apart by its id and its body.
+    // outbound_activities reuses the id of a dropped row, and an edit replaces a waiting Create under the same id, so a
+    // row is told apart by its id and its body.
     const recordedBefore = new Set(activityRows(sql).map(rowKey));
     const marks = {
       notifications: maxId(sql, "notifications"),

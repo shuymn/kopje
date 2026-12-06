@@ -102,8 +102,8 @@ async function setup() {
     await remoteAccount(store, "x", "other.example"),
     await remoteAccount(store, "fan", "fans.example"),
   ];
-  // L follows R, so R's public statuses concern this instance; FAN follows L, so a proven Delete of a status L boosted is
-  // forwarded to fans.example.
+  // L follows R, so R's public statuses concern this instance; FAN follows L, so a proven Delete of a status L boosted
+  // is forwarded to fans.example.
   await sql(store, "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')", l.id, r);
   await sql(store, "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')", fan, l.id);
   const world = {
@@ -1283,7 +1283,8 @@ async function quiescence(w: World): Promise<void> {
     const status = w.peer.statuses.get(uri)!;
     const held = state.statuses.find((s) => s.uri === uri);
     if (status.state === "deleted") {
-      // A pin sync's 404 that removed a status first recorded nothing, so `*` is retracted only once its Delete found it.
+      // A pin sync's 404 that removed a status first recorded nothing, so `*` is retracted only once its Delete found
+      // it.
       expect({ uri, held: held ?? null, own: live(R, uri), any: live(ANY, uri) }, context).toEqual({
         uri,
         held: null,

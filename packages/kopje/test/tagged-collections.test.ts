@@ -1486,8 +1486,8 @@ describe("rows no writer produces (7-T9)", () => {
   });
 
   // The owner must be a local account and its actor id's path one the collection route takes (ROUTE_USERNAME under
-  // /ap/users/, no query), on any host. A stored actor id is compared as URL parsing reads it; only a raw input is gated
-  // (collections.ts lookedUpUrl).
+  // /ap/users/, no query), on any host. A stored actor id is compared as URL parsing reads it; only a raw input is
+  // gated (collections.ts lookedUpUrl).
   it("decides a local collection by its owner's actor id's path, on any host, whatever the username", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1816,8 +1816,8 @@ describe("rows no writer produces (7-T9)", () => {
     });
   });
 
-  // platform/collection-address.ts is the one parser for the routes and a lookup by URL: the router decodes `%31` as a 1
-  // for the page; a percent-encoded digit is Fedify's 404, `?format=xml` its 406, and `a=%FF` its 400.
+  // platform/collection-address.ts is the one parser for the routes and a lookup by URL: the router decodes `%31` as a
+  // 1 for the page; a percent-encoded digit is Fedify's 404, `?format=xml` its 406, and `a=%FF` its 400.
   it("names a local collection by a URL exactly when its GET serves it", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);

@@ -298,8 +298,8 @@ describe("a family failure (RES-5)", () => {
   );
 });
 
-// Each batch writes its row (a cursor, a phase, an end), while the retry state's writes pass. Unlock acceptances keep no
-// retry state: their first request's authorization fails instead (null).
+// Each batch writes its row (a cursor, a phase, an end), while the retry state's writes pass. Unlock acceptances keep
+// no retry state: their first request's authorization fails instead (null).
 const FIRST_ITEMS: Record<Family, { table: string; key: readonly string[]; first: string } | null> = {
   inbound: {
     table: "inbound_jobs",

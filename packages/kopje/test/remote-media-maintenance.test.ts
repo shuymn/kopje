@@ -457,8 +457,8 @@ describe("PITR validation through the round", () => {
     await markRestore(w, restoredAt);
     try {
       at(w, restoredAt + REMOTE_SETTLE_MS);
-      // After four objects (35 s) a fifth would fit the maintenance allocation (45 s) but not before the record's own budget
-      // (40 s).
+      // After four objects (35 s) a fifth would fit the maintenance allocation (45 s) but not before the record's own
+      // budget (40 s).
       const bucket = () =>
         bucketWith({
           head: async (_key, real) => {

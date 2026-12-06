@@ -1881,7 +1881,8 @@ describe("a staged retraction’s cursor saves (RES-6)", () => {
 describe("a staged retraction’s write-out, refused rows first (RES-6)", () => {
   it("prices each chunk by the rows before it, refused ones included", async () => {
     const t = await prepared(EMPTY, () => {}, ONLY_FOLLOWERS);
-    // A call of 410 rows has 407 after the staging's end: its page is 406 rows; three chunks fit, a fourth would need 409.
+    // A call of 410 rows has 407 after the staging's end: its page is 406 rows; three chunks fit, a fourth would need
+    // 409.
     await stagedAs(
       t,
       "emit",

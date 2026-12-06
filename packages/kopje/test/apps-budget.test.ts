@@ -495,8 +495,8 @@ describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
       if (walks(statement.query)) {
         expect(statement.plan.join(" | "), statement.query).toMatch(/USING (?:COVERING )?INDEX oauth_clients_pending/);
         expect(scansOf(statement.plan, ["oauth_clients", "oauth_tokens", "u"]), statement.query).toEqual([]);
-        // Per candidate: its index entry and one seek of its tokens; a removed one at most four more; the web client's setting
-        // one seek.
+        // Per candidate: its index entry and one seek of its tokens; a removed one at most four more; the web client's
+        // setting one seek.
         expect(statement.rows, statement.query).toBeLessThanOrEqual(6 * (MAX_PENDING_APPS + 1) + 2);
       } else {
         expect(statement.plan, statement.query).toEqual(

@@ -169,8 +169,8 @@ describe("the dates a measure accepts", () => {
     await localAccounts(w, 2, "1582-01-01T00:00:00.000Z");
     await localAccounts(w, 4, "1582-06-01T12:00:00.000Z");
     await localAccounts(w, 8, "1583-01-01T00:00:00.000Z");
-    // Ruby's Date - 366 is Julian before 1582-10-15, so Mastodon 4.5.21's previous window starts on 1581-12-21 and would
-    // count the 1581-12-25 account too.
+    // Ruby's Date - 366 is Julian before 1582-10-15, so Mastodon 4.5.21's previous window starts on 1581-12-21 and
+    // would count the 1581-12-25 account too.
     expect(await only(w, newUsers("1583-01-01", "1584-01-01"))).toMatchObject({
       total: "8",
       previous_total: String(2 + 4),

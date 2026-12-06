@@ -241,8 +241,8 @@ describe("grouped notifications within STATUS_ANSWER_BYTES (RES-3)", () => {
     const large = await maximalAccounts(h, "large", 8);
     const small = await Promise.all(Array.from({ length: 8 }, (_, i) => remoteAccount(h.store, `small${i}`)));
     const a = await bigStatus(h, alice.id, NOW - 60_000);
-    // A's seven oldest favourites, from large accounts, lie below min_id; then seven groups, A's eighth large favourite, a
-    // group B, and eight favourites of A from small accounts.
+    // A's seven oldest favourites, from large accounts, lie below min_id; then seven groups, A's eighth large
+    // favourite, a group B, and eight favourites of A from small accounts.
     let min = "";
     for (const account of large.slice(0, 7)) {
       min = await favourite(h, alice.id, account, a);
@@ -270,8 +270,8 @@ describe("grouped notifications within STATUS_ANSWER_BYTES (RES-3)", () => {
     const fan = await remoteAccount(h.store, "fan");
     const large = await maximalAccounts(h, "large", 8);
     const small = await Promise.all(Array.from({ length: 8 }, (_, i) => remoteAccount(h.store, `small${i}`)));
-    // A (about 1.94 MB) and B (small). Below min_id, seven large favourites of each; above it, six groups of about 0.95 MB,
-    // A's eighth large and eight small, B's eighth large, a group C, and eight small of B.
+    // A (about 1.94 MB) and B (small). Below min_id, seven large favourites of each; above it, six groups of about 0.95
+    // MB, A's eighth large and eight small, B's eighth large, a group C, and eight small of B.
     const a = await bigStatus(h, alice.id, NOW - 60_000);
     await acceptQuote(h, a, await bigStatus(h, alice.id, NOW - 90_000));
     const b = await seedStatus(h.store, { accountId: alice.id, visibility: "public" });
@@ -713,8 +713,8 @@ describe("grouped notifications within one work budget (RES-7)", () => {
   it("keeps no group, oldest first, whose members were read from a hidden candidate above the shorter page", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // Group 5's GROUP_COUNT window holds a hidden one over the walk's range (count 1), the shown one over a shorter page
-    // (count 2).
+    // Group 5's GROUP_COUNT window holds a hidden one over the walk's range (count 1), the shown one over a shorter
+    // page (count 2).
     const domain = await manyAccounts(h, GROUP_COUNT - 1);
     await muteAll(h, alice, domain);
     const statuses = await smallStatuses(h, alice, 80);
@@ -744,7 +744,8 @@ describe("grouped notifications within one work budget (RES-7)", () => {
   it("keeps no group whose oldest the pass did not find shown, newest first", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // From the page's lower end G's GROUP_COUNT candidates are all hidden; on a shorter page its oldest is the shown one.
+    // From the page's lower end G's GROUP_COUNT candidates are all hidden; on a shorter page its oldest is the shown
+    // one.
     const domain = await manyAccounts(h, 2 * GROUP_COUNT);
     await muteAll(h, alice, domain);
     const statuses = await smallStatuses(h, alice, 20);

@@ -798,8 +798,8 @@ describe("dump", () => {
       /status_pins: more pins than the account may keep/,
     );
     // An import applies statements in the order received: the pins before local_accounts are still refused, since the
-    // account is local by accounts.domain IS NULL. A statement starts a line with INSERT or UPDATE; a multi-line value never
-    // does.
+    // account is local by accounts.domain IS NULL. A statement starts a line with INSERT or UPDATE; a multi-line value
+    // never does.
     const pieces = past.text.split(/\n(?=INSERT INTO |UPDATE )/);
     const ours = (piece: string, table: string) =>
       piece.startsWith(`INSERT INTO "${table}"`) && piece.includes("'99000000000000002");

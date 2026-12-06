@@ -15,8 +15,8 @@ import RECORDED from "./recorded.json";
 import { buildWorld, FLOWS, POPULATIONS, WORLDS, worldName } from "./witness-world";
 
 // docs/engineering.md, "Queries": on the runtime whose SQLite (3.53.4) prepares main's statements, each rewritten
-// statement returns, writes and changes main's rows and reads no more, in every world of witness-world.ts. Main's text is
-// recorded at the commit recorded.json names (test-node/witness-recording.test.ts checks it).
+// statement returns, writes and changes main's rows and reads no more, in every world of witness-world.ts. Main's text
+// is recorded at the commit recorded.json names (test-node/witness-recording.test.ts checks it).
 
 type Recorded = { statements: string[]; runs: Record<string, { main: number[]; mine: number[] }> };
 const { statements, runs } = RECORDED as Recorded;

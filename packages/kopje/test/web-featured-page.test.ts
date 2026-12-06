@@ -791,8 +791,8 @@ describe("the Featured tab at its maxima (RES-3)", () => {
 });
 
 describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
-  // featured_tags.statuses_count's CHECK admits a TEXT or REAL of any size under INTEGER affinity, and last_status_at has
-  // no bound; presentedCountSql and the 40-byte cut keep the rows small.
+  // featured_tags.statuses_count's CHECK admits a TEXT or REAL of any size under INTEGER affinity, and last_status_at
+  // has no bound; presentedCountSql and the 40-byte cut keep the rows small.
   it("reads a stored count or time of any size within its bound, for the page and the API", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;

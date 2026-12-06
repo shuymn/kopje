@@ -256,7 +256,8 @@ describe("reject_media (R38) in the remote media cache", () => {
     const other = await w.remote({}, "other.example");
     await w.remote({}, "b.other.example");
     await storeAll(w);
-    // A create under a stricter ruling block is refused (DomainBlock#stricter_than?), but a parent block may come later.
+    // A create under a stricter ruling block is refused (DomainBlock#stricter_than?), but a parent block may come
+    // later.
     await blockDomain(w.t.store, "a.parent.example", "noop");
     await rejectMedia(w, "parent.example");
     await blockDomain(w.t.store, "other.example", "noop");
@@ -331,7 +332,8 @@ describe("reject_media (R38) in the remote media cache", () => {
       expect(before.cursor).toBe("0");
       expect(after.cursor).toBe(String(after.ids[VALIDITY_WALK - 1]));
       for (const { plan } of [before, after]) {
-        // The only scans of the blocks are the guards (SUSPEND_BLOCKS_SQL, REJECT_MEDIA_BLOCKS_SQL), each over a partial index.
+        // The only scans of the blocks are the guards (SUSPEND_BLOCKS_SQL, REJECT_MEDIA_BLOCKS_SQL), each over a
+        // partial index.
         expect(scansOf(plan, ["pn", "pr"]), plan.join("\n")).toEqual([]);
         const scans = scansOf(plan, ["instance_domain_blocks"]);
         expect(

@@ -308,7 +308,8 @@ describe("the pages at the maxima", () => {
         now: NOW,
       });
       const tagRead = await h.store.webTagPage(BUILD, { name: "walks", cursor: null, now: NOW });
-      // U+200B, which the read's normalization drops, pads the segment; double quotes are what the heading escapes the most.
+      // U+200B, which the read's normalization drops, pads the segment; double quotes are what the heading escapes the
+      // most.
       const longTag = "walks".padEnd(MAX_HASHTAG_NAME_LENGTH, "\u200b");
       const quoteTag = '"'.repeat(MAX_HASHTAG_NAME_LENGTH);
       const taggedRead = (tag: string, maxId: string | null = null) =>
@@ -544,8 +545,8 @@ describe("the pages at the maxima", () => {
     expect(page.html).toBeLessThanOrEqual(htmlCeiling(page.json));
   }, 600_000);
 
-  // An image's description is rendered twice (its alt and its ALT badge's popover), so the read charges the second copy;
-  // players name themselves by the popover's text, one copy.
+  // An image's description is rendered twice (its alt and its ALT badge's popover), so the read charges the second
+  // copy; players name themselves by the popover's text, one copy.
   it("bound a feed of described images and players by the HTML ceiling", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;

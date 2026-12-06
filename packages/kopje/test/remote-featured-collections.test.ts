@@ -230,8 +230,8 @@ describe("the check of an item", () => {
     }
   });
 
-  // ID-7. Mastodon 4.7.5's FeatureAuthorizationsController#show is cached for 30 seconds, so the check's fetch finds the
-  // withdrawn R.
+  // ID-7. Mastodon 4.7.5's FeatureAuthorizationsController#show is cached for 30 seconds, so the check's fetch finds
+  // the withdrawn R.
   it("keeps revoked an item whose owner lists its deleted authorization again, though still served", async () => {
     for (const verified of [true, false]) {
       const t = await setup();

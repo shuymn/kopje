@@ -53,8 +53,8 @@ const MIXED: Flags[] = [
   { locked: 0, discoverable: 0, indexable: 1 },
 ];
 
-// Where Rails' cast is nil, Mastodon refuses the save of a NOT NULL column; Kopje keeps the stored value, or 0 for a new
-// account (docs/mastodon-deviations.md).
+// Where Rails' cast is nil, Mastodon refuses the save of a NOT NULL column; Kopje keeps the stored value, or 0 for a
+// new account (docs/mastodon-deviations.md).
 function expected(row: Row, stored: Flags | null): Flags {
   const value = row.listed ?? row.rails;
   const flags = {} as Flags;

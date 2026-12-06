@@ -18,8 +18,9 @@ import { apiHarness, seedAccount, sql } from "../api-helpers";
 import { NOW } from "../app-helpers";
 import { measuredStatements, scopedToken } from "../read-helpers";
 
-// RES-7: the caps of src/domain/annual-reports.ts are chosen with this bench. Statistics are taken before the witness is
-// built, as on a Store that grew since its last ANALYZE. Local wall time stands in for CPU time; run `uptime` with it.
+// RES-7: the caps of src/domain/annual-reports.ts are chosen with this bench. Statistics are taken before the witness
+// is built, as on a Store that grew since its last ANALYZE. Local wall time stands in for CPU time; run `uptime` with
+// it.
 //
 //   pnpm --filter kopje bench:annual-report
 //   KOPJE_BENCH_SCALE=0.01 pnpm --filter kopje bench:annual-report     a quick check of the script (not a measure)

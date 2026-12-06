@@ -1072,8 +1072,8 @@ async function step(w: World, s: Step): Promise<202 | 503 | "fetch" | null> {
     case "KCleanup":
       w.clock.now += 86_400_000 + 1000;
       await inDurableObject(w, (_db, storage) => pruneCollectionItems.run(storage, { now: w.clock.now }, (fn) => fn()));
-      // Stale keys would make the owners' next activity fetch their documents and request a read the specification does not
-      // take (inbox.ts KEY_REFRESH_MS).
+      // Stale keys would make the owners' next activity fetch their documents and request a read the specification does
+      // not take (inbox.ts KEY_REFRESH_MS).
       await sql(
         w.t.store,
         "UPDATE remote_keys SET fetched_at = ? WHERE account_id IN (?, ?)",

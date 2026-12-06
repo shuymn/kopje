@@ -1058,8 +1058,8 @@ describe("POST /authorize_interaction (look-up)", () => {
     ]);
   });
 
-  // Mastodon's ResolveURLService without on_behalf_of (authorize_interactions_controller.rb:33, resolve_url_service.rb:44);
-  // search differs (test/search-fallback.test.ts).
+  // Mastodon's ResolveURLService without on_behalf_of (authorize_interactions_controller.rb:33,
+  // resolve_url_service.rb:44); search differs (test/search-fallback.test.ts).
   it("shows no stored status after a failed fetch", async () => {
     const t = await world();
     const browser = await signIn(t);

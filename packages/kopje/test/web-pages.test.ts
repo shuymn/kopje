@@ -372,8 +372,8 @@ describe("profile page", () => {
         segment,
       ).toEqual(listed);
     }
-    // Rails reads a space as blank, and Mastodon's filter then lists every post (AccountStatusesFilter#tagged?); a listed
-    // deviation (docs/mastodon-deviations.md).
+    // Rails reads a space as blank, and Mastodon's filter then lists every post (AccountStatusesFilter#tagged?); a
+    // listed deviation (docs/mastodon-deviations.md).
     const blank = await page(h, "/@alice/tagged/%20");
     expect([blank.response.status, ["alpha", "bravo"].filter((word) => blank.html.includes(word))]).toEqual([200, []]);
     expect((await page(h, `/@alice/tagged/${"1".repeat(MAX_HASHTAG_NAME_LENGTH + 1)}`)).response.status).toBe(404);

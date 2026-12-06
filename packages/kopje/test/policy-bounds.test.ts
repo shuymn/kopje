@@ -3326,8 +3326,8 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
   type Kind = "local" | "remote" | "local blocked" | "remote blocked";
   const KINDS: readonly Kind[] = ["local", "remote", "local blocked", "remote blocked"];
 
-  // `kind`: every entry of that kind, no move; else local and remote in turn, every third blocked, every fifth remote one
-  // moved.
+  // `kind`: every entry of that kind, no move; else local and remote in turn, every third blocked, every fifth remote
+  // one moved.
   async function ceilingStore(entries: number, kind?: Kind): Promise<StoreStub> {
     const stub = await migratedStore();
     await runInDurableObject(stub, (_instance, state) => {
@@ -4522,8 +4522,8 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
     const followed = await read({ listeners: 4, follows: 1000, boosts: 0 });
     expect(followed).toBeLessThanOrEqual(few + ALLOWANCE);
     const listeners = await read({ listeners: 40, follows: 1000, boosts: 0 });
-    // Every availability predicate also reads the suspend blocks' index once (availableSql, R38): measured at 2 more rows
-    // per listener.
+    // Every availability predicate also reads the suspend blocks' index once (availableSql, R38): measured at 2 more
+    // rows per listener.
     expect(listeners - followed).toBeLessThanOrEqual(36 * (ALLOWANCE + 2));
   }, 120_000);
 

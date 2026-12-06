@@ -222,8 +222,8 @@ describe("report ids past 2^53 through both suspension jobs (VIS-29)", () => {
   }, 60_000);
 });
 
-// RES-7 witness beside main's statement (test/plan-witness.ts): each page reads no more rows than main's under singleton
-// statistics and after ANALYZE, and stays flat as each population grows apart. No other statement may run.
+// RES-7 witness beside main's statement (test/plan-witness.ts): each page reads no more rows than main's under
+// singleton statistics and after ANALYZE, and stays flat as each population grows apart. No other statement may run.
 describe("a suspension's followers round beside main's (#1724, RES-7)", () => {
   const ALICE = "600000000000000001";
   const LOW = "500000000000000001";

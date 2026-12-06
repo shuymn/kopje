@@ -219,7 +219,8 @@ describe("an invalidated handle, addressed", () => {
     const valid = await remoteAccount(h.store, "vv");
     const dave = await remoteAccount(h.store, "dave");
     await invalidate(h.store, dave);
-    // Then ACCOUNT_RECENT_LIMIT newer accounts, the first ACCOUNT_PREFIX_LIMIT sorting before dave's, fill both windows.
+    // Then ACCOUNT_RECENT_LIMIT newer accounts, the first ACCOUNT_PREFIX_LIMIT sorting before dave's, fill both
+    // windows.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)

@@ -567,8 +567,8 @@ describe("POST /api/v1/statuses", () => {
     expect(await source(wide.id)).toMatchObject({ text: "\u3000hi\u00a0", spoiler_text: "\u00a0cw\u2028" });
   });
 
-  // Mastodon's PostStatusService#preprocess_attributes!: present? over Unicode White_Space, then Status#prepare_contents
-  // strips it.
+  // Mastodon's PostStatusService#preprocess_attributes!: present? over Unicode White_Space, then
+  // Status#prepare_contents strips it.
   it("a blank warning neither marks the post sensitive nor stays", async () => {
     const h = await community(["alice"]);
     const cases: [string, string, boolean][] = [
@@ -1235,8 +1235,8 @@ describe("favourite, reblog, bookmark", () => {
     expect((await getJson(h, `/api/v1/statuses/${first.id}`)).status).toBe(404);
   });
 
-  // Mastodon renders these without a relationships presenter, so Account::Interactions reads status.proper; with one its
-  // maps are keyed by the boost's id.
+  // Mastodon renders these without a relationships presenter, so Account::Interactions reads status.proper; with one
+  // its maps are keyed by the boost's id.
   it("shows a boost answered on its own with its original's flags, and its own elsewhere", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;

@@ -337,8 +337,8 @@ async function largeProfile(h: Harness, id: string) {
 }
 
 describe("the composite budget (RES-3)", () => {
-  // pageStatus is about 0.13 MB of JSON each, so a page of them passes WEB_PAGE_BYTES. A post's unit maximum is "Maxima of
-  // presented units"'s.
+  // pageStatus is about 0.13 MB of JSON each, so a page of them passes WEB_PAGE_BYTES. A post's unit maximum is "Maxima
+  // of presented units"'s.
   it("keeps the real RPC answer within WEB_PAGE_BYTES at large posts, and every page walk advances", async () => {
     const h = await community(["bob"]);
     const { bob } = h.users;

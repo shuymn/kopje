@@ -182,7 +182,8 @@ describe("link details: the Mastodon spec", () => {
   });
 
   // Mastodon's JSON.parse raises on a high surrogate (link_details_extractor.rb:272); Kopje skips a lone low one too
-  // (docs/mastodon-deviations.md). Only the title is compared: a printed lone surrogate is lost to the runner's WebSocket.
+  // (docs/mastodon-deviations.md). Only the title is compared: a printed lone surrogate is lost to the runner's
+  // WebSocket.
   it.each([
     ["a lone high surrogate", String.raw`\ud800`, STRUCTURED.title],
     ["a lone low surrogate", String.raw`\udc00`, STRUCTURED.title],
@@ -195,7 +196,8 @@ describe("link details: the Mastodon spec", () => {
     expect((await details(body(page))).title).toBe(title);
   });
 
-  // WHATWG decoding, as Mastodon's HTML5 parser reads the page (link_details_extractor.rb:300; docs/mastodon-deviations.md).
+  // WHATWG decoding, as Mastodon's HTML5 parser reads the page (link_details_extractor.rb:300;
+  // docs/mastodon-deviations.md).
   it.each([
     ["a surrogate's bytes", [0xed, 0xb0, 0x80], 3],
     ["an overlong form", [0xc0, 0xaf], 2],

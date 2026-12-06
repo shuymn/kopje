@@ -1348,7 +1348,8 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
         );
         expect(lookup.rows).toBeLessThanOrEqual(1);
         expect(expired.rows).toBeLessThanOrEqual(4 * OEMBED_EXPIRE_BATCH);
-        // A multiple of OEMBED_EXPIRE_BATCH whatever the table holds; the capacity read at most OEMBED_ENDPOINTS_MAX entries.
+        // A multiple of OEMBED_EXPIRE_BATCH whatever the table holds; the capacity read at most OEMBED_ENDPOINTS_MAX
+        // entries.
         expect(insert.rows).toBeLessThanOrEqual(OEMBED_ENDPOINTS_MAX + 2);
       }
       expect(await sql(w.h.store, "SELECT count(*) AS n FROM card_oembed_endpoints")).not.toEqual([{ n: 0 }]);
@@ -2008,8 +2009,8 @@ describe("the unverified author (0098_card_attribution)", () => {
     { timeout: 60_000 },
     async () => {
       const w = await world();
-      // Every cap at once: MAX_ATTRIBUTION_DOMAINS non-covering domains, 127 host labels within 253 bytes, and a creator of
-      // CARD_CREATOR_CHARS.
+      // Every cap at once: MAX_ATTRIBUTION_DOMAINS non-covering domains, 127 host labels within 253 bytes, and a
+      // creator of CARD_CREATOR_CHARS.
       const stored = Array.from(
         { length: MAX_ATTRIBUTION_DOMAINS },
         (_, i) => `${String(i).padStart(3, "0")}${"d".repeat(ATTRIBUTION_DOMAIN_BYTES - 3)}`,

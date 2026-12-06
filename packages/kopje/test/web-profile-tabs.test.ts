@@ -299,8 +299,8 @@ describe("the profile tabs", () => {
 const sized = (chars: number, label: string) => `<p>${label} ${"x".repeat(chars)}</p>`;
 
 describe("the profile tabs within a page budget", () => {
-  // Small posts (about 2 kB of JSON) fill a page before 20; large ones (about 30 kB) are stubbed when they come first and
-  // end a page when they come later; of three pins, the second does not fit and ends them, strictly.
+  // Small posts (about 2 kB of JSON) fill a page before 20; large ones (about 30 kB) are stubbed when they come first
+  // and end a page when they come later; of three pins, the second does not fit and ends them, strictly.
   it("walks every tab to both ends through byte cuts and stubs, and admits pins strictly", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -391,8 +391,8 @@ describe("the profile tabs within a page budget", () => {
 });
 
 describe("the profile tabs at large posts (RES-3)", () => {
-  // pageStatus is about 0.13 MB of JSON each, so a page of them passes WEB_PAGE_BYTES; every other post replies to the one
-  // before, so pages reserve parent links. A post's unit maximum is status-bounds.test.ts's.
+  // pageStatus is about 0.13 MB of JSON each, so a page of them passes WEB_PAGE_BYTES; every other post replies to the
+  // one before, so pages reserve parent links. A post's unit maximum is status-bounds.test.ts's.
   it("keeps every real RPC answer within WEB_PAGE_BYTES with pins and boosts, and every walk advances", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -685,8 +685,8 @@ describe('the profile tabs’ reads (RES-7, docs/visibility.md "Read bounds")', 
         });
         expect(run.page.status).toBe("ok");
         for (const statement of run.plans) {
-          // A bare SCAN l is OAUTH_ADMIN_HEAP_SQL's count over every local account (admin-authority.ts), which runs only with
-          // admin_email set.
+          // A bare SCAN l is OAUTH_ADMIN_HEAP_SQL's count over every local account (admin-authority.ts), which runs
+          // only with admin_email set.
           const scans = scansOf(statement.plan, [...WALKED_TABLES, "a", "l"]).filter((detail) => detail !== "SCAN l");
           expect([name, scans]).toEqual([name, []]);
         }

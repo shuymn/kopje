@@ -982,8 +982,8 @@ export class QuotePeer {
     return f.public || (f.followers && this.follows.rl) || (f.following && this.follows.lr);
   }
 
-  // post_status_service.rb:122-129, :180; quote.rb:112-114; status_reach_finder.rb:51-53; quote_request_worker.rb:15-21;
-  // quote_request_serializer.rb:20-38.
+  // post_status_service.rb:122-129, :180; quote.rb:112-114; status_reach_finder.rb:51-53;
+  // quote_request_worker.rb:15-21; quote_request_serializer.rb:20-38.
   postQuote(label: string, sl: string): boolean {
     if (this.rqs.has(label) || !this.mayQuote(sl)) {
       return false;
@@ -1025,7 +1025,8 @@ export class QuotePeer {
     return this.follows.lr || [...this.copies.values()].some((c) => c.quote?.quoted === sr);
   }
 
-  // interaction_policies_controller.rb:8-27; status_update_distribution_worker.rb:18-24; update_note_serializer.rb:8-36.
+  // interaction_policies_controller.rb:8-27; status_update_distribution_worker.rb:18-24;
+  // update_note_serializer.rb:8-36.
   setPolicy(sr: string, policy: LocalPolicy): boolean {
     const s = this.srs.get(sr);
     if (s === undefined || s.deleted || s.policy === policy) {

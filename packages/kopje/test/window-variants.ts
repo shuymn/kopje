@@ -2,8 +2,8 @@ import { expect } from "vitest";
 
 import { act, community, follow, ids, post } from "./status-helpers";
 
-// mergedWindow (src/domain/windows.ts) in each variant of its text. Each page answers 200, so each statement prepared in
-// the runtime that ran it.
+// mergedWindow (src/domain/windows.ts) in each variant of its text. Each page answers 200, so each statement prepared
+// in the runtime that ran it.
 export async function windowVariants(): Promise<void> {
   const h = await community(["alice", "bob"]);
   const { alice, bob } = h.users;

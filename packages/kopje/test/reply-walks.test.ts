@@ -506,8 +506,8 @@ describe("the bounds of a walk at their caps", () => {
     async () => {
       const { t, root } = await world();
       const note = mastodonNote(root);
-      // The root's collection is a chain of WALK_PAGES + 1 pages, the first WALK_PAGES listing the items that fill the walk;
-      // every node fails once (5xx) before it is read.
+      // The root's collection is a chain of WALK_PAGES + 1 pages, the first WALK_PAGES listing the items that fill the
+      // walk; every node fails once (5xx) before it is read.
       const items = Array.from({ length: WALK_STATUSES - 1 }, (_, i) => missing(`c${i}`));
       const page = pageChain(t, note, WALK_PAGES + 1, (i) => items.slice((i - 1) * 2, i * 2));
       const flaky = new Set([note.id, ...items]);
@@ -726,7 +726,8 @@ describe("a completion's transaction (RES-4)", () => {
         expect(await storedOf(t.store, [w.id, q.id])).toEqual([w.id, q.id]);
         expect((await walkRow(t.store, id))?.nodes).toBe(WALK_STATUSES);
       }
-      // Within WALK_STATUSES inserts and 2 × WALK_STATUSES updates, the walk's counters once, and at most two debts paid.
+      // Within WALK_STATUSES inserts and 2 × WALK_STATUSES updates, the walk's counters once, and at most two debts
+      // paid.
       for (const { out } of [stale, fresh]) {
         expect(out.walk).toEqual({
           "INSERT INTO reply_walk_nodes": 98,
