@@ -131,8 +131,9 @@ against their own instance. TLS is assumed between all parties.
     method is GET or HEAD, each without parameters (Mastodon 4.7), besides `keyid` and `created`. A covered digest is
     compared with the body. Of at most three RFC 9421 signatures, the first that verifies is checked (Mastodon refuses
     more than one, `docs/mastodon-deviations.md`). RFC 9421 verifies with an RSA or Ed25519 key, draft-cavage only with
-    RSA. _Enforced (main):_ `src/federation/inbound.ts`; `test/inbox.test.ts` ("ID-1: an inbound activity acts only for
-    its signer", "RFC 9421 signature leaves out a required component", "holds the rollback drain's check of a spooled
+    RSA.
+  - _Enforced (main):_ `src/federation/inbound.ts`; `test/inbox.test.ts` ("ID-1: an inbound activity acts only for its
+    signer", "RFC 9421 signature leaves out a required component", "holds the rollback drain's check of a spooled
     request to the same rule"), `test-node/fedify-usage.test.ts` ("reads Signature-Input with the one
     structured-field-values Fedify resolves"), `test/inbox-key-forms.test.ts` ("RFC 9421 signatures by an Ed25519 key",
     "a draft-cavage signature naming a key that is not RSA"), `test/cutover-rollback.test.ts` ("sets aside a
@@ -330,22 +331,23 @@ against their own instance. TLS is assumed between all parties.
     its member's; a search stores a fetched `FeaturedCollection` only for its stored attributed account. A `Delete` of a
     `FeatureAuthorization` is the member's alone, revokes the member's item only while it names the current
     authorization, and is kept as the member's retraction (ID-7). A sync applies a listing only when no change committed
-    after its claim, so an older listing never undoes a later one. `src/domain/remote-featured-collections.ts`;
-    `test/inbox-collections.test.ts`, `test/collection-sync.test.ts` ("refuses a collection of another host or another
-    owner, and cuts a long name and description", "applies a read claimed after the owner's change"),
-    `test/remote-collections-api.test.ts` ("stores nothing for a collection whose owner Kopje does not store, or that
-    its owner does not attribute").
+    after its claim, so an older listing never undoes a later one.
+  - `src/domain/remote-featured-collections.ts`; `test/inbox-collections.test.ts`, `test/collection-sync.test.ts`
+    ("refuses a collection of another host or another owner, and cuts a long name and description", "applies a read
+    claimed after the owner's change"), `test/remote-collections-api.test.ts` ("stores nothing for a collection whose
+    owner Kopje does not store, or that its owner does not attribute").
   - A new or changed item (its member and authorization) is pending and queued for a check, which accepts it only when
     the fetch under its claim found the authorization served for the collection and member and no other item of the
     member holds it verified. An authorization the member retracted by the check's completion revokes the item whatever
     the fetch found, since a Mastodon server serves a withdrawn authorization from cache for up to 30 seconds
     (`feature_authorizations_controller.rb:12`). A 4xx other than 401, 408 and 429 rejects; a transient failure retries.
     A completion applies only under its claim's token. A rejected or revoked item is deleted 24 hours after its last
-    change. _Enforced (main):_ `src/domain/collection-checks.ts`; `test/remote-featured-collections.test.ts` ("revokes
-    an item whose authorization its member deleted before the owner listed it, though still served", "rejects on a 4xx
-    other than 401, 408 and 429, and retries those and a 5xx", "accepts only an authorization naming the item's member
-    as its target, on that member's server"), `test/feature-lifecycle.test.ts` ("accepts O's item whose authorization
-    X's item lists first").
+    change.
+  - _Enforced (main):_ `src/domain/collection-checks.ts`; `test/remote-featured-collections.test.ts` ("revokes an item
+    whose authorization its member deleted before the owner listed it, though still served", "rejects on a 4xx other
+    than 401, 408 and 429, and retries those and a 5xx", "accepts only an authorization naming the item's member as its
+    target, on that member's server"), `test/feature-lifecycle.test.ts` ("accepts O's item whose authorization X's item
+    lists first").
   - _Enforced (main)_ for a remote member of a local collection: its item is added pending and its `FeatureRequest`
     names the item's request (`activity_uri`). An `Accept` or `Reject` applies only from the item's account, an
     `Accept`'s `result` only as a URL on the member's origin; a request id several items hold (only an import writes
@@ -353,8 +355,9 @@ against their own instance. TLS is assumed between all parties.
     `Accept` changes only a pending item awaiting no check, by the deletions recorded before it; a result the member
     holds as another item's authorization changes nothing. A `Reject` ends a pending or accepted item. A `Delete` of the
     current authorization revokes the item (sending `Remove` if accepted); at the member's retraction cap the item ends
-    revoked. `src/domain/feature-requests.ts`; `test/federation-feature-requests.test.ts` ("decides the Accept by the
-    deletions that came before it, in every order", "revokes an accepted item at the member's retraction cap, keeping no
+    revoked.
+  - `src/domain/feature-requests.ts`; `test/federation-feature-requests.test.ts` ("decides the Accept by the deletions
+    that came before it, in every order", "revokes an accepted item at the member's retraction cap, keeping no
     retraction", "reads at most two rows holding a request's id, and answers none that several rows hold"),
     `test/feature-lifecycle.test.ts` ("never accepts B, served from R's cache, at Delete(A), Delete(B) and then
     Accept(B)").
@@ -368,7 +371,7 @@ against their own instance. TLS is assumed between all parties.
     an accepted row in a live slot (local members' rows first) and an `Accept`, else a `Reject`; an accepted row answers
     `Accept` with no new check (the row is the consent, ID-9; Mastodon re-checks, `feature_request.rb:14-18`); a revoked
     row a `Reject`. Each answer names its request and goes to the owner's personal inbox (RES-4).
-    `src/domain/feature-answers.ts`; `test/federation-feature-requests.test.ts` ("answers each request by the row's
+  - `src/domain/feature-answers.ts`; `test/federation-feature-requests.test.ts` ("answers each request by the row's
     state, naming the request it answers, an accepted row with no policy check", "refuses a request by consent, and
     ignores a foreign id or an instrument not the actor's", "refuses a request whose new instrument the owner's held
     collections leave no room for"), `test/collection-sync.test.ts` ("refuses a request when local members' rows hold
@@ -449,7 +452,7 @@ against their own instance. TLS is assumed between all parties.
     edited status, changes nothing (`process_status_update_service.rb:32-34`). An `Update` dated more than 5 minutes
     ahead of the Worker's clock (the replay's time on replay) is ignored and answered 202
     (`docs/mastodon-deviations.md`, "Retractions and edits of remote statuses"); a deleted status takes no `Update`.
-    `src/domain/quotes.ts`; `test/inbox-statuses.test.ts` ("ID-7: duplicate and reordered Create and Delete", "ignores
+  - `src/domain/quotes.ts`; `test/inbox-statuses.test.ts` ("ID-7: duplicate and reordered Create and Delete", "ignores
     an Update that is not newer"), `test/inbox-statuses-edge.test.ts` ("ID-7: the Update watermark", "leaves nothing for
     every order of Create, Update and Delete", "ID-7: an Update that names no version, of an edited status").
   - A status Kopje fetches again (search, `/authorize_interaction`, a signed-in poll read, a pin sync, a replies walk)
@@ -467,10 +470,11 @@ against their own instance. TLS is assumed between all parties.
     (`fetch_remote_status_service.rb:86-98`). The removal records no retraction or deleted object and forwards nothing,
     as Mastodon's `RemoveStatusService` keeps no tombstone, so a later `Create` stores the uri again; a hidden reply
     leaves its parent's `replies_count` at once. A 410, a 404 after a redirect, and a private status's 404 remove
-    nothing. _Enforced (main):_ `src/domain/remote-removal.ts`, `src/federation/actor-gone.ts`;
-    `test/remote-collections.test.ts` ("a sync's fetch of every listed status"), `test/reply-walk-refetch.test.ts`,
-    `test/status-delete.test.ts` ("a pin sync's 404 of a stored reply counts it off its parent at once", "a walk applies
-    its root's edit, and its root's 404 removes nothing").
+    nothing.
+  - _Enforced (main):_ `src/domain/remote-removal.ts`, `src/federation/actor-gone.ts`; `test/remote-collections.test.ts`
+    ("a sync's fetch of every listed status"), `test/reply-walk-refetch.test.ts`, `test/status-delete.test.ts` ("a pin
+    sync's 404 of a stored reply counts it off its parent at once", "a walk applies its root's edit, and its root's 404
+    removes nothing").
   - An accepted poll `Update` records the Store's time as the poll's last fetch (`polls.fetched_at`); a refused or
     removed poll and a `Create` record none. A poll read's refresh applies only while the poll's revision is the one its
     reservation took; every write moves it (the `polls_revision` trigger), so a refresh never overwrites a vote, an
@@ -549,13 +553,13 @@ against their own instance. TLS is assumed between all parties.
   - _Enforced (main):_ migration `0118_feature_grant_guard`'s triggers refuse a delete of such a row, or of the
     collection holding one, without that evidence: the row's state, the owner's `deleted_at`, or a `kopje_state` mark
     that the `Remove`'s delete or a reset step writes and removes inside its own transaction. Each probe names its
-    index, so stale statistics do not widen it (RES-7). `src/domain/remote-featured-collections.ts`,
-    `src/domain/collections.ts`, `src/platform/store-admin.ts`; `test/feature-grant-guard.test.ts` ("refuses a delete of
-    a local member's accepted row in a remote collection with no evidence", "refuses a delete of the collection holding
-    it, whose cascade the item trigger cannot see", "lets the rows and the collection go under an import reset's mark",
-    "reads as many rows at each delete with 1,000 unrelated local members joined after the statistics as with 25"),
-    `test/ops-reset-bound.test.ts` ("deletes a local member's accepted row in a remote collection across repeated calls,
-    leaving no mark").
+    index, so stale statistics do not widen it (RES-7).
+  - `src/domain/remote-featured-collections.ts`, `src/domain/collections.ts`, `src/platform/store-admin.ts`;
+    `test/feature-grant-guard.test.ts` ("refuses a delete of a local member's accepted row in a remote collection with
+    no evidence", "refuses a delete of the collection holding it, whose cascade the item trigger cannot see", "lets the
+    rows and the collection go under an import reset's mark", "reads as many rows at each delete with 1,000 unrelated
+    local members joined after the statistics as with 25"), `test/ops-reset-bound.test.ts` ("deletes a local member's
+    accepted row in a remote collection across repeated calls, leaving no mark").
   - _Enforced (main):_ `test/collection-sync.test.ts` ("keeps a collection holding a local member's row that a complete
     read omits, until the cleanup of the row"), `test/federation-feature-requests.test.ts` ("deletes a held collection
     on its Remove whatever its stored creation time, leaving no mark", "ends alice's membership of the Move target's
@@ -567,1189 +571,785 @@ Content authorization (may this viewer see this status at all) is separate from 
 list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 
 - **VIS-1: one rule decides who may see a status**, Mastodon's `StatusPolicy#show?`: the statuses of an unavailable
-  author (a suspended local account, or a remote account whose deletion has started) are seen by nobody; nor is a
-  withdrawn status (`statuses.withdrawn`: its removal runs in a job, its `Delete` or `Undo` recorded, or its own URI
-  answered 404 to a pin sync's or a replies walk's fetch (ID-7), or, for an identity past its stored bound, skipped),
-  its author included (it stays a candidate of its author's reads, where the rule hides it: the cursor rule in
-  `docs/visibility.md`); the author sees all else of their own; an author who blocks the viewer hides everything from
-  them; `public` and `unlisted` are seen by everyone else; `private` by accepted followers and the mentioned (silent
-  included); `direct` and `limited` by the mentioned (silent included) only. Every read path uses the same SQL rule,
-  from the one policy module (`docs/visibility.md`; `test-node/policy-boundary.test.ts` keeps the rule out of other
-  modules). A remote account is unavailable from the first transaction of its purge (`accounts.deleted_at`), so nothing
-  of it is shown while the purge's batches remove its relationships and statuses (`test/inbox-regressions.test.ts`
-  ("shows nothing of the actor from the Delete on")). A remote status its author deletes is hidden in the `Delete`'s own
-  transaction, before any batch removes a mention, so no read and no new local boost sees it from then on
-  (`test/forward-delete.test.ts` ("hides an imported status with 500 mentions at once")). _Enforced (main):_
-  `src/domain/audience.ts` (`visibleSql`, `canView`); `test/audience.test.ts`, `test/visibility.test.ts` . _Enforced
-  (main)_ for search: `src/domain/search.ts`; `test/search.test.ts` ("never returns a status the viewer may not see",
-  "drops a boosted status that became inaccessible", "drops a private status found through the viewer's vote once they
-  may no longer see it", "returns only the account's statuses the viewer interacted with while it is not indexable",
-  "adds the account's public statuses while it is indexable, and no other status the viewer may see", "returns every
-  status of the viewer's own account whatever its indexable") , `test/search-edge.test.ts` . Hashtag search is recent
-  autocomplete over the viewer's own library windows and the newest public statuses, not a catalogue: a tag outside the
-  windows is not found. _Gap:_ a status the viewer saved that later became hidden still takes a slot of the viewer's own
-  window, which reveals that something changed, not what. Media URLs appear only in statuses that pass the rule (see the
-  capability URL accepted risk). The object endpoint serves only what VIS-4 allows. The web UI's public pages apply the
-  rule with no viewer: _Enforced (main):_ `src/domain/web-pages/profile.ts`, `src/domain/web-pages/status.ts`;
-  `test/web-pages.test.ts`. oEmbed (`GET /api/oembed`) and the embed page take the status page's read:
-  `test/oembed.test.ts`.
+  author (a suspended local account, or a remote account whose purge has started) are seen by nobody; nor is a withdrawn
+  status (`statuses.withdrawn`: its removal runs, or, for an identity past its stored bound, skipped), its author
+  included; the author sees all else of their own; an author who blocks the viewer hides everything from them; `public`
+  and `unlisted` are seen by everyone else; `private` by accepted followers and the mentioned (silent included);
+  `direct` and `limited` by the mentioned only. Every read path uses the one SQL rule of the policy module
+  (`docs/visibility.md`). _Enforced (main):_ `src/domain/audience.ts`; `test/audience.test.ts`,
+  `test/visibility.test.ts`, `test-node/policy-boundary.test.ts`.
+  - A remote account is unavailable from the first transaction of its purge (`accounts.deleted_at`), and a remote status
+    its author deletes is hidden in the `Delete`'s own transaction, before any batch removes a mention, so no read and
+    no new local boost sees either from then on. _Enforced (main):_ `test/inbox-regressions.test.ts` ("shows nothing of
+    the actor from the Delete on"), `test/forward-delete.test.ts` ("hides an imported status with 500 mentions at
+    once").
+  - _Enforced (main)_ for search: `src/domain/search.ts`; `test/search.test.ts` ("never returns a status the viewer may
+    not see", "drops a boosted status that became inaccessible", "returns only the account's statuses the viewer
+    interacted with while it is not indexable", "adds the account's public statuses while it is indexable, and no other
+    status the viewer may see"), `test/search-edge.test.ts`. Hashtag search is recent autocomplete over the viewer's own
+    library windows and the newest public statuses: a tag outside them is not found. _Gap:_ a saved status that later
+    became hidden still takes a slot of the viewer's window, which reveals that something changed, not what.
+  - Media URLs appear only in statuses that pass the rule (see the capability URL accepted risk); the object endpoint
+    serves only what VIS-4 allows. The public pages apply the rule with no viewer, and oEmbed (`GET /api/oembed`) and
+    the embed page take the status page's read. _Enforced (main):_ `src/domain/web-pages/profile.ts`,
+    `src/domain/web-pages/status.ts`; `test/web-pages.test.ts`, `test/oembed.test.ts`.
 - **VIS-2: limited stays limited.** A direct status with silent recipients (Misskey `specified`) is `limited`: shown
   only to its addressed recipients, presented as `private` by the API, never widened by an edit. _Enforced (main):_
-  `interpretAddressing` in `src/domain/audience.ts`; `test/audience.test.ts` ("reads Misskey specified"). _Enforced
-  (main)_ for inbound statuses: addressing goes through `interpretAddressing`, including the owner of the personal inbox
-  a status came to, by a `Create` or by an `Update` that finds the stored status only by its `atomUri` (Mastodon's
-  `postprocess_audience_and_deliver`, which makes a direct status limited), and an edit itself never changes the
-  visibility or adds a recipient to a private, direct or limited status; `test/inbox-statuses.test.ts` ("VIS-2: a
-  Misskey specified note is limited", "never widens a private audience"), `test/inbox-atom-uri.test.ts`.
-  Outbound: each silent recipient gets a copy of its own at its personal inbox naming only itself in `to` (no Mention),
-  because Misskey derives `visibleUsers` from `to` and `cc` only; the copy everyone else gets never names a silent
-  recipient. So a silent recipient learns that it is addressed, and nothing about other silent recipients. A personal
-  copy goes only to its recipient's personal inbox: if there is none, nothing is sent to them, never a substitute at a
-  shared inbox, and the copy is kept as `gave_up` `no personal inbox` for the operator (it cannot be retried) and logged
-  without identifiers. A personal copy never replaces the neutral copy for an inbox. The exception is an immutable
-  activity, whose body its author's proof covers: the signed `Delete` of a public or unlisted status (VIS-3) is sent
-  neutral, byte for byte, to every target, a personal copy included, and it names no recipient at all (`to` is Public
-  alone), so a silent recipient is still never named where anyone else reads it; such an inbox may get the same bytes
-  more than once (one POST per personal copy and one for the neutral copy), which a receiver applies once. _Enforced
-  (main):_ `audienceTargets` and `bodyFor` in `src/domain/deliveries.ts`; `test/delivery-regressions.test.ts` ("sends
-  each silent recipient a copy addressed to them alone", "never names a silent recipient in the copy for the
-  followers"), `test/delivery-verify.test.ts` ("sends nothing to a silent recipient without a personal inbox", "POSTs
-  each silent recipient a copy naming only them"), `test/signed-delete.test.ts` ("sends the stored bytes to every
-  target, a silent recipient's own copy included"). A limited status is never sent by reference after a 413 (NET-2):
-  its object stays inline, and an inbox that refuses it as too large gets nothing; `test/delivery-reference.test.ts`
-  ("R5: gives a … post up with 413").
+  `src/domain/audience.ts`; `test/audience.test.ts` ("reads Misskey specified").
+  - _Enforced (main)_ for inbound statuses: addressing counts the owner of the personal inbox a status came to, by a
+    `Create` or by an `Update` that finds it only by `atomUri` (Mastodon's `postprocess_audience_and_deliver`), and an
+    edit never changes the visibility or adds a recipient to a private, direct or limited status.
+    `test/inbox-statuses.test.ts` ("VIS-2: a Misskey specified note is limited", "never widens a private audience"),
+    `test/inbox-atom-uri.test.ts`.
+  - Outbound, each silent recipient gets its own copy at its personal inbox naming only itself in `to` (no Mention),
+    because Misskey derives `visibleUsers` from `to` and `cc` only; the copy everyone else gets never names a silent
+    recipient. A recipient with no personal inbox gets nothing, never a copy at a shared inbox: the copy is kept as
+    `gave_up` `no personal inbox` for the operator and logged without identifiers. The exception is the signed `Delete`
+    of a public or unlisted status (VIS-3), sent byte for byte to every target since it names no recipient (`to` is
+    Public alone); such an inbox may get the same bytes more than once.
+  - _Enforced (main):_ `src/domain/deliveries.ts`; `test/delivery-regressions.test.ts` ("sends each silent recipient a
+    copy addressed to them alone", "never names a silent recipient in the copy for the followers"),
+    `test/delivery-verify.test.ts` ("sends nothing to a silent recipient without a personal inbox"),
+    `test/signed-delete.test.ts` ("sends the stored bytes to every target, a silent recipient's own copy included").
+  - A limited status is never sent by reference after a 413 (NET-2): an inbox that refuses it inline as too large gets
+    nothing. _Enforced (main):_ `test/delivery-reference.test.ts` ("R5: gives a … post up with 413").
 - **VIS-3: changes reach only the original audience.** `Update` and `Delete` are addressed to the audience the status
   already had; `Delete` carries a `Tombstone`, not the content. A change to a host marked unavailable is given up unsent
-  (RES-5), as Mastodon skips it, and the operator may retry it once the host is back. The `Delete` of a local public or
-  unlisted original
-  is LD-signed with its author's key (RsaSignature2017, `#main-key`; Mastodon's `always_sign` with `Status#sign?`) and
-  addressed as Mastodon's `DeleteSerializer` addresses it, `to` Public alone with no `cc`, so it names no recipient and
-  a booster or quoter may forward it with the author's proof. It is signed once, in the Worker, between a read that
-  prepares it (`prepareDelete`) and the record (`deleteStatus`), which takes it only if, without its `signature`, it
-  is exactly the activity the Store builds from its own snapshot then, with an RsaSignature2017 signature by
-  `<actor>#main-key` of the form `ld-sign.ts` writes; otherwise nothing is written and the Worker prepares again, at
-  most three times, then answers 503. Each Store call takes the credential and its time anew, so a token that expires
-  while the `Delete` is signed records nothing. It is recorded immutable and sent byte for byte on every attempt
-  (VIS-2's exception); its targets are chosen as the unsigned `Delete`'s would be, from the addressing the status had
-  (the envelope's `addressing`), never from the signed body. Staging reads that `addressing` only on an immutable
-  intent and only as `stagedAddressing` validates it: two arrays of strings, at most 202 entries of at most
-  `ACTOR_URI_LIMIT` + 10 bytes, each Public, the signer's followers collection or the stored actor id of a mention of
-  the status that is not silent, exactly what the unsigned `Delete` may name; anything else (an import's, a wrong type,
-  a silent recipient named) places every addressed account by a copy of its own at its personal inbox, which never
-  names or reaches anyone VIS-2 keeps out, and nothing throws. `to` and `cc` are checked and listed at the same path
-  (a repeated key is never read past the one checked), and copies are placed by the ids of the accounts the entries
-  match, never by a decoded uri, so two stored ids that decode alike stay apart. When it cannot be signed for a reason
-  that may pass (the key does not unwrap, signing throws, no signer, no key), the DELETE answers 503 and writes
-  nothing: no intent, no job, no streaming delete, no hide, so the status stays and a later DELETE can still send a
-  proven `Delete`. A private, direct or limited status's `Delete` is never signed (a proof would make a portable,
-  authentic record of its addressees), nor is a boost's `Undo`. An imported status whose uri or author's actor id can
-  never be signed (not an http or https URL in the spelling URL serializing gives it, with no fragment, nor an absolute
-  IRI to jsonld: the creator Fedify writes would never match, or safe canonicalization refuses it) is deleted with its
-  `Delete` unsigned and addressed as the status was, and `kopje.delivery.delete_unsigned` logs the reason (`actor_id`,
-  `status_uri`): a 503 there would leave a status its author can never delete. A `Delete` recorded unsigned by an
-  earlier release stays unsigned.
-  _Enforced (main):_ `deleteSigning` and `signedAs` in `src/domain/activities.ts`, `prepareDelete` and
-  `deleteStatus` in `src/domain/statuses.ts`, `stagedAddressing` in `src/domain/deliveries.ts`, `deleteStatus` in
-  `src/mastodon/statuses.ts`; `test/signed-delete.test.ts`. _Enforced (main):_
-  `src/domain/activities.ts`; `test/statuses.test.ts` ("records Create, Update and Delete for the original audience
-  only"). Delivery: _Enforced (main):_ silent recipients get the activity as VIS-2 says and
-  are never named in the shared copy; a `Delete` or `Undo` also reaches every inbox that received the object or may
-  still receive it (receipts, and the rows and unexpanded targets of earlier activities about it, leased ones
-  included), and never any other. A local original's `DELETE` records its `Delete` over a snapshot read before the
-  hide (its visibility, whether it was public or unlisted, its first `MAX_DELETE_NAMED` named mentions within
-  `ACTOR_URI_LIMIT`), its audience naming the status, whose accounts are read when its job stages the targets: every
-  mention (silent included), and only for a status public or unlisted before the hide its remote boosters, accepted
-  quoters, parent's remote author and its poll's voters (removed and earlier generations excluded). Its job keeps
-  those rows, the receipts and the earlier activities' rows until the `Delete` is staged, then records an
-  `Undo(Announce)` for each local boost of it, with the targets of the boost (a booster's followers may never have
-  received the original, so its `Delete` would not reach them), before it deletes the boosts and their receipts.
-  No producer records content about a withdrawn status (edits, policies and pins through `ownStatus` and the read rule,
-  poll rounds, quote answers), and a delivery of any activity but a retraction about a withdrawn status records a
-  receipt, so the `Delete` targets every inbox with delivery evidence of the status when its staging reads it
-  (receipts, earlier activities' rows in any state and their unexpanded targets) and the reach rows (mentions, boosts,
-  accepted quotes, votes, the parent) that exist then; in each lane (signer, origin) the earlier content goes before
-  the `Delete`, the intents' rows being claimed in id order. _Gap (accepted):_ a reach row removed before the
-  staging reads it (a remote booster's `Undo`, a remote quote's retirement, a purge) leaves its inbox without the
-  `Delete` when no other reach row or delivery evidence names that inbox; Mastodon's `RemovalWorker` computes its
-  reach in the worker too, but discards the boosts in the request, finds an `Undo`'s boost through the kept scope and
-  counts the discarded boosts in its reach (`status_reach_finder.rb:70`), so its race is narrower. A server that only
-  fetched the status is never reached either, and an imported status whose uri, or whose author's actor id, is past
-  its stored bound records no `Delete`, so a server that received it under that id keeps it. _Gap:_ a claim that drops
-  an exposed row through the send-time refusals loses that inbox's evidence. `test/local-delete.test.ts`. Receipts
-  belong to their status, and none is written once the status is gone or a retraction is pending (a retraction still
-  staging its targets over a purge's batches reads them from the receipts, so they are still written until it is
-  staged). An edit goes as an `Update` only to servers that have the object (a receipt or a `Create` in flight there);
-  any other server gets a `Create` of the current version, which
-  replaces a `Create` or `Update` still waiting for it. An `Update` supersedes earlier `Update`s only.
-  `src/domain/deliveries.ts`; `test/deliveries.test.ts` ("VIS-3, VIS-7: a silent recipient", "VIS-3: a Delete reaches
-  the inboxes that received the status"), `test/delivery-regressions.test.ts` ("sends a Delete to inboxes whose Create
-  is still leased", "retires the receipts of local boosts"), `test/delivery-verify.test.ts` ("boosts that cascade with
-  their original", "a destination that never received the Create", "retraction targets in every state"). Peer
-  limitation: Misskey ignores `Update` of a Note, so edits do not reach Misskey users. A local boost's unboost records
-  its `Undo` with no targets and hides the boost; its job stages the targets (the receipts, kept until then, the earlier
-  activities' rows in any state and their unexpanded targets, and the booster's followers at that time), then deletes
-  the receipts and the boost (`test/unboost.test.ts`). _Gap (accepted):_ as for a local status's `Delete`, a follower
-  who unfollows, or whose inbox changes, between the unboost and the staging, and who has no delivery evidence of the
-  boost, misses the `Undo`; so does a server that learned of the boost only from the outbox.
-  A remote author's `Delete` of its own public or unlisted original, its author proof verified (ID-1), whether it
-  comes from the author's server or another server relays it, is forwarded as received (a relayed one in a
-  `fedifyBoth*` profile less its `signature`, which its verified proof does not cover and the relaying server could have
-  altered, `relayedOnward` in `src/federation/author-proof.ts`; the author's own keeps it, covered by the author's HTTP
-  signature) by each local account holding a
-  kept boost of it that is not direct or limited (a converted one, which its booster's followers may not see, forwards
-  nothing) or a local quote of it in any state whose quoting status is
-  not withdrawn (`quotes.withdrawn`, migration `0091_live_local_quotes`, a copy its triggers keep: a withdrawn one is
-  skipped and counts against no cap), for a body of at most `FORWARD_BODY_MAX` (65,536) UTF-8 bytes as serialized
-  holding no number JSON cannot carry: one immutable intent per owner, at most `MAX_FORWARD_OWNERS` (16: the boosters
-  first by account id, then the owners of the first `MAX_FORWARD_QUOTES` quoting statuses by id (64 across all owners,
-  one owner may hold them all; a policy cap, decided on the raw candidates) by account id, so a quote never takes a
-  booster's place; a suspended owner's too), signed by it in its own lanes (NET-2), recorded in the
-  `Delete`'s first transaction, whose hide fixes the kept boosts (VIS-1). Its audience is its references:
-  `Audience.shares`, the boost and the public, unlisted or private quoting statuses, and `receiptShares`, the direct or
-  limited ones, each class fixed then (a quoting status's own deletion rewrites its visibility). The forward is staged
-  before any of its evidence goes, by three barriers that each stop their batch while it is unstaged: the original's
-  job before its boosts are withdrawn or it is removed, its author's purge before each of its statuses is deleted, and a
-  quoting status's own deletion before its `Delete` supersedes or stages anything (once that `Delete` has finished
-  staging, a `Create` completed later records no receipt, and the forward's evidence walk skips the `Delete`'s
-  targets); each boost's withdrawal stages it too. It reaches every share's receipts and the rows and unexpanded
-  targets of its earlier activities, and, when a share resolves, the owner's followers by shared inbox as its
-  `Announce` or `Create` went, whatever the forwarded `to` says; a direct or limited quote reaches its receipts alone,
-  the inboxes its `Create` was delivered to, never a row or target of it in any state (one may never have been sent:
-  a delivery that gave up before its POST), so no server that never received such a quote learns of it
-  (`test/forward-delete.test.ts` ("sends nothing to an inbox of a Create that gave up, is in flight or is
-  unexpanded")).
-  In each lane the `Announce` or `Create` goes before the forward, and the forward before the boost's `Undo` (an
-  `Announce` still unsent may be dropped once the original is gone). A forward has a subject of its own: it neither
-  supersedes nor is superseded by another activity, the stamp's forward (VIS-28), a quoting status's `Update` or
-  `Delete` and a withdrawing `Reject` of a `Follow` with the same id included. Its shared-inbox fallback (NET-2) moves
-  a row only when the row's provenance names exactly one recipient with a personal inbox on the same origin, whatever
-  shared inbox it names since; a row serving several recipients, more than 16, or unknown ones (an inbox a reference
-  reached already, or whose delivery of it gave up and is kept) gives up visibly. _Gap (accepted):_ a server that has
-  the boost or the
-  quote only from the outbox or a fetch is not reached, nor are a quoting status's poll voters or wider reach; an
-  inbox whose `Create` of a direct or limited quote is still in flight when the forward stages is not reached (it may
-  get the quote and later find the original gone). The staging resolves the references one at a time, the shares then
-  the receiptShares, and reads the followers once after them (RES-6).
-  _Enforced (main):_ `deleteObject`, `recordForwards`, `stageForwards`, `deleteStatusBatch`, `purgeBatch`,
-  `deleteLocalStatusBatch` and `withdrawLocalBoosts` in `src/domain/inbox.ts`, `shareReaches`, `stagedList` and
-  `stagedShare` in `src/domain/audience.ts`, `targetsOf`, `stageRetraction` and `forwardFallback` in
-  `src/domain/deliveries.ts`; `test/forward-delete.test.ts` ("one intent by the booster", "stages every forward before
-  its boost is withdrawn", "moves a row in place only for one recipient", "both forwards deliver in full", "forwards
-  nothing through a converted limited boost", "forwards through a local quote in every state", "a direct quote's
-  forward reaches its receipts and no follower inbox", "skips a withdrawn quoting status", "the barriers before a
-  quote's evidence goes"), `test/migrations.test.ts` ("0091_live_local_quotes").
-  A profile change (API or settings page, images, their descriptions and fields included) records an `Update` of the
-  actor to Public for the followers, only when the published document changed (a description is published only while
-  its image exists); it replaces the earlier actor Updates still waiting, and
-  is never turned into a Create. A suspended actor sends none. Publication of a cutover records the same Update for
-  each local profile whose images the conversion changed (OPS-8). _Enforced (main):_
-  `src/domain/actor-update.ts`, `enqueueActivity` in `src/domain/deliveries.ts`; `test/actor-update.test.ts`.
+  (RES-5), as Mastodon skips it, and the operator may retry it later. _Enforced (main):_ `src/domain/activities.ts`;
+  `test/statuses.test.ts` ("records Create, Update and Delete for the original audience only").
+  - The `Delete` of a local public or unlisted original is LD-signed with its author's key (RsaSignature2017,
+    `#main-key`; Mastodon's `always_sign` with `Status#sign?`) and addressed as Mastodon's `DeleteSerializer`, `to`
+    Public alone, so a booster or quoter may forward it with the author's proof. The Worker signs it once and the Store
+    records it only if it is exactly the activity the Store builds from its own snapshot then; otherwise the Worker
+    retries, at most three times, then answers 503. A token that expires while it is signed records nothing. It is
+    recorded immutable and sent byte for byte; its targets come from the status's addressing, never from the signed
+    body.
+  - Staging reads that stored addressing only on an immutable intent and only within its validator's bounds (Public, the
+    signer's followers, or a non-silent mention's stored actor id, at most 202 entries); anything else places every
+    addressed account by a personal copy, which never reaches anyone VIS-2 keeps out. Copies are placed by account id,
+    never by a decoded uri.
+  - When the `Delete` cannot be signed for a reason that may pass (no key, signing throws), the DELETE answers 503 and
+    writes nothing, so a later DELETE can still send a proven `Delete`. A private, direct or limited status's `Delete`
+    is never signed (a proof would make a portable record of its addressees), nor is a boost's `Undo`. An imported
+    status whose uri or author id can never be signed is deleted with an unsigned `Delete`, logged as
+    `kopje.delivery.delete_unsigned` (a 503 would leave it undeletable); one recorded unsigned by an earlier release
+    stays unsigned. _Enforced (main):_ `src/domain/statuses.ts`, `src/domain/deliveries.ts`, `src/mastodon/statuses.ts`;
+    `test/signed-delete.test.ts`.
+  - _Enforced (main)_ for delivery: a `Delete` or `Undo` also reaches every inbox that received the object or may still
+    receive it (receipts, and the rows and unexpanded targets of earlier activities about it, leased ones included), and
+    no other. A local original's `DELETE` records its `Delete` over a snapshot taken before the hide (visibility, the
+    first `MAX_DELETE_NAMED` named mentions); its job stages targets from every mention and, for a public or unlisted
+    status, its remote boosters, accepted quoters, parent's remote author and poll voters, then records an
+    `Undo(Announce)` for each local boost with the boost's targets, before deleting the boosts and receipts. No producer
+    records content about a withdrawn status, and in each lane earlier content goes before the `Delete`.
+  - `src/domain/deliveries.ts`; `test/local-delete.test.ts`, `test/deliveries.test.ts` ("VIS-3, VIS-7: a silent
+    recipient", "VIS-3: a Delete reaches the inboxes that received the status"), `test/delivery-regressions.test.ts`
+    ("sends a Delete to inboxes whose Create is still leased", "retires the receipts of local boosts"),
+    `test/delivery-verify.test.ts` ("boosts that cascade with their original", "retraction targets in every state").
+  - _Gap (accepted):_ a reach row removed before the staging reads it (a booster's `Undo`, a quote's retirement, a
+    purge) leaves its inbox without the `Delete` when nothing else names it; Mastodon's `RemovalWorker` has a narrower
+    race (`status_reach_finder.rb:70`). A server that only fetched the status is never reached, and an imported status
+    whose uri or author id is past its stored bound records no `Delete`. _Gap:_ a claim that drops an exposed row
+    through the send-time refusals loses that inbox's evidence.
+  - Receipts belong to their status, and none is written once it is gone or a retraction is pending (except while a
+    retraction is still staging over a purge). An edit goes as an `Update` only to servers that have the object (a
+    receipt or a `Create` in flight); any other gets a `Create` of the current version, which replaces a waiting
+    `Create` or `Update`. An `Update` supersedes only earlier `Update`s. Misskey ignores `Update` of a Note, so edits do
+    not reach Misskey users. _Enforced (main):_ `test/delivery-verify.test.ts` ("a destination that never received the
+    Create").
+  - A local unboost records its `Undo` with no targets and hides the boost; its job stages the targets (receipts,
+    earlier activities' rows and targets, the booster's followers then) before deleting them. _Gap (accepted):_ a
+    follower who unfollows or changes inbox before the staging and has no delivery evidence misses the `Undo`, as does a
+    server that learned of the boost only from the outbox. _Enforced (main):_ `test/unboost.test.ts`.
+  - A remote author's proven `Delete` (ID-1) of its own public or unlisted original, sent by its server or relayed, is
+    forwarded as received (a relayed one less its `signature`, which its proof does not cover,
+    `src/federation/author-proof.ts`) by each local account holding a kept boost of it that is not direct or limited, or
+    a local quote of it whose quoting status is not withdrawn (`quotes.withdrawn`, migration `0091_live_local_quotes`).
+    The body is at most `FORWARD_BODY_MAX` bytes with no number JSON cannot carry; one immutable intent per owner, at
+    most `MAX_FORWARD_OWNERS` owners (boosters first, then the owners of the first `MAX_FORWARD_QUOTES` quoting
+    statuses: a policy cap), signed by the owner in its own lanes (NET-2), recorded in the `Delete`'s first transaction.
+  - The forward is staged before any of its evidence goes: the original's job, its author's purge and a quoting status's
+    own deletion each wait while it is unstaged. It reaches each share's receipts and earlier activities' rows and
+    targets and, for a share that resolves, the owner's followers by shared inbox; a direct or limited quote reaches
+    only the inboxes its `Create` was delivered to, so no server that never received such a quote learns of it. In each
+    lane the `Announce` or `Create` goes before the forward and the forward before the boost's `Undo`. A forward is
+    superseded by nothing and supersedes nothing. Its shared-inbox fallback (NET-2) moves a row only when the row names
+    exactly one recipient with a personal inbox on that origin; otherwise it gives up visibly.
+  - _Gap (accepted):_ a server that has the boost or quote only from the outbox or a fetch is not reached, nor are a
+    quoting status's poll voters; an inbox whose `Create` of a direct or limited quote is still in flight at staging is
+    not reached. _Enforced (main):_ `src/domain/inbox.ts`, `src/domain/audience.ts`, `src/domain/deliveries.ts`;
+    `test/forward-delete.test.ts` ("one intent by the booster", "stages every forward before its boost is withdrawn",
+    "moves a row in place only for one recipient", "forwards nothing through a converted limited boost", "forwards
+    through a local quote in every state", "a direct quote's forward reaches its receipts and no follower inbox", "sends
+    nothing to an inbox of a Create that gave up, is in flight or is unexpanded", "the barriers before a quote's
+    evidence goes"), `test/migrations.test.ts` ("0091_live_local_quotes").
+  - A profile change (images, descriptions and fields included) records an actor `Update` to Public for the followers
+    only when the published document changed; it replaces waiting actor Updates and never becomes a Create. A suspended
+    actor sends none. Publishing a cutover records it for each profile whose images the conversion changed (OPS-8).
+    _Enforced (main):_ `src/domain/actor-update.ts`, `src/domain/deliveries.ts`; `test/actor-update.test.ts`.
 - **VIS-4: the object endpoint serves public and unlisted local statuses only.** `/ap/o/:uuid` and status documents
-  answer for local `public` and `unlisted` statuses, as Mastodon does for an unauthenticated fetch. `private`, `direct`,
-  `limited`, remote objects and statuses of suspended accounts answer 404, whether or not the request is signed. The
-  Note is built by `noteOf`, the presenter of the outbound `Create`; the outbox lists the same statuses and boosts of
-  public or unlisted originals. _Enforced (main):_ `getLocalNote` and `getOutbox` in `src/domain/local-notes.ts`, the
-  object and outbox dispatchers in `src/federation/federation.ts`; `test/object-endpoint.test.ts`. A Create or Update of
-  a public or unlisted Note sent by reference after an inbox's 413 (NET-2) is fetched here, so this rule and VIS-30
-  decide what the receiver gets when it fetches, not when Kopje sends: a status deleted, made unavailable or of a
-  suspended author by then answers 404 (`test/delivery-reference.test.ts` ("sends the reference of a status deleted
-  meanwhile", "as the Note the inline Create carried")). Legacy aliases the cutover kept answer by the same rule
-  (DATA-15): a remote proxy moves to a public original, a legacy image shows only with a servable status. Boosts
-  (`Announce` ids) answer 404; Mastodon serves them. The permalink `/@user/:id` shows the same set as HTML, and answers
-  every other case (private, direct, limited, a boost, a remote status, another author, a suspended author, no status)
-  with the same 404 page; with an ActivityPub `Accept` it serves the object endpoint's Note. A profile page lists only
-  the account's public and unlisted statuses. _Enforced (main):_ `webStatusPage` and `webProfilePage` in
-  `src/domain/web-pages/`; `test/web-pages.test.ts` ("answers the same 404 for private, direct, limited, boosts, remote,
-  another author and nothing", "hides the statuses of a suspended account"). Public pages: _Enforced (main):_ every
-  public page reads as an anonymous viewer, whatever session the browser holds: its one Store call is a page read whose
-  input has no credential, and its routes read no cookie, so a page is the same with and without a session. A reply's
-  parent is linked only when an anonymous viewer may see it, and a hidden parent leaves nothing in the page. Every path
-  of a page's shape that no page serves answers the same 404 page as a hidden case. The 404 page carries `noindex` where
-  Mastodon serves its web app's shell at the URL, which the path alone decides (`mastodonShell`,
-  [web-pages.md](web-pages.md), "Robots"), so a hidden case answers the same bytes as an unknown one at a URL of the
-  same shape. The profile's posts tab leaves out replies to others and lists the account's boosts whose boost and
-  original an anonymous viewer may see (VIS-6), its first page led by the pins an anonymous viewer may see; its
-  posts-and-replies tab lists replies but no boosts, its media tab posts with media, and its tagged tab includes
-  replies. Each tab pages both ways by the ids of the read's candidates or by a boundary derived from the request alone
-  ([visibility.md](visibility.md), "Read bounds"), so a status hidden by its visibility never supplies a cursor.
-  `/tags/:name` lists the hashtag's local public statuses only, replies included and boosts not, by the hashtag
-  timeline's rule for an anonymous viewer, paged the same way. A hashtag whose posts are all hidden shows none of them:
-  no hidden post, its text or its author's name appears, though its pager may move on by the id of a public post whose
-  author is unavailable, as any window does (RES-7). The followers and following pages are listed under VIS-8 and page
-  both ways by follow id. The Featured tab (`/@user/featured`) shows the account's featured hashtags as the API lists
-  them, at most ten, and the accounts it endorses that R28 lists (VIS-19), paged both ways by account id as the API
-  pages them; its pager may move on by the id of an endorsed account that is unavailable, as the API's `Link` header
-  does (RES-7), and shows nothing else of it. A local collection's page (`/collections/:id`) shows the collection as R45
-  shows it to an anonymous viewer (VIS-33), discoverable or not: its name, owner, description and hashtag, and its
-  accepted members that are available, in their order, as many as the page budget admits (RES-3); an unknown id or a
-  remote collection's answers the same 404 page, and a suspended owner's 410 as its profile does
-  (`src/domain/web-pages/collection.ts`; `test/web-collection-page.test.ts`). A status page shows its thread: the
-  ancestors an anonymous viewer may see among the 40 nearest (the walk goes on past those it hides, and a hidden one
-  leaves no id, URL or text in the page), and its direct replies that are public or unlisted and that the rule passes,
-  oldest first, paged both ways by the ids of the replies' candidates (never a private, direct or limited reply's) or by
-  a boundary derived from the request alone. Its other tabs read as the API's lists read for an anonymous client, by the
-  same bodies: who boosted it, of its public and unlisted boosts that are not withdrawn (VIS-6), and who favourited it,
-  each of the accounts R12 lists; and its accepted quotes whose quoting status is public or unlisted and passes the list
-  rule (VIS-27, VIS-28), a quote's reply-to line only when its parent is visible. Each pages both ways by the API's own
-  cursor (the boost's status id, the favourite's id, the quoting status's id), or by a boundary derived from the request
-  alone, so its pager may move on by the cursor of a row the rule hides, as the API's `Link` header does (RES-7), and
-  shows nothing else of it; a private, direct or limited boost, a quote in another state or by a status the anonymous
-  audience does not reach is never a candidate, and leaves no id in the page. `src/domain/web-pages/`,
-  `src/app/public-pages.tsx`; `test-node/web-pages-boundary.test.ts` ("keeps the page reads anonymous and the web layer
-  off the Store"), `test/web-read-seam.test.ts` ("serves the same page with and without a session", "links only the
-  parents an anonymous viewer may see", "answers the same 404 bytes for every hidden or unknown page"),
-  `test/web-profile-tabs.test.ts` ("walks every tab to both ends, each in the order seeded, past hidden ranges longer
-  than a window"), `test/web-tag-page.test.ts` ("walks to both ends in the order seeded, and names nothing hidden",
-  "shows nothing of a hashtag whose posts are all hidden"), `test/web-thread.test.ts` ("walks to both ends in the order
-  seeded, and names nothing hidden", "shows the visible among the 40 nearest, and each one’s page goes on up", "leaves
-  out a hidden parent, and links nothing of it"), `test/web-interaction-tabs.test.ts` ("walk to both ends in the order
-  seeded, past runs of left-out accounts longer than two windows, naming nothing hidden", "leave out a withdrawn boost,
-  as the API does", "walks to both ends in the order seeded, and names nothing hidden"), `test/web-follow-lists.test.ts`
-  ("walk both lists to both ends in follow order, past runs of left-out members longer than two windows"),
-  `test/web-featured-page.test.ts` ("walk to both ends in account id order, past runs of left-out accounts longer than
-  two windows"), `test/policy-endpoints.test.ts` . The remote-interaction look-up (`/authorize_interaction`) shows a
-  remote account only while it is available, and a status only when an anonymous viewer may see it, whatever the
-  instance actor was answered with: `resolveInteraction` in `src/domain/interaction.ts`; `test/interaction.test.ts`
-  ("shows a status only when an anonymous viewer may see it"). A post's quote (R35) is shown as the presenter shows it
-  to an anonymous viewer: the quoted post nested only for an accepted quote of a post the viewer may see by itself, and
-  otherwise only its state as text (pending, removed by its author, or not available), so no hidden post's text, author
-  or id reaches a page. `src/web/view/post.ts`; `test/web-status-content.test.ts` ("never shows a post the anonymous
-  viewer may not see, on the status page, the profile or the embed"). A status page's edit history shows the recorded
-  versions of the status the page itself shows (VIS-11: its audience is the status's), newest first, each with its own
-  content warning, sensitive flag and emoji and sanitized at the sink (HTML-1); the embed shows none. Which versions fit
-  is the page budget's ([response-inventory.md](response-inventory.md), the status page's edit history), and the page
-  says how many older ones are left out. `webStatusPage` in `src/domain/web-pages/status.ts`, `src/web/view/history.ts`;
-  `test/web-edit-history.test.ts` ("shows the versions only of a status an anonymous viewer may see, and nothing of any
-  other", "shows no history on the embed, and reads none for it", "sanitizes each version at the sink, with its own
-  emoji"), `test/web-page-maxima.test.ts` ("the edit history at the maxima"). Home, notifications, compose, personal
-  lists and the federated timeline stay in clients, as do private, direct and limited posts. No page browses remote
-  accounts or posts; remote items link to their origin.
+  answer for local `public` and `unlisted` statuses, as Mastodon does for an unauthenticated fetch; `private`, `direct`,
+  `limited`, remote objects, boosts (which Mastodon serves) and statuses of suspended accounts answer 404, signed or
+  not. The Note is the outbound `Create`'s presenter's, and the outbox lists the same statuses and boosts of public or
+  unlisted originals. _Enforced (main):_ `src/domain/local-notes.ts`, `src/federation/federation.ts`;
+  `test/object-endpoint.test.ts`.
+  - A Note sent by reference after an inbox's 413 (NET-2) is fetched here, so this rule and VIS-30 decide what the
+    receiver gets when it fetches: a status deleted or made unavailable by then answers 404. Legacy aliases the cutover
+    kept answer by the same rule (DATA-15). _Enforced (main):_ `test/delivery-reference.test.ts` ("sends the reference
+    of a status deleted meanwhile", "as the Note the inline Create carried").
+  - The permalink `/@user/:id` shows the same set as HTML and answers every other case with the same 404 page; with an
+    ActivityPub `Accept` it serves the Note. A profile page lists only the account's public and unlisted statuses.
+    _Enforced (main):_ `src/domain/web-pages/`; `test/web-pages.test.ts` ("answers the same 404 for private, direct,
+    limited, boosts, remote, another author and nothing", "hides the statuses of a suspended account").
+  - _Enforced (main)_ for public pages: every page reads as an anonymous viewer whatever session the browser holds (its
+    Store call carries no credential and its routes read no cookie). A hidden parent, ancestor, reply, boost, quote or
+    tagged post leaves no id, URL or text in the page, and every hidden or unknown path of a page's shape answers the
+    same 404 bytes, `noindex` decided by the path alone (`docs/web-pages.md`, "Robots"). Each list pages both ways by
+    the ids of its read's candidates, the API's own cursor, or a boundary derived from the request alone
+    (`docs/visibility.md`, "Read bounds"), so a status hidden by its visibility never supplies a cursor; a pager may
+    move on by the id of an unavailable row, as the API's `Link` header does (RES-7), showing nothing else of it.
+  - `src/app/public-pages.tsx`; `test-node/web-pages-boundary.test.ts` ("keeps the page reads anonymous and the web
+    layer off the Store"), `test/web-read-seam.test.ts` ("serves the same page with and without a session", "links only
+    the parents an anonymous viewer may see", "answers the same 404 bytes for every hidden or unknown page"),
+    `test/policy-endpoints.test.ts`.
+  - What each page lists: the profile's tabs (posts with boosts both visible (VIS-6) and pins; posts and replies; media;
+    tagged); `/tags/:name`, the hashtag's local public statuses by the anonymous hashtag timeline's rule; the follow
+    lists (VIS-8); the Featured tab, featured hashtags and the endorsements R28 lists (VIS-19); a local collection's
+    page as R45 shows it anonymously (VIS-33), a remote or unknown one 404 and a suspended owner's 410; a status page's
+    visible ancestors among the 40 nearest and its public or unlisted direct replies; and its boosts, favourites and
+    accepted public or unlisted quotes as the API lists them anonymously (VIS-6, VIS-27, VIS-28).
+  - _Enforced (main):_ `src/domain/web-pages/collection.ts`; `test/web-collection-page.test.ts`,
+    `test/web-profile-tabs.test.ts` ("walks every tab to both ends, each in the order seeded, past hidden ranges longer
+    than a window"), `test/web-tag-page.test.ts` ("shows nothing of a hashtag whose posts are all hidden"),
+    `test/web-thread.test.ts` ("shows the visible among the 40 nearest, and each one’s page goes on up", "leaves out a
+    hidden parent, and links nothing of it"), `test/web-interaction-tabs.test.ts` ("leave out a withdrawn boost, as the
+    API does"), `test/web-follow-lists.test.ts` ("walk both lists to both ends in follow order, past runs of left-out
+    members longer than two windows"), `test/web-featured-page.test.ts` ("walk to both ends in account id order, past
+    runs of left-out accounts longer than two windows").
+  - `/authorize_interaction` shows a remote account only while it is available, and a status only when an anonymous
+    viewer may see it, whatever the instance actor was answered. A post's quote (R35) nests the quoted post only for an
+    accepted quote of a post the viewer may see by itself, else shows only its state. A status page's edit history shows
+    the versions of the status the page shows (VIS-11), each sanitized at the sink (HTML-1), within the page budget
+    (`docs/response-inventory.md`); the embed shows none.
+  - _Enforced (main):_ `src/domain/interaction.ts`, `src/web/view/post.ts`, `src/web/view/history.ts`;
+    `test/interaction.test.ts` ("shows a status only when an anonymous viewer may see it"),
+    `test/web-status-content.test.ts` ("never shows a post the anonymous viewer may not see, on the status page, the
+    profile or the embed"), `test/web-edit-history.test.ts` ("shows the versions only of a status an anonymous viewer
+    may see, and nothing of any other", "shows no history on the embed, and reads none for it"),
+    `test/web-page-maxima.test.ts` ("the edit history at the maxima").
+  - Home, notifications, compose, personal lists, the federated timeline and private, direct and limited posts stay in
+    clients. No page browses remote accounts or posts; remote items link to their origin.
 - **VIS-5: lists also apply the viewer's filters**, Mastodon's `StatusFilter`. Feeds, context, notifications, bookmarks,
-  favourites, `favourited_by` and `reblogged_by` drop authors the viewer blocks, mutes or domain-blocks. A single status
-  by id is not filtered. A mute counts only until it expires (VIS-14), and home also drops a status or boosted
-  original that mentions an account the viewer blocks or mutes (`FeedManager#filter_from_home`; VIS-13, VIS-14).
-  _Enforced (main):_ `filteredForSql`, `listableSql` and `homeFilterSql` in `src/domain/audience.ts`;
-  `test/audience.test.ts`, `test/visibility.test.ts` ("blocked and muted accounts stay out of lists"). _Enforced
-  (main):_ a domain block matches an account by its stored domain and by the host of its actor id, the account's side
-  normalized (lowercase, no port, no trailing dots) and compared with the block's stored, normalized domain through its
-  index (`inDomainSql`, `domainBlocksSql`), everywhere a domain block applies (lists, notifications, relationships,
-  inbound Follows and Moves, account search and search resolution), so an account confirmed under another WebFinger
-  domain cannot escape a block of the server it lives on; `test/inbox-canonical-address.test.ts` ("applies a block of
-  the actor’s host on every path", "never lets a third-party alias replace a confirmed domain or evade a block on it").
-  Account search finds an account that is available and not on a domain the viewer blocks (`findableBySql`), and among
-  its own results leaves out one that has moved unless the query is its exact address (`accountSearchListedSql`). Search
-  resolution answers an account when the viewer may find it (`findableBySql`), a moved one included, and a status by the
-  rule of a single status
-  (VIS-1, `canView`, as Mastodon's `ResolveURLService` authorizes `show?`) unless the viewer blocks its author's domain,
-  a URL of this instance included, which it finds on Kopje's routes with nothing fetched (`localSearchTarget`).
-  _Enforced (main):_ `findAccountIds` and `searchAccountIds` in `src/domain/accounts.ts`, `resolveSearch` in
-  `src/domain/remote-statuses.ts`; `test/inbox-statuses.test.ts` ("answers a status by the single-status rule"),
-  `test/search-local-urls.test.ts` ("answers only what the viewer may see"), `test/policy-endpoints.test.ts`.
+  favourites, `favourited_by` and `reblogged_by` drop authors the viewer blocks, mutes or domain-blocks; a single status
+  by id is not filtered. A mute counts only until it expires (VIS-14), and home also drops a status or boosted original
+  that mentions an account the viewer blocks or mutes (`FeedManager#filter_from_home`). _Enforced (main):_
+  `src/domain/audience.ts`; `test/audience.test.ts`, `test/visibility.test.ts` ("blocked and muted accounts stay out of
+  lists").
+  - _Enforced (main):_ a domain block matches an account by its stored domain and by its actor id's host, normalized
+    (lowercase, no port, no trailing dots), everywhere a domain block applies (lists, notifications, relationships,
+    inbound Follows and Moves, account search and resolution), so an account confirmed under another WebFinger domain
+    cannot escape a block of the server it lives on. `test/inbox-canonical-address.test.ts` ("applies a block of the
+    actor’s host on every path", "never lets a third-party alias replace a confirmed domain or evade a block on it").
+  - Account search finds an account that is available and not on a domain the viewer blocks, leaving out a moved one
+    unless the query is its exact address. Search resolution answers an account the viewer may find, and a status by the
+    single-status rule (VIS-1, as Mastodon's `ResolveURLService` authorizes `show?`) unless the viewer blocks its
+    author's domain; a URL of this instance is found with nothing fetched. _Enforced (main):_ `src/domain/accounts.ts`,
+    `src/domain/remote-statuses.ts`; `test/inbox-statuses.test.ts` ("answers a status by the single-status rule"),
+    `test/search-local-urls.test.ts` ("answers only what the viewer may see"), `test/policy-endpoints.test.ts`.
 - **VIS-6: a wrapper reveals nothing its target hides.** A boost is visible only if its original is; boosting is limited
-  to `public` and `unlisted` statuses and one's own `private` ones (`StatusPolicy#reblog?`). _Enforced (main):_
-  `viewableSql`; `test/visibility.test.ts` ("a boost of an original the viewer may not see is hidden with it"),
-  `test/statuses.test.ts` ("refuses to boost direct and others’ private statuses"). A profile's posts tab shows a boost
-  only while an anonymous viewer may see the boost and its original, never one of a private original or of an
-  unavailable author's post, and a boost's card or stub names its original (VIS-4): _Enforced (main):_ `webProfilePage`
-  in `src/domain/web-pages/profile.ts` (accountStatuses, R11); `test/web-profile-tabs.test.ts`,
-  `test/web-read-seam.test.ts` ("stubs a boost by its original, local or remote"). A quote embeds its quoted status only
-  as VIS-27 allows. _Enforced (main)_ for inbound boosts: an `Announce` is stored only for an original that is public,
-  unlisted or the booster's own, decided before anything is stored, so a boost of a private, direct, limited or
-  unfetchable object stores nothing (neither the boost nor the fetched original); a stale stored author is refreshed
-  first; a refresh is not content; a gone author refuses the original; an embedded copy of someone else's object is
-  never trusted (it is fetched); a boost of an unlisted original stays out of the public timelines. The boost's own
-  audience is kept: the known accounts its `to` and `cc` address are its silent recipients (bounded like a status's), so
-  the audience rule decides who sees the wrapper, and a reblog notification is written and shown only while its
-  recipient may see the sender's boost as well as the original (`shownSql` in `src/domain/audience.ts`, for local boosts
-  too); `test/inbox-statuses.test.ts` ("VIS-6: a boost of a private, direct or unfetchable object stores nothing",
-  "VIS-6: a boost of an unlisted object stays out of the public timelines"), `test/inbox-stale-authors.test.ts` ("VIS-6:
-  a private original by a stale author stores no status or boost; the author is refreshed"),
-  `test/inbox-statuses-edge.test.ts` ("notifies a
-  local author of a private boost only if they may see the boost", "hides an already written notification once its
-  recipient may no longer see the boost").
+  to `public` and `unlisted` statuses and one's own `private` ones (`StatusPolicy#reblog?`). A quote embeds its quoted
+  status only as VIS-27 allows. _Enforced (main):_ `src/domain/audience.ts`; `test/visibility.test.ts` ("a boost of an
+  original the viewer may not see is hidden with it"), `test/statuses.test.ts` ("refuses to boost direct and others’
+  private statuses").
+  - A profile's posts tab shows a boost only while an anonymous viewer may see the boost and its original (VIS-4).
+    _Enforced (main):_ `src/domain/web-pages/profile.ts`; `test/web-profile-tabs.test.ts`, `test/web-read-seam.test.ts`
+    ("stubs a boost by its original, local or remote").
+  - _Enforced (main)_ for inbound boosts: an `Announce` is stored only for an original that is public, unlisted or the
+    booster's own, decided before anything is stored, so a boost of a private, direct, limited or unfetchable object
+    stores nothing; a stale author is refreshed first, a gone one refuses the original, and an embedded copy of someone
+    else's object is fetched, never trusted. A boost of an unlisted original stays out of the public timelines. The
+    boost's `to` and `cc` accounts are its silent recipients, so the audience rule decides who sees the wrapper, and a
+    reblog notification is shown only while its recipient may see the boost and the original.
+  - `test/inbox-statuses.test.ts` ("VIS-6: a boost of an unlisted object stays out of the public timelines"),
+    `test/inbox-stale-authors.test.ts` ("VIS-6: a private original by a stale author stores no status or boost; the
+    author is refreshed"), `test/inbox-statuses-edge.test.ts` ("notifies a local author of a private boost only if they
+    may see the boost", "hides an already written notification once its recipient may no longer see the boost").
 - **VIS-7: silent recipients see, but are not mentioned.** A silent mention grants VIS-1 access only. It never appears
-  in `mentions` and never produces a mention notification. _Enforced (main):_
-  `src/domain/status-presenter.ts`, `src/domain/notifications.ts`; `test/visibility.test.ts` ("none for a silent
-  recipient").
+  in `mentions` and never produces a mention notification. _Enforced (main):_ `src/domain/status-presenter.ts`,
+  `src/domain/notifications.ts`; `test/visibility.test.ts` ("none for a silent recipient").
 - **VIS-8: a pending follow grants nothing.** A follow of a locked local account or of any remote account starts
   `pending`; only `accepted` follows count, appear in follower lists, or grant `private` access. _Enforced (main):_
-  `follow` in `src/domain/account-actions.ts`; `test/accounts.test.ts` ("requests a locked or remote account", "lists
-  following without pending requests"). `GET /api/v1/accounts/familiar_followers` reads accepted follows on both sides
-  only, leaves out suspended accounts and the followers the viewer filters out of lists (VIS-5, VIS-14, VIS-15: blocks,
-  mutes while they apply, domain blocks; `filteredForSql`), and shows no follow that the followers and following lists
-  would not show the same viewer: _Enforced (main):_ `familiarFollowers` in
-  `src/domain/accounts.ts`; `test/account-reads.test.ts` ("counts accepted follows only (VIS-8)", "leaves out
-  accounts the viewer blocks or mutes", "shows a follower whose mute has expired, and hides one on a domain the viewer
-  blocks", "shows no more than the followers and following lists show"). The followers and following lists
-  (`GET /api/v1/accounts/:id/followers` and `/following`, Mastodon 4.5's `FollowerAccountsController` and
-  `FollowingAccountsController`) read the viewer from an optional token and list nothing when the account is suspended,
-  or, to anyone but the account itself, when it hides its network (`hide_collections`, set through `update_credentials`
-  or the profile update) or blocks the viewer; other viewers do not see the accounts they block, mute (while the mute
-  applies) or are blocked by. The public followers and following pages read the same lists as an anonymous viewer and
-  leave out an unavailable member, which the API lists redacted; an account that hides its network, which its settings
-  page sets too (WEB-4), shows its counts and no list: _Enforced (main):_ `webFollowsPage` in
-  `src/domain/web-pages/follows.ts` (`listFollowsWithin`); `test/web-follow-lists.test.ts` ("is set from the settings
-  page, with its anti-forgery token, and then the lists show only their counts"). Familiar followers show no followers
-  of an account that hides its network, to anyone, the account itself included, and leave out a follower that hides its
-  own (Mastodon's `FamiliarFollowersPresenter`). The ActivityPub followers and following collections of a suspended
-  actor answer 404, and those of an actor that hides its network show `totalItems` only and answer a page with 403. A
-  remote account's setting is learned as Mastodon's ProcessAccountService learns it (its followers or following
-  collection shows no first page) and hides its lists the same way; one Kopje has not learned yet hides nothing, and a
-  collection that cannot be read for now leaves what was learned unless the other one is known to hide its items. Both
-  collections are fetched in every sync, the followers even once the following hides (for their counts, as Mastodon
-  fetches them); one past the network part's caps (`NETWORK_CAPS`, RES-6) is unreadable and hides, as any collection
-  that cannot be read does (`src/federation/collections.ts`, `accounts.hide_collections`;
-  `test/remote-collections.test.ts`). _Enforced (main):_ `followListsShownSql` and `followListedSql` in
-  `src/domain/audience.ts`, `listFollows` and `familiarFollowers` in `src/domain/accounts.ts`, `getCollection` in
-  `src/domain/actors.ts`; `test/accounts.test.ts` ("follower lists for the viewer (R13)"), `test/account-reads.test.ts`
-  ("shows no followers of an account that hides its network"), `test/federation.test.ts` ("shows only the size of the
-  collections of an actor that hides its network"), `test/policy-oracle.test.ts`, `test/policy-endpoints.test.ts`.
-  Suggestions count only accepted edges readable under R13 and R12 (R39). Mastodon does not apply all of Kopje's
-  source checks. Accepted inference from the raw edge window is described in
-  [Suggestions](visibility.md#suggestions-r39). _Enforced (main):_
-  `suggestionSourceSql` and `suggestionCandidateSql` in `src/domain/audience.ts`, `suggestions` in
-  `src/domain/suggestions.ts`; `test/suggestions.test.ts`, `test/policy-endpoints.test.ts`.
+  `src/domain/account-actions.ts`; `test/accounts.test.ts` ("requests a locked or remote account", "lists following
+  without pending requests").
+  - The followers and following lists (Mastodon 4.5's `FollowerAccountsController`) list nothing when the account is
+    suspended, or, to anyone but the account, when it hides its network (`hide_collections`) or blocks the viewer; other
+    viewers do not see accounts they block, mute or are blocked by. The public pages read the same lists anonymously,
+    leave out unavailable members, and show only counts for an account hiding its network. The ActivityPub collections
+    of a suspended actor answer 404, and of one hiding its network show `totalItems` only and answer a page with 403.
+  - _Enforced (main):_ `src/domain/audience.ts`, `src/domain/accounts.ts`, `src/domain/actors.ts`,
+    `src/domain/web-pages/follows.ts`; `test/accounts.test.ts` ("follower lists for the viewer (R13)"),
+    `test/federation.test.ts` ("shows only the size of the collections of an actor that hides its network"),
+    `test/web-follow-lists.test.ts` ("is set from the settings page, with its anti-forgery token, and then the lists
+    show only their counts"), `test/policy-oracle.test.ts`, `test/policy-endpoints.test.ts`.
+  - Familiar followers read accepted follows on both sides only, leave out suspended accounts and those the viewer
+    filters out (VIS-5, VIS-14, VIS-15), show no follow the lists would not show, show nothing of an account hiding its
+    network, even to itself, and leave out a follower hiding its own (Mastodon's `FamiliarFollowersPresenter`).
+    _Enforced (main):_ `test/account-reads.test.ts` ("counts accepted follows only (VIS-8)", "leaves out accounts the
+    viewer blocks or mutes", "shows no more than the followers and following lists show", "shows no followers of an
+    account that hides its network").
+  - A remote account's hiding is learned as Mastodon's ProcessAccountService learns it (a collection with no first
+    page); one not learned yet hides nothing, and a collection unreadable for now, or past `NETWORK_CAPS` (RES-6),
+    hides. _Enforced (main):_ `src/federation/collections.ts`; `test/remote-collections.test.ts`.
+  - Suggestions count only accepted edges readable under R13 and R12 (R39); the accepted inference is in
+    `docs/visibility.md` ("Suggestions"). _Enforced (main):_ `src/domain/suggestions.ts`; `test/suggestions.test.ts`,
+    `test/policy-endpoints.test.ts`.
 - **VIS-9: only the followed side accepts.** A pending follow of a local account becomes `accepted` only by that
-  account's own authorize call, or by the unlock job its own unlocking starts (`unlock-accepts.ts`); a pending remote
-  follow only by an `Accept` that passes ID-6. _Enforced (main):_
-  `answerFollowRequest` in `src/domain/account-actions.ts` (`POST /api/v1/follow_requests/:id/authorize` and
-  `/reject`, the viewer from the credential; a remote requester gets the Accept or Reject at its shared inbox, or its
-  personal inbox without one), and the inbound `Accept`, matched first by the `follows.uri` of our Follow;
+  account's own authorize call or the unlock job its own unlocking starts; a pending remote follow only by an `Accept`
+  that passes ID-6, matched first by the `follows.uri` of Kopje's Follow. A remote requester gets the Accept or Reject
+  at its shared inbox, or its personal one without one. _Enforced (main):_ `src/domain/account-actions.ts`;
   `test/inbox.test.ts` ("Accept: only the target of our Follow accepts it"), `test/inbox-regressions.test.ts` ("with
   outbound delivery").
 - **VIS-10: a notification is emitted once.** It is written only if the recipient is local and may see the status, and
-  only when new under its natural key; a repeat inserts nothing (`update` replaces the previous one). The update fan-out
-  notifies the quoted account of an accepted quote and each active mention, each without a kept notification, as
-  Mastodon's does (`fan_out_on_write_service.rb:62-75`, `local_notification_worker.rb:15-16`): a `quote` or `mention`
-  notification its recipient dismissed or cleared is written and pushed again at the author's next significant edit,
-  reset of an accepted quote by a new stamp or policy-only edit, and at a quote state change Mastodon broadcasts (a
-  stamp's `Delete` that revokes the accepted quote it approved, the `Delete` of a local quote's stamp, the revoke API,
-  an `Accept` of a local quote's request, and a round's decision that moves the state of a work whose first
-  verification is a same-version `Update`'s that reset nothing or a relayed `Delete`'s recheck, or that follows a
-  failure that may pass: `quotes.broadcast`; `fanOutQuoteChange` in `src/domain/quotes.ts`); a kept one is a repeat.
-  Its push is sent only for a newly inserted row. A
-  remote favourite notifies when it is created and its notification goes with it, as Mastodon's does: a further `Like`
-  it tracks notifies nothing, and an `Undo` followed by the next reaction's `Like` notifies (and pushes) again, while
-  the reverse order does not;
-  `test/inbox-reactions.test.ts` ("VIS-10: the favourite notification follows the aggregate"). _Enforced (main):_
-  `notify` in `src/domain/notifications.ts`; `test/statuses.test.ts` ("a retry has no second side effect"),
-  `test/timelines.test.ts` ("notifies followers who asked to be notified, once"), `test/follow-answers.test.ts`
-  ("authorizing a request through the API notifies the new follower"); the update fan-out: `notifyEdited` in
-  `src/domain/update-fan-out.ts`, `test/edit-fan-out.test.ts` ("…but not one alice holds: the same row, no new
-  push", "…but not a kept one: the same row, no new push", "a local quote's stamp Delete fans out its status once; a
-  repeated Delete none", "an approval Update notifies when the round accepts the quote, not before", "a new stamp on
-  an accepted quote notifies at the Update; its acceptance by the round notifies no more", "…and from a same-version
-  Update's work whose fetch it raced: its acceptance notifies"). Push: _Enforced (main):_ `notify` records pushes for
-  the row it inserted only, never for a repeat (`queuePushes` in `src/domain/notifications.ts`);
+  only when new under its natural key; a repeat inserts nothing (`update` replaces the previous one), and its push is
+  sent only for a newly inserted row. _Enforced (main):_ `src/domain/notifications.ts`; `test/statuses.test.ts` ("a
+  retry has no second side effect"), `test/timelines.test.ts` ("notifies followers who asked to be notified, once"),
+  `test/follow-answers.test.ts` ("authorizing a request through the API notifies the new follower"),
   `test/push-send.test.ts` ("pushes every notification type Kopje emits, once each (VIS-10)").
+  - As Mastodon's update fan-out (`fan_out_on_write_service.rb:62-75`), a `quote` or `mention` notification its
+    recipient dismissed is written and pushed again at the author's next significant edit and at a quote state change
+    Mastodon broadcasts (`quotes.broadcast`); a kept one is a repeat. A remote favourite notifies when created and its
+    notification goes with it: a further tracked `Like` notifies nothing, and an `Undo` then the next reaction's `Like`
+    notifies again. _Enforced (main):_ `src/domain/update-fan-out.ts`, `src/domain/quotes.ts`;
+    `test/inbox-reactions.test.ts` ("VIS-10: the favourite notification follows the aggregate"),
+    `test/edit-fan-out.test.ts` ("…but not a kept one: the same row, no new push", "a local quote's stamp Delete fans
+    out its status once; a repeated Delete none", "an approval Update notifies when the round accepts the quote, not
+    before").
 - **VIS-11: earlier versions keep the original audience.** Edit history and earlier versions are visible only to the
   status's original audience, and an edit of a non-public status never widens that audience (a recipient added by an
   edit does not see earlier versions). This differs from Mastodon on purpose. _Enforced (main):_
-  `editStatus` in `src/domain/statuses.ts`; `test/statuses.test.ts` ("a mention added by editing a direct status adds no
-  recipient").
+  `src/domain/statuses.ts`; `test/statuses.test.ts` ("a mention added by editing a direct status adds no recipient").
 - **VIS-12: metadata reveals no hidden status.** Presenter fields never disclose a status the viewer may not see:
-  `last_status_at` ignores `direct` and `limited` statuses; `in_reply_to_id` and `in_reply_to_account_id` follow an
-  explicit rule for a parent the viewer may not see; `reblogged_by` lists only `public` and `unlisted` boosts and both
-  interactor lists only accounts the viewer may see; a write response (such as deleting a boost) applies VIS-1 to every
-  status it embeds, and `source` appears only on the viewer's own status. Aggregate counters are excepted (see accepted
-  risks), and so is a replies refresh's `result_count`, which counts the statuses the refresh created whoever may see
-  them, as Mastodon's (`test/async-refreshes.test.ts`, "starts for a signed-in reader and is named, while it runs, to
-  any reader"). Parent references follow Mastodon: `in_reply_to_id` and `in_reply_to_account_id` are shown even when the
-  parent is hidden, because they belong to the reply (its ActivityPub object carries `inReplyTo` to every recipient);
-  the parent itself stays behind VIS-1. _Enforced (main):_ `src/domain/status-presenter.ts`, `src/domain/statuses.ts`,
-  `ACCOUNT_COLUMN_MAP` in `src/domain/account-columns.ts`; `test/statuses.test.ts` ("review regressions"). A tag's
-  `history` is an anonymous public aggregate: it counts only public originals (as Mastodon's `Trends::Tags`) of
-  available accounts, the same for every viewer whatever they block or mute (an author the caller blocks still counts),
-  so it counts no status the caller may not see. `GET /api/v1/tags/:id` and the writes on one hashtag apply the rule in
-  the query with no row limit, so hidden statuses cannot change the public counts. The lists (v2 search hashtags,
-  `followed_tags`, `featured_tags/suggestions`) count the newest 20 entries of the hashtag's public range of the 7 days,
-  raw, before the rule (`LISTED_HISTORY_ROWS`), and the trends lists the newest 200 (`TREND_HISTORY_ROWS`): newer public
-  boosts and public statuses of unavailable authors take slots and make a list undercount (one counted status behind
-  more than the cap of those lists 0, the single hashtag 1), never count what is hidden. _Enforced (main):_ `tagHistory`
-  in `src/domain/tags.ts`; `test/tags.test.ts` ("shows a tag with seven days of history", "leaves out the statuses of a
-  suspended account", "keeps the public history whatever hidden statuses the window holds", "counts public statuses
-  only"), `test/tag-history.test.ts` , `test/policy-endpoints.test.ts` . The trends lists (R41) are bounded the same
-  way: hashtag trends are counted by the cron's round from public originals of available accounts only, and a trending
-  status passes the anonymous public timeline's rule (`trendableStatusSql`) and then R8 for the viewer. Link trends
-  count plain public originals of available authors and their public boosts by available boosters, by publication day,
-  and a link's `history` the newest 200 public copies of the 7 days and 20 public boosts of each, 200 in all, raw,
-  before the rule (MD-5); every walk of a link's copies and of an original's boosts reads a public-only index
-  (`status_cards_public_link`, `statuses_public_boosts`), so unlisted, private, direct and limited activity changes no
-  score, admission, history or card shown, and newer unlisted rows never take a raw slot. `status_cards.public` is 1
-  only on an attached card with a final URL whose status is public (migration `0071_link_trends`'s triggers, imports
-  included); every walk also checks `visibility = 'public'` and `reblog_of_id IS NULL` live, since an import links
-  `reblog_of_id` after its rows. A listed link shows its qualifying public copy's card, the same for everyone. Its
-  timeline answers only while trends are on and the link is listed and allowed now, and reads a window of its public
-  copies through the same index, then R8 (R2 with no viewer) and public originals by discoverable authors who have not
-  moved. _Enforced (main):_ `src/domain/trends.ts` (`trendsRound`, `trendingStatuses`, `trendingLinks`, `linkHistory`,
-  `listedTrendLinkSql`), `linkTimeline` in `src/domain/timelines.ts`; `test/link-timeline.test.ts`;
-  `test/trends-round.test.ts`, `test/trend-links-round.test.ts` ("who counts", "what unlisted activity cannot change",
-  "a remote delete’s hide step"), `test/trend-dump.test.ts` ("link trends in dumps"), `test/policy-endpoints.test.ts`
-  ("shows no viewer a status the model does not allow, and lists exactly what it allows") . The instance activity
-  (`GET /api/v1/instance/activity`) is an anonymous public aggregate too, the same answer for every caller: `statuses`
-  counts each local public or unlisted status and boost when it is created (Mastodon's `Status#distributable?`), never a
-  private, direct or limited one, and a later deletion takes nothing back; `logins` and `registrations` count local
-  accounts per window and name none (`activity_logins` holds account ids and is never presented). What weekly logins
-  tell of a small instance is an accepted risk. _Enforced (main):_ `src/domain/instance-activity.ts`;
-  `test/instance-activity.test.ts` ("counts local public and unlisted statuses and boosts once, at creation, and nothing
-  else"), `test/setup.test.ts` ("records the account's registration and its first login with the bootstrap", "a failure
-  at the first login's insert, after the registration is counted, rolls it back"); `test-node/activity-writers.test.ts`
-  is the inventory of the writers of local statuses and accounts, so a new one needs a witness of its own. An annual
-  report's top status is a stored id: the presenter shows it, and the status, only when `viewableStatusIds` admits it
-  for the owner (R3), so one deleted or withdrawn since, or an imported row naming a status the owner may not see,
-  discloses nothing (R44). _Enforced (main):_ `src/domain/annual-reports.ts`; `test/annual-reports.test.ts` ("presents
-  the report as REST::AnnualReportSerializer, its top status only while the owner may view it").
+  `last_status_at` ignores `direct` and `limited` statuses; `reblogged_by` lists only `public` and `unlisted` boosts and
+  both interactor lists only accounts the viewer may see; a write response applies VIS-1 to every status it embeds;
+  `source` appears only on the viewer's own status. As in Mastodon, `in_reply_to_id` and `in_reply_to_account_id` are
+  shown even when the parent is hidden (the object's `inReplyTo` reaches every recipient); the parent stays behind
+  VIS-1. Aggregate counters are excepted (accepted risks), as is a replies refresh's `result_count`, as Mastodon's.
+  _Enforced (main):_ `src/domain/status-presenter.ts`, `src/domain/statuses.ts`, `src/domain/account-columns.ts`;
+  `test/statuses.test.ts` ("review regressions"), `test/async-refreshes.test.ts` ("starts for a signed-in reader and is
+  named, while it runs, to any reader").
+  - A tag's `history` is an anonymous public aggregate of public originals of available accounts (as Mastodon's
+    `Trends::Tags`), the same for every viewer, so it counts nothing the caller may not see. The lists count a raw
+    window of the newest public entries (`LISTED_HISTORY_ROWS`, `TREND_HISTORY_ROWS`) before the rule: other rows may
+    make a list undercount, never count what is hidden. _Enforced (main):_ `src/domain/tags.ts`; `test/tags.test.ts`
+    ("leaves out the statuses of a suspended account", "keeps the public history whatever hidden statuses the window
+    holds", "counts public statuses only"), `test/tag-history.test.ts`.
+  - The trends (R41) count only public originals of available accounts (and, for links, their public boosts by available
+    boosters, MD-5), through public-only indexes (`status_cards_public_link`, `statuses_public_boosts`) with
+    `visibility = 'public'` and `reblog_of_id IS NULL` checked live, so unlisted, private, direct and limited activity
+    changes no score, history or card. `status_cards.public` is set by migration `0071_link_trends`'s triggers, imports
+    included. A trending status passes the anonymous public timeline's rule and then R8; a link's timeline answers only
+    while the link is listed and allowed, through the same index.
+  - _Enforced (main):_ `src/domain/trends.ts`, `src/domain/timelines.ts`; `test/link-timeline.test.ts`,
+    `test/trends-round.test.ts`, `test/trend-links-round.test.ts` ("who counts", "what unlisted activity cannot change",
+    "a remote delete’s hide step"), `test/trend-dump.test.ts` ("link trends in dumps"), `test/policy-endpoints.test.ts`
+    ("shows no viewer a status the model does not allow, and lists exactly what it allows").
+  - The instance activity (`GET /api/v1/instance/activity`) is the same for every caller: `statuses` counts local public
+    or unlisted statuses and boosts at creation (Mastodon's `Status#distributable?`), and `logins` and `registrations`
+    count accounts per window and name none (`activity_logins` is never presented). What weekly logins tell of a small
+    instance is an accepted risk. _Enforced (main):_ `src/domain/instance-activity.ts`; `test/instance-activity.test.ts`
+    ("counts local public and unlisted statuses and boosts once, at creation, and nothing else"), `test/setup.test.ts`
+    ("records the account's registration and its first login with the bootstrap"), `test-node/activity-writers.test.ts`.
+  - An annual report's top status is shown only while the owner may view it (R3, R44). _Enforced (main):_
+    `src/domain/annual-reports.ts`; `test/annual-reports.test.ts` ("presents the report as REST::AnnualReportSerializer,
+    its top status only while the owner may view it").
 - **VIS-13: a block cuts both ways, as Mastodon's does.** A local block ends the follows between the two accounts in
-  both directions and in either state. A remote `Block` (one that passes ID-6) does what Mastodon's
-  `ActivityPub::Activity::Block` does (`block.rb:14-16`): it ends the blocker's accepted follow with a `Reject` that
-  withdraws it (`UnfollowService`, `unfollow_service.rb:35-36`) and the local account's follow and request of the
-  blocker, and keeps the blocker's pending request; if the ended follow's id cannot be recorded as retracted (ID-7), the
-  `Block` changes nothing. An `Accept` of the withdrawn follow not yet sent is superseded and never sent (NET-2), except
-  for a follow stored without an id, as an import may leave it: its `Accept`, like a local block's, is not superseded,
-  so one waiting in the `Reject`'s lane goes before it and one given up may still be retried by the operator. While a
-  block lasts the blocked account may not start a follow of the blocker (a remote `Follow` from it is answered with a
-  `Reject`). The blocker's kept request may still be authorized or rejected by the local owner, and unlocking authorizes
-  it, as Mastodon's `AuthorizeFollowService` and `FollowRequest#authorize!` check no block; a `Follow` from a remote
-  blocker is taken as any other, since it may arrive after its `Block` and Mastodon's `follow.rb:18` refuses only a
-  follower the target blocks. Once such a follow is accepted, the local account's statuses reach the blocker as any
-  follower's, and the blocker's still do not reach the local account. The blocked account sees nothing of the blocker
-  (VIS-1) and cannot favourite or boost the blocker's statuses (an inbound `Like` or `Announce` of one is ignored, where
-  Mastodon stores it and only filters its notification), and nothing from the blocked account reaches a local blocker:
-  no list shows it (VIS-5), and no notification of it is written or shown, including a mention or reply that mentions or
-  answers it and a post notification (`notify`) of a status that mentions it. Relationships show `blocking` and
-  `blocked_by`. A local block of a remote account sends, in order, the `Undo` of our follow, a `Reject` of theirs (one
-  that withdraws it if it was accepted) and the `Block`; an unblock sends the `Block`'s `Undo`. A `Block` still waiting
-  is sent all the same, ahead of its `Undo` in the lane: the `Undo` supersedes it only so that an operator's retry of it
-  is refused. All go to the blocked account only (NET-2). After the block, the blocked account is no recipient of the
-  blocker's statuses: a new status or an edit does not mention it (the name stays text, as Mastodon's
-  `ProcessMentionsService` drops the mention), and an activity that carries content (`Create`, an `Update` of a status,
-  `Announce`) recorded after the block is neither addressed nor delivered to it; a `Block`, `Reject`, `Undo` or `Delete`
-  still reaches it and names it in `to` or `cc` as it would anyone (`recipientsFor` and `outboundKind` in
-  `src/domain/audience.ts`). Deliveries queued before the block are sent as queued, as in Mastodon (see the accepted
-  risks). A local block always applies: the ended remote `Follow` is recorded as retracted (ID-7) only within that
-  actor's retraction cap, since the block itself refuses the actor's Follows while it lasts. _Enforced (main):_ `block`
-  and `unblock` in `src/domain/blocks.ts`, the inbound `block` in `src/domain/inbox.ts`, `resolveMentions` and
-  `editStatus` in `src/domain/statuses.ts`, `audienceTargets` in `src/domain/deliveries.ts`, `shownSql` and
-  `homeFilterSql` in `src/domain/audience.ts`, `homeTimeline` in `src/domain/timelines.ts`, `mayInteract` in
-  `src/domain/inbox.ts`; `test/blocks.test.ts` ("blocks a local account", "sends a remote account Undo Follow, Reject
-  and Block", "applies an inbound Block and its Undo", "an inbound Block by a follower", "blocked recipients", "mentions
-  of blocked and muted accounts", "names and reaches the author in the Undo of a boost"), `test/inbox.test.ts` ("records
-  a Block, ends both follows"), `test/follow-answers.test.ts` ("an inbound Block by an accepted follower sends one
-  withdrawing Reject and no Accept of it"), `test/policy-writes.test.ts` , `test/inbox-statuses.test.ts` ("ignores a
-  Like by an actor the author blocks", "ignores a boost by an actor the author blocks"), `test/follow-lifecycle.test.ts`
-  .
+  both directions and in either state. While it lasts the blocked account may not start a follow of the blocker (a
+  remote `Follow` from it is answered with a `Reject`), sees nothing of the blocker (VIS-1), and cannot favourite or
+  boost the blocker's statuses (an inbound `Like` or `Announce` is ignored, where Mastodon stores it); nothing from it
+  reaches the blocker: no list (VIS-5), no notification, including mentions, replies and post notifications of a status
+  that mentions it. Relationships show `blocking` and `blocked_by`. _Enforced (main):_ `src/domain/blocks.ts`,
+  `src/domain/audience.ts`, `src/domain/timelines.ts`; `test/blocks.test.ts` ("blocks a local account", "mentions of
+  blocked and muted accounts"), `test/inbox-statuses.test.ts` ("ignores a Like by an actor the author blocks", "ignores
+  a boost by an actor the author blocks"), `test/policy-writes.test.ts`.
+  - A remote `Block` (passing ID-6) does what Mastodon's `block.rb:14-16` does: it ends the blocker's accepted follow
+    with a withdrawing `Reject` (`unfollow_service.rb:35-36`) and the local account's follow and request of the blocker,
+    keeping the blocker's pending request; if the ended follow's id cannot be recorded as retracted (ID-7), it changes
+    nothing. A withdrawn follow's unsent `Accept` is superseded (NET-2), except for a follow stored without an id. The
+    kept request may still be authorized, and a `Follow` from a remote blocker is taken as any other, as Mastodon checks
+    no block there (`follow.rb:18`); once accepted, the local account's statuses reach the blocker, never the reverse.
+  - _Enforced (main):_ `src/domain/inbox.ts`; `test/blocks.test.ts` ("applies an inbound Block and its Undo", "an
+    inbound Block by a follower"), `test/inbox.test.ts` ("records a Block, ends both follows"),
+    `test/follow-answers.test.ts` ("an inbound Block by an accepted follower sends one withdrawing Reject and no Accept
+    of it"), `test/follow-lifecycle.test.ts`.
+  - A local block of a remote account sends, in order, the `Undo` of Kopje's follow, a `Reject` of theirs and the
+    `Block`, to the blocked account only (NET-2); an unblock sends the `Block`'s `Undo`, which supersedes a waiting
+    `Block` only against an operator's retry. A local block always applies: the ended remote `Follow` is recorded as
+    retracted only within the actor's cap.
+  - After the block, the blocked account is no recipient of the blocker's statuses: a new status or edit does not
+    mention it (the name stays text, as Mastodon's `ProcessMentionsService`), and content (`Create`, a status `Update`,
+    `Announce`) recorded after the block is neither addressed nor delivered to it; a `Block`, `Reject`, `Undo` or
+    `Delete` still reaches it. Deliveries queued before the block are sent as queued, as in Mastodon (accepted risks).
+    _Enforced (main):_ `src/domain/statuses.ts`, `src/domain/deliveries.ts`; `test/blocks.test.ts` ("sends a remote
+    account Undo Follow, Reject and Block", "blocked recipients", "names and reaches the author in the Undo of a
+    boost").
 - **VIS-14: a mute hides only for the muter, and only while it lasts.** A mute is never federated and changes nothing
   the muted account sees or may do. It keeps the muted account out of the muter's lists (VIS-5) and home, including
-  others' statuses that mention it, and, unless created with `notifications=false`, out of the muter's notifications
-  (a mention or reply that mentions or answers it included); a post notification (`notify`) of a status that
-  mentions it, or that the muted account wrote, is left out whether or not the mute hides notifications, as home leaves
-  the status out (Mastodon's `FeedInsertWorker`), and so is its push. A mute with a duration applies until its
-  `expires_at`, judged at the time of each request or write (the credential's time, or the activity's), so it stops
-  applying at its time whether or not the sweep has removed it; the inbound sweep removes 100 expired mutes per call
-  (RES-4). A `Move` carries the muter's active mutes to the target with their expiry, replacing an expired mute of the
-  target but never an active one (`move` in `src/domain/inbox.ts`; `test/inbox.test.ts` ("carries an active mute over an
-  expired one")). _Enforced (main):_ `activeMuteSql`, `filteredForSql`, `homeFilterSql` and `shownSql` in
-  `src/domain/audience.ts`, `mute` in `src/domain/blocks.ts`; `test/blocks.test.ts` ("hides the muted account from
-  timelines and search", "stops applying an expired mute at its time", "keeps the viewer's own statuses in home",
-  "leaves out post notifications from a sender the recipient mutes"), `test/push-send.test.ts` ("PUSH-3: pushes no post
-  notification of a sender the recipient mutes").
+  others' statuses that mention it, and, unless created with `notifications=false`, out of the muter's notifications; a
+  post notification of a status that mentions it or that it wrote is left out either way, as home leaves it out
+  (Mastodon's `FeedInsertWorker`), and so is its push. A mute with a duration stops applying at its `expires_at`, judged
+  at each request or write, whether or not the sweep has removed it (RES-4). A `Move` carries the muter's active mutes
+  to the target with their expiry, never replacing an active one.
+  - _Enforced (main):_ `src/domain/audience.ts`, `src/domain/blocks.ts`, `src/domain/inbox.ts`; `test/inbox.test.ts`
+    ("carries an active mute over an expired one"), `test/blocks.test.ts` ("hides the muted account from timelines and
+    search", "stops applying an expired mute at its time", "keeps the viewer's own statuses in home", "leaves out post
+    notifications from a sender the recipient mutes"), `test/push-send.test.ts` ("PUSH-3: pushes no post notification of
+    a sender the recipient mutes").
 - **VIS-15: a domain block hides the domain and ends the relationships with it.** A user's domain block matches every
-  account whose stored domain or actor host is the domain, exactly (Mastodon's `AccountDomainBlock` matches no
-  subdomains; `inDomainSql`, `domainBlocksSql`), and hides them as VIS-5 says; following an account there is refused, a
-  `Follow` from one is rejected, and none of the user's statuses mentions or is addressed to one (as VIS-13); an account
-  there may not see the user's public and unlisted statuses as a viewer (Mastodon's `StatusPolicy#show?`,
-  `author_blocking_domain?`; `visibleSql`), so its `Like` or `Announce` of one is ignored; a boost of a
-  status by an account there, which Mastodon allows, leaves its author out of the `Announce`'s addressing and audience
-  (`boostAnnounce` in `src/domain/activities.ts`, for the delivered `Announce` and the outbox's copy); the boost's
-  `Undo`, a retraction, names and reaches the author all the same.
-  As Mastodon 4.5's `AfterBlockDomainFromAccountService` does, the user's follows to and from accounts there end, in
-  either state: each follower gets a `Reject`, each of our follows an `Undo`. That is a durable cleanup
-  (`domain_block_cleanups`, progress kept as a cursor over follow ids up to the newest follow when the domain was
-  blocked) done in batches that each scan 500 follows (RES-6, RES-7): the first in the request, the rest in the jobs
-  rounds the Queue and the cron run (a family of its own, RES-5), until done; the next cleanup is picked through an
-  index (`domain_block_cleanups_next`). Until then, followers there are left out of the targets of anything that carries
-  content recorded after the block; a profile `Update`, a `Delete` or an `Undo` still reaches them, as Mastodon 4.5
-  sends those to `followers.inboxes`. An unblock
-  stops the cleanup: what it removed stays removed. The domain is normalized (lowercase, punycode, no trailing dot or
-  slash) and this instance's own domain is refused. _Enforced (main):_ `blockDomain` and
-  `runDomainBlockCleanups` in `src/domain/blocks.ts`, `jobsRound` in `src/jobs/queue.ts`, `audienceTargets` in
-  `src/domain/deliveries.ts`; `test/blocks.test.ts` ("ends our follows there with an Undo and theirs
-  with a Reject", "finishes the cleanup in later rounds", "stops the cleanup when the domain is unblocked", "reads a
-  bounded number of rows to block a domain", "picks the next cleanup through an index", "normalizes the domain", "sends
-  a profile Update, but no new status, to a follower on a domain the cleanup has not reached yet").
+  account whose stored domain or actor host is exactly the domain (Mastodon's `AccountDomainBlock` matches no
+  subdomains) and hides them as VIS-5 says; following an account there is refused, a `Follow` from one is rejected, and
+  none of the user's statuses mentions or is addressed to one (as VIS-13). An account there may not see the user's
+  public and unlisted statuses (Mastodon's `author_blocking_domain?`), so its `Like` or `Announce` of one is ignored. A
+  boost of a status by an account there leaves its author out of the `Announce`'s addressing; the boost's `Undo` still
+  reaches it. The domain is normalized (lowercase, punycode, no trailing dot or slash) and this instance's own is
+  refused. _Enforced (main):_ `src/domain/audience.ts`, `src/domain/activities.ts`, `src/domain/blocks.ts`;
+  `test/blocks.test.ts` ("normalizes the domain").
+  - As Mastodon 4.5's `AfterBlockDomainFromAccountService`, the user's follows to and from accounts there end in either
+    state: each follower gets a `Reject`, each of the user's follows an `Undo`. This is a durable cleanup
+    (`domain_block_cleanups`) in bounded batches (RES-6, RES-7), the first in the request and the rest in the jobs
+    rounds (RES-5). Until it is done, followers there get nothing that carries content recorded after the block; a
+    profile `Update`, a `Delete` or an `Undo` still reaches them, as Mastodon 4.5 sends those to `followers.inboxes`. An
+    unblock stops the cleanup, keeping what it removed.
+  - _Enforced (main):_ `src/jobs/queue.ts`, `src/domain/deliveries.ts`; `test/blocks.test.ts` ("ends our follows there
+    with an Undo and theirs with a Reject", "finishes the cleanup in later rounds", "stops the cleanup when the domain
+    is unblocked", "reads a bounded number of rows to block a domain", "sends a profile Update, but no new status, to a
+    follower on a domain the cleanup has not reached yet").
 - **VIS-16: a list shows its owner nothing home would hide, and nobody else anything.** A list belongs to a local
   account; to anyone else it is not found, read or written (Mastodon's `List.where(account: current_account)`). Its
-  members are the owner and accounts the owner follows or has asked to follow (`ListAccount#validate_relationship`),
-  and a member leaves the owner's lists when that follow ends, whatever ends it (an unfollow, a block either way, a
-  domain block's cleanup, a `Reject`, a purge, a `Move`, which carries the membership to the target as Mastodon's
-  `FollowMigrationService` does): a trigger deletes the rows with the follow, so no path can forget it, and a later
-  follow does not bring a member back. The list timeline shows the public, unlisted and private statuses of active
-  members (the owner, and accounts followed with an accepted follow) through `homeFilterSql` (VIS-1, VIS-5, VIS-13 to
-  VIS-15) and the follow's options, with the list's `replies_policy`; a pending member contributes nothing. An
-  exclusive list only removes its members' statuses from the owner's home; post notifications are unchanged, as
-  Mastodon's `FeedInsertWorker#notify?` lets `:skip_home` through. _Enforced (main):_
-  `src/domain/lists.ts`, `listTimeline` and `EXCLUSIVE_MEMBERS` in `src/domain/timelines.ts`, migration
-  `0007_list_members` (trigger `list_members_follow_ended`), `moveBatch` in `src/domain/inbox.ts`; `test/lists.test.ts`,
-  `test/inbox.test.ts` ("list members and inbound activities"), `test/migrations.test.ts`,
-  `test/policy-endpoints.test.ts`, `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`.
+  members are the owner and accounts the owner follows or has asked to follow (`ListAccount#validate_relationship`); a
+  member leaves when that follow ends, whatever ends it (a trigger deletes the rows with the follow; a `Move` carries
+  the membership, as Mastodon's `FollowMigrationService`), and a later follow does not bring it back. The list timeline
+  shows active members' public, unlisted and private statuses under home's filters (VIS-1, VIS-5, VIS-13 to VIS-15) and
+  the list's `replies_policy`; a pending member contributes nothing. An exclusive list only removes its members'
+  statuses from home; post notifications are unchanged, as Mastodon's `FeedInsertWorker#notify?`.
+  - _Enforced (main):_ `src/domain/lists.ts`, `src/domain/timelines.ts`, migration `0007_list_members`;
+    `test/lists.test.ts`, `test/inbox.test.ts` ("list members and inbound activities"), `test/migrations.test.ts`,
+    `test/policy-endpoints.test.ts`, `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`.
 - **VIS-17: a conversation shows its owner only what the owner may see, and nobody else anything.** A conversation
   belongs to a local account; to anyone else it is not found, read, marked or deleted (Mastodon's
   `AccountConversation.where(account: current_account)`). It is written when a direct status is stored, for its local
-  author and for each local account the notification rule lets it notify of the mention (VIS-10, VIS-13, VIS-14), and a
-  status leaves it with its row however the status is deleted (a trigger, so no deletion path can forget it). It is
-  keyed by the thread each status is stored with (`statuses.thread`), which no delete changes; a received status's
-  named `conversation` is taken whatever its origin (Mastodon's `conversation_from_uri`), which lets a sender group only
-  its own statuses within a conversation it is a participant of. Accepted costs (RES-7): dismissing a conversation
-  deletes all of its rows in one transaction (a few reads and a write each, no recount of its last status), and a block
-  reads the blocker's conversations to find those with the blocked account; both are a local user's action on their
-  own data, and rare. Its last
-  status is shown only while the read rule (VIS-1) lets the owner see it and it is not a boost, which no writer links
-  and only a restored row can name (RES-3), else as null; a block ends the blocker's conversations with the blocked
-  account. _Enforced (main):_ `src/domain/conversations.ts`,
-  `src/domain/conversation-rows.ts`, migration `0009_conversations` (triggers `statuses_thread` and
-  `conversation_statuses_removed`);
-  `test/conversations.test.ts`, `test/migrations.test.ts`, `test/policy-endpoints.test.ts`,
-  `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`.
+  author and each local account the notification rule lets it notify (VIS-10, VIS-13, VIS-14), and a trigger removes a
+  status from it however the status is deleted. It is keyed by the thread each status is stored with; a received
+  status's named `conversation` is taken whatever its origin (Mastodon's `conversation_from_uri`), which lets a sender
+  group only its own statuses. Its last status shows only while VIS-1 lets the owner see it and it is not a boost, else
+  null; a block ends the blocker's conversations with the blocked account. Dismissing a conversation and a block's walk
+  are accepted costs of a local user's action on their own data (RES-7).
+  - _Enforced (main):_ `src/domain/conversations.ts`, `src/domain/conversation-rows.ts`, migration `0009_conversations`;
+    `test/conversations.test.ts`, `test/migrations.test.ts`, `test/policy-endpoints.test.ts`,
+    `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`.
 - **VIS-18: a filter changes only what its owner is told.** Filters (`CustomFilter`) belong to a local account; another
   account's filter, keyword or filter status is not found, read or written. They apply after the read rule (VIS-1,
-  VIS-5), in the presenter, for their owner only: each status presented to the owner carries in `filtered` the owner's
-  active filters that match it, whatever their context and action, and the client decides by context, as Mastodon's;
-  nothing is removed on the server. Nothing a filter reports names a status other than the one it is on or its original.
-  A filter status is accepted only for a status the owner may view; one they may not view is refused as a missing status
-  is ("Status must exist"), so the two cannot be told apart, and it is listed by id only. Matching is bounded (RES-1,
-  RES-7): at most 50 filters per account, 20 keywords of 512 characters per filter and 200 statuses per filter, each
-  status matched on at most 10,000 code units of its text and the statuses of one response on 400,000 together, shared
-  by water-filling (short texts whole, long ones up to one level; a page of 40 is always matched in full, but a keyword
-  deep in a long status of a very large response may be missed, while filter statuses always match). The level is set
-  from each status's stored measure (`statuses.filter_text_units`), or for an unmeasured one from an upper bound of its
-  text in bytes, so an answer of unmeasured statuses may be cut where its texts would fit; each cut is charged once,
-  when it is fixed, and is also bounded by what is left of the 400,000, so the answer stays within it whatever the
-  stored figures say (`test/filter-text-units.test.ts`). Each keyword is an escaped literal pattern (the `iu` flags, no
-  quantifier) that cannot backtrack. _Enforced (main):_ `src/domain/filters.ts`, `src/domain/status-presenter.ts`,
-  migration `0012_filters`; `test/filters.test.ts` , `test/policy-filters.test.ts` , `test/policy-bounds.test.ts` .
+  VIS-5), in the presenter, for their owner only: each status presented carries in `filtered` the owner's active
+  matching filters, and the client decides by context, as Mastodon's; nothing is removed on the server or names another
+  status. A filter status is accepted only for a status the owner may view; another is refused as a missing one ("Status
+  must exist") and listed by id only. _Enforced (main):_ `src/domain/filters.ts`, `src/domain/status-presenter.ts`,
+  migration `0012_filters`; `test/filters.test.ts`, `test/policy-filters.test.ts`, `test/policy-bounds.test.ts`.
+  - Matching is bounded (RES-1, RES-7): at most 50 filters per account, 20 keywords of 512 characters per filter and 200
+    statuses per filter; each status is matched on at most 10,000 code units and one response on 400,000 together,
+    shared by water-filling from each status's stored measure (`statuses.filter_text_units`) or an upper bound, so a
+    keyword deep in a long status of a very large response may be missed (filter statuses always match). Each keyword is
+    an escaped literal pattern that cannot backtrack. _Enforced (main):_ `test/filter-text-units.test.ts`.
 - **VIS-19: a private note is its author's alone, and an endorsement lasts only as long as the follow.** A note
-  (`AccountNote`) on an account is shown only to the local account that wrote it, as the `note` of its Relationship with
-  that account; no other read path reads the notes (`test-node/policy-boundary.test.ts`), and they are never federated.
-  An endorsement (`AccountPin`) needs the endorser's accepted follow of the account, and goes when that follow ends,
-  whatever ends it (an unfollow, a block either way, a removal from followers, a domain block's cleanup, a `Reject`, a
-  `Move`, a purge): a trigger deletes it with the follow, so no path can forget it, and a later follow does not bring it
-  back. Endorsements are public, as Mastodon 4.5's: an account's list is shown to anyone while the account is available,
-  leaving out unavailable endorsed accounts (R28), through the API and the profile's Featured tab alike
-  (`accountEndorsementsWithin`). They are not federated (Mastodon 4.5's actor has no endorsements collection). A remote
-  account's purge deletes the endorsements of it and the notes on it within its batches (RES-6). _Enforced (main):_
-  `src/domain/endorsements.ts`, `setNote` and `relationshipsOf` in `src/domain/accounts.ts`, `removeFromFollowers` in
-  `src/domain/blocks.ts`, `purgeRelationships` in `src/domain/inbox.ts`, migration `0014_account_notes_and_pins`
-  (trigger `account_pins_follow_ended`); `test/account-relations.test.ts`, `test/inbox.test.ts` ("endorsements and
-  inbound activities"), `test/inbox-regressions.test.ts`, `test/migrations.test.ts`, `test/policy-oracle.test.ts`,
-  `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`, `test/policy-endpoints.test.ts` .
+  (`AccountNote`) is shown only to the local account that wrote it, as the `note` of its Relationship; no other read
+  path reads notes, and they are never federated. An endorsement (`AccountPin`) needs the endorser's accepted follow and
+  goes when it ends, whatever ends it (a trigger deletes it with the follow); a later follow does not bring it back.
+  Endorsements are public, as Mastodon 4.5's: shown to anyone while the account is available, leaving out unavailable
+  endorsed accounts (R28), in the API and the Featured tab alike; not federated. A remote account's purge deletes the
+  endorsements of it and notes on it (RES-6).
+  - _Enforced (main):_ `src/domain/endorsements.ts`, `src/domain/accounts.ts`, migration `0014_account_notes_and_pins`;
+    `test-node/policy-boundary.test.ts`, `test/account-relations.test.ts`, `test/inbox.test.ts` ("endorsements and
+    inbound activities"), `test/inbox-regressions.test.ts`, `test/migrations.test.ts`, `test/policy-oracle.test.ts`,
+    `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`, `test/policy-endpoints.test.ts`.
 - **VIS-20: a followed hashtag brings into home only what home may show, and featured hashtags show only their counts.**
-  The hashtags a local account follows are its own: only it lists them, and only its home and its Tag entities read them
-  (R29). Home shows a followed hashtag's public originals, not boosts, through `homeFilterSql` (VIS-1, VIS-5, VIS-13 to
-  VIS-15: nothing of an author or a mentioned account the viewer blocks or mutes, of an author who blocks the viewer or
-  whose domain the viewer blocks), as Mastodon's `FeedManager#filter_from_tags?`; never an unlisted, private, direct or
-  limited status, which the hashtag index it reads does not hold. Its cost is bounded (RES-7): a window of a page per
-  followed hashtag, at most 100 hashtags. A featured hashtag shows how many of the account's public and unlisted
-  statuses carry it and the date of the newest, never which; an unavailable account shows none (VIS-1). The Featured
-  tab's link opens the account's tagged page, which lists only what its profile shows anonymously (VIS-4); the featured
-  record itself shows no status. The counts are kept on write, so no read counts the account's history; featuring a
-  hashtag counts the account's own history once, and deleting or editing the newest tagged status walks back to the one
-  before it, as Mastodon does (accepted: a local user's action on their own data). _Enforced (main):_
-  `src/domain/tags.ts`, `src/domain/featured-tags.ts`, `homeTimeline` in `src/domain/timelines.ts`, `TagWindows` in
-  `src/domain/audience.ts`, migration `0016_tags`; `test/followed-tags.test.ts`, `test/featured-tags.test.ts`,
-  `test/web-featured-page.test.ts` , `test/policy-endpoints.test.ts`, `test/policy-bounds.test.ts`,
-  `test/migrations.test.ts`.
-- **VIS-22: a pin shows only what its status shows, and a conversation mute is its owner's alone.** A pin
-  (`StatusPin`) is of the pinner's own status, never a boost or a direct or limited one, at most five per account
-  (`StatusPinValidator`), a remote account's at most `MAX_REMOTE_PINS` (20) as learned from its collection; storage
-  holds the same limits for imported rows (RES-4). Pins are public, as Mastodon's:
-  `GET /api/v1/accounts/:id/statuses?pinned=true` lists them through the account statuses rule (R11, VIS-1), so a viewer
-  sees only the pins it may see; the actor's `featured` collection serves the Note of a public or unlisted pin, as the
-  object endpoint does (VIS-4), and only the uri of any other; `Add` and `Remove` carry the uri alone to the pinner's
-  followers (R23). A conversation mute (`ConversationMute`) is read only by the policy module (`conversationMutedSql`,
-  `test-node/policy-boundary.test.ts`): it shows in its owner's `muted` and keeps notify from writing a notification
-  about a status of the muted conversation (`notifiedSql`, R15 with R31); it is never federated. A remote status's
-  removal deletes its pins within its batches (RES-6). _Enforced (main):_ `src/domain/status-actions.ts`, `getFeatured`
-  in `src/domain/local-notes.ts`, `featuredActivity` in `src/domain/activities.ts`, `accountStatuses` in
-  `src/domain/timelines.ts`, the presenter's viewer flags, `notifiedSql` and `conversationMutedSql` in
-  `src/domain/audience.ts`, `deleteStatusWithin` in `src/domain/inbox.ts`, migration
-  `0018_status_pins_and_conversation_mutes`; `test/status-actions.test.ts`, `test/inbox-regressions.test.ts`,
-  `test/migrations.test.ts`, `test/policy-oracle.test.ts`, `test/policy-endpoints.test.ts`,
-  `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`.
+  The hashtags a local account follows are its own: only it lists them, and only its home and Tag entities read them
+  (R29). Home shows a followed hashtag's public originals, not boosts, under home's filters (VIS-1, VIS-5, VIS-13 to
+  VIS-15), as Mastodon's `FeedManager#filter_from_tags?`; the index it reads holds nothing else. A featured hashtag
+  shows how many of the account's public and unlisted statuses carry it and the newest's date, never which; an
+  unavailable account shows none, and its Featured tab links to the tagged page, which lists only what the profile shows
+  anonymously (VIS-4). Home's cost is bounded per followed hashtag (RES-7); featuring and deleting the newest tagged
+  status walk the owner's own history, as Mastodon does (accepted).
+  - _Enforced (main):_ `src/domain/tags.ts`, `src/domain/featured-tags.ts`, `src/domain/timelines.ts`, migration
+    `0016_tags`; `test/followed-tags.test.ts`, `test/featured-tags.test.ts`, `test/web-featured-page.test.ts`,
+    `test/policy-endpoints.test.ts`, `test/policy-bounds.test.ts`, `test/migrations.test.ts`.
+- **VIS-22: a pin shows only what its status shows, and a conversation mute is its owner's alone.** A pin (`StatusPin`)
+  is of the pinner's own status, never a boost or a direct or limited one, at most five per account
+  (`StatusPinValidator`), a remote account's at most `MAX_REMOTE_PINS`; storage holds the same limits for imports
+  (RES-4). Pins are public, as Mastodon's: the pinned list goes through the account statuses rule (R11, VIS-1); the
+  actor's `featured` collection serves the Note of a public or unlisted pin (VIS-4) and only the uri of any other; `Add`
+  and `Remove` carry the uri alone to the followers (R23). A conversation mute shows in its owner's `muted` and keeps
+  notifications of the conversation from being written (R15, R31); it is never federated. A remote status's removal
+  deletes its pins (RES-6).
+  - _Enforced (main):_ `src/domain/status-actions.ts`, `src/domain/local-notes.ts`, `src/domain/activities.ts`,
+    `src/domain/audience.ts`, migration `0018_status_pins_and_conversation_mutes`; `test-node/policy-boundary.test.ts`,
+    `test/status-actions.test.ts`, `test/inbox-regressions.test.ts`, `test/migrations.test.ts`,
+    `test/policy-oracle.test.ts`, `test/policy-endpoints.test.ts`, `test/policy-bounds.test.ts`,
+    `test/policy-writes.test.ts`.
 - **VIS-23: a notification policy only withholds from its owner, and its requests are its owner's alone.** A local
-  account's policy (`NotificationPolicy`) is applied as `notify` writes (R15, `notificationPolicySql`), after the rules
-  that refuse a notification (VIS-10, VIS-13, VIS-14): it can drop or filter a notification the recipient would be
-  shown, never show one they would not. A filtered notification reveals no more than a shown one would: it is written
-  only if R15 lets it through, it is left out of every list, grouped list and unread count unless its owner asks for
-  filtered ones (`include_filtered`, `account_id`), and every read of it still applies R15 at the time of the read; it
-  is never pushed (PUSH-3) and a filtered private mention joins no conversation until its request is accepted. A read
-  that shows it (`include_filtered`, `account_id`, or by id) presents it with `filtered: true`
-  (`REST::NotificationSerializer`), and only a row whose stored value is integer 1 reads as filtered; every other
-  notification, the grouped ones, the requests and the streaming `notification` event (VIS-26) carry no `filtered`. A
-  request (`NotificationRequest`) names the sender, how many of its mentions were filtered (at most 100) and the last
-  one's status, shown only if the owner may still see it (R2); it, the policy, its permissions
-  (`NotificationPermission`) and the work an answer leaves are read and answered only by their owner, and anyone else's
-  request is not found. Blocking the sender deletes the pair's request and permission (Mastodon's `BlockService` and
-  `AfterBlockService`); a domain block keeps the permissions, which a sender there cannot use while the block lasts
-  (R15). Nothing of them is federated: the sender cannot tell a filtered or dropped notification from a shown one. Their
-  cost is bounded (RES-6, RES-7): the lists and counts read the partial index of unfiltered notifications
-  (`notifications_unfiltered`), so a sender's filtered notifications cost them nothing; the requests are paged by their
-  index and the summary reads at most 100; a request's count is kept as it is written; the private mention walk reads at
-  most 101 statuses; the bot condition reads the sender by key; answering a request, or a bulk form of at most 100 ids,
-  walks at most 2,000 of the senders' notifications in the request and the rest in the inbound job rounds; and a remote
-  sender's purge deletes its requests, permissions and jobs within its batches. _Enforced (main):_
-  `notificationPolicySql` and `UNFILTERED_SQL` in `src/domain/audience.ts`, `notify`, `NOTIFICATION_COLUMNS` and
-  `notificationStream` in `src/domain/notifications.ts`, `src/domain/notification-requests.ts`,
-  `src/domain/notification-groups.ts`, `src/domain/push.ts`, `purgeRelationships` and `STATUS_CHILDREN` in
-  `src/domain/inbox.ts`, `notifyCreated` in `src/domain/remote-statuses.ts` (which marks a tagged, unaddressed mention
-  limited), migrations `0020_notification_policies` and `0095_notification_policy_bots`;
-  `test/notification-policy.test.ts` ("dismisses in bulk a sender with more filtered notifications than the request’s
-  batches; the job rounds delete the rest") , `test/inbox-statuses.test.ts` ("a mention a remote Create tags but does
-  not address"), `test/streaming/streaming.test.ts`, `test/policy-endpoints.test.ts`, `test/policy-writes.test.ts`,
-  `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/notification-policy-dump.test.ts`,
-  `test/cascade-guard.test.ts`.
-
+  account's policy (`NotificationPolicy`) applies as notifications are written (R15), after the rules that refuse one
+  (VIS-10, VIS-13, VIS-14): it can drop or filter a notification the recipient would be shown, never show one they would
+  not. A filtered notification is written only if R15 lets it through, left out of every list and count unless its owner
+  asks (`include_filtered`, `account_id`), judged by R15 again at each read, never pushed (PUSH-3), and a filtered
+  private mention joins no conversation until accepted. A read that shows it presents `filtered: true`
+  (`REST::NotificationSerializer`); nothing else carries `filtered`. Nothing is federated: the sender cannot tell a
+  filtered or dropped notification from a shown one.
+  - _Enforced (main):_ `src/domain/audience.ts`, `src/domain/notifications.ts`, `src/domain/notification-groups.ts`,
+    `src/domain/push.ts`, migrations `0020_notification_policies` and `0095_notification_policy_bots`;
+    `test/notification-policy.test.ts`, `test/inbox-statuses.test.ts` ("a mention a remote Create tags but does not
+    address"), `test/streaming/streaming.test.ts`, `test/policy-endpoints.test.ts`, `test/policy-writes.test.ts`.
+  - A request (`NotificationRequest`) names the sender, how many of its mentions were filtered (at most 100) and the
+    last one's status, shown only while the owner may see it (R2); it, the policy and its permissions are read and
+    answered only by their owner. Blocking the sender deletes the pair's request and permission (Mastodon's
+    `AfterBlockService`); a domain block keeps the permissions, unusable while it lasts (R15). The costs are bounded
+    (RES-6, RES-7): lists read the partial index of unfiltered notifications, so filtered ones cost a sender nothing;
+    answering a request walks at most 2,000 notifications in the request and the rest in job rounds; a remote sender's
+    purge deletes its requests, permissions and jobs.
+  - _Enforced (main):_ `src/domain/notification-requests.ts`, `src/domain/inbox.ts`; `test/notification-policy.test.ts`
+    ("dismisses in bulk a sender with more filtered notifications than the request’s batches; the job rounds delete the
+    rest"), `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/notification-policy-dump.test.ts`,
+    `test/cascade-guard.test.ts`.
 - **VIS-25: a report reveals to the servers it is forwarded to only what its reporter may see, and never its reporter.**
-  A report (`Report`) is its reporter's: it is read only where it is written and answered once to its reporter (R34,
-  `test-node/policy-boundary.test.ts`), and goes with the reported account's purge. It names an available account and
-  only statuses of that account the reporter may see by the account statuses rule (R11, VIS-1); any other status refuses
-  the whole report as not found, so a report cannot probe for a status the reporter may not see. Forwarded (only for a
-  remote account and `forward`), it is a `Flag` from the instance actor carrying the reporter's comment and the uris of
-  the account, its reported statuses and its reported collections (any of the account's, whatever their visibility, as
-  Mastodon's `@target_account.collections.find`), never the reporter's identity (DATA-7). It goes only to the inboxes
-  Mastodon's `ReportService` chooses (R23, `reportForwardees`): the account's server when its domain is listed (by
-  default its own), and the servers of the accounts the reported statuses reply to on the listed domains, less the
-  account's own inboxes; by Kopje's rule for an activity without `to`, each by shared inbox when it has one. A
-  replied-to server may so learn the uri of a status it was not sent, as with Mastodon; the uri carries no content, and
-  the status is served, or not, by its own server, the reported account's. The work is bounded (RES-7): at most 100
-  statuses, 100 domains and 50 collections (more answer 404 before any collection is read, since an account holds at
-  most 50), the statuses, collections and replied-to accounts read by key. _Enforced (main):_ `src/domain/reports.ts`,
-  `accountStatusIds` in `src/domain/timelines.ts`, `reportForwardees` in `src/domain/audience.ts`, `flagActivity` in
-  `src/domain/activities.ts`, `purgeRelationships` and `PURGED_ACCOUNT_CHILDREN` in `src/domain/inbox.ts`, migration
-  `0022_reports`; `test/reports.test.ts`, `test-node/policy-boundary.test.ts`, `test/policy-bounds.test.ts`,
-  `test/migrations.test.ts`, `test/cascade-guard.test.ts`.
-
-- **VIS-26: streaming reveals no more than the REST reads, judged when each message is made.** A socket of the streaming
-  API (`/api/v1/streaming`) opens only with a valid token of a user while the instance is published: none, an invalid,
-  revoked or expired token, an app token and a suspended account's answer 401. The token comes from the `Authorization`
-  header or the subprotocol, never from the URL (Mastodon also takes `access_token`; a query token alone answers 401 as
-  none does). The subprotocol is a request header that the platform's invocation logs would record verbatim, so the
-  shipped `observability` block turns them off and removes query strings from them (DATA-5). The Worker sends only the
-  token's sha256 to the Store, which validates it (DATA-5). Each subscription needs its stream's scope (`read:statuses`
-  for `user`, `list`, `direct`, `public*` and `hashtag*`, `read:notifications` for `user:notification`), a `list`
-  subscription the viewer's own list, and notifications go on `user` only with `read:notifications` too. A write records
-  ids only (`stream_events`, by a trigger: an edit of a status by the one on `statuses.edited_at`, a quote's state
-  change by the one on `quotes.state`, an edit event of its quoting status; and by `journalStatusUpdate` under the same
-  condition for a change of a local status's quote policy, which moves neither); each message is made later in its own
-  transaction, which authorizes the socket's token again and runs the reference for its event and stream (R33): for a
-  `notification` on `user` or `user:notification`, the recipient's notification list positioned at it (R15: kept, and
-  not filtered by their policy, as Mastodon pushes none of those), presented as REST presents it; for an `update` on
-  `user`, home positioned at the status (R9, the read with `max_id` just above it, narrowed to it), for a status
-  published within 6 hours of its arrival; for a `status.update`, home positioned at it or, only with
-  `read:notifications`, the viewer's mention notification of it (R15), and on `user:notification` the mention alone; on
-  `list:<id>`, the list positioned at the status, which must still be the viewer's; on a `public*` or `hashtag*` stream,
-  the public or the hashtag's timeline positioned at the status (R8: public, not a boost, on `public*` not a reply to
-  others, no author the viewer blocks, mutes or domain-blocks or who blocks the viewer), less a status that mentions an
-  account the viewer blocks or mutes, as Mastodon's streaming server filters each connection; for a `conversation` on
-  `direct`, the viewer's own conversation row, presented as the list presents it (R25); for `notifications_merged`, a
-  notification scope. A `delete` is the one message judged at write time (R32): captured once, before anything changes
-  the status's audience (a local delete or unboost, a remote `Delete` when its job is created and before its first batch
-  removes the mentions, a remote `Delete` or `Undo` of a boost), it names only the listening accounts that could view
-  the status, for those on `user` or a list each one's boosts of it that it could view, at most 40, and the lists whose
-  read held each, sent on a list only while it is still the viewer's, and for a public status that is not a boost a
-  tombstone (local, media, the subscribed hashtags) that decides the `public*` and `hashtag*` streams its `delete` goes
-  on, never a boost's, in rows of proven size that a truncation keeps within bounds without failing the delete. Nothing
-  authorized is kept across units. Each unit is sent at most once: the position past it is persisted by compare-and-set
-  before its messages go, and a send that fails closes the sockets left without it (1011), whose clients read REST
-  again. Every turn checks every open socket's token again, so the socket of a revoked token, a signed-out web session
-  or a suspended account closes (1008) at the next turn, which any write starts, and an expired token's at the cron's
-  turn within 5 minutes. A conversation's change is sent at most once to each socket: its convSeq is raised and written
-  before the send. Every stream Mastodon's streaming server knows is served; any other name answers
-  `Unknown stream type`. The work is bounded (RES-6, RES-7). _Enforced (main):_ `src/mastodon/streaming.ts`,
-  `src/stream-hub.ts`, `src/domain/streaming.ts`, `authorizeStream` in `src/domain/auth.ts`, `streamedNotification` in
-  `src/domain/notifications.ts`, migration `0026_streaming`; `test/streaming/streaming.test.ts`,
-  `test/policy-bounds.test.ts`, `test/log-redaction.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`.
-  _Enforced (main):_ the home events: `homeStatus` in `src/domain/timelines.ts` (with `statusReads`' `only`),
-  `mentionedStatus` in `src/domain/notifications.ts`, `deleteAudience` in `src/domain/audience.ts`, `streamUnit` and
-  `streamDelete` in `src/domain/streaming.ts`, migration `0028_streaming_home`; `test/streaming/home.test.ts`,
-  `test/streaming-oracle.test.ts`, `test/stream-delete.test.ts`, `test/inbound-job-isolation.test.ts` ,
-  `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`; `test-node/layering.test.ts` is
-  the inventory of the four capture sites. _Enforced (main):_ lists, direct and merged: `listStatus` in
-  `src/domain/timelines.ts`, `streamedConversation` and the change sequence in `src/domain/conversations.ts`, the merge
-  transition in `src/domain/notification-requests.ts`, `streamUnit`, `streamDelete` and `streamConversations` in
-  `src/domain/streaming.ts`, migration `0032_streaming_lists`; `test/streaming/lists.test.ts`,
-  `test/streaming/direct.test.ts`, `test/streaming-oracle.test.ts`, `test/stream-delete.test.ts`,
-  `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`. _Enforced (main):_ public and
-  hashtag: `publicStatus` and `tagStatus` in `src/domain/timelines.ts`, `mentionsFilteredFor` in
-  `src/domain/audience.ts`, `streamUnit` and `streamDelete` (the tombstone) in `src/domain/streaming.ts`, the hashtag
-  subscription in `src/stream-hub.ts`, migration `0035_streaming_public`; `test/streaming/public.test.ts`,
-  `test/streaming-oracle.test.ts`, `test/stream-delete.test.ts`, `test/policy-bounds.test.ts`,
-  `test/migrations.test.ts`, `test/cascade-guard.test.ts`. _Enforced (main)_ for announcements (R40): `announcement`,
-  `announcement.reaction` and `announcement.delete` go on `user` only, under `read:statuses` (or `read`), to every
-  listener alike, presented with no viewer (no `read`, no `me`); each write that changes what a listener may be shown
-  journals its own row (nothing is coalesced, so a socket opened while an event is pending is sent every later change),
-  and the unit presents the announcement as it is when sent: published, its entity; otherwise its delete. An expiry by
-  the cron sends nothing, as Mastodon's. `streamAnnouncement` in `src/domain/stream-journal.ts`, `streamedAnnouncement`
-  and `streamedAnnouncementReaction` in `src/domain/announcements.ts`; `test/streaming/announcements.test.ts`. _Enforced
-  (main)_ for a quote policy change (`PUT /api/v1/statuses/:id` with only the policy, and `/interaction_policy`): one
-  `edit` event when the stored policy changed, sent as an edit's (`status.update`), but through `/interaction_policy` a
-  quiet one, sent to no account that only its mention reference shows the status to (Mastodon's `skip_notifications`);
-  `journalStatusUpdate`, `QUIET_EDIT_SUBJECT` and `EDIT_LISTENED_SQL` in `src/domain/stream-journal.ts`, its callers in
-  `src/domain/statuses.ts`, the `quiet_edit` unit in `src/domain/streaming.ts`;
-  `test/streaming/status-update-journal.test.ts` ("a quote policy change and a held mention") . _Enforced (main)_ for a
-  quote's state change: one `edit` event of the quoting status for each change, whichever writer makes it, the quoting
-  status judged when sent (a hidden one is sent to no one), and for a quote accepted by its `QuoteRequest` a quiet one
-  (Mastodon's `skip_notifications`: `answerQuoteRequest` rewrites the row the trigger wrote, `quietJournaledEdit`);
-  migration `0102_quote_state_stream` (its condition `EDIT_LISTENED_SQL`'s text); `test/streaming/quote-updates.test.ts`
-  ("an accepted QuoteRequest and a held mention") , `test/streaming/status-update-journal.test.ts`
-  ("quietJournaledEdit"), `test/migrations.test.ts` ("0102_quote_state_stream").
-
-- **VIS-27: a quote reveals nothing its quoted status hides.** R35 applies VIS-1/R2 to the quoted status for the
-  same viewer, whatever the quoting status's own visibility: `unauthorized` carries no content, and the filter states
-  carry only a status the viewer may see, for a local user's quote as for a received one. A `quoted_update` is written
-  and shown only while its quote is accepted and its recipient may see the edited status (R15). Ordinary reads embed it
-  only for an accepted quote; the `DELETE` response's
-  source also requires R2. States, legacy quotes and Mastodon's behaviour: [visibility.md](visibility.md). Embedding
-  stops after one level; the inner quote is a state and an id. The quotes list answers 404 under R3, then applies R8
-  to quoting statuses, or R2 for the quoted author. Quotes never widen feed membership. The work is bounded (RES-7).
-  _Enforced (main):_ `quoteReads` in `src/domain/audience.ts`, the presenter in `src/domain/status-presenter.ts`,
-  `statusQuotes` in `src/domain/statuses.ts`, `acceptedQuoteWindow` in `src/domain/quotes.ts`, migration
-  `0036_quotes_list`; `test/quotes-api.test.ts`, `test/policy-oracle.test.ts`, `test/policy-bounds.test.ts`,
-  `test-node/policy-boundary.test.ts`, `test/migrations.test.ts`. A remote quoting status's `Delete` ends its accepted
-  quote in the `Delete`'s own transaction, with or without an authorization of Kopje's (an imported quote holds none),
-  so it leaves its target's quotes list and count before the removal's batches (`retireQuoteOf` in
-  `src/domain/quotes.ts`; `test/remote-delete-cleanup.test.ts`).
-
+  A report (`Report`) is its reporter's: read only where it is written and answered once to its reporter (R34), gone
+  with the reported account's purge. It names an available account and only statuses of it the reporter may see (R11,
+  VIS-1); any other status refuses the whole report as not found, so it cannot probe. Forwarded (only for a remote
+  account and `forward`), it is a `Flag` from the instance actor with the reporter's comment and the uris of the
+  account, its reported statuses and collections, never the reporter's identity (DATA-7). It goes only to the inboxes
+  Mastodon's `ReportService` chooses (R23): the account's server when listed, and the servers of accounts the reported
+  statuses reply to, which may so learn a status uri, as with Mastodon. The work is bounded (RES-7): at most 100
+  statuses, 100 domains and 50 collections.
+  - _Enforced (main):_ `src/domain/reports.ts`, `src/domain/audience.ts`, `src/domain/activities.ts`, migration
+    `0022_reports`; `test/reports.test.ts`, `test-node/policy-boundary.test.ts`, `test/policy-bounds.test.ts`,
+    `test/migrations.test.ts`, `test/cascade-guard.test.ts`.
+- **VIS-26: streaming reveals no more than the REST reads, judged when each message is made.** A socket of
+  `/api/v1/streaming` opens only with a valid user token while the instance is published; none, an invalid, revoked or
+  expired token, an app token and a suspended account's answer 401. The token comes from the `Authorization` header or
+  the subprotocol, never the URL (Mastodon also takes `access_token`); the shipped `observability` block keeps
+  invocation logs from recording it (DATA-5), and the Worker sends the Store only its sha256. Each subscription needs
+  its stream's scope (`read:statuses`, or `read:notifications` for `user:notification` and for notifications on `user`),
+  and a `list` the viewer's own list. Every stream Mastodon's streaming server knows is served; any other answers
+  `Unknown stream type`. The work is bounded (RES-6, RES-7).
+  - _Enforced (main):_ `src/mastodon/streaming.ts`, `src/stream-hub.ts`, `src/domain/streaming.ts`,
+    `src/domain/auth.ts`, migration `0026_streaming`; `test/streaming/streaming.test.ts`, `test/log-redaction.test.ts`,
+    `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`.
+  - A write records ids only (`stream_events`); each message is made later in its own transaction, which authorizes the
+    socket's token again and runs the REST reference for its event and stream (R33), positioned at the item: the
+    recipient's notification list (R15, as Mastodon pushes no filtered one), home (R9, a status published within 6 hours
+    of its arrival), the viewer's own list, the public or hashtag timeline (R8, less statuses mentioning an account the
+    viewer blocks or mutes, as Mastodon's streaming server), the viewer's conversation (R25). A `status.update` goes by
+    home or, with `read:notifications`, the viewer's mention notification.
+  - A `delete` is the one message judged at write time (R32): captured once before anything changes the status's
+    audience, it names only the listening accounts that could view the status, with their boosts of it they could view
+    (at most 40) and the lists that held each; a public original's tombstone decides the `public*` and `hashtag*`
+    streams it goes on. `test-node/layering.test.ts` is the inventory of the capture sites.
+  - Nothing authorized is kept across units. Each unit is sent at most once: its position is persisted by
+    compare-and-set before its messages go, and a failed send closes the sockets left without it (1011). Every turn
+    checks every socket's token again, so a revoked token, a signed-out web session or a suspended account closes (1008)
+    at the next turn, and an expired token within 5 minutes. A conversation's change goes at most once to each socket.
+    _Enforced (main)_ for home: `src/domain/timelines.ts`, `src/domain/notifications.ts`, `src/domain/audience.ts`,
+    migration `0028_streaming_home`; `test/streaming/home.test.ts`, `test/streaming-oracle.test.ts`,
+    `test/stream-delete.test.ts`, `test/inbound-job-isolation.test.ts`.
+  - _Enforced (main)_ for lists, direct and merged: `src/domain/conversations.ts`,
+    `src/domain/notification-requests.ts`, migration `0032_streaming_lists`; `test/streaming/lists.test.ts`,
+    `test/streaming/direct.test.ts`. _Enforced (main)_ for public and hashtag: `src/domain/streaming.ts`, migration
+    `0035_streaming_public`; `test/streaming/public.test.ts`, `test/stream-delete.test.ts`.
+  - _Enforced (main)_ for announcements (R40): `announcement`, `announcement.reaction` and `announcement.delete` go on
+    `user` only, under `read:statuses`, to every listener alike, presented with no viewer; each change journals its own
+    row, and the unit presents the announcement as it is when sent (published, its entity; otherwise its delete). An
+    expiry by the cron sends nothing, as Mastodon's. `src/domain/stream-journal.ts`, `src/domain/announcements.ts`;
+    `test/streaming/announcements.test.ts`.
+  - _Enforced (main)_ for quote policy and state changes: each sends one `edit` event of the quoting status when the
+    stored value changed, the status judged when sent; a change through `/interaction_policy`, and a quote accepted by
+    its `QuoteRequest`, is quiet, sent to no account that only its mention reference shows the status to (Mastodon's
+    `skip_notifications`). `src/domain/stream-journal.ts`, migration `0102_quote_state_stream`;
+    `test/streaming/status-update-journal.test.ts` ("a quote policy change and a held mention", "quietJournaledEdit"),
+    `test/streaming/quote-updates.test.ts` ("an accepted QuoteRequest and a held mention"), `test/migrations.test.ts`
+    ("0102_quote_state_stream").
+- **VIS-27: a quote reveals nothing its quoted status hides.** R35 applies VIS-1/R2 to the quoted status for the same
+  viewer, whatever the quoting status's own visibility: `unauthorized` carries no content, and the filter states carry
+  only a status the viewer may see. Ordinary reads embed a quoted status only for an accepted quote, one level deep; the
+  `DELETE` response's source also requires R2. A `quoted_update` is written and shown only while its quote is accepted
+  and its recipient may see the edited status (R15). The quotes list answers 404 under R3, then applies R8 to quoting
+  statuses, or R2 for the quoted author. Quotes never widen feed membership. States, legacy quotes and Mastodon's
+  behaviour: `docs/visibility.md`.
+  - _Enforced (main):_ `src/domain/audience.ts`, `src/domain/status-presenter.ts`, `src/domain/statuses.ts`,
+    `src/domain/quotes.ts`, migration `0036_quotes_list`; `test/quotes-api.test.ts`, `test/policy-oracle.test.ts`,
+    `test/policy-bounds.test.ts`, `test-node/policy-boundary.test.ts`, `test/migrations.test.ts`.
+  - A remote quoting status's `Delete` ends its accepted quote in the `Delete`'s own transaction, so it leaves its
+    target's quotes list and count before the removal's batches. _Enforced (main):_
+    `test/remote-delete-cleanup.test.ts`.
 - **VIS-28: a quote is approved only by the quoted author, and a revoked approval never becomes valid again.** A quote
-  is `accepted` only as a self-quote, by a remote stamp that passes every check (`completeQuote` in
-  `src/domain/quotes.ts`), or, for a local quoted status, by Kopje's answer to a QuoteRequest, decided by R36
-  (`mayQuoteSql`) in the inbox's final Store round and never by a verification round. Each transition into `accepted`
-  draws a fresh 128-bit random authorization id; the id exists exactly while the quote is accepted (a CHECK), and every
-  way out of `accepted` (a revoke, the quoter's `Update` replacing or dropping the quote, the quoted status's delete,
-  the quoting status's `Delete`, which retires it in its first transaction before any batch, and a purge) records it in
-  `quote_revocations` through a trigger, whatever the statement. A received quote of a local status, and an accepted
-  self-quote, keep their state whatever stamp or legacy form the quoting status's `Update` names (`recordQuote`). A
-  revocation or approval Mastodon broadcasts (a stamp's `Delete` of the accepted quote it approved, the `Delete` of a
-  local quote's stamp, the revoke API, an `Accept` of a local quote's request) runs the quoting status's update fan-out
-  after the move, in a savepoint of its own, so a failing fan-out is logged (`kopje.quote.fan_out.failed`) and does not
-  undo it, nor keeps any notification it wrote before it failed (`fanOutQuoteChange`; `test/edit-fan-out.test.ts`
-  ("…and still revokes when the fan-out fails part way, keeping none of its notifications, and logs it")). Kopje serves
-  a stamp only for the current id of an accepted quote of an available author's public or unlisted status, named by
-  that author in the path, with the quoting status present and its author not being purged, ids only,
-  `Cache-Control: no-store`; a recorded id answers 404 for good. A revoked quote may be accepted again by a later
-  request, with a new id, as Mastodon does; the author's lasting tools are the policy and blocks. A revoke records, in
-  one transaction and only while the quote still holds the id its `Delete` was signed for, the quoted author's LD-signed
-  `Delete` (signed once in the Worker, delivered byte for byte to the quoter and to the receipts and audiences of both
-  statuses), then a `Reject` of every live request the quoting author had answered for the quote, by id, in the same
-  lane, recorded as retractions like the `Delete`.
-  Accepted risk: a receiver that applies an `Accept` and a `Reject` concurrently (Mastodon 4.5.11 checks `pending?` in
-  memory) may keep the quote. _Enforced (main):_ `answerQuoteRequest`, `quoteAuthorizationOf` (read with the domain in
-  one Store call, `apQuoteAuthorization` in `src/domain/federation-reads.ts`), `retireQuoteOf` and `revokeQuoteRow` in
-  `src/domain/quotes.ts`, `mayQuoteSql` and `reachQuoters` in `src/domain/audience.ts`, `revokeQuote` in
-  `src/domain/statuses.ts`, the immutable and `reachOf` envelopes in `src/domain/deliveries.ts`, migration
-  `0038_quote_requests`; `test/quote-requests.test.ts`, `test/migrations.test.ts`, `test/quote-lifecycle.test.ts`
-  (generated sequences of both sides' quotes, requests, answers, revokes, policy changes, deletes and deliveries,
-  checked after every step against the rules in `test/quote-model.ts` and, once settled, against a Mastodon v4.5.11
-  peer). A local user's quote is accepted only by R36 at posting (a local quoted status) or by the
-  quoted author's `Accept` of our QuoteRequest (a remote one): one compare-and-set on a pending quote, from the quoted
-  author only, with a stamp on that author's origin that they neither revoked nor retracted, and that no other local
-  quote holds (one local quote per stamp and author, a unique index). A `Reject`, or the author's `Delete` of the stamp,
-  ends it and records an `Update` of the quoting status without it; the revoked quote keeps the stamp, so no other
-  local quote takes it, until the `Delete` records it for good in `quote_revocations`; a `Delete` proven by
-  the author's own signature is also forwarded unedited, once, to every inbox that received the quoting status, signed
-  by its local author, as a retraction (FEP-044f "Handling a revocation"), an intent apart from the forward of a status
-  whose uri the stamp's id equals, and from a forward of the quoted status's own `Delete` through the quote (VIS-3):
-  neither supersedes the other. No verification round ever decides a local
-  quote. _Enforced (main):_ `recordLocalQuote`, `acceptOurQuote`, `rejectOurQuote` and `revokeStamp` in
-  `src/domain/quotes.ts`, `preparePost` in `src/domain/statuses.ts`, migration `0039_quotes_local`;
-  `test/quote-authoring.test.ts`, `test/quote-lifecycle.test.ts`. A change to a quote rule here changes
-  `test/quote-model.ts` with it.
-
+  is `accepted` only as a self-quote, by a remote stamp that passes every check, or, for a local quoted status, by
+  Kopje's answer to a QuoteRequest decided by R36 in the inbox's final Store round, never by a verification round. Each
+  move into `accepted` draws a fresh 128-bit random authorization id that exists exactly while the quote is accepted (a
+  CHECK), and every way out records it in `quote_revocations` through a trigger. A received quote of a local status, and
+  an accepted self-quote, keep their state whatever the quoting status's `Update` names. _Enforced (main):_
+  `src/domain/quotes.ts`, `src/domain/audience.ts`, migration `0038_quote_requests`; `test/quote-requests.test.ts`,
+  `test/migrations.test.ts`.
+  - Kopje serves a stamp only for the current id of an accepted quote of an available author's public or unlisted
+    status, named by that author in the path, its quoting status present, ids only, `Cache-Control: no-store`; a
+    recorded id answers 404 for good. A revoked quote may be accepted again by a later request with a new id, as
+    Mastodon does; the author's lasting tools are the policy and blocks. _Enforced (main):_
+    `src/domain/federation-reads.ts`.
+  - A revoke records, in one transaction and only while the quote still holds the id its `Delete` was signed for, the
+    quoted author's LD-signed `Delete`, delivered byte for byte to the quoter and the receipts and audiences of both
+    statuses, then a `Reject` of every live request the quoting author had answered, in the same lane. A broadcast
+    change runs the quoting status's update fan-out in its own savepoint, so a failing fan-out is logged
+    (`kopje.quote.fan_out.failed`) and undoes nothing. Accepted risk: a receiver that applies an `Accept` and a `Reject`
+    concurrently (Mastodon 4.5.11 checks `pending?` in memory) may keep the quote. _Enforced (main):_
+    `src/domain/statuses.ts`, `src/domain/deliveries.ts`; `test/edit-fan-out.test.ts` ("…and still revokes when the
+    fan-out fails part way, keeping none of its notifications, and logs it").
+  - A local user's quote is accepted only by R36 at posting (a local quoted status) or by the quoted author's `Accept`
+    of Kopje's QuoteRequest: one compare-and-set on a pending quote, with a stamp on that author's origin that they
+    neither revoked nor retracted and no other local quote holds (a unique index). A `Reject`, or the author's `Delete`
+    of the stamp, ends it and records an `Update` of the quoting status without it. A `Delete` proven by the author's
+    own signature is also forwarded unedited, once, to every inbox that received the quoting status (FEP-044f "Handling
+    a revocation"), an intent apart from any forward of a status `Delete` (VIS-3). _Enforced (main):_ migration
+    `0039_quotes_local`; `test/quote-authoring.test.ts`.
+  - _Enforced (main):_ `test/quote-lifecycle.test.ts` checks generated sequences of both sides' actions against
+    `test/quote-model.ts` and, once settled, a Mastodon v4.5.11 peer. A change to a quote rule here changes
+    `test/quote-model.ts` with it.
 - **VIS-29: admin views and actions disclose and change only through the admin account.** Only the OAuth admin, through
-  a token covering the route's admin scope, reads or acts through `/api/v1/admin/*` and `/api/v2/admin/*` (R37, reserved
-  for the admin API's rule). The OAuth admin is the one local account whose email matches `admin_email` by the sign-in's
-  rule (AUTH-9); the match fails closed: no admin when `admin_email` is unset or empty, when no local account matches,
-  when the match is suspended, or when two accounts match. It is checked in the transaction of each admin operation, so
-  existing tokens follow the current match, and the role's permissions are exactly the route groups Kopje serves. No
-  admin action targets the admin's own account; a suspension fences the account's tokens; every admin write is logged;
-  and the OAuth admin never holds A5 (AUTH-5). `ADMIN_PERMISSIONS` is 1080 (manage_reports, manage_users,
-  manage_federation, view_dashboard); every other admin route answers the OAuth admin as Mastodon answers a role without
-  the permission. Every admin route is gated first, in Mastodon 4.7.5's order
-  (`Api::BaseController#require_not_suspended!`, then `Admin::PermissionsConcern`, then `authorize_if_got_token!`): a
-  held token of a suspended owner answers 403 `Your login is currently disabled` (AUTH-1); anyone else but the OAuth
-  admin (no token, a token the Store does not hold, an app token, another account's token whatever its scopes, expiry
-  or epoch) answers 403 `Forbidden` before the token's validity or scope, any lookup or any parameter is judged, so
-  such a caller learns only that the route exists;
-  then the OAuth admin's token must be valid and cover the route's scope (401, 403), and then come the route's lookups
-  (404), parameters (400, 422) and permission (403 `This action is not allowed`). A request without a token is answered
-  by the Worker with no Store call; every other answer passes the gate in the Store, in the admin operation's
-  transaction or, for an answer a handler gives before or without one (a parameter error, a route Kopje does not
-  serve), in its own read first. _Enforced (main):_ the match and the check: `oauthAdmin` and `adminAccountId` in
-  `src/domain/admin-authority.ts`, `adminGate`, `checkAdminCredential`, `adminReadOperation` and `adminWriteOperation`
-  in `src/domain/auth.ts`, the admin routes' access in `src/mastodon/access.ts`, `checkAdminCredential` and
-  `refuseAfterAuth` in `src/mastodon/context.ts`, setup's admin in `src/domain/setup.ts`; `test/admin-api.test.ts`
-  ("admin routes"), `test/mastodon-access.test.ts` ("gates exactly the routes Mastodon's Admin::PermissionsConcern
-  guards"), `test/setup-access.test.ts`. Reports (manage_reports): anyone but the OAuth admin is refused
-  before a report is read, so not even its existence is disclosed; the admin sees every report with its accounts (local
-  emails included) and only the statuses its reporter may still see (R37); every admin write, and every Access repair
-  (AUTH-5), writes its moderation log row (`admin_actions`, actor, account and client or Access identity, newest 10,000
-  kept) in its own transaction, read only through Access (`GET /admin/moderation-log`). `listAdminReports`,
-  `getAdminReport`, `updateAdminReport` and `actOnReport` in `src/domain/reports.ts`, `adminAccountStream` in
-  `src/domain/admin-account-presenter.ts`, `src/domain/moderation-log.ts`, migration `0029_admin_reports`;
-  `test/admin-reports.test.ts`, `test/admin-api.test.ts`, `test/policy-bounds.test.ts`, `test/migrations.test.ts`.
-  Accounts (manage_users): only the OAuth admin lists every account, local and remote, with each local account's email,
-  shows one, and logs the actions that change nothing (`enable`, `unsilence`, `unsensitive`), while `approve` and
-  `reject` are refused for every account. Each list reads a bounded set (the local accounts, at most 2,000 search
-  candidates, or an id-ordered range) and answers 422 rather than an unordered or empty page. `listAdminAccounts`,
-  `getAdminAccount` and `actOnAdminAccount` in `src/domain/admin-accounts.ts`, `src/mastodon/admin.ts`, migrations
-  `0030_admin_accounts` and `0031_admin_accounts_available`; `test/admin-accounts.test.ts`,
-  `test/policy-bounds.test.ts`, `test/migrations.test.ts`. Local suspension, self-protection and the credential epoch:
-  the OAuth admin's `action` (`none`, which warns a local target (VIS-31) and resolves the report it names, and
-  `suspend`) and `unsuspend`; `disable`, `sensitive` and `silence` answer 422, a `text` past 10,000 UTF-8 bytes or with
-  a NUL 422, any non-blank `warning_preset_id` (Kopje has no presets) and an unknown report 404, each before any
-  write, and any action on the admin's own account 403 (remote suspension is VIS-30's). Every warning stored is logged
-  (`create AccountWarning`) in the action's transaction, before the report's resolution. A
-  suspension commits, in one bounded transaction, the account's `suspended_at` (its time S) and a new credential epoch
-  (`local_accounts.credential_epoch`, incremented), the frozen report and follow bounds, its jobs and its actor's
-  `Update` with no targets. Every token, code and web session is stamped with its account's epoch in the transaction
-  that inserts it (`oauth_tokens.epoch`), and is valid only while that epoch is its account's, with no clock involved:
-  from the suspension's commit every credential issued before it is refused (`currentCredentialSql`: API calls, web
-  sessions, code exchange, streaming, pushes queued, claimed or confirmed, and the authorized apps listed), also after
-  an unsuspension, which keeps the epoch, so credentials issued after it are valid at once; the tokens job deletes the
-  older ones later. An unsuspension of a suspension made before the epoch existed moves it once. The jobs are bound to
-  their epoch: the suspension's job resolves only the reports frozen by the suspension, and stops when the account is
-  unsuspended or in a later epoch; an unsuspension's job stops when the account is suspended again. A suspended local
-  sender's queued deliveries are dropped when claimed or confirmed, except retractions and its suspension `Update` (R1);
-  a delivery confirmed before the suspension committed may still be sent (VIS-30's boundary). The suspension also
-  clears a pending or open profile link check, and the epoch fences out what a running round would record (NET-3), so
-  an unsuspension resumes none. `actOnAccount` and
-  `unsuspendAdminAccount` in `src/domain/admin-accounts.ts`, `src/domain/suspension.ts`, `currentCredentialSql` in
-  `src/domain/auth.ts`, `REFUSED_SENDER` in `src/domain/deliveries.ts`, migration `0034_admin_suspension`;
-  `test/admin-suspension.test.ts`, `test/cascade-guard.test.ts`, `test/migrations.test.ts`. The report fence uses no
-  caller clock: every write to a report stamps it, in that write's transaction, with the moderation log id of the admin
-  action that caused it (`reports.last_action_id`; an admin's write its own row, a suspension round's resolution the
-  suspension's row, never one row per report), and log ids are given in commit order and never twice. A suspension
-  freezes the newest report id and its own log id (`moderation_jobs.action_bound`) in its transaction, and its job
-  resolves only reports filed up to the first, still unresolved, and last stamped at or below the second (none counts as
-  0). So a report reopened or changed after the suspension committed, and one filed after it, stay as they are, whatever
-  either request's clock said. A job whose bound is unknown (a suspension from before the fence whose log row was
-  pruned) resolves none, and leaves them to the admin. `resolveSuspensionReports` and `writeReport` in
-  `src/domain/reports.ts`, `suspendLocal` in `src/domain/suspension.ts`, `logAction` in `src/domain/moderation-log.ts`,
-  migration `0042_report_action_fence`; `test/admin-suspension.test.ts` ("the report fence"), `test/migrations.test.ts`.
-  A remote report (an inbound `Flag`) is shown the same way, its reporter the remote actor in the remote admin account
-  shape; its statuses are shown while they pass the remote reporter rule (`remoteReportStatusIds`), and its
-  `status_ids`, the ids admitted when it was filed, are metadata the admin alone sees in its notifications (R15, R37),
-  whatever the rule says later. A report another account files notifies the OAuth admin (`admin.report`) when no
-  other report of the same account is unresolved, read in the report's transaction; the notification carries the report
-  as its reporter sees it, and R15 shows it, lists it, streams it and pushes it only while its recipient is the current
-  OAuth admin (R37), so it leaves every read when `admin_email` changes or the match fails closed, and comes back with
-  the match; it goes with its report (a remote account's purge deletes it before the report, whether the account is the
-  report's target or its reporter). `GET /admin/reports/:id`, where clients open it,
-  redirects the Access admin to the reported account's web page and reads nothing for anyone else: the Access admin is
-  checked again against the saved settings in the read's transaction (`accessAdminRefusal`), so a settings change during
-  the request's authentication refuses it. `notifyStaff` and `reportTargetPage` in `src/domain/reports.ts`, `shownSql`
-  in `src/domain/audience.ts`, `adminAccountIdOnce` in `src/domain/admin-authority.ts`, migration
-  `0040_report_notifications` and `0041_report_notifications_key` (one notification per report and recipient);
-  `test/report-notifications.test.ts`, `test/policy-oracle.test.ts`, `test/migrations.test.ts`. The account action's
-  parameters, refusals and log rows: `actOnAccount` in `src/domain/admin-accounts.ts`, `accountAction` in
-  `src/mastodon/admin.ts`, `writeAccountWarning` in `src/domain/account-warnings.ts`; `test/admin-suspension.test.ts`
-  ("account warnings"). Domain blocks and allows
-  (manage_federation): the block API of VIS-30; domain allows list none, and their create answers 403. The
-  measures (view_dashboard) are counts, never rows: each served key's walk is bounded (docs/visibility.md, the admin
-  measures) and answers 422 beyond its bound, never an undercount, and the keys Kopje does not serve answer 422
-  (MD-2); dimensions and retention answer `[]`. Any other caller is refused by the gate (403 `Forbidden`) before the
-  body is read, in Mastodon 4.7.5's refusal order.
-  `src/domain/admin-domain-blocks.ts`, `src/domain/admin-measures.ts`; `test/admin-domain-blocks.test.ts`,
-  `test/admin-measures.test.ts`, `test/admin-measures-keys.test.ts`, `test/admin-measures-media.test.ts`,
-  `test/admin-measures-bounds.test.ts`, `test/admin-domain-blocks-replay.test.ts`.
-  Announcements are the Access admin's (AUTH-5), never the OAuth admin's; each write logs its row in its own transaction
-  (`test/admin-announcements.test.ts`, `test/cli.test.ts`).
-  Trends reviews are the Access admin's too (`/admin/trends`, `kopje-admin trends`: AUTH-5), hashtags, statuses, links
-  and publishers alike; through the Mastodon admin API the OAuth admin alone is shown the public trends, past the gate
-  and never cached publicly, and its approve and reject, and the link publishers' list and reviews, answer 403 (MD-2).
-  Each review logs its row in its own transaction (a link as `PreviewCard`, a publisher as `PreviewCardProvider`;
-  `test/admin-trends.test.ts`, `test/cli.test.ts`, `test/trends.test.ts`, `test/trend-links.test.ts`).
+  a token covering the route's admin scope, reads or acts through `/api/v1/admin/*` and `/api/v2/admin/*` (R37). The
+  OAuth admin is the one local account whose email matches `admin_email` by the sign-in's rule (AUTH-9), failing closed:
+  no admin when `admin_email` is unset or empty, when no account or two accounts match, or when the match is suspended.
+  It is checked in each admin operation's transaction, so existing tokens follow the current match. No admin action
+  targets the admin's own account, a suspension fences the account's tokens, every admin write is logged, and the OAuth
+  admin never holds A5 (AUTH-5). `ADMIN_PERMISSIONS` is 1080 (manage_reports, manage_users, manage_federation,
+  view_dashboard); every other admin route answers as Mastodon answers a role without the permission.
+  - Every admin route is gated first, in Mastodon 4.7.5's order (`require_not_suspended!`, `Admin::PermissionsConcern`,
+    `authorize_if_got_token!`): a suspended owner's token answers 403 `Your login is currently disabled` (AUTH-1);
+    anyone else but the OAuth admin answers 403 `Forbidden` before the token's validity or scope, any lookup or any
+    parameter is judged, so such a caller learns only that the route exists; then come token validity and scope (401,
+    403), lookups (404), parameters (400, 422) and permission (403). A request without a token is answered with no Store
+    call; every other answer passes the gate in the Store. _Enforced (main):_ `src/domain/admin-authority.ts`,
+    `src/domain/auth.ts`, `src/mastodon/access.ts`, `src/mastodon/context.ts`, `src/domain/setup.ts`;
+    `test/admin-api.test.ts` ("admin routes"), `test/mastodon-access.test.ts` ("gates exactly the routes Mastodon's
+    Admin::PermissionsConcern guards"), `test/setup-access.test.ts`.
+  - Reports (manage_reports): the admin sees every report with its accounts (local emails included) and only the
+    statuses its reporter may still see (R37). Every admin write, and every Access repair (AUTH-5), writes its
+    moderation log row (`admin_actions`, newest 10,000 kept) in its own transaction, read only through Access (`GET
+    /admin/moderation-log`). _Enforced (main):_ `src/domain/reports.ts`, `src/domain/admin-account-presenter.ts`,
+    `src/domain/moderation-log.ts`, migration `0029_admin_reports`; `test/admin-reports.test.ts`,
+    `test/policy-bounds.test.ts`, `test/migrations.test.ts`.
+  - Accounts (manage_users): only the OAuth admin lists every account, local and remote, with local emails, and logs the
+    actions that change nothing (`enable`, `unsilence`, `unsensitive`); `approve` and `reject` are refused. Each list
+    reads a bounded set and answers 422 rather than an unordered or empty page. _Enforced (main):_
+    `src/domain/admin-accounts.ts`, `src/mastodon/admin.ts`, migrations `0030_admin_accounts` and
+    `0031_admin_accounts_available`; `test/admin-accounts.test.ts`.
+  - The account `action` takes `none` (which warns a local target, VIS-31, and resolves the named report) and `suspend`,
+    and `unsuspend`; `disable`, `sensitive`, `silence`, a `text` past 10,000 UTF-8 bytes or with a NUL answer 422, a
+    non-blank `warning_preset_id` and an unknown report 404, all before any write, and any action on the admin's own
+    account 403 (remote suspension is VIS-30's). Every warning stored is logged in the action's transaction. _Enforced
+    (main):_ `src/domain/account-warnings.ts`; `test/admin-suspension.test.ts` ("account warnings").
+  - A local suspension commits in one bounded transaction the account's `suspended_at`, a new credential epoch
+    (`local_accounts.credential_epoch`), the frozen report and follow bounds, its jobs and its actor's `Update`. Every
+    token, code and web session carries the epoch it was issued in and is valid only while that epoch is its account's,
+    with no clock: from the commit every earlier credential is refused (API, web sessions, code exchange, streaming,
+    pushes, authorized apps), also after an unsuspension, which keeps the epoch. The jobs are bound to their epoch. A
+    suspended local sender's queued deliveries are dropped when claimed or confirmed, except retractions and its
+    suspension `Update` (R1); one confirmed before the commit may still go (VIS-30). The suspension clears pending
+    profile link checks (NET-3). _Enforced (main):_ `src/domain/suspension.ts`, `src/domain/deliveries.ts`, migration
+    `0034_admin_suspension`; `test/admin-suspension.test.ts`, `test/cascade-guard.test.ts`.
+  - The report fence uses no caller clock: every write to a report stamps it with the moderation log id of the action
+    that caused it (`reports.last_action_id`), log ids being given in commit order. A suspension freezes the newest
+    report id and its own log id (`moderation_jobs.action_bound`), and its job resolves only reports filed up to the
+    first, unresolved and stamped at or below the second; a job with no known bound resolves none. _Enforced (main):_
+    migration `0042_report_action_fence`; `test/admin-suspension.test.ts` ("the report fence").
+  - A remote report (an inbound `Flag`) is shown the same way, its statuses while they pass the remote reporter rule;
+    its `status_ids` are metadata the admin alone sees (R15, R37). A report notifies the OAuth admin (`admin.report`)
+    when no other report of the account is unresolved; R15 shows, streams and pushes it only while its recipient is the
+    current OAuth admin (R37), and it goes with its report. `GET /admin/reports/:id` redirects the Access admin, checked
+    again in the read's transaction, to the reported account's page and reads nothing for anyone else. _Enforced
+    (main):_ migrations `0040_report_notifications` and `0041_report_notifications_key`;
+    `test/report-notifications.test.ts`, `test/policy-oracle.test.ts`.
+  - Domain blocks and allows (manage_federation): the block API of VIS-30; domain allows list none and their create
+    answers 403. The measures (view_dashboard) are counts, never rows, each walk bounded (`docs/visibility.md`) and
+    answering 422 beyond it, never an undercount; unserved keys answer 422 (MD-2), dimensions and retention `[]`.
+    _Enforced (main):_ `src/domain/admin-domain-blocks.ts`, `src/domain/admin-measures.ts`;
+    `test/admin-domain-blocks.test.ts`, `test/admin-measures.test.ts`, `test/admin-measures-keys.test.ts`,
+    `test/admin-measures-media.test.ts`, `test/admin-measures-bounds.test.ts`,
+    `test/admin-domain-blocks-replay.test.ts`.
+  - Announcements and trends reviews are the Access admin's (AUTH-5), never the OAuth admin's, each write logging its
+    row in its own transaction; through the admin API the OAuth admin alone is shown the public trends, never cached
+    publicly, and its approve and reject and the link publishers answer 403 (MD-2). _Enforced (main):_
+    `test/admin-announcements.test.ts`, `test/cli.test.ts`, `test/admin-trends.test.ts`, `test/trends.test.ts`,
+    `test/trend-links.test.ts`.
 - **VIS-30: an instance-suspended account is shown to nobody and gets no new content.** An account the instance
-  suspended (R38) is unavailable (R1) from the suspension's commit: shown to nobody (as any unavailable account), sent
-  nothing but retractions (a forwarded `Delete` of a remote original it boosted or quoted among them, VIS-3,
-  `test/forward-delete.test.ts` ("sends a forward through a quote to an instance-suspended follower")), and its inbound
-  activity is not applied but for its `Delete`, `DeleteActor`, `Undo` and `Reject`, after a routing refresh of its inbox
-  from a verified document it fetched (never an embedded one; fenced by its revision as any document, ID-1); no path
-  refreshes its profile, keys or domain, or stores or updates a status of it (a search's included,
-  `test/search-refetch.test.ts`). Its accepted follows of local accounts are severed in bounded, generation-bound rounds
-  (R38), each with a withdrawing `Reject` to the follower's current personal inbox alone, as Mastodon's
-  `reject_remote_follows!` sends it (a retraction, never refused, but not sent to the earlier receivers of what it
-  withdraws); its requests to local accounts are kept, unlisted and unanswerable while it is unavailable, as Mastodon
-  keeps `FollowRequest`s; local follows of it are kept. An instance domain block of severity `suspend` (R38) covers a
-  host by its longest matching block (a child `noop` exempts its subdomains), with at most `MAX_BLOCK_LABELS` (8) labels
-  per stored block, judged by bytes: a key's rule is the nearest block equal, byte for byte, to one of its literal-dot
-  suffixes of 2 to 8 labels before its first NUL (the key itself for its longest when it has at most 7 dots), walked in
-  at most 7 rows from that longest suffix, so a restored key that is not valid UTF-8 is judged by the same rule
-  ([visibility.md](visibility.md), "The label bound"); a covered account (by its stored domain or its actor host) is
-  unavailable from the block's commit, read live; nothing is fetched from a covered host (advisory: the writes refuse to
-  store a covered account or its statuses, and refresh no covered row). A host is compared by one key on every path:
-  lowercase, punycode, without the port and without every trailing dot, in the Worker (`hostDomain` in
-  `src/platform/domain-name.ts`: the fetch policy and its tickets, the inbox gate's actor host, the send-time check's
-  inbox host) and in SQL (`uriHostSql` in `src/domain/audience.ts`, and a stored domain's `rtrim`), so the block of
-  `blocked.example` covers `blocked.example..` at every one of them; the URL keeps its spelling
-  (`test/host-trailing-dots.test.ts`). The verdict for the first request after a Store answer that decided the fetch
-  (`inboxGate`, a `receiveActivity` need, a search resolution's `resolutionGate` and its `actorState` before the actor's
-  fetch, a post's or an edit's mention gate, `postMentionGate` or `editMentionGate`, for its first address only, a poll
-  refresh's `reservePollRefresh`) comes with that answer and is spent on that request alone; every other request,
-  redirect hops and RFC 9421 retries included, reads it anew (`fetchPreparation` in `src/domain/fetch-preparation.ts`,
-  `refusesHost` in `src/federation/federation.ts`). Its inbound activity is ignored before any fetch but `Delete`,
-  `DeleteActor`, `Undo` and `Reject` verified with a key already stored. A block's `reject_media`, whatever its
-  severity, keeps media out of the remote media cache (MEDIA-7; [visibility.md](visibility.md), "Instance domain
-  blocks"), and the presenters withhold the media of the accounts it rules, read live in each answer: the default avatar
-  and header, no emoji, and each attachment `unknown` with `/media_proxy` URLs, which answer 404 without a read (WEB-6),
-  and its remote URLs kept, which a client opens only on request; a page links the attachment by its remote URL and
-  loads none of it (HTML-3). It is judged by the account's stored domain only, as Mastodon's
-  `reject_media?(account.domain)`, so a rule naming only the actor's host leaves that account's media cached, while
-  suspend coverage judges both the stored domain and the actor host and refuses requests to a covered host at every hop.
-  The OAuth admin creates, changes and deletes blocks through the Mastodon admin API (VIS-29). Each change into or out
-  of `suspend` resets the domain job, whose bounded rounds mark the covered accounts and sever their follows both ways
-  up to a frozen follow bound, and clear the marks a block no longer covers; the admin's `active` and `suspended` lists
-  answer 503 while it runs (docs/visibility.md, "Instance domain blocks"). Each staged target records the recipients
-  behind it (merged across followers, addressed accounts, silent recipients, poll voters and other statuses' reach
-  before deduplication by inbox): up to 16 account ids, the hosts of their actor ids (none for a retraction staged in
-  bounded steps, RES-6, which the check exempts), or `many` above 16, meaning "not all unavailable"; expansion copies
-  them onto the delivery row. Every reader takes a row's account ids only when they are TEXT of at most
-  `PROVENANCE_BYTES` (337) bytes, the most Kopje's writers store, holding a JSON array of at most 16 values
-  (`rowProvenanceSql` in `src/domain/deliveries.ts`, tested in that order, so nothing longer is parsed); any other
-  stored value, which only an import leaves (the column has no CHECK), reads as no provenance (`test/deliveries.test.ts`
-  ("a row's stored provenance is read within its written bound")). A row that is not a retraction (by its persisted
-  `retracts` flag) is dropped, its lane promoted, when its sender is refused (R1), an instance domain block covers its
-  inbox host, none of its listed accounts exists and is available (R1: a recipient the instance suspended, or one being
-  deleted or purged), or a block covers every listed host. The check runs at the claim and again in `confirmDelivery`,
-  which the Worker calls under the claim's lease after the signer is loaded and the host checked, right before signing
-  and the POST, and again before the RFC 9421 retry of a POST answered 400 or 401 (NET-2); the body sent is read there,
-  never from the claim (`test/delivery-post.test.ts` ("sends no retry for a row its second confirmation drops")). A
-  change that commits after confirmation does not stop that POST; a confirmation that fails, or finds the lease taken
-  over, sends nothing, and the lease expires. Accepted residuals: a shared inbox serving an available recipient besides
-  unavailable ones is sent (content expansion already left the unavailable out); a row without provenance (queued before
-  migration `0044`, phase A's staged reach, a retraction's earlier receivers, an imported value the read does not admit,
-  the followers a collection job writes to a block's `Remove`) gets the inbox host rule only; Mastodon's
-  `DeliveryWorker` has no such check, so this is stricter than Mastodon, whose reach already leaves deleted accounts
-  out. A dropped row writes no receipt. A dropped `Follow` or `Accept` that its follow's current generation still owes
-  holds that follow, at most one hold a follow, and a job family records it again with its original id once, read live,
-  it may be sent; a dropped `Reject` of a remote request, neither superseded nor a retraction, holds its pair while the
-  pair holds no follow (one hold a pair, at most `HELD_REJECTS_PER_ACCOUNT` a local account), and the same family
-  records it again with its original id; nothing else is confirmed for sending while the recipient is unavailable
-  (docs/visibility.md, "Held handshakes"). An account that moved to an unavailable one shows it redacted in `moved`
-  (`suspended: true`, no name, note, fields, emojis or image descriptions, the default images), and an unavailable
-  account shows `moved: null` with its target not read, as REST::AccountSerializer does (`test/account-moved.test.ts`).
-  _Enforced (main)._ Implementation, for accounts: `src/domain/remote-suspension.ts`, `actOnAccount` and
-  `unsuspendAdminAccount` in `src/domain/admin-accounts.ts`, `availableSql` in `src/domain/audience.ts`, the gate in
-  `receive` in `src/domain/inbox.ts`, `upsertRemoteActor` in `src/domain/remote-actors.ts`, `storeRemoteStatus` in
-  `src/domain/remote-statuses.ts`, migration `0045_remote_suspension`; `test/remote-suspension.test.ts`,
-  `test/remote-suspension-deliveries.test.ts`, `test/remote-suspension-inbound.test.ts`, `test/policy-oracle.test.ts`
-  and `test/policy-writes.test.ts` . For the delivery part: `targetsOf`, `sendRefused`, `claimDeliveries` and
-  `confirmDelivery` in `src/domain/deliveries.ts`, `recipientsFor` in `src/domain/audience.ts`, `deliveryRound` in
-  `src/jobs/deliver.ts`, migration `0044_delivery_provenance`; `test/delivery-send-check.test.ts`,
-  `test/policy-writes.test.ts` , `test/migrations.test.ts`. For held handshakes: `holdHandshake` in
-  `src/domain/deliveries.ts`, `src/domain/handshake-replays.ts`, migration `0088_handshake_replays`;
-  `test/handshake-replays.test.ts`, `test/remote-suspension-deliveries.test.ts`. For held Rejects: `HOLD_REJECT` in
-  `src/domain/deliveries.ts`, `replayReject` in `src/domain/handshake-replays.ts`, migration `0092_reject_replays`;
-  `test/reject-replays.test.ts`. For domains: `src/domain/instance-domain-blocks.ts`, `hostCoveredSql` and
-  `availableSql` in `src/domain/audience.ts`, `fetchPreparation` in `src/domain/fetch-preparation.ts`, `refusesHost` in
-  `src/federation/federation.ts`, the fetch policy in `src/federation/loader.ts`, the inbound path in
-  `src/federation/inbound.ts`, the domain job in `src/domain/remote-suspension.ts`, the admin API in
-  `src/domain/admin-domain-blocks.ts`, `mediaRejectedSql` in `src/domain/audience.ts` and `slotEligibleSql` in
-  `src/domain/remote-media.ts` for `reject_media`, with `presentedMediaRejectedSql` in `src/domain/audience.ts` and
-  `withheldMedia` in `src/domain/status-presenter.ts` for the presenters, migrations `0046_instance_domain_blocks` and
-  `0124_reject_media_blocks`; `test/signed-fetch.test.ts` ("fetch preparations in the loaders", "asks the domain policy
-  again before the retry"), `test/inbox.test.ts` ("Store calls on the inbox cold path"),
-  `test/search-resolution-store-calls.test.ts`, `test/poll-refresh-store-calls.test.ts`,
-  `test/mention-resolution-races.test.ts` ("spends the gate's verdict on the first request only"),
-  `test/instance-domain-blocks.test.ts`, `test/remote-media-reject.test.ts`,
-  `test/remote-media-reject-presenter.test.ts`, `test/web-reject-media.test.ts`, `test/streaming/reject-media.test.ts`,
-  `test/domain-job.test.ts`, `test/admin-domain-blocks-replay.test.ts`, `test/instance-domain-blocks-inbound.test.ts`,
-  `test/read-windows.test.ts`, `test/policy-oracle.test.ts` , `test/instance-moderation.test.ts` . A change to an R38
-  rule here or in docs/visibility.md changes `test/instance-moderation-model.ts` with it.
-- **VIS-31: an account warning is its target's alone.** A warning (R42, `account_warnings`, migration
-  `0062_account_warnings`) is written by the OAuth admin's account action of type `none` (VIS-29) for a local target
-  with `send_email_notification` set, with a `moderation_warning` notification written to the target and sent by the
-  target in the same transaction (one per warning: `notifications_account_warning`, and the natural key with the
-  warning, `0063_account_warning_notifications_key`). It is read only through that notification, by its recipient, in
-  v1, v2 and streaming alike: R15 (`shownSql`) shows it only when it is sent by its recipient and names a warning of
-  that recipient, by the warning's key, and the presenter checks both again, so a restored notification linked to
-  another account's warning, or to none, is in no read or count. R15 writes none for a target unavailable at the action
-  (the warning is kept unnotified) and hides it while the target is unavailable. No other read, the admin API included,
-  exposes a warning, as in Mastodon, where strikes are shown only in its web pages. Its `status_ids` are ids copied from
-  the report the admin named, which may name statuses the target cannot see (an accepted, admin-directed disclosure of
-  ids, no content, as in Mastodon); a copy the stored bound would refuse is dropped to `NULL`. The text is plain text,
-  never rendered as HTML. Clearing or dismissing the notification leaves the warning, which nothing reads afterwards.
-  Bounds: the text at most 10,000 UTF-8 bytes with no NUL, and `status_ids` NULL or at most 100 18-digit ids in 2,101
-  bytes, held by CHECKs and triggers for imports too (RES-2, stored values); the presenter reads one row by key per
-  notification and reuses the presented sender for `target_account` (RES-7). _Enforced (main):_
-  `src/domain/account-warnings.ts`, `warningOf` in `src/domain/notifications.ts`, the groups in
-  `src/domain/notification-groups.ts`, `shownSql` in `src/domain/audience.ts`, `storedWarningText` and
-  `storedWarningStatusIds` in `src/platform/stored-bounds.ts`, migrations `0062_account_warnings` and
-  `0063_account_warning_notifications_key`; `test/moderation-warnings.test.ts`, `test/admin-suspension.test.ts`,
-  `test/migrations.test.ts`, `test/policy-oracle.test.ts` , `test-node/policy-boundary.test.ts`,
-  `test/status-bounds.test.ts` , `test/account-warning-dump.test.ts`.
-
+  suspended (R38) is unavailable (R1) from the suspension's commit: shown to nobody, sent nothing but retractions (a
+  forwarded `Delete` through its boost or quote among them, VIS-3), and its inbound activity is not applied but for its
+  `Delete`, `DeleteActor`, `Undo` and `Reject`, after a routing refresh of its inbox from a verified document it fetched
+  (ID-1); nothing refreshes its profile, keys or domain, or stores or updates a status of it. Its accepted follows of
+  local accounts are severed in bounded rounds (R38), each with a withdrawing `Reject` to the follower's current
+  personal inbox alone, as Mastodon's `reject_remote_follows!`; its requests to local accounts are kept, unlisted and
+  unanswerable, and local follows of it are kept.
+  - _Enforced (main):_ `src/domain/remote-suspension.ts`, `src/domain/admin-accounts.ts`, `src/domain/audience.ts`,
+    `src/domain/inbox.ts`, `src/domain/remote-actors.ts`, `src/domain/remote-statuses.ts`, migration
+    `0045_remote_suspension`; `test/remote-suspension.test.ts`, `test/remote-suspension-inbound.test.ts`,
+    `test/search-refetch.test.ts`, `test/forward-delete.test.ts` ("sends a forward through a quote to an
+    instance-suspended follower").
+  - An instance domain block of severity `suspend` (R38) covers a host by its longest matching block (a child `noop`
+    exempts its subdomains), with at most `MAX_BLOCK_LABELS` labels per block, judged by bytes so a restored key that is
+    not valid UTF-8 is judged alike (`docs/visibility.md`, "The label bound"). A covered account (by stored domain or
+    actor host) is unavailable from the block's commit, read live; nothing is fetched from a covered host, and its
+    inbound activity is ignored before any fetch but `Delete`, `DeleteActor`, `Undo` and `Reject` verified with a stored
+    key. A host is compared by one key on every path, in the Worker and in SQL: lowercase, punycode, no port, no
+    trailing dots, so `blocked.example` covers `blocked.example..` everywhere.
+  - _Enforced (main):_ `src/domain/instance-domain-blocks.ts`, `src/platform/domain-name.ts`,
+    `src/federation/loader.ts`, `src/federation/inbound.ts`, migration `0046_instance_domain_blocks`;
+    `test/host-trailing-dots.test.ts`, `test/instance-domain-blocks.test.ts`,
+    `test/instance-domain-blocks-inbound.test.ts`, `test/domain-job.test.ts`, `test/read-windows.test.ts`.
+  - The fetch verdict that comes with a Store answer is spent on the first request after it alone; every other request,
+    redirect hops and RFC 9421 retries included, reads it anew. _Enforced (main):_ `src/domain/fetch-preparation.ts`,
+    `src/federation/federation.ts`; `test/signed-fetch.test.ts` ("fetch preparations in the loaders", "asks the domain
+    policy again before the retry"), `test/inbox.test.ts` ("Store calls on the inbox cold path"),
+    `test/search-resolution-store-calls.test.ts`, `test/poll-refresh-store-calls.test.ts`,
+    `test/mention-resolution-races.test.ts` ("spends the gate's verdict on the first request only").
+  - A block's `reject_media`, whatever its severity, keeps media out of the remote media cache (MEDIA-7), and the
+    presenters withhold the media of the accounts it rules, read live: default avatar and header, no emoji, each
+    attachment `unknown` with `/media_proxy` URLs that answer 404 without a read (WEB-6), and its remote URLs kept; a
+    page loads none of it (HTML-3). It is judged by the account's stored domain only, as Mastodon's
+    `reject_media?(account.domain)`. _Enforced (main):_ `src/domain/remote-media.ts`, `src/domain/status-presenter.ts`,
+    migration `0124_reject_media_blocks`; `test/remote-media-reject.test.ts`,
+    `test/remote-media-reject-presenter.test.ts`, `test/web-reject-media.test.ts`,
+    `test/streaming/reject-media.test.ts`.
+  - The OAuth admin manages blocks through the admin API (VIS-29). Each change into or out of `suspend` resets the
+    domain job, whose bounded rounds mark covered accounts, sever their follows both ways and clear stale marks; the
+    admin's `active` and `suspended` lists answer 503 while it runs. _Enforced (main):_
+    `src/domain/admin-domain-blocks.ts`; `test/admin-domain-blocks-replay.test.ts`, `test/policy-oracle.test.ts`,
+    `test/instance-moderation.test.ts`. A change to an R38 rule here or in `docs/visibility.md` changes
+    `test/instance-moderation-model.ts` with it.
+  - Each staged delivery target records the recipients behind it: up to 16 account ids and their actor hosts, or `many`.
+    A reader takes stored ids only as TEXT within `PROVENANCE_BYTES` holding a JSON array of at most 16 values; any
+    other value (only an import leaves one) reads as none. A row that is not a retraction is dropped when its sender is
+    refused (R1), a block covers its inbox host, none of its listed accounts is available, or a block covers every
+    listed host. The check runs at the claim and again right before signing and the POST, and before an RFC 9421 retry
+    (NET-2); a change committed after that does not stop the POST. A dropped row writes no receipt.
+  - _Enforced (main):_ `src/domain/deliveries.ts`, `src/jobs/deliver.ts`, migration `0044_delivery_provenance`;
+    `test/delivery-send-check.test.ts`, `test/deliveries.test.ts` ("a row's stored provenance is read within its written
+    bound"), `test/delivery-post.test.ts` ("sends no retry for a row its second confirmation drops"),
+    `test/remote-suspension-deliveries.test.ts`, `test/policy-writes.test.ts`, `test/migrations.test.ts`.
+  - Accepted residuals: a shared inbox serving an available recipient besides unavailable ones is sent; a row without
+    provenance (older rows, staged reach, a retraction's earlier receivers, an unadmitted import) gets the host rule
+    only. Mastodon's `DeliveryWorker` has no such check.
+  - A dropped `Follow` or `Accept` its follow's current generation still owes holds that follow (one hold per follow),
+    and a dropped `Reject` of a remote request holds its pair (one per pair, at most `HELD_REJECTS_PER_ACCOUNT` per
+    local account); a job family records each again with its original id once it may be sent. Nothing else is confirmed
+    while the recipient is unavailable (`docs/visibility.md`, "Held handshakes"). _Enforced (main):_
+    `src/domain/handshake-replays.ts`, migrations `0088_handshake_replays` and `0092_reject_replays`;
+    `test/handshake-replays.test.ts`, `test/reject-replays.test.ts`.
+  - An account that moved to an unavailable one shows it redacted in `moved` (`suspended: true`, no name, note, fields,
+    emojis or descriptions, default images), and an unavailable account shows `moved: null`, as REST::AccountSerializer.
+    _Enforced (main):_ `test/account-moved.test.ts`.
+- **VIS-31: an account warning is its target's alone.** A warning (R42, `account_warnings`) is written by the OAuth
+  admin's account action `none` (VIS-29) for a local target with `send_email_notification` set, with one
+  `moderation_warning` notification to the target, sent by the target, in the same transaction. It is read only through
+  that notification, by its recipient, in v1, v2 and streaming: R15 shows it only when it is sent by its recipient and
+  names that recipient's warning, and the presenter checks both again, so a restored notification linked elsewhere is in
+  no read or count. None is written for a target unavailable at the action, and it is hidden while the target is
+  unavailable. No other read, the admin API included, exposes a warning, as in Mastodon. Its `status_ids` are copied
+  from the named report and may name statuses the target cannot see (an accepted disclosure of ids, as in Mastodon). The
+  text is plain text, never rendered as HTML.
+  - Bounds: the text at most 10,000 UTF-8 bytes with no NUL, and `status_ids` NULL or at most 100 18-digit ids, held by
+    CHECKs and triggers for imports too (RES-2); a copy past the bound is dropped to `NULL`. _Enforced (main):_
+    `src/domain/account-warnings.ts`, `src/domain/notifications.ts`, `src/domain/notification-groups.ts`,
+    `src/domain/audience.ts`, `src/platform/stored-bounds.ts`, migrations `0062_account_warnings` and
+    `0063_account_warning_notifications_key`; `test/moderation-warnings.test.ts`, `test/admin-suspension.test.ts`,
+    `test/migrations.test.ts`, `test/policy-oracle.test.ts`, `test-node/policy-boundary.test.ts`,
+    `test/status-bounds.test.ts`, `test/account-warning-dump.test.ts`.
 - **VIS-32: a link card is fetched and held only for a public or unlisted original.** A status's card (R43,
-  `status_cards`, migration `0067_status_cards`) is enqueued, claimed, recorded and copied from another status's card
-  only while `cardEligibleSql` holds (an original, public or unlisted, by an available author, with no shown attachment
-  and no quote), so no private, direct or limited status's link is ever requested (Mastodon fetches every visibility:
-  docs/mastodon-deviations.md, "Link previews"). The one place a stored status becomes ineligible by visibility, the
-  hide step of a remote delete, deletes its row in the same step; edits never change a visibility. The linked site
-  learns that the instance holds a public status naming it, as a reader of that status would. A card is presented only
-  on a public or unlisted status, whatever a row holds (an import's), never on a boost's own row or a quoted status, and
-  with each text and URL judged as decoded (`presentCard` in `src/domain/status-presenter.ts`). Its
-  `missing_attribution` is presented to a signed-in viewer only, and is `true` only for the viewer the card's unverified
-  author is: no viewer learns that a page names another account. A local status's Note (the object endpoint, the outbox,
-  the featured collection, every `Create` and `Update`) lists the card's URL as a FEP-8967 `Link` only where the card is
-  presented: an attached row, judged by the presenter's own rule (`shownCardUrl`, shared with `presentCard`;
-  `statusFacts` in `src/domain/activities.ts`). _Enforced (main):_ `cardEligibleSql` in `src/domain/audience.ts`,
-  `src/domain/link-cards.ts`, `deleteStatusBatch` in `src/domain/inbox.ts`; `test/link-cards.test.ts` ("enqueues public
-  and unlisted posts only, and resets on a text edit", "enqueues a remote status on creation, resets it on a significant
-  update only, never a private one", "deletes the card with the hide when %i rows are left", "shows no card on a status
-  that is not public or unlisted, even from an imported row", "lists none where the API shows none: a private status's
-  imported card, a blank title", "lists none while the card is pending: the Create at posting, a text edit's Update and
-  an imported row", "shows missing_attribution to a signed-in viewer only, true for the card's unverified author"),
-  `test/trend-links.test.ts` ("shows it to a signed-in viewer at both routes, true for the copy's unverified author
-  only"), `test/policy-oracle.test.ts` , `test-node/policy-boundary.test.ts`.
-
-- **VIS-33: a collection and its members are shown only as R45 allows.** A collection (migration `0103_collections`) is
-  found only while its owner is available; it is shown to a viewer the owner does not block, and listed among the
-  owner's collections only when discoverable or to the owner. A member is shown only while available, accepted (or
-  pending, to the owner), and not blocked by the viewer; an account's memberships (`in_collections`) are listed to that
-  account only. An account is added only with its consent (`mayFeatureSql`): available, with no block either way, and
-  either local (discoverable, and unlocked, followed by the owner, or the owner itself) or remote with a stored
-  `canFeature` that grants `automatic` or `manual` to the owner (added `pending` and asked with a `FeatureRequest`,
-  ID-6). A local account's block of another revokes the blocker's memberships of the blocked account's collections and
-  deletes the blocked account's memberships of the blocker's collections, as Mastodon's
-  `BlockService#handle_collections` does; an inbound `Block` changes no membership, and R45 hides the blocked side's
-  view. A member alone revokes its membership, which keeps the row (and the collection) but no longer shows it. Every
-  account answer's `feature_approval.current_user` is the consent rule's answer to its viewer, `denied` with none and
-  across a block either way or for an unavailable account; the viewer is the account the Store judged the token to be
-  (the Worker sends the origin alone), so no request reads another account's answer. A local collection's ActivityPub
-  documents (FEP-7aa9: `featured_collections` and its pages, the `FeaturedCollection`, a `FeaturedItem`, and a local
-  member's `FeatureAuthorization`, also of a remote collection's item) apply the same rule with the fetcher as the
-  viewer, the remote account whose stored key the request's signature names (unverified: every document is also served
-  unsigned, so a named key only narrows the answer): not found to a fetcher the owner blocks or domain-blocks, nor, but
-  for an authorization, while the owner is unavailable; an authorization only while its item is accepted and its member
-  local, available and not blocking the fetcher or its domain, and never cached. Every member list and count in them,
-  embedded copies included, holds only accepted items whose member is available, so a suspended member is in none and
-  its `FeaturedItem` is not found. Each change of a local collection (its `Add`, `Update` and `Remove`, an item's `Add`
-  and `Remove`, the owner's `Remove` of an item its member revokes or a block takes out) is sent, signed by the owner,
-  to the owner's followers and the collection's pending and accepted remote members alone (R23), a block's members from
-  the block on and its followers through a collection job after it, each after the item's `Add`; a suspension sends
-  none. A status's `tagged_collections` (migration `0120_tagged_collections`, #1589's D26) are the collections it tags
-  that are shown to the viewer, each with the members shown to the viewer, on an original and a quoted status (a boost
-  presents none, its original them), each only while a status can tag it, whatever the viewer (one decision,
-  `taggableCollections`: its owner available, and `taggable`): its name, description and tag well-formed UTF-8 as
-  stored; a local one only while it is stored as local, its owner is a local account, and its id has the path the
-  collection route takes (`ROUTE_USERNAME`, 1 to 64 ASCII letters, digits or underscores, as the route's own parser
-  reads it), on any host; a remote one only while it is stored as remote, its id is a valid id on its owner's origin,
-  that owner's id read within `ACTOR_URI_LIMIT` (`actorUriSql`), and not on the instance's domain (`onDomain`, the
-  routes' own test of the configured domain, by host), its name and description are within its writer's bounds, and its
-  `url` only as its writer would store it. One function builds a local collection's id from its owner's stored actor id,
-  `<actor id>/collections/<id>` (`localCollectionUri`), and every surface that emits it (the API's `uri` and
-  `tagged_collections`, the Note's tag, the collection's documents and activities, its `FeaturedItem`s, a local member's
-  authorization, the owner's `featured_collections`, its page's alternate) takes it from there, comparing it with
-  neither the request's host nor the configured one: a collection's id resolves exactly when its owner's actor id does,
-  so an account whose actor id does not (restored inconsistently, or kept from an earlier domain) has collections no
-  more and no less reachable than itself, and the API creates and updates its collections as any owner's; an actor id
-  the account presenter does not show (past `ACTOR_URI_LIMIT` as JSON) gives none. A search with `resolve=true`, a link,
-  a Note's tag and a Flag's object name a collection through one resolver (`namedCollection`), each taken only when it
-  is not written, read after the whitespace and controls URL parsing strips (`urlPreprocessed`), as an `http:` or
-  `https:` scheme (in any case) not followed by `//` (`lookedUpUrl`): such a spelling names none, as Mastodon's
-  Addressable reads it with no host, though URL parsing would read it as a URL on that host, while a stored actor id is
-  compared as URL parsing reads it. The instance's domain is read once for the whole resolution: a local collection by
-  that id exactly, or, over http or https on the instance's domain, by an address whose GET serves it, read by the
-  routes' one parser (`servedCollectionAddress`: the page's id as the router decodes the path, whatever the query; the
-  `FeaturedCollection`'s raw path under its owner's username, with a format the route answers with), never by the
-  request's host; any other URL on that domain names none, a stored remote row's id included. It decides before any
-  caller's filter, so a URL that names a local collection no status can tag tags nothing, never a remote row under the
-  same id. The domain is a value only `configuredDomain` makes, whose name only `onConfiguredDomain` reads (a private
-  field: a literal, a spread or a cast object has none, and the class's constructor makes one with none).
-  `configuredDomain` reads it only from the Store's own SQLite handle, the one object the Store's constructor registers
-  (`registerStoreSql`), or a test's view derived from it (`storeSqlView`). It reads a fixed statement through a `Db` of
-  its own (`storeDomainRow`), taking one row, so no override of a `Db`'s methods changes what it reads, and only a meter
-  the caller supplies receives a copy of the row: it can refuse the read but not change the answer; a savepoint callback
-  the caller supplies can only return an answer it already holds. Over any other handle (a hand-built one, the offline
-  maintenance renderer's node:sqlite, which takes its domain from its input and never reaches the decision, or another
-  Durable Object's) it throws. Who registers a handle is a source convention, which the lint enforces on every module
-  under `packages/kopje/src`, whatever its extension: `lint/store-sql-registration.js` refuses a direct or aliased
-  import of `registerStoreSql` outside `src/store.ts`, any import of `storeSqlView`, and a namespace import, a literal
-  `import()` or `require()`, an `export *` and a named re-export of either of the two from `src/db/sql`, and
-  `lint/layering.js` refuses an `import()` whose specifier is computed. `lint/layering.js` does not govern a relative
-  import from a non-client module that resolves outside `src/`, so a module outside `src/` that production code imports
-  is outside the rule; none that reaches the registrar or `storeSqlView` exists today. `src/store.ts` and the test
-  harness (`test/`, `test-node/`) are trusted. Only code that holds the Store's handle, that writes the setting through
-  a Store `Db`, or that patches `Db.prototype` or a builtin, can make it answer another. The owner's
-  `featured_collections` lists its local collections alone, under its stored actor id, wherever the actor route serves
-  the owner. So a restored dump's malformed text is presented nowhere, and a restored row stored as remote under a local
-  id is neither listed, tagged nor authorized. The writer applies the same decision to a post's links and a Note's tags
-  before it takes the first four, so a collection no surface shows takes no slot, whatever the author's actor id or the
-  request's host, and no function that decides or looks up a local collection takes a request's origin; R45, the part
-  that depends on the viewer, is the readers' alone, and a collection that stops being available after the post is
-  written is left out as they read it. No public page presents them or reads a reference: the status page and its
-  thread, the profile's tabs and pins, the hashtag page, the interact handoff, oEmbed and the `/authorize_interaction`
-  result present `[]`. A local status's ActivityPub forms (its Note or Question as served, in the outbox and in
-  `featured`, its `Create` and `Update`s and a `QuoteRequest`'s instrument) name each collection it tags that a status
-  can tag (`taggableCollections`) by its id alone, under the `featured_collections` terms, so no collection's name,
-  description or members travel in the post's activities. This bounds the wire's content, not who learns of the
-  collection: a local collection's id is under its owner's actor id, which names the owner, and a fetch of it is judged
-  by R45 for the fetcher, the remote account whose stored key the signature names (a key Kopje does not store names
-  none, and the fetch is anonymous), so a server whose user the owner blocks may still read it with another key, its
-  instance actor's included unless the owner blocks that account or its domain, or show its copy to that user. _Enforced
-  (main):_ `collectionFoundSql`, `collectionShownSql`, `collectionListedSql`, `collectionItemShownSql`,
-  `featureApprovalSql`, `featureApprovalReads`, `mayFeatureSql` and `inCollectionsSql` in `src/domain/audience.ts`,
-  `statusFacts`, `noteOf` and `contextOf` (`src/domain/activities.ts`), the account presenter and `presentFor`
-  (`src/domain/accounts.ts`), `src/domain/collections.ts`, `notifiedCollection`, `taggedCollectionsOf` (read by the
-  status presenter's `hydrate` unless `Present.page`, which `pagePresent` in `src/domain/web-pages/site.ts`, oEmbed and
-  `/authorize_interaction` set), `taggableCollections`, `localCollectionUri` and `shownItems`
-  (`src/domain/collection-presenter.ts`), `configuredDomain` and `onConfiguredDomain` (`src/domain/instance-domain.ts`),
-  `isHttpUrlText` and `urlPreprocessed` (`src/platform/http-url.ts`), `registerStoreSql`, `storeSqlView` and
-  `storeDomainRow` (`src/db/sql.ts`), `lint/store-sql-registration.js`, `onDomain` (`src/platform/instance-host.ts`),
-  `collectionPageId`, `collectionDocumentAddress`, `servedCollectionAddress` and `localCollectionKey`
-  (`src/platform/collection-address.ts`, read by the page's route in `src/app/public-pages.tsx`, the
-  `FeaturedCollection`'s in `src/federation/routes.ts`, `namedCollection` and search's `ownCollectionRoute`),
-  `namedCollection`, `namesLocalCollection`, `lookedUpUrl`, `resolvedCollection` and `flaggedCollections`
-  (`src/domain/collections.ts`), `severCollections` (`src/domain/collections.ts`, run by a local block in
-  `src/domain/blocks.ts`), the documents and activities in `src/domain/collection-documents.ts` (served by
-  `src/federation/routes.ts`); `test/collections.test.ts` ("shows a collection and its items only as R45 allows", "asks
-  the member's consent: discoverable, and unlocked or followed, no block either way, local", "lets only the item's
-  account revoke it, which keeps the row and the membership listed"), `test/blocks.test.ts` ("revokes and deletes the
-  collection memberships a block severs", "delivers a block's collection Removes to every follower in bounded rounds
-  (RES-6)"), `test/collection-notifications.test.ts` ("presents the collection to its recipient, with the items R45
-  shows the recipient, on v1 and v2"), `test/feature-approval.test.ts`, `test/federation-collections.test.ts` ("refuses
-  a fetcher the owner blocks or domain-blocks, and an authorization to one its member blocks", "leaves a suspended
-  member out of every document, and its FeaturedItem 404, as REST and the page do", "sends a collection's Add, Update
-  and Remove and its items' Add and Remove to followers and members", "sends the owner's Remove of an item a block or
-  its member's revoke takes out", "keeps an item's Add before the Removes a block and its owner record around it"),
-  `test/policy-oracle.test.ts` , `test-node/policy-boundary.test.ts`, `test/tagged-collections.test.ts` ("shows each
-  viewer the collection and the items R45 shows them", "presents a boost's original and a quote's own and quoted
-  collections", "reads no reference for a page, which presents none, while the API presents them", "presents Y alone,
-  with its uri for the url no writer would store", "leaves out a restored collection whose text reads past its writer's
-  bounds", "leaves out a restored collection whose text is malformed, however wide it decodes", "decides a local
-  collection by its owner's actor id's path, on any host, whatever the username", "leaves out a local collection whose
-  owner is not a local account", "gives a post's slots only to collections a status can tag, before it takes the first
-  four", "builds a local collection's id from its owner's stored actor id on every surface, whatever the host", "names a
-  local collection by the instance's domain, whatever the author's actor id's", "finds a local collection by the uri and
-  url the API returns and by its route, over http and after a domain change", "names a local collection by its id as
-  emitted, or by its route with its owner's username", "names a local collection by a URL exactly when its GET serves
-  it", "tags nothing by text whose scheme has no //, which it shows as text, after a post or an edit", "references no
-  collection by an id whose scheme has no //, as Mastodon reads it", "tags nothing by a local collection's id when no
-  status can tag it, whatever remote row shares the id", "reads the instance's domain once for a post's links", "reads
-  the instance's domain once for a Note's tags", "references a local collection alike from a Note resolved over HTTPS or
-  HTTP", "references a local collection by its route or web page over http, from a Create and an Update", "references a
-  local collection by its id padded past COLLECTION_URI_BYTES by its fragment alone", "neither lists nor tags a remote
-  row whose id is on the instance's origin", "gives a post's slots only to collections whose owner is available, before
-  it takes the first four", "gives no slot to a collection whose restored text is malformed", "names each collection by
-  its id alone, after the other tags, under the featured_collections terms", "lets S's Note name Y alone, by its id",
-  "leaves out a collection whose owner's id is past ACTOR_URI_LIMIT, and references none"), `test/inbox-flag.test.ts`
-  ("names only local collections on the instance's domain, as a status's links do", "attaches no local collection by an
-  object whose scheme has no //, filing the report", "reads the instance's domain once for a Flag's objects"),
-  `test/search-resolution-store-calls.test.ts` ("is answered by the Store's lookup alone, for every address a collection
-  route serves", "answers a collection's address spelled without // with the plain search"),
-  `test/collection-url-spelling.test.ts`, `test/federation-collections.test.ts` ("is answered as its canonical spelling:
-  the page and the FeaturedCollection, 200 and the same body"), `test/instance-domain.test.ts`,
-  `test/status-rows.test.ts` ("decides the tagged collections over an observed handle as the Store does"),
-  `test-node/store-sql-registration.test.ts`, `test-node/tagged-collection-reads.test.ts`.
+  `status_cards`) is enqueued, claimed, recorded and copied only while the status is an original, public or unlisted, by
+  an available author, with no shown attachment and no quote, so no private, direct or limited status's link is ever
+  requested (Mastodon fetches every visibility: `docs/mastodon-deviations.md`, "Link previews"). The hide step of a
+  remote delete, the one place a status loses eligibility, deletes its row. The linked site learns that the instance
+  holds a public status naming it, as a reader would. _Enforced (main):_ `src/domain/audience.ts`,
+  `src/domain/link-cards.ts`, `src/domain/inbox.ts`; `test/link-cards.test.ts` ("enqueues public and unlisted posts
+  only, and resets on a text edit", "enqueues a remote status on creation, resets it on a significant update only, never
+  a private one", "deletes the card with the hide when %i rows are left").
+  - A card is presented only on a public or unlisted status, whatever a row holds, never on a boost's own row or a
+    quoted status, each text and URL judged as decoded; a Note lists the card's URL as a FEP-8967 `Link` only where the
+    card is presented. `missing_attribution` is presented to a signed-in viewer only, `true` only for the card's
+    unverified author. _Enforced (main):_ `src/domain/status-presenter.ts`, `src/domain/activities.ts`;
+    `test/link-cards.test.ts` ("shows no card on a status that is not public or unlisted, even from an imported row",
+    "lists none while the card is pending: the Create at posting, a text edit's Update and an imported row", "shows
+    missing_attribution to a signed-in viewer only, true for the card's unverified author"), `test/trend-links.test.ts`
+    ("shows it to a signed-in viewer at both routes, true for the copy's unverified author only"),
+    `test/policy-oracle.test.ts`, `test-node/policy-boundary.test.ts`.
+- **VIS-33: a collection and its members are shown only as R45 allows.** A collection is found only while its owner is
+  available, shown to a viewer the owner does not block, and listed among the owner's collections only when discoverable
+  or to the owner. A member is shown only while available, accepted (or pending, to the owner) and not blocked by the
+  viewer; an account's memberships (`in_collections`) are listed to it alone. An account is added only with its consent:
+  available, no block either way, and local (discoverable, and unlocked, followed by the owner, or the owner) or remote
+  with a stored `canFeature` granting the owner `automatic` or `manual` (added `pending` with a `FeatureRequest`, ID-6).
+  A member alone revokes its membership, which keeps the row but no longer shows it. `feature_approval.current_user` is
+  the consent rule's answer to the viewer the Store judged the token to be.
+  - _Enforced (main):_ `src/domain/audience.ts`, `src/domain/accounts.ts`, `src/domain/collections.ts`;
+    `test/collections.test.ts` ("shows a collection and its items only as R45 allows", "asks the member's consent:
+    discoverable, and unlocked or followed, no block either way, local", "lets only the item's account revoke it, which
+    keeps the row and the membership listed"), `test/feature-approval.test.ts`, `test/collection-notifications.test.ts`
+    ("presents the collection to its recipient, with the items R45 shows the recipient, on v1 and v2"),
+    `test/policy-oracle.test.ts`, `test-node/policy-boundary.test.ts`.
+  - A local block revokes the blocker's memberships of the blocked account's collections and deletes the blocked
+    account's memberships of the blocker's, as Mastodon's `BlockService#handle_collections`; an inbound `Block` changes
+    no membership, and R45 hides the blocked side's view. _Enforced (main):_ `src/domain/blocks.ts`;
+    `test/blocks.test.ts` ("revokes and deletes the collection memberships a block severs", "delivers a block's
+    collection Removes to every follower in bounded rounds (RES-6)").
+  - A local collection's ActivityPub documents (FEP-7aa9) apply the same rule with the fetcher as viewer, the remote
+    account whose stored key the signature names (unverified: every document is also served unsigned, so a key only
+    narrows the answer): not found to a fetcher the owner blocks or domain-blocks, nor, but for an authorization, while
+    the owner is unavailable; an authorization only while its item is accepted and its member local, available and not
+    blocking the fetcher, never cached. Member lists and counts hold only accepted, available members. Each change is
+    sent, signed by the owner, to the owner's followers and the collection's remote members alone (R23), each after the
+    item's `Add`; a suspension sends none.
+  - _Enforced (main):_ `src/domain/collection-documents.ts`, `src/federation/routes.ts`;
+    `test/federation-collections.test.ts` ("refuses a fetcher the owner blocks or domain-blocks, and an authorization to
+    one its member blocks", "leaves a suspended member out of every document, and its FeaturedItem 404, as REST and the
+    page do", "sends a collection's Add, Update and Remove and its items' Add and Remove to followers and members",
+    "keeps an item's Add before the Removes a block and its owner record around it").
+  - A status's `tagged_collections` are the collections it tags that a status can tag (owner available, `taggable`) and
+    that are shown to the viewer, each with the members shown to the viewer, on an original and a quoted status (a boost
+    presents its original's). A local one counts only while stored as local, owned by a local account, its id on the
+    collection route's path (`ROUTE_USERNAME`); a remote one only while stored as remote, its id valid on its owner's
+    origin and not on the instance's domain, its text within its writer's bounds and well-formed UTF-8. So a restored
+    dump's malformed text is presented nowhere, and a remote row under a local id is neither listed, tagged nor
+    authorized. No public page presents them.
+  - _Enforced (main):_ `src/domain/collection-presenter.ts`, `src/domain/web-pages/site.ts`;
+    `test/tagged-collections.test.ts` ("shows each viewer the collection and the items R45 shows them", "reads no
+    reference for a page, which presents none, while the API presents them", "leaves out a restored collection whose
+    text is malformed, however wide it decodes", "neither lists nor tags a remote row whose id is on the instance's
+    origin", "gives a post's slots only to collections a status can tag, before it takes the first four"),
+    `test-node/tagged-collection-reads.test.ts`.
+  - A local collection's id is built from its owner's stored actor id on every surface, compared with neither the
+    request's host nor the configured one, so it resolves exactly when the owner's actor id does. A search, a link, a
+    Note's tag and a Flag's object name a collection through one resolver: by that id, or by an address the routes serve
+    on the instance's configured domain, never by the request's host; a scheme not followed by `//` names none, as
+    Mastodon's Addressable reads it.
+  - _Enforced (main):_ `src/platform/collection-address.ts`, `src/platform/http-url.ts`,
+    `src/platform/instance-host.ts`; `test/tagged-collections.test.ts` ("builds a local collection's id from its owner's
+    stored actor id on every surface, whatever the host", "names a local collection by a URL exactly when its GET serves
+    it", "references no collection by an id whose scheme has no //, as Mastodon reads it"), `test/inbox-flag.test.ts`
+    ("names only local collections on the instance's domain, as a status's links do"),
+    `test/search-resolution-store-calls.test.ts` ("answers a collection's address spelled without // with the plain
+    search"), `test/collection-url-spelling.test.ts`.
+  - The configured domain is read only from the Store's own SQLite handle, which only `src/store.ts` registers; over any
+    other handle the read throws. `lint/store-sql-registration.js` and `lint/layering.js` enforce who may register or
+    view the handle under `src/` (a module outside `src/` that production code imports is outside the rule; none reaches
+    the registrar today). Only code holding the Store's handle, writing the setting, or patching `Db.prototype` or a
+    builtin can make it answer another. _Enforced (main):_ `src/domain/instance-domain.ts`, `src/db/sql.ts`;
+    `test/instance-domain.test.ts`, `test/status-rows.test.ts` ("decides the tagged collections over an observed handle
+    as the Store does"), `test-node/store-sql-registration.test.ts`.
+  - A local status's ActivityPub forms name each collection it can tag by its id alone, under the `featured_collections`
+    terms, so no collection's name, description or members travel in its activities. This bounds the wire, not who
+    learns of the collection: its id names the owner, and a server whose user the owner blocks may still fetch it with
+    another key, its instance actor's included. _Enforced (main):_ `test/tagged-collections.test.ts` ("names each
+    collection by its id alone, after the other tags, under the featured_collections terms").
 
 ### Authorization (AUTH)
 
