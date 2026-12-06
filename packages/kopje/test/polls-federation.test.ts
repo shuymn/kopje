@@ -321,7 +321,7 @@ describe("a remote Question", () => {
     expect((await api<Poll>(t, `/api/v1/polls/${id}`)).body).toMatchObject({ voted: false, own_votes: [] });
   });
 
-  // RES-2: choices are stored well-formed and cut without splitting a pair, and an edit's snapshot projects them in SQLite.
+  // RES-2: choices are stored well-formed and cut without splitting a pair; an edit snapshots them in SQLite.
   it("snapshots a split pair, and a stored choice of lone surrogates, as fixed points of their projection", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");

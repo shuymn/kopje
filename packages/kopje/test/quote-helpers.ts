@@ -7,11 +7,7 @@ import { BUILD, deferred } from "./helpers";
 import type { RemoteWeb, TestActor } from "./inbox-helpers";
 import { AS, mastodonNote, nextId, type Note, type Setup } from "./inbox-status-helpers";
 
-// Fixtures shared by the quote tests (test/quotes.test.ts, test/quote-requests.test.ts, test/quote-authoring.test.ts,
-// test/quote-interop.test.ts).
-
-// JSON-LD contexts as Kopje's own loader serves them: the preloaded ones, nothing fetched. Independent of the signer
-// under test (federation/ld-sign.ts has its own), so a verification never shares its code.
+// Independent of the signer under test (federation/ld-sign.ts has its own), so a verification never shares its code.
 export const contexts: DocumentLoader = (url) => {
   const document = preloadedContexts[url];
   return document === undefined
@@ -35,8 +31,6 @@ export function quoting(
   });
 }
 
-// `quoted`'s public Note, served (not stored), and `author`'s quote of it with `quoted`'s stamp, served naming
-// `stampTarget` (by default the Note; another status's leaves the quote pending).
 export function quotedPair(t: Setup, author: TestActor, quoted: TestActor, stampTarget?: string) {
   const target = mastodonNote(quoted);
   t.web.serve(target.id, { "@context": AS, ...target });
@@ -57,8 +51,6 @@ export const QUOTE_CONTEXT = [
   },
 ];
 
-// `actor`'s featured collection, an OrderedCollection listing `items` inline, served at the address mastodonActor's
-// document names.
 export function serveFeatured(web: RemoteWeb, actor: TestActor, items: string[]): void {
   web.serve(`${actor.uri}/collections/featured`, {
     "@context": AS,
@@ -90,7 +82,6 @@ export function serveStamp(
 
 const FEP_QUOTE_REQUEST = "https://w3id.org/fep/044f#QuoteRequest";
 
-// `actor`'s QuoteRequest for its status `instrument` (named by id) quoting `object`.
 export function quoteRequest(actor: TestActor, object: string, instrument: string) {
   return {
     "@context": [AS, { QuoteRequest: FEP_QUOTE_REQUEST }],
@@ -102,7 +93,6 @@ export function quoteRequest(actor: TestActor, object: string, instrument: strin
   };
 }
 
-// The quoted author's Accept of our QuoteRequest for the quoting status `quoting` (named by id), with its stamp.
 export function quoteAccept(
   actor: TestActor,
   quoting: string,
@@ -120,7 +110,6 @@ export function quoteAccept(
   };
 }
 
-// The quoted author's Reject of our QuoteRequest for the quoting status `quoting` (named by id).
 export function quoteReject(actor: TestActor, quoting: string, extra: Record<string, unknown> = {}) {
   return {
     "@context": [AS, { QuoteRequest: FEP_QUOTE_REQUEST }],
@@ -132,8 +121,6 @@ export function quoteReject(actor: TestActor, quoting: string, extra: Record<str
   };
 }
 
-// A promise and the function that resolves it: a gate, or the point a gated call reports reaching.
-// A host check that holds every delivery of the round (after the claim, before confirmation) until released.
 export function gatedHost() {
   const reached = deferred();
   const release = deferred();
@@ -145,7 +132,6 @@ export function gatedHost() {
   return { resolveHost, reached: reached.promise, release: release.resolve };
 }
 
-// A fetch that answers every POST 202 and records its URL, in order.
 export function recordingFetch() {
   const sent: string[] = [];
   const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -157,8 +143,6 @@ export function recordingFetch() {
 
 export type RoundDeps = Parameters<typeof deliveryRound>[1];
 
-// What a delivery round needs, over `store`: the caller's fetch and clock, any host allowed, and lease tokens of its
-// own (`prefix`-1, -2, ...).
 export function deliveryDeps(
   store: () => StoreStub,
   fetch: typeof globalThis.fetch,
