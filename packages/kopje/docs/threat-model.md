@@ -4471,7 +4471,8 @@ answer that presents statuses at most `STATUS_ANSWER_BYTES` (RES-3), since every
 Chunks. An answer's statuses are read in chunks whose row heap is planned within `PAGE_CHUNKS` (pages, contexts, search
 and lookups) or `LARGE_ITEM_CHUNKS` (grouped notifications and admin reports). A chunk's rows are metered at its target,
 past the cap by at most the row that passed it (at most 1.20 MB, measured: a poll of 100 choices of 1,000 escaped
-characters); SQLite's caches and garbage awaiting collection are not bounded by it (`src/domain/status-rows.ts`;
+characters); a chunk past the cap is dropped, logged (`kopje.presenter.row-cap-exceeded`) and read one status at a
+time. SQLite's caches and garbage awaiting collection are not bounded by it (`src/domain/status-rows.ts`;
 `test/status-rows.test.ts`).
 
 Peaks, as `test/status-bounds.test.ts` computes them per column: an item's rows are the most heap any fill gives each
