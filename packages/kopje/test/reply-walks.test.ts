@@ -55,9 +55,8 @@ import {
   withReplies,
 } from "./reply-walk-helpers";
 
-// The Store's side of the walks of remote replies collections (domain/reply-walks.ts): claims, ends, charges and the
-// bounds of a walk at their caps (RES-6), the statements' plans, and one completion's whole transaction. The thread
-// cases and the rounds end to end are in reply-walk-rounds.test.ts. The Store's clock is the faked Date.
+// RES-6. The thread cases and the rounds end to end are in reply-walk-rounds.test.ts. The Store's clock is the faked
+// Date.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -70,7 +69,7 @@ afterEach(() => {
 
 const OTHER_ORIGIN = "https://other.example";
 
-// The root author on mastodon.example; bob on other.example, known (dave follows him), so that no step needs him.
+// bob is known (dave follows him), so no step needs him.
 async function world() {
   const t = await setup();
   const root = await mastodonActor(t.web, "root");
@@ -79,7 +78,6 @@ async function world() {
   return { t, root, bob };
 }
 
-// The root `note`, served as given, stored by its delivered Create, and a walk of it started at the Store's time.
 async function walking(t: Setup, root: TestActor, note: Note): Promise<string> {
   serveNote(t.web, note);
   const id = await storedRoot(t, root, note);
@@ -89,8 +87,6 @@ async function walking(t: Setup, root: TestActor, note: Note): Promise<string> {
 
 let refreshes = 0;
 
-// Walk rows of roots no status holds (ids from 9…), as given: queued at `queued`, due at `due` or finished at
-// `finished`, leased with `token`.
 async function walkRows(
   store: StoreStub,
   rows: readonly { id: string; queued: number; due?: number; finished?: number; token?: string }[],
@@ -116,7 +112,6 @@ describe("claims", () => {
       t.store,
       Array.from({ length: 150 }, (_, i) => ({ id: goneRoot(i), queued: 0, finished: NOW - REFRESH_FINISHED_MS })),
     );
-    // Kept: finished a millisecond later.
     await walkRows(
       t.store,
       Array.from({ length: 10 }, (_, i) => ({
@@ -148,7 +143,7 @@ describe("claims", () => {
     expect(claim).toMatchObject({ statusId: id, step: { uri: note.id, stage: "status" }, pending: false });
     expect(await sql(t.store, "SELECT status_id FROM reply_walks")).toEqual([{ status_id: id }]);
     expect(await count(t, "SELECT count(*) AS n FROM reply_walk_nodes WHERE status_id = ?", goneRoot(1))).toBe(0);
-    // Started a millisecond later, it runs: claimed (its root qualifies again below).
+    // Its root qualifies again below.
     await sql(
       t.store,
       "UPDATE reply_walks SET queued_at = ?1, due_at = ?2, token = NULL WHERE status_id = ?3",
@@ -180,7 +175,7 @@ describe("claims", () => {
     const note = mastodonNote(root);
     const replies = Array.from({ length: 20 }, () => reply(t.web, bob, note.id).id);
     const id = await walking(t, root, withReplies(t.web, note, replies));
-    // A claim, then the walk due again as a round that died would leave it once its lease ended.
+    // As a round that died would leave it once its lease ended.
     expect(await t.store.claimReplyWalk(BUILD)).toMatchObject({ statusId: id });
     await sql(t.store, "UPDATE reply_walks SET token = NULL, due_at = ?1 WHERE status_id = ?2", NOW, id);
     const rootAuthor = (
@@ -250,8 +245,6 @@ describe("claims", () => {
   });
 });
 
-// `count` pages of the root's replies, chained by next, each listing the item `item(i)`: the Note's replies name the
-// first by URI.
 function pageChain(t: Setup, note: Note, count: number, items: (i: number) => string[]): (i: number) => string {
   const collection = `${note.id}/replies`;
   const page = (i: number) => `${collection}?page=${i}`;
@@ -271,7 +264,7 @@ function pageChain(t: Setup, note: Note, count: number, items: (i: number) => st
 
 const missing = (name: string) => `${OTHER_ORIGIN}/users/bob/statuses/${name}`;
 
-// The Store with completeReplyStep refused (StoreUnavailableError, as in maintenance) for the steps `drop` picks.
+// StoreUnavailableError, as in maintenance.
 function droppingStore(store: StoreStub, drop: (input: ReplyStepInput) => boolean): StoreStub {
   return new Proxy(store, {
     get: (target, name) => {
@@ -289,8 +282,6 @@ function droppingStore(store: StoreStub, drop: (input: ReplyStepInput) => boolea
 }
 
 describe("completions", () => {
-  // A walk of a root claimed, its status step completed naming its replies' first page by URI: `complete` completes a
-  // step under the claim, more to follow; `state` reads the walk's row and nodes.
   async function atPage() {
     const { t, root } = await world();
     const note = mastodonNote(root);
@@ -321,7 +312,7 @@ describe("completions", () => {
     const again = await complete(step, read);
     expect(again.next).toEqual({ ...step, skip: 2, handout: 3 });
     const before = await state();
-    // The first reading's completion, repeated (a retried call): the node reads that page past it now.
+    // A retried call: the node reads that page past it now.
     expect(await complete(step, read)).toEqual(done);
     expect(await state()).toEqual(before);
   });
@@ -329,7 +320,6 @@ describe("completions", () => {
   it("applies a page's completion once when the page names itself next: repeated, it changes nothing", async () => {
     const { page, complete, step, state } = await atPage();
     const again = await complete(step, naming(page("p")));
-    // The same node, document and skip, handed out again under the next number.
     expect(again.next).toEqual({ ...step, handout: 3 });
     const before = await state();
     expect(before.walk).toMatchObject({ pages: 2, handouts: 3, handout: 3 });
@@ -359,10 +349,8 @@ describe("completions", () => {
     expect(retry.next).toEqual({ ...step, handout: 3 });
     const before = await state();
     expect(before.nodes).toEqual([expect.objectContaining({ state: 0, attempts: NODE_ATTEMPTS })]);
-    // Applied again, it would end the node, its attempts spent, and finish the walk.
     expect(await complete(step, { kind: "transient" })).toEqual(done);
     expect(await state()).toEqual(before);
-    // The awaited one is still applied.
     expect(await complete(retry.next!, naming(page("q")))).toMatchObject({ done: false });
   });
 
@@ -402,7 +390,6 @@ describe("a status step's parent", () => {
           replies: { entries, from: 0, next: null },
         },
       });
-    // A node left pending after them keeps the walk running.
     const atLocal = await complete(claim.step, note, [local.id, later.id, missing("tail")]);
     const atLater = await complete(atLocal.next!, local);
     expect((await complete(atLater.next!, later)).next).toMatchObject({ uri: missing("tail") });
@@ -430,7 +417,7 @@ describe("the bounds of a walk at their caps", () => {
       expect(await walkRow(t.store, id)).toMatchObject({ nodes: WALK_STATUSES, pages: 1, finished_at: NOW });
       expect(fetches(t, item(WALK_STATUSES - 2))).toBe(1);
       expect(fetches(t, item(WALK_STATUSES - 1))).toBe(0);
-      // The full walk's reading of the collection ends there: the next pages are never requested.
+      // The next pages are never requested.
       expect([fetches(t, page(2)), fetches(t, page(3))]).toEqual([0, 0]);
     },
   );
@@ -458,7 +445,7 @@ describe("the bounds of a walk at their caps", () => {
       const note = mastodonNote(root);
       const page = pageChain(t, note, WALK_PAGES + 1, (i) => [missing(`p${i}`)]);
       const id = await walking(t, root, note);
-      // Each page's first completion is refused, the round dying after its fetch; the walk is claimed after the lease.
+      // The round dies after its fetch; the walk is claimed after the lease.
       const dropped = new Set<string>();
       const dropping = droppingStore(t.store, (input) => {
         if (input.step.stage !== "page" || dropped.has(input.step.fetch)) {
@@ -488,7 +475,7 @@ describe("the bounds of a walk at their caps", () => {
     },
   );
 
-  // The root R lists X₁ … X₁₉₈ before their parent P, which replies to R: 200 nodes.
+  // X₁ … X₁₉₈ listed before their parent P, which replies to R: 200 nodes.
   function listedBeforeParent(t: Setup, root: TestActor, bob: TestActor) {
     const note = mastodonNote(root);
     const p = reply(t.web, bob, note.id);
@@ -519,9 +506,8 @@ describe("the bounds of a walk at their caps", () => {
     async () => {
       const { t, root } = await world();
       const note = mastodonNote(root);
-      // Every node at its attempts and every page charged: the root's collection is a chain of WALK_PAGES + 1 pages by
-      // URI, the first WALK_PAGES listing the WALK_STATUSES - 1 items that fill the walk, two a page; the root and every
-      // item fail once (5xx) before they are read, the items then answering 404.
+      // The root's collection is a chain of WALK_PAGES + 1 pages, the first WALK_PAGES listing the items that fill the walk;
+      // every node fails once (5xx) before it is read.
       const items = Array.from({ length: WALK_STATUSES - 1 }, (_, i) => missing(`c${i}`));
       const page = pageChain(t, note, WALK_PAGES + 1, (i) => items.slice((i - 1) * 2, i * 2));
       const flaky = new Set([note.id, ...items]);
@@ -546,7 +532,7 @@ describe("the bounds of a walk at their caps", () => {
       expect(fetches(t, page(WALK_PAGES + 1))).toBe(0);
       const handOuts = statusFetches.reduce((a, b) => a + b, 0) + pageFetches;
       expect(handOuts).toBe(NODE_ATTEMPTS * WALK_STATUSES + WALK_PAGES);
-      // No author to fetch (bob is known): each hand-out made one request, within REQUEST_MAX_FETCHES.
+      // bob is known: each hand-out made one request, within REQUEST_MAX_FETCHES.
       expect(t.web.fetched.length - before).toBe(handOuts);
       expect(t.web.fetched.length - before).toBeLessThanOrEqual(handOuts * REQUEST_MAX_FETCHES);
       expect(await walkRow(t.store, id)).toMatchObject({ nodes: WALK_STATUSES, pages: WALK_PAGES, finished_at: NOW });
@@ -577,7 +563,6 @@ describe("the bounds of a walk at their caps", () => {
     const entries = carried?.kind === "replies" ? carried.replies.entries : [];
     expect(entries).toEqual(ids.slice(0, REPLY_READ_ENTRIES));
     expect(JSON.stringify(entries).length).toBeLessThanOrEqual(REPLY_READ_ENTRIES * (STATUS_URI_LIMIT + 3));
-    // The walk is full (its root and 199 of them), so the page's reading ends there, its tail not read again.
     expect((await walkRow(t.store, id))?.nodes).toBe(WALK_STATUSES);
     const skips = counting.records
       .filter((record) => record.name === "completeReplyStep")
@@ -594,7 +579,6 @@ describe("plans (RES-7)", () => {
     const id = await storedRoot(t, root, note);
     const p = mastodonNote(bob, { inReplyTo: note.id });
     expect(await t.post(bob, create(bob, p))).toBe(202);
-    // The walk: its root read, P pending, 150 nodes deferred on P and 48 ended.
     await sql(
       t.store,
       `INSERT INTO reply_walks (status_id, kind, refresh_id, queued_at, due_at, next_seq, nodes)
@@ -616,8 +600,7 @@ describe("plans (RES-7)", () => {
       p.id,
     );
     await sql(t.store, "ANALYZE");
-    // Growth the statistics never saw: 10,000 walks finished recently, 150 finished long ago, 5,000 leased ahead,
-    // and 3,000 nodes of 15 of those, half deferred on P's URI too.
+    // Growth the statistics never saw.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 15150)
@@ -658,11 +641,9 @@ describe("plans (RES-7)", () => {
       expect(scansOf(plan, TABLES), query).toEqual([]);
     }
     const rowsOf = (pattern: RegExp) => statements.filter((s) => pattern.test(s.query)).map((s) => s.rows);
-    // The prune: 100 entries of reply_walks_finished, each row deleted by key with its nodes' (none) seek.
     expect(rowsOf(/^DELETE FROM reply_walks INDEXED/)).toEqual([expect.any(Number)]);
     expect(rowsOf(/^DELETE FROM reply_walks INDEXED/)[0]).toBeLessThanOrEqual(5 * WALK_PRUNE_BATCH);
-    // The return of P's 150 deferred nodes reads them alone (and the entry past them), not the other walks' 1,500
-    // deferred on the same URI.
+    // Not the other walks' 1,500 deferred on the same URI.
     expect(rowsOf(/INDEXED BY reply_walk_nodes_parent/)).toEqual([150 + 1]);
     // Every other statement seeks a key or the head of a range: at most two rows.
     const rest = statements.filter((s) => !/^DELETE FROM reply_walks INDEXED|reply_walk_nodes_parent/.test(s.query));
@@ -676,12 +657,8 @@ describe("plans (RES-7)", () => {
 });
 
 describe("a completion's transaction (RES-4)", () => {
-  // A reply W by a new author, erin, published at `published` and tagging both local accounts, that embeds erin's own
-  // quoted status Q, alike and published a second before W (so Q's id is lower, whatever the ids' random bits); 100
-  // nodes deferred on W before it, and W's first page listing 98 new items, so that the walk holds WALK_STATUSES nodes
-  // once W is read. The completion that stores W (its step's second, with the author) is measured: rows changed
-  // (total_changes(), triggers and cascades included), the rows written to the walk's tables, and the notifications
-  // inserted. The rounds stop there.
+  // Q is published a second before W, so its id is lower whatever the ids' random bits; 100 nodes deferred on W and 98
+  // new items fill the walk once W is read.
   async function measured(published: number) {
     const t = await setup();
     const root = await mastodonActor(t.web, "root");
@@ -749,11 +726,7 @@ describe("a completion's transaction (RES-4)", () => {
         expect(await storedOf(t.store, [w.id, q.id])).toEqual([w.id, q.id]);
         expect((await walkRow(t.store, id))?.nodes).toBe(WALK_STATUSES);
       }
-      // The walk's statements, each writing one row by its key: 98 items inserted; W made valid at its depth, the 100
-      // nodes deferred on it returned, W ended (scan-due: it read its page) and the next node charged: within
-      // WALK_STATUSES inserts and 2 × WALK_STATUSES updates; the walk's counters once; and the root's debts of W paid,
-      // its row debt at its status stage's end and its collection debt at its reading's end (none held here: they
-      // delete nothing), at most two (#1607 D12).
+      // Within WALK_STATUSES inserts and 2 × WALK_STATUSES updates, the walk's counters once, and at most two debts paid.
       for (const { out } of [stale, fresh]) {
         expect(out.walk).toEqual({
           "INSERT INTO reply_walk_nodes": 98,
@@ -764,14 +737,11 @@ describe("a completion's transaction (RES-4)", () => {
         expect(out.walk["INSERT INTO reply_walk_nodes"]).toBeLessThanOrEqual(WALK_STATUSES);
         expect(out.walk["UPDATE reply_walk_nodes"]).toBeLessThanOrEqual(2 * WALK_STATUSES);
       }
-      // Notifications only within the real-time window: W's and Q's mentions of alice and dave, one notify each, each
-      // within #1582's per-mention figure of 7 rows (no push subscription, no subscriber: erin is new).
+      // Only within the real-time window; each notify within the per-mention figure of 7 rows.
       expect([stale.out.inserts, fresh.out.inserts]).toEqual([0, 4]);
       expect(fresh.out.changes - stale.out.changes).toBeGreaterThan(0);
       expect(fresh.out.changes - stale.out.changes).toBeLessThanOrEqual(4 * 7);
-      // The rest, the same in both: the walk's rows above and what the two statuses' and erin's stores write for any
-      // fetched status (rows, mentions, the quote, the account and its feature policy, and the triggers' counters;
-      // erin's last status moves to W only, Q's id being lower).
+      // erin's last status moves to W only, Q's id being lower.
       const walkRows = Object.entries(stale.out.walk)
         .filter(([write]) => write !== "DELETE FROM reply_walk_debts")
         .reduce((a, [, n]) => a + n, 0);
