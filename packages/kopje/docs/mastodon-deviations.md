@@ -3047,21 +3047,21 @@ and RES-2 in [threat-model.md](threat-model.md))
   context without ActivityStreams; and one naming a context URL twice or carrying more than four proofs. Every body
   Mastodon 4.6.11, 4.7.5, 4.7.7 and 5.0.0 and Fedify 2.4.5 send in the captures passes, and so does each release's
   actor context from 3.5.0 to 4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted, 2026-11-17.
-- Kopje reads an LD-signed activity as Mastodon 4.7 does, with `patch_for_forwarding!` (above). Mastodon 5.0 removed
-  the patch (`app/helpers/json_ld_helper.rb`, `app/services/activitypub/process_activity_service.rb` at v5.0.0), so
-  that its handlers read the compaction itself, a one-element array as its element. In these forms, each given as a
-  one-element array, Mastodon 5.0 applies an LD-signed activity at its inbox where Kopje refuses it: the activity's
-  `type`; the `object` of a `Follow`, `Block`, `Like`, `Announce`, `Add`, `Remove`, `QuoteRequest`, `Undo` or `Reject`;
-  an `Add`'s or `Remove`'s `target` or a `QuoteRequest`'s `instrument`; or the `object` or `type` of the `Block` an
-  `Undo` names. Of a status, Mastodon 5.0 stores such a `content`, `summary` or `name` as its text, where Kopje stores
-  none, and such an `inReplyTo` as the reply's parent, where Kopje stores the reply without one. Mastodon 5.0 reads
-  such a `Move` target and fetches it (`app/lib/activitypub/activity/move.rb`), where Kopje reads none. A `Delete` whose
-  `object` is such an array, Mastodon 5.0's job would apply, but its inbox raises on the body before it queues the job
-  (`app/controllers/activitypub/inboxes_controller.rb`, `unknown_affected_account?`), so that it applies nothing, as
-  Kopje does. The reverse for a `Question` whose `oneOf` is one option: Kopje stores the poll, where Mastodon 5.0's job
-  raises. The captured payloads of Mastodon 4.6.11, 4.7.5, 4.7.7 and 5.0.0 and of Fedify 2.4.5 and 2.4.6 include none
-  of these forms (`test/fixtures/ld-signed/`, each body read by Mastodon 5.0.0 beside 4.7.7's reading;
-  `test/inbox-signed-forms.test.ts`). Accepted, 2026-12-06.
+- Kopje reads an LD-signed activity as Mastodon 4.7 does, with `patch_for_forwarding!` (above). Mastodon 5.0 removed the
+  patch (`app/helpers/json_ld_helper.rb`, `app/services/activitypub/process_activity_service.rb` at v5.0.0), so that its
+  handlers read the compaction itself, a one-element array as its element. In these forms, each given as a one-element
+  array, Mastodon 5.0 applies an LD-signed activity at its inbox where Kopje refuses it: the activity's `type`; the
+  `object` of a `Follow`, `Block`, `Like`, `Announce`, `Add`, `Remove`, `QuoteRequest`, `Undo` or `Reject`; an `Add`'s
+  or `Remove`'s `target` or a `QuoteRequest`'s `instrument`; or the `object` or `type` of the `Block` an `Undo` names.
+  Of a status, Mastodon 5.0 stores such a `content`, `summary` or `name` as its text, where Kopje stores none, and such
+  an `inReplyTo` as the reply's parent, where Kopje stores the reply without one. Mastodon 5.0 reads such a `Move`
+  target and fetches it (`app/lib/activitypub/activity/move.rb`), where Kopje reads none. A `Delete` typed by that plain
+  name on the wire (not `as:Delete` or its IRI) whose `object` is such an array, Mastodon 5.0's job would apply, but its
+  inbox raises on the body before it queues the job (`app/controllers/activitypub/inboxes_controller.rb`,
+  `unknown_affected_account?`), so that it applies nothing, as Kopje does. The reverse for a `Question` whose `oneOf` is
+  one option: Kopje stores the poll, where Mastodon 5.0's job raises. The captured payloads of Mastodon 4.6.11, 4.7.5,
+  4.7.7 and 5.0.0 and of Fedify 2.4.5 and 2.4.6 include none of these forms (`test/fixtures/ld-signed/`, each body read
+  by Mastodon 5.0.0 beside 4.7.7's reading; `test/inbox-signed-forms.test.ts`). Accepted, 2026-12-06.
 - An `Update(Person)` that carries a Linked Data signature and whose context leaves `featuredCollections` undefined
   (Mastodon before 4.6.12 and 4.7.6 names the member in an actor's document with no definition) is read as Mastodon
   4.7.7 reads it: the compaction writes the member as a blank node's name, which neither reads (mastodon#41728).
