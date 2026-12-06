@@ -233,8 +233,8 @@ from 1 to 1024 (the recorded size of the served image; the actual files are chec
 which a restore runs). A `shortcode` is 2 to 128 ASCII characters of `A-Z a-z 0-9 _`, one per enabled emoji; `category`
 is NULL or 1 to 256 bytes with no NUL, no C0 control and no DEL, and at most 64 SQLite characters (a stored-bytes bound:
 a value that is not well-formed UTF-8 is judged again as decoded when it is presented, and left out if it does not
-pass); `visible_in_picker` and `disabled` are 0 or 1; `created_at` is `YYYY-MM-DDTHH:MM:SS.sssZ` with an hour of 00 to 23.
-At most 1,000 rows have `disabled` 0. The table comes after `media_attachments`.
+pass); `visible_in_picker` and `disabled` are 0 or 1; `created_at` is `YYYY-MM-DDTHH:MM:SS.sssZ` with an hour of
+00 to 23. At most 1,000 rows have `disabled` 0. The table comes after `media_attachments`.
 
 An announcement is a row of `announcements` (migration `0056_announcements`): an 18-digit `id`; `text` of 1 to 10,000
 UTF-8 bytes with no NUL and not blank in SQLite's ASCII sense; `starts_at` and `ends_at` both NULL or both set, the end
