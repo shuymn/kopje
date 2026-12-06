@@ -536,7 +536,7 @@ describe("how the embedded actor is read (D3)", () => {
     const contexts = names.map((name) => servedContext(t, name, hops[name]!));
     const update = updateOf(bob, embedded(bob, { preferredUsername: "robert", name: "contexts" }), [AS, ...contexts]);
     expect(await t.post(bob, update)).toBe(202);
-    expect(t.web.fetched.filter((url) => url.startsWith(CONTEXTS))).toEqual([]);
+    expect(t.web.fetched.filter((url) => new URL(url).origin === CONTEXTS)).toEqual([]);
     expect(t.web.fetched).toContain(webfingerUrl("robert", "mastodon.example"));
     expect(await row(t, bob.uri)).toMatchObject({ username: "robert", display_name: "contexts" });
   });
