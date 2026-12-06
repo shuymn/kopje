@@ -21,14 +21,9 @@ import { noteQuote } from "./quotes";
 import { MAX_REMOTE_OPTION_LENGTH, MAX_REMOTE_OPTIONS, pollOptionsSql } from "./status-bounds";
 import { currentVotesSql } from "./status-rows";
 
-// Polls (Mastodon 4.5's Poll, PollVote, VoteService, Api::V1::PollsController and Polls::VotesController,
-// REST::PollSerializer and PollExpirationNotifyWorker). A poll belongs to its status, local or remote, and its API id
-// is its status's. Its counts are kept as votes are cast (or as a remote server reports them) and never recounted on
-// read. Who votes is decided by the policy module (R27, mayVoteSql: whoever may see the status by itself and does not
-// block its author); this module alone reads poll_votes (poll-presenter.ts only presents a viewer's own, and
-// status-rows.ts counts them for R), and shows only counts and a viewer's own votes, never who voted. The cron ends
-// polls (the 'poll' notification to a local author and to local voters, once) and sends the Update of a local poll's
-// counts, debounced, in bounded rounds.
+// Polls (Mastodon 4.5's Poll, PollVote, VoteService, the polls controllers, REST::PollSerializer and
+// PollExpirationNotifyWorker). Who votes is R27; this module alone reads poll_votes, and shows only counts and a
+// viewer's own votes, never who voted.
 
 // PollOptionsValidator and PollExpirationValidator: the limits of a local poll, as the instance entity advertises them.
 export const MAX_OPTIONS = 4;
@@ -37,16 +32,14 @@ export const MIN_EXPIRATION_S = 5 * 60;
 // Rails' 1.month.
 export const MAX_EXPIRATION_S = 2_629_746;
 
-// A remote poll keeps at most this many choices, each cut to this many code units (RES-4; Mastodon's PollParser
-// keeps 500 choices, whole). The length holds Mastodon's 50 grapheme clusters at 20 code units each (an emoji tag
-// sequence takes 14) and Misskey's 50 code units, so a choice either server allows is kept whole.
+// RES-4, where Mastodon's PollParser keeps 500 choices, whole. The length holds Mastodon's 50 grapheme clusters at 20
+// code units each and Misskey's 50 code units, so a choice either server allows is kept whole.
 export { MAX_REMOTE_OPTION_LENGTH, MAX_REMOTE_OPTIONS };
 
-// VoteService#distribute_poll!: the Update of a local poll's counts waits this long after a vote, and one Update
-// carries every vote cast meanwhile.
+// VoteService#distribute_poll!: one Update carries every vote cast meanwhile.
 export const UPDATE_DELAY_MS = 3 * 60 * 1000;
 
-// At most this many polls are ended, and this many Updates of counts recorded, per cron run (RES-6).
+// RES-6.
 export const POLL_ROUND = 25;
 
 export type PollRequest = {
@@ -56,9 +49,7 @@ export type PollRequest = {
   hideTotals?: boolean | undefined;
 };
 
-// A local poll as it is checked and written: its choices, its duration in seconds and its options; `sent`, what an
-// edit compares with the stored poll (editPoll): the choices as the request sent them (within its read cap), and
-// poll[multiple] as Rails casts it (undefined for absent or blank, Rails' nil).
+// `sent` is what an edit compares with the stored poll: the choices as sent and poll[multiple] as Rails casts it.
 export type PollInput = {
   options: string[];
   expiresIn: number;
@@ -70,7 +61,6 @@ type PollSent = { options: string[]; multiple: boolean | undefined };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-// Whether `value` has more than `max` grapheme clusters, counting no further than that.
 function longerThan(value: string, max: number): boolean {
   if (value.length <= max) {
     return false;
@@ -78,10 +68,8 @@ function longerThan(value: string, max: number): boolean {
   return yieldsMoreThan(graphemes.segment(value), max);
 }
 
-// The poll of a post as Mastodon's Poll validates it, with its messages in its order (Choices and Deadline are its
-// names for options and expires_at): the choices stripped and the blank ones dropped, then present, more than one, at
-// most MAX_OPTIONS, each at most MAX_OPTION_CHARS grapheme clusters, no two alike; the duration present (expires_in,
-// read as Ruby's to_i) and between MIN_EXPIRATION_S and MAX_EXPIRATION_S.
+// Mastodon's Poll validations, with its messages in its order (Choices and Deadline are its names for options and
+// expires_at).
 export function checkPoll(request: PollRequest): PollInput | { error: string } {
   // Poll#prepare_options (options.map(&:strip).compact_blank) and Expireable#expires_in= (interval.present?).
   const options = request.options.map(rubyStrip).filter((option) => !railsBlank(option));
@@ -128,9 +116,6 @@ export function isPollInput(value: PollInput | { error: string }): value is Poll
   return !("error" in value);
 }
 
-// ---- Writing a local poll (statuses.ts).
-
-// The poll of a new local status, ending `expiresIn` seconds after `now`.
 export function writePoll(db: Db, statusId: string, poll: PollInput, now: number): void {
   db.run(
     `INSERT INTO polls (status_id, options, tallies, multiple, hide_totals, expires_at, votes_count, voters_count,
@@ -146,12 +131,10 @@ export function writePoll(db: Db, statusId: string, poll: PollInput, now: number
   );
 }
 
-// Poll#reset_votes!, bounded: the poll moves to its next generation, so the votes cast so far no longer count or show,
-// and its counts start again; the older votes are swept in bounded batches (sweepStaleVotes, deleteStatusWithin). With
-// `removed`, the poll is also no poll any more for every read until an edit adds one again.
+// Poll#reset_votes!, bounded: the poll moves to its next generation, and the older votes are swept in batches
+// (sweepStaleVotes).
 function resetPoll(db: Db, statusId: string, removed: boolean): void {
-  // The 'poll' notifications of the poll it replaces go with it (Mastodon destroys a poll's notifications with the
-  // poll), so the next poll's end notifies again; at most one per local account.
+  // Mastodon destroys a poll's notifications with the poll, so the next poll's end notifies again.
   db.run("DELETE FROM notifications WHERE status_id = ? AND type = 'poll'", statusId);
   const row = db.first<{ exact: number }>(
     `UPDATE polls SET generation = generation + 1, stale = 1, removed = ?2, votes_count = 0,
@@ -165,12 +148,8 @@ function resetPoll(db: Db, statusId: string, removed: boolean): void {
   requireExactIncrement(row?.exact ?? 1, "a poll's generation");
 }
 
-// The poll of a status, with what a change of it compares: `same_options` is 1 when the stored choices are the array
-// `sent`, as Ruby's Array#== compares two arrays of strings (as many, each an equal string). It decodes the stored
-// array (json_each), whatever JSON spelling stores it (an import keeps its own), and compares bytes, so a stored
-// element that is not a string, or a string of other bytes, equals no sent choice. Neither side is stripped. Each
-// stored element is matched with the sent one at its index (`->>` with an integer reads `$[n]`), so the walk is the
-// stored array's, not a join of both.
+// `same_options` compares the stored choices with `sent` as Ruby's Array#== compares arrays of strings: by bytes,
+// neither side stripped, whatever JSON spelling stores them (an import keeps its own).
 function livePoll(db: Db, statusId: string, sent: readonly string[]) {
   return db.first<{ multiple: number; removed: number; same_options: number }>(
     `SELECT multiple, removed, json_array_length(options) = json_array_length(?2) AND NOT EXISTS (
@@ -182,12 +161,8 @@ function livePoll(db: Db, statusId: string, sent: readonly string[]) {
   );
 }
 
-// UpdateStatusService#update_poll! for an edit of a local status: a poll sent replaces the status's (its end moves to
-// `expiresIn` from now); none removes it. The votes cast are dropped as Mastodon 4.7.5 drops them
-// (update_status_service.rb:94): when the choices as sent, before Poll#prepare_options strips them, are not the stored
-// ones, or when poll[multiple] cast as Rails casts it is not the stored value, nil (absent or blank) included. A
-// request's choices are read up to one past the most a poll stores (MAX_POLL_OPTIONS_READ), so a longer list, unequal
-// in Mastodon, is unequal here too.
+// UpdateStatusService#update_poll!: the votes cast are dropped as Mastodon 4.7.5 drops them
+// (update_status_service.rb:94), comparing the choices as sent, before Poll#prepare_options strips them.
 export function editPoll(db: Db, statusId: string, poll: PollInput | null, now: number): void {
   const row = livePoll(db, statusId, poll?.sent.options ?? []);
   const previous = row?.removed === 0 ? row : undefined;
@@ -202,7 +177,6 @@ export function editPoll(db: Db, statusId: string, poll: PollInput | null, now: 
     return;
   }
   const expiresAt = iso(now + poll.expiresIn * 1000);
-  // A poll added again where one was removed starts from the removal's reset.
   const reset =
     previous !== undefined &&
     (previous.same_options !== 1 ||
@@ -211,7 +185,7 @@ export function editPoll(db: Db, statusId: string, poll: PollInput | null, now: 
   if (reset) {
     resetPoll(db, statusId, false);
   }
-  // A poll that ends later again is ended again by the cron (PollExpirationNotifyWorker, queued anew).
+  // PollExpirationNotifyWorker, queued anew.
   db.run(
     `UPDATE polls SET options = ?2, multiple = ?3, hide_totals = ?4, expires_at = ?5, removed = 0,
 			ended = CASE WHEN ?5 > ?6 OR removed = 1 THEN 0 ELSE ended END,
@@ -228,8 +202,6 @@ export function editPoll(db: Db, statusId: string, poll: PollInput | null, now: 
   );
 }
 
-// Deletes at most `limit` votes of past generations, of polls marked stale, through the stale polls' index and each
-// poll's (poll, generation) index; a poll with none left is no longer stale. How many votes it deleted.
 export function sweepStaleVotes(db: Db, limit: number): number {
   let left = limit;
   const polls = db.all<{ status_id: string; generation: string }>(
@@ -264,7 +236,6 @@ export function sweepStaleVotes(db: Db, limit: number): number {
   return limit - left;
 }
 
-// The choices of a status's poll as reads present them (pollOptionsSql): a JSON array, or null when it has none.
 export function pollOptionsJson(db: Db, statusId: string): string | null {
   return (
     db.first<{ options: string }>(
@@ -274,37 +245,21 @@ export function pollOptionsJson(db: Db, statusId: string): string | null {
   );
 }
 
-// ---- Presenting.
-
-// The status of the poll `id` if the viewer may see it (R3, viewableStatusId), or null; whether it has a live poll is
-// for the caller's read of it (presentPolls, votedPoll) to say.
 function viewablePoll(db: Db, viewerId: string | null, id: string): string | null {
   const statusId = resolveApiId(db, "statuses", id);
   return statusId === null ? null : viewableStatusId(db, viewerId, statusId);
 }
 
-// ---- Refreshing a remote poll on read (#1655; Api::V1::PollsController#refresh_poll).
-
-// Poll::MAKE_FETCH_HAPPEN: a remote poll is fetched again only once more than this has passed since its last applied
-// Update, and here also since its last refresh attempt.
+// Poll::MAKE_FETCH_HAPPEN, applied here also to the last refresh attempt.
 const MAKE_FETCH_HAPPEN_MS = 60_000;
 
-// The ISO time of the integer ms `ms` (0 or more, within year 9999), in the 24-byte form polls.expires_at holds, by
-// integer arithmetic so that it equals JavaScript's toISOString.
+// By integer arithmetic, so that it equals JavaScript's toISOString in the 24-byte form polls.expires_at holds.
 function isoOfMsSql(ms: string): string {
   return `(strftime('%Y-%m-%dT%H:%M:%S', ${ms} / 1000, 'unixepoch') || '.' || printf('%03d', ${ms} % 1000) || 'Z')`;
 }
 
-// P1: whether the live poll `p` is due for a refresh at the Store's time `now` (both SQL), Mastodon 4.7.5's
-// Poll#possibly_stale? (poll.rb:55-57,113-119) with one more condition of Kopje's. F (fetched_at, the last applied
-// Update) and A (refresh_at, the last attempt's reservation) are read as NULL when not an integer or after `now`
-// (pollTimeReadSql):
-//   - F is NULL, or before the poll's end, or the poll has no end (last_fetched_before_expiration?);
-//   - F is NULL or before `now` - MAKE_FETCH_HAPPEN_MS (time_passed_since_last_fetch?: `last_fetched_at <
-//     MAKE_FETCH_HAPPEN.ago`, strictly, so a poll fetched exactly a minute ago is not due yet);
-//   - A is NULL or before `now` - MAKE_FETCH_HAPPEN_MS, strictly as for F, so both minute rules read alike: after any
-//     attempt, whatever its outcome, the next waits a full minute.
-// The author's being remote is the caller's (remotePollSql). getPoll and reservePollRefresh judge it alike.
+// P1: Mastodon 4.7.5's Poll#possibly_stale? (poll.rb:55-57,113-119), strictly as `last_fetched_at <
+// MAKE_FETCH_HAPPEN.ago`, plus Kopje's own: the last attempt (refresh_at) is a minute old too, whatever its outcome.
 function pollDueSql(p: string, now: string): string {
   const fetched = pollTimeReadSql(`${p}.fetched_at`, now);
   const attempt = pollTimeReadSql(`${p}.refresh_at`, now);
@@ -314,7 +269,7 @@ function pollDueSql(p: string, now: string): string {
 		AND (${attempt} IS NULL OR ${attempt} < ${now} - ${MAKE_FETCH_HAPPEN_MS}))`;
 }
 
-// Whether the poll `p`'s status is by a remote account (Poll#remote?), by the status's key and its author's.
+// Poll#remote?.
 function remotePollSql(p: string): string {
   return `EXISTS (SELECT 1 FROM statuses s INDEXED BY ${STATUSES_ID_INDEX}
 		CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = s.account_id
@@ -323,9 +278,7 @@ function remotePollSql(p: string): string {
 
 export type PollRead = { poll: Poll; due: boolean };
 
-// GET /api/v1/polls/:id: the poll, if the viewer may see its status (Api::V1::PollsController authorizes
-// StatusPolicy#show?); otherwise not found. due: a signed-in user (not an anonymous viewer, not an app token) reads a
-// remote poll that P1 (pollDueSql) holds of at the Store's time, so the Worker reserves a refresh (reservePollRefresh).
+// Api::V1::PollsController authorizes StatusPolicy#show?.
 export const getPoll = optionalUserReadOperation.atStoreTime("storeNow")<
   { id: string; present: PresentInput; storeNow: number },
   PollRead | null
@@ -345,25 +298,19 @@ export const getPoll = optionalUserReadOperation.atStoreTime("storeNow")<
   return { poll, due };
 });
 
-// What a refresh's reservation answers the Worker: the status to fetch, its author, the revision the refresh must
-// still find (as TEXT, DATA-6), the instance's domain, and the fetch's preparation, signed per DATA-7's poll rule.
+// The revision is TEXT (DATA-6); the fetch is signed per DATA-7's poll rule.
 export type PollReservation = {
   statusId: string;
   uri: string;
   authorUri: string;
   revision: string;
   domain: string;
-  // The local account that signs (a private, direct or limited post), or null: the instance actor.
   signer: string | null;
   prefetch: FetchPreparation | null;
 };
 
-// The reservation of a due poll's refresh attempt, in one transaction before any fetch: the reader may still see the
-// status (R3, viewablePoll), P1 still holds, and refresh_at takes the Store's time with a new revision, so a
-// concurrent read of the poll finds it not due and starts no fetch, and the refresh applies only while nothing has
-// written the poll since (refreshPoll). Null when another read reserved first or the poll is no longer due.
-// Signer (DATA-7): a public or unlisted status's document is fetched as the instance actor, which tells its server
-// nothing about who read it; another's by the reader, whom its server already addressed.
+// Reserved before any fetch, so a concurrent read finds the poll not due, and the refresh applies only while nothing
+// has written the poll since (refreshPoll).
 export const reservePollRefresh = userWriteOperation.atStoreTime("storeNow")<
   { id: string; storeNow: number },
   PollReservation | null
@@ -407,8 +354,6 @@ export const reservePollRefresh = userWriteOperation.atStoreTime("storeNow")<
   };
 });
 
-// ---- Voting.
-
 export type VoteResult =
   | { status: "ok"; value: Poll }
   | { status: "not_found" }
@@ -427,13 +372,12 @@ type VotedPoll = {
   hide_totals: number;
   expires_at: string | null;
   ended: number;
-  // As TEXT, bound back with CAST (DATA-6).
+  // DATA-6.
   generation: string;
   cut_options: number[];
 };
 
-// VoteValidator's errors for one more vote in `choice`, given the voter's votes so far: the poll ended, a choice it does
-// not have, the author's own poll, or a vote again (any in a single-choice poll, the same choice in a multiple one).
+// VoteValidator's errors.
 function voteErrors(poll: VotedPoll, voterId: string, choice: number, votes: number[], now: string): string[] {
   const errors: string[] = [];
   // A poll the cron has ended stays ended, whatever end a later Update names.
@@ -453,8 +397,6 @@ function voteErrors(poll: VotedPoll, voterId: string, choice: number, votes: num
   return errors;
 }
 
-// Counts `choices` (each a choice index) of `voterId` in the poll: the votes, each choice's tally, the votes and,
-// for a first vote, the voters (when the poll counts them).
 function countVotes(
   db: Db,
   pollId: string,
@@ -493,8 +435,7 @@ function countVotes(
   return ids;
 }
 
-// DistributePollUpdateWorker.perform_in(3.minutes): the Update of a local poll's counts, unless it hides them, falls due
-// a while after the first vote since the last one sent, and carries every vote cast until then.
+// DistributePollUpdateWorker.perform_in(3.minutes).
 function updateSoon(db: Db, poll: VotedPoll, now: number): void {
   if (poll.local === 1 && poll.hide_totals === 0) {
     db.run(
@@ -505,12 +446,11 @@ function updateSoon(db: Db, poll: VotedPoll, now: number): void {
   }
 }
 
-// A poll, its status and the status's author, each by its key (RES-7).
+// RES-7.
 const POLL_AUTHOR = `polls p INDEXED BY ${POLLS_STATUS_INDEX} CROSS JOIN statuses s INDEXED BY ${STATUSES_ID_INDEX}
 	ON s.id = p.status_id
 	CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = s.account_id`;
 
-// The live poll `pollId` with its choices and cut choices read once.
 function votedPoll(db: Db, pollId: string): VotedPoll | undefined {
   const row = db.first<Omit<VotedPoll, "options" | "cut_options"> & { options: string; cut_options: string }>(
     `SELECT p.status_id, s.uri AS status_uri, s.account_id AS author_id, a.uri AS author_uri, a.domain IS NULL AS local,
@@ -530,11 +470,8 @@ function mayVote(db: Db, voterId: string, statusId: string): boolean {
   );
 }
 
-// POST /api/v1/polls/:id/votes (VoteService): a poll on a status the viewer may not see is not found; one whose
-// author either blocks the other refuses the vote (PollPolicy#vote?, R27). The choices are validated one after the
-// other, as VoteService creates them in one transaction: the first that fails refuses them all with its errors. A vote
-// in a local poll is counted and its Update falls due; one in a remote poll is counted here too and delivered to the
-// poll's author, a Create of a Note per choice.
+// VoteService (R27, PollPolicy#vote?): the choices are validated in turn, and the first that fails refuses them all,
+// as VoteService creates them in one transaction.
 export const vote = userWriteOperation<
   { id: string; choices: string[]; now: number; present: PresentInput },
   VoteResult
@@ -544,8 +481,7 @@ export const vote = userWriteOperation<
   if (pollId === null || poll === undefined) {
     return { status: "not_found" };
   }
-  // The poll is found before choices are required (Polls::VotesController's set_poll, then params.require), and
-  // the vote authorized after (VoteService).
+  // Polls::VotesController's set_poll runs before params.require, and VoteService's authorization after.
   if (input.choices.length === 0) {
     return { status: "missing" };
   }
@@ -600,9 +536,7 @@ export const vote = userWriteOperation<
 
 export type RemoteVote = { voterId: string; statusId: string; name: string; uri: string; now: number };
 
-// ActivityPub::Activity::Create#poll_vote!: a remote account's vote, a Note naming a choice in reply to a local poll. It
-// counts when the poll is open and has the choice, the voter may vote (R27: Mastodon does not check), and has not voted
-// yet (in a multiple poll, not for that choice). Whether it was counted; a vote never becomes a status either way.
+// ActivityPub::Activity::Create#poll_vote!, with R27, which Mastodon does not check. A vote never becomes a status.
 export function receiveVote(db: Db, input: RemoteVote): boolean {
   const poll = votedPoll(db, input.statusId);
   if (poll === undefined || poll.local !== 1) {
@@ -628,31 +562,26 @@ export function receiveVote(db: Db, input: RemoteVote): boolean {
   return true;
 }
 
-// Whether the status `statusId` is local and has, or had, a poll: a Note naming a choice in reply to it is a vote,
-// never a status. A poll an edit removed keeps its row (removed), so a vote that arrives late is still one
-// (receiveVote, which counts in live polls only, then drops it).
+// A poll an edit removed keeps its row, so a vote that arrives late is still a vote, never a status.
 export function isLocalPoll(db: Db, statusId: string): boolean {
   return (
     db.first(`SELECT 1 AS x FROM ${POLL_AUTHOR} WHERE p.status_id = ? AND a.domain IS NULL`, statusId) !== undefined
   );
 }
 
-// ---- A remote poll (remote-statuses.ts), as ActivityPub::Parser::PollParser reads a Question.
+// ActivityPub::Parser::PollParser's reading of a Question.
 
 export type RemotePollInput = {
   options: string[];
   tallies: number[];
   multiple: boolean;
-  // The end the Question names (closed, else endTime); closedNow: closed without a time, which ends it when received.
   expiresAt: string | null;
   closedNow: boolean;
   votersCount: number | null;
-  // The indexes of the choices cut to MAX_REMOTE_OPTION_LENGTH.
   cut: number[];
 };
 
-// Whether `poll` changes the choices or the multiple of the stored poll of `statusId`, or adds or removes one
-// (PollParser#significantly_changes?): such a change is an edit of the status, and drops the votes cast.
+// PollParser#significantly_changes?: such a change is an edit of the status, and drops the votes cast.
 export function remotePollChanges(db: Db, statusId: string, poll: RemotePollInput | null): boolean {
   const previous = db.first<{ options: string; multiple: number; cut_options: string }>(
     "SELECT options, multiple, cut_options FROM polls WHERE status_id = ? AND removed = 0",
@@ -661,8 +590,7 @@ export function remotePollChanges(db: Db, statusId: string, poll: RemotePollInpu
   if (previous === undefined || poll === null) {
     return (previous === undefined) !== (poll === null);
   }
-  // Which choices were cut is part of the choices: a choice lengthened past the cut keeps its stored title, but is
-  // another choice on its server.
+  // A choice lengthened past the cut keeps its stored title, but is another choice on its server.
   return (
     previous.options !== JSON.stringify(poll.options) ||
     previous.multiple !== (poll.multiple ? 1 : 0) ||
@@ -670,15 +598,10 @@ export function remotePollChanges(db: Db, statusId: string, poll: RemotePollInpu
   );
 }
 
-// What storeRemotePoll did: refused an implicit update that changes the choices; left no poll (`removed`, whether one
-// was there or not); or accepted the poll, its values `written` or `unchanged`.
 export type StoredPoll = "refused" | "removed" | "unchanged" | "written";
 
-// Writes or refreshes the poll of a remote status as ProcessStatusUpdateService#update_poll! does. With `significant`
-// (a new status, or an Update newer than the stored version), anything: a new poll, new choices or a new multiple
-// (which drop the votes cast, Poll#reset_votes!), or no poll any more. Otherwise (an implicit update, such as the
-// Update of counts Mastodon's DistributePollUpdateWorker sends) only the counts, the end and the voters of a poll whose
-// choices stay. A poll whose end has been handled is never ended again.
+// ProcessStatusUpdateService#update_poll!: an implicit update (such as DistributePollUpdateWorker's) changes only the
+// counts, the end and the voters of a poll whose choices stay. A poll whose end has been handled is never ended again.
 export function storeRemotePoll(
   db: Db,
   statusId: string,
@@ -741,19 +664,14 @@ export function storeRemotePoll(
     : "unchanged";
 }
 
-// Poll#last_fetched_at, which ProcessStatusUpdateService#update_poll! sets on every Update whose poll it accepts
-// (process_status_update_service.rb:162 in v4.7.5): `storeNow`, the Store's time, for a poll `stored` as accepted
-// (written or unchanged), never for a refused or removed one, nor on a Create. The write moves the poll's revision
-// (polls_revision), so a refresh reserved before it applies nothing (refreshPoll).
+// Poll#last_fetched_at, set as process_status_update_service.rb:162 (v4.7.5) sets it. The write moves the poll's
+// revision, so a refresh reserved before it applies nothing.
 export function markPollFetched(db: Db, statusId: string, stored: StoredPoll, storeNow: number): void {
   if (stored === "written" || stored === "unchanged") {
     db.run("UPDATE polls SET fetched_at = ?2 WHERE status_id = ?1", statusId, storeNow);
   }
 }
 
-// ---- Purges (inbox.ts): votes go in bounded batches, so a status or account with many never deletes them at once.
-
-// Deletes at most `limit` votes of the poll of `statusId`; how many.
 export function deletePollVotes(db: Db, statusId: string, limit: number): number {
   return limit <= 0
     ? 0
@@ -768,7 +686,7 @@ export function deletePollVotes(db: Db, statusId: string, limit: number): number
       );
 }
 
-// Deletes at most `limit` votes of the account `accountId` (counts stay, as Mastodon keeps a poll's cached tallies).
+// Counts stay, as Mastodon keeps a poll's cached tallies.
 export function deleteAccountVotes(db: Db, accountId: string, limit: number): number {
   return limit <= 0
     ? 0
@@ -794,24 +712,18 @@ export function hasPollVotes(db: Db, by: { statusId?: string; accountId?: string
   );
 }
 
-// ---- The viewer's own votes as a status search reads them (search.ts, with account_id). Both read only `viewer`'s
-// rows and give a status id, never a voter or a choice (R27).
+// R27: both read only `viewer`'s rows and give a status id, never a voter or a choice.
 
-// Whether `viewer` voted in the current generation of the poll of `status` (the poll not removed): one key seek of
-// polls and one prefix seek of the vote key, which EXISTS stops at.
 export function ownVotedSql(status: string, viewer: string): string {
   return `EXISTS (SELECT 1 FROM polls p INDEXED BY ${POLLS_STATUS_INDEX} CROSS JOIN ${currentVotesSql(viewer)}
 		WHERE p.status_id = ${status} AND p.removed = 0)`;
 }
 
-// The polls (status ids, as `id`) of `viewer`'s newest `limit` vote rows, walked backwards in the index's rowid order
-// with no sort. The cap counts vote rows of any generation and choice; a caller's id bounds apply outside it.
+// The cap counts vote rows of any generation and choice; a caller's id bounds apply outside it.
 export function ownVotedPollsSql(viewer: string, limit: string): string {
   return `SELECT poll_id AS id FROM poll_votes INDEXED BY poll_votes_account WHERE account_id = ${viewer}
 		ORDER BY poll_votes.id DESC LIMIT ${limit}`;
 }
-
-// ---- The cron's rounds (jobs/scheduled.ts).
 
 function recordPollUpdate(db: Db, statusId: string, authorId: string, now: number): void {
   const facts = statusFacts(db, statusId, noteQuote);
@@ -822,18 +734,11 @@ function recordPollUpdate(db: Db, statusId: string, authorId: string, now: numbe
 
 export type PollRound = { ended: number; updated: number; swept: number };
 
-// At most this many votes of past generations are deleted per cron run (RES-6).
+// RES-6.
 export const STALE_SWEEP = 500;
 
-// One round of the cron (RES-6), at most POLL_ROUND polls of each kind, each through its partial index:
-//   - polls that have ended (PollExpirationNotifyWorker): the author of a local one and the local voters of any are
-//     notified ('poll', from the poll's author; the notification rule applies), and a local one's Update carries its
-//     end and final counts. Each is marked ended in the same transaction, so it is notified once.
-//   - local polls whose Update of counts is due (DistributePollUpdateWorker): one Update each, to the status's audience
-//     and the remote voters; an Update supersedes the earlier ones still waiting (deliveries.ts).
-//   - votes of past generations (a reset or a removal by an edit): at most STALE_SWEEP (sweepStaleVotes).
-// A poll of a withdrawn status (its Delete recorded, statuses.withdrawn) only leaves its index: nobody is notified of
-// it and no Update of it is recorded, which its Delete would have to follow.
+// RES-6. A poll is marked ended in the transaction that notifies, so it is notified once. A poll of a withdrawn status
+// only leaves its index: no notification, and no Update, which its Delete would have to follow.
 export const pollRound = writeOperation<{ now: number }, PollRound>((db, { now }) => {
   const at = iso(now);
   const ending = db.all<{ status_id: string; author_id: string; local: number; withdrawn: number }>(

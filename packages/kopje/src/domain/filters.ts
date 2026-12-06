@@ -11,15 +11,9 @@ import { userReadOperation, userWriteOperation } from "./auth";
 import { allocateLocalId } from "./ids";
 import { FILTER_MATCH_COLUMNS } from "./status-rows";
 
-// Filters (Mastodon 4.5's CustomFilter, CustomFilterKeyword and CustomFilterStatus, Api::V2::FiltersController and
-// its keywords and statuses controllers, and the v1 layer Api::V1::FiltersController over them). A filter belongs to
-// a local account; only its owner sees or changes it, its keywords and its statuses: anyone else's is not found.
-//
-// Filters are not a visibility rule. The read rule (audience.ts) decides what the viewer may see; the presenter then
-// reports, in each status's `filtered`, every active filter of the viewer that matches it, whatever its context and
-// action (warn, hide, blur), as Mastodon's StatusRelationshipsPresenter does: the client decides by context, and
-// nothing is left out on the server. activeFilters reads and compiles the viewer's filters once per presentation, and
-// filterStatusMatches seeks the presented statuses in each of them.
+// Filters (Mastodon 4.5's CustomFilter, CustomFilterKeyword and CustomFilterStatus, and the v1 layer over them). Not a
+// visibility rule: as Mastodon's StatusRelationshipsPresenter, every active filter matching a status is reported in its
+// `filtered`, whatever its context and action, and the client decides.
 
 // CustomFilter::VALID_CONTEXTS, CustomFilter's action enum, TITLE_LENGTH_LIMIT and
 // CustomFilterKeyword::KEYWORD_LENGTH_LIMIT.
@@ -29,18 +23,15 @@ type FilterAction = (typeof FILTER_ACTIONS)[number];
 export const MAX_FILTER_TITLE = 256;
 export const MAX_FILTER_KEYWORD = 512;
 
-// Kopje's caps, where Mastodon has none: every presentation to a signed-in viewer compiles their filters and matches
-// each status against every keyword (RES-1, RES-7), and GET /api/v2/filters answers every filter
-// with its rules (RES-3). Generous for a person's filters: at most 1,000 keywords and 10,000 filtered statuses.
+// Kopje's caps, where Mastodon has none: every presentation matches each status against every keyword (RES-1, RES-3,
+// RES-7).
 export const MAX_FILTERS = 50;
 export const MAX_FILTER_KEYWORDS = 20;
 const MAX_FILTER_STATUSES = 200;
 
-// REST::FilterKeywordSerializer and REST::FilterStatusSerializer.
 export type FilterKeyword = { id: string; keyword: string; whole_word: boolean };
 export type FilterStatus = { id: string; status_id: string };
 
-// REST::FilterSerializer; keywords and statuses only where the rules are requested (the v2 filter endpoints).
 export type Filter = {
   id: string;
   title: string;
@@ -51,7 +42,6 @@ export type Filter = {
   statuses?: FilterStatus[];
 };
 
-// REST::V1::FilterSerializer: one keyword of a filter.
 export type FilterV1 = {
   id: string;
   phrase: string;
@@ -61,7 +51,6 @@ export type FilterV1 = {
   irreversible: boolean;
 };
 
-// REST::FilterResultSerializer.
 export type FilterResult = { filter: Filter; keyword_matches: string[] | null; status_matches: string[] | null };
 
 type FilterRow = { id: string; title: string; context: string; action: FilterAction; expires_at: string | null };
@@ -108,15 +97,13 @@ function ownFilter(db: Db, ownerId: string, id: string): FilterRow | undefined {
   );
 }
 
-// The keyword `id` and its filter, if the filter is the owner's.
 function ownKeyword(db: Db, ownerId: string, id: string): { filter: FilterRow; keyword: KeywordRow } | undefined {
   const keyword = db.first<KeywordRow>(`SELECT ${KEYWORD_COLUMNS} FROM filter_keywords k WHERE k.id = ?`, id);
   const filter = keyword === undefined ? undefined : ownFilter(db, ownerId, keyword.filter_id);
   return keyword === undefined || filter === undefined ? undefined : { filter, keyword };
 }
 
-// The rules of each filter of filterIds, in their order, each filter's in id order: sought through the filter's
-// index from the ids, never scanned with the other accounts' rules (RES-7).
+// Sought through the filter's index from the ids, never scanned with the other accounts' rules (RES-7).
 function keywordsOf(db: Db, filterIds: readonly string[]): KeywordRow[] {
   return db.all<KeywordRow>(
     `SELECT ${KEYWORD_COLUMNS} FROM json_each(?1) j
@@ -135,12 +122,10 @@ function statusesOf(db: Db, filterIds: readonly string[]): StatusRow[] {
   );
 }
 
-// The owner's filters, oldest first.
 function ownFilters(db: Db, ownerId: string): FilterRow[] {
   return db.all<FilterRow>(`SELECT ${FILTER_COLUMNS} FROM filters f WHERE f.account_id = ? ORDER BY f.id`, ownerId);
 }
 
-// Filters with their keywords and statuses (rules_requested), in the order of `rows`.
 function withRules(db: Db, rows: FilterRow[]): Filter[] {
   const ids = rows.map((row) => row.id);
   const keywords = keywordsOf(db, ids);
@@ -152,7 +137,7 @@ function withRules(db: Db, rows: FilterRow[]): Filter[] {
   }));
 }
 
-// Rails' blank? of a parameter: absent, or a String railsBlank finds blank.
+// Rails' blank? of a parameter.
 function blank(text: string | undefined): boolean {
   return text === undefined || railsBlank(text);
 }
@@ -162,9 +147,8 @@ function characters(text: string): number {
   return [...text].length;
 }
 
-// CustomFilter's normalization of context (`map(&:strip).filter_map(&:presence)`): each stripped as Ruby strips
-// (rubyStrip), blanks (railsBlank) dropped; then, where Mastodon keeps repeats, each once, so the stored list is at most
-// the five contexts (any other value is refused).
+// CustomFilter's context normalization (`map(&:strip).filter_map(&:presence)`), each repeat kept once where Mastodon
+// keeps them all.
 function normalizeContext(context: readonly string[]): string[] {
   return [...new Set(context.map(rubyStrip).filter((c) => !railsBlank(c)))];
 }
@@ -184,14 +168,11 @@ const INVALID_DATE = "Invalid date supplied";
 
 type FilterError =
   | { status: "not_found" }
-  // A validation failure: Rails' messages, answered as "Validation failed: ..." with 422.
   | { status: "invalid"; errors: string[] }
-  // Any other refusal, answered with 422 and the message as it is (Mastodon::ValidationError, Date::Error).
   | { status: "refused"; error: string };
 
 export type FilterOutcome<T> = { status: "ok"; value: T } | FilterError;
 
-// The attributes of a filter a create or an update sets; undefined leaves one as it is (on create: its default).
 export type FilterChanges = {
   title?: string | undefined;
   context?: string[] | undefined;
@@ -199,7 +180,6 @@ export type FilterChanges = {
   expiresIn?: string | undefined;
 };
 
-// A keywords_attributes entry as sent: each field undefined when absent.
 export type KeywordAttributes = {
   id?: string | undefined;
   keyword?: string | undefined;
@@ -207,9 +187,8 @@ export type KeywordAttributes = {
   destroy?: string | undefined;
 };
 
-// The filter's attributes after `changes`, and its own validation errors in the order Mastodon runs them (the action
-// enum, then title and context presence, title length, the contexts). `keywordErrors` are those of the nested
-// keywords, which run between the enum and the presence checks (accepts_nested_attributes_for is declared between).
+// Validation errors in Mastodon's order: the action enum, the nested keywords' (accepts_nested_attributes_for is
+// declared there), then title and context presence, title length, the contexts.
 type FilterState = { title: string; context: string[]; action: FilterAction; expiresAt: string | null };
 
 function filterState(
@@ -256,7 +235,6 @@ function stateErrors(state: FilterState): string[] {
   return errors;
 }
 
-// CustomFilterKeyword's validations, with the prefix nested attributes give them ("Keywords keyword ...").
 function keywordErrors(keyword: string, prefix: string): string[] {
   const errors: string[] = [];
   if (blank(keyword)) {
@@ -280,9 +258,8 @@ function keywordCount(db: Db, filterId: string): number {
   return db.first<{ n: number }>("SELECT count(*) AS n FROM filter_keywords WHERE filter_id = ?", filterId)?.n ?? 0;
 }
 
-// What keywords_attributes does to a filter's keywords (accepts_nested_attributes_for with reject_if: :all_blank and
-// allow_destroy): an entry without an id adds a keyword unless it is all blank or marked _destroy; an entry with an id
-// changes or, marked _destroy, deletes that keyword of the filter, and an id the filter does not have is not found.
+// keywords_attributes (accepts_nested_attributes_for, reject_if: :all_blank, allow_destroy): an entry without an id adds
+// a keyword unless all blank or _destroy; an id the filter does not have is not found.
 type KeywordPlan = {
   add: { keyword: string; wholeWord: boolean }[];
   change: { id: string; keyword: string; wholeWord: boolean }[];
@@ -296,8 +273,7 @@ function planKeywords(
   const plan: KeywordPlan = { add: [], change: [], remove: [] };
   const errors: string[] = [];
   const byId = new Map(existing.map((k) => [k.id, k]));
-  // The entries naming an existing keyword, merged by id in input order as Rails assigns each to the same record: a
-  // later field wins, and _destroy, once set, stays.
+  // Merged by id in input order, as Rails assigns each to the same record: a later field wins, and _destroy stays set.
   const merged = new Map<string, { keyword?: string | undefined; wholeWord?: string | undefined; destroy: boolean }>();
   for (const entry of attributes) {
     const destroy = railsBoolean(entry.destroy) === true;
@@ -417,12 +393,10 @@ function stateOf(row: FilterRow): FilterState {
 
 const NEW_FILTER: FilterState = { title: "", context: [], action: "warn", expiresAt: null };
 
-// GET /api/v2/filters: the viewer's filters, oldest first, with their keywords and statuses.
 export const listFilters = userReadOperation<object, Filter[]>((db, _input, { accountId }) =>
   withRules(db, ownFilters(db, accountId)),
 );
 
-// GET /api/v2/filters/:id.
 export const getFilter = userReadOperation<{ id: string }, Filter | null>((db, { id }, { accountId }) => {
   const row = ownFilter(db, accountId, id);
   return row === undefined ? null : (withRules(db, [row])[0] ?? null);
@@ -430,7 +404,6 @@ export const getFilter = userReadOperation<{ id: string }, Filter | null>((db, {
 
 export type FilterInput = FilterChanges & { keywords: KeywordAttributes[] };
 
-// POST /api/v2/filters (current_account.custom_filters.create!): action defaults to warn, no expiry.
 export const createFilter = userWriteOperation<FilterInput, FilterOutcome<Filter>>(
   (db, input, _viewer, { accountId, now }) => {
     const next = filterState(NEW_FILTER, input, now);
@@ -454,7 +427,6 @@ export const createFilter = userWriteOperation<FilterInput, FilterOutcome<Filter
   },
 );
 
-// PUT /api/v2/filters/:id (@filter.update!): what is sent changes, the rest stays.
 export const updateFilter = userWriteOperation<FilterInput & { id: string }, FilterOutcome<Filter>>(
   (db, input, _viewer, { accountId, now }) => {
     const row = ownFilter(db, accountId, input.id);
@@ -479,13 +451,10 @@ export const updateFilter = userWriteOperation<FilterInput & { id: string }, Fil
   },
 );
 
-// DELETE /api/v2/filters/:id: the filter, its keywords and its statuses (ON DELETE CASCADE). Whether it was the
-// viewer's.
 export const deleteFilter = userWriteOperation<{ id: string }, boolean>(
   (db, { id }, { accountId }) => db.run("DELETE FROM filters WHERE id = ? AND account_id = ?", id, accountId) > 0,
 );
 
-// GET /api/v2/filters/:filter_id/keywords: oldest first. Null when the filter is not the viewer's.
 export const listFilterKeywords = userReadOperation<{ filterId: string }, FilterKeyword[] | null>(
   (db, { filterId }, { accountId }) => {
     const filter = ownFilter(db, accountId, filterId);
@@ -495,7 +464,6 @@ export const listFilterKeywords = userReadOperation<{ filterId: string }, Filter
 
 export type KeywordChanges = { keyword?: string | undefined; wholeWord?: string | undefined };
 
-// POST /api/v2/filters/:filter_id/keywords: whole_word defaults to true.
 export const createFilterKeyword = userWriteOperation<
   KeywordChanges & { filterId: string },
   FilterOutcome<FilterKeyword>
@@ -516,13 +484,11 @@ export const createFilterKeyword = userWriteOperation<
   return { status: "ok", value: presentKeyword(row) };
 });
 
-// GET /api/v2/filters/keywords/:id.
 export const getFilterKeyword = userReadOperation<{ id: string }, FilterKeyword | null>((db, { id }, { accountId }) => {
   const own = ownKeyword(db, accountId, id);
   return own === undefined ? null : presentKeyword(own.keyword);
 });
 
-// PUT /api/v2/filters/keywords/:id: what is sent changes, the rest stays.
 export const updateFilterKeyword = userWriteOperation<KeywordChanges & { id: string }, FilterOutcome<FilterKeyword>>(
   (db, input, { accountId }) => {
     const own = ownKeyword(db, accountId, input.id);
@@ -540,14 +506,12 @@ export const updateFilterKeyword = userWriteOperation<KeywordChanges & { id: str
   },
 );
 
-// DELETE /api/v2/filters/keywords/:id. Whether it was the viewer's.
 export const deleteFilterKeyword = userWriteOperation<{ id: string }, boolean>((db, { id }, { accountId }) => {
   const own = ownKeyword(db, accountId, id);
   return own !== undefined && db.run("DELETE FROM filter_keywords WHERE id = ?", own.keyword.id) > 0;
 });
 
-// GET /api/v2/filters/:filter_id/statuses: oldest first, each by its status id only, whether or not the viewer may
-// still see the status (REST::FilterStatusSerializer). Null when the filter is not the viewer's.
+// Whether or not the viewer may still see the status, as REST::FilterStatusSerializer.
 export const listFilterStatuses = userReadOperation<{ filterId: string }, FilterStatus[] | null>(
   (db, { filterId }, { accountId }) => {
     const filter = ownFilter(db, accountId, filterId);
@@ -555,9 +519,8 @@ export const listFilterStatuses = userReadOperation<{ filterId: string }, Filter
   },
 );
 
-// POST /api/v2/filters/:filter_id/statuses: a status the viewer may see (CustomFilterStatus#validate_status_access,
-// StatusPolicy#show?), once per filter. A status the viewer may not see is refused as one that does not exist is
-// ("Status must exist"), so the two cannot be told apart; Mastodon answers "Status is invalid" for the first.
+// A status the viewer may not see is refused as a missing one ("Status must exist"), so the two cannot be told apart;
+// Mastodon answers "Status is invalid" for the first.
 export const createFilterStatus = userWriteOperation<
   { filterId: string; statusId?: string | undefined },
   FilterOutcome<FilterStatus>
@@ -596,9 +559,7 @@ export const createFilterStatus = userWriteOperation<
   return { status: "ok", value: presentFilterStatus(row) };
 });
 
-// The filter status `id`, if its filter is the owner's: the row by its key, then its filter by the owner's (account_id,
-// id) index, a seek that reads nothing for another owner's (pinned: the owner's filters would drive a scan of every
-// filter status under statistics taken while they were few, RES-7).
+// Pinned to the owner's (account_id, id) index: stale statistics would drive a scan of every filter status (RES-7).
 function ownFilterStatus(db: Db, ownerId: string, id: string): StatusRow | undefined {
   return db.first<StatusRow>(
     `SELECT fs.id, fs.filter_id, fs.status_id FROM filter_statuses fs INDEXED BY ${FILTER_STATUSES_ID_INDEX}
@@ -609,19 +570,15 @@ function ownFilterStatus(db: Db, ownerId: string, id: string): StatusRow | undef
   );
 }
 
-// GET /api/v2/filters/statuses/:id.
 export const getFilterStatus = userReadOperation<{ id: string }, FilterStatus | null>((db, { id }, { accountId }) => {
   const row = ownFilterStatus(db, accountId, id);
   return row === undefined ? null : presentFilterStatus(row);
 });
 
-// DELETE /api/v2/filters/statuses/:id. Whether it was the viewer's.
 export const deleteFilterStatus = userWriteOperation<{ id: string }, boolean>((db, { id }, { accountId }) => {
   const row = ownFilterStatus(db, accountId, id);
   return row !== undefined && db.run("DELETE FROM filter_statuses WHERE id = ?", row.id) > 0;
 });
-
-// The v1 API (Api::V1::FiltersController): each keyword of the viewer's filters is a v1 filter.
 
 function ownKeywords(db: Db, ownerId: string): { filter: FilterRow; keyword: KeywordRow }[] {
   const filters = ownFilters(db, ownerId);
@@ -634,19 +591,15 @@ function ownKeywords(db: Db, ownerId: string): { filter: FilterRow; keyword: Key
     .toSorted((a, b) => (a.keyword.id < b.keyword.id ? -1 : a.keyword.id > b.keyword.id ? 1 : 0));
 }
 
-// GET /api/v1/filters: every keyword of the viewer's filters, by keyword id.
 export const listFiltersV1 = userReadOperation<object, FilterV1[]>((db, _input, { accountId }) =>
   ownKeywords(db, accountId).map(({ filter, keyword }) => presentV1(filter, keyword)),
 );
 
-// GET /api/v1/filters/:id.
 export const getFilterV1 = userReadOperation<{ id: string }, FilterV1 | null>((db, { id }, { accountId }) => {
   const own = ownKeyword(db, accountId, id);
   return own === undefined ? null : presentV1(own.filter, own.keyword);
 });
 
-// What a v1 create or update sends: phrase is both the filter's title and the keyword (filter_params and
-// keyword_params), irreversible the filter's action (hide or warn).
 export type FilterV1Changes = {
   phrase?: string | undefined;
   context?: string[] | undefined;
@@ -665,7 +618,6 @@ function v1FilterChanges(input: FilterV1Changes): FilterChanges {
   };
 }
 
-// POST /api/v1/filters: a filter titled by the phrase, with the phrase as its one keyword.
 export const createFilterV1 = userWriteOperation<FilterV1Changes, FilterOutcome<FilterV1>>(
   (db, input, _viewer, { accountId, now }) => {
     const next = filterState(NEW_FILTER, v1FilterChanges(input), now);
@@ -702,8 +654,6 @@ function sameState(a: FilterState, b: FilterState): boolean {
   );
 }
 
-// PUT /api/v1/filters/:id: the keyword first (phrase, whole_word), then its filter (title, context, expiry, action),
-// which may change only when it has this keyword alone.
 export const updateFilterV1 = userWriteOperation<FilterV1Changes & { id: string }, FilterOutcome<FilterV1>>(
   (db, input, _viewer, { accountId, now }) => {
     const own = ownKeyword(db, accountId, input.id);
@@ -741,10 +691,8 @@ export const updateFilterV1 = userWriteOperation<FilterV1Changes & { id: string 
   },
 );
 
-// DELETE /api/v1/filters/:id: the keyword (Api::V1::FiltersController#destroy destroys the CustomFilterKeyword), and
-// then its filter if that leaves it with no keyword and no status. Mastodon keeps such a filter, which no v1 request
-// can see or delete again; Kopje deletes it, so v1 creates and deletes do not use up MAX_FILTERS. Whether the keyword
-// was the viewer's.
+// Mastodon keeps a filter its v1 delete leaves with no keyword and no status, which no v1 request can reach again;
+// Kopje deletes it, so v1 creates and deletes do not use up MAX_FILTERS.
 export const deleteFilterV1 = userWriteOperation<{ id: string }, boolean>((db, { id }, { accountId }) => {
   const own = ownKeyword(db, accountId, id);
   if (own === undefined || db.run("DELETE FROM filter_keywords WHERE id = ?", own.keyword.id) === 0) {
@@ -758,25 +706,16 @@ export const deleteFilterV1 = userWriteOperation<{ id: string }, boolean>((db, {
   return true;
 });
 
-// Applying filters.
-
-// A filter compiled for matching: its keywords as one pattern (Regexp.union of CustomFilterKeyword#to_regex), or null
-// when it has none. hasStatuses: whether the filter names any status (CustomFilterStatus), wherever it is.
 type CompiledFilter = { filter: Filter; keywords: RegExp | null; hasStatuses: boolean };
 
-// The viewer's filters that have not expired, compiled once per request.
 export type ActiveFilters = { readonly filters: readonly CompiledFilter[] };
 
-// Onigmo's [[:word:]] for Unicode strings (UTS #18's \w): Alphabetic, marks, decimal numbers, connector punctuation
-// and join controls. Whether a keyword starts or ends with one decides its boundaries, and the lookarounds use it as
-// Ruby's \b.
+// Onigmo's [[:word:]] for Unicode strings (UTS #18's \w), which Ruby's \b uses.
 const WORD_CLASS = "[\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{Join_Control}]";
 const WORD = new RegExp(WORD_CLASS, "u");
 
-// A keyword as CustomFilterKeyword#to_regex builds it: the escaped literal, case-insensitive (simple Unicode case
-// folding, the iu flags), and for whole_word a word boundary where the keyword starts or ends with a word character,
-// written as lookarounds over WORD_CLASS (Ruby's \b for Unicode text). A literal with no quantifier cannot backtrack.
-// Ruby's /i also applies multi-character folds (ß with ss, İ with i̇); the iu flags do not, and Kopje leaves them.
+// CustomFilterKeyword#to_regex, with whole_word boundaries as lookarounds over WORD_CLASS. Ruby's /i also applies
+// multi-character folds (ß with ss, İ with i̇); the iu flags do not, and Kopje leaves them.
 function keywordSource(row: KeywordRow): string {
   const chars = [...row.keyword];
   const whole = row.whole_word === 1;
@@ -789,8 +728,6 @@ function compileKeywords(rows: readonly KeywordRow[]): RegExp | null {
   return rows.length === 0 ? null : new RegExp(rows.map((row) => `(?:${keywordSource(row)})`).join("|"), "giu");
 }
 
-// The viewer's active filters (CustomFilter.cached_filters_for): unexpired at the request's time, whatever their context
-// and action, with their keywords compiled; read once per presentation. Null for an anonymous viewer or none.
 export function activeFilters(db: Db, viewer: ViewerContext): ActiveFilters | null {
   if (viewer.accountId === null) {
     return null;
@@ -818,8 +755,6 @@ export function activeFilters(db: Db, viewer: ViewerContext): ActiveFilters | nu
   };
 }
 
-// The filters among `active` that name each of `statusIds` (CustomFilterStatus), by status id: one seek per filter
-// and status through filter_statuses_pair, so the rows read follow the page, not what other filters name.
 export function filterStatusMatches(
   db: Db,
   active: ActiveFilters,
@@ -844,28 +779,16 @@ export function filterStatusMatches(
   return matches;
 }
 
-// Kopje's bound on the text matched, where Mastodon matches all of it: each status's searchable text is cut to
-// MAX_FILTER_TEXT code units, and the statuses of one response (the quoted statuses shown in it included) share
-// MAX_FILTER_REQUEST_TEXT. When their cut texts fit, each is matched whole; otherwise each is matched on its beginning
-// up to one level, the highest at which the response stays within the budget (water-filling: short statuses whole,
-// long ones on the same share). A response of 40 statuses (20 with a quoted status each) is always matched whole; a
-// keyword deep in a long status of a very large response may be missed. Filter statuses match whatever the text: they
-// need none. With the keyword caps, a response compares at most MAX_FILTER_REQUEST_TEXT code units of text with each
-// keyword. The level is computed from each status's stored figure (statuses.filter_text_units, the bound of
-// migration 0079_filter_text_units), else from an upper bound of its text (status-presenter.ts filterTextBoundSql),
-// so an unmeasured status may be cut where its whole text would fit; each cut is also bounded by what is left of
-// MAX_FILTER_REQUEST_TEXT, so the budget holds whatever the figures (docs/mastodon-deviations.md).
+// Kopje's bound on the text matched, where Mastodon matches all of it (docs/mastodon-deviations.md).
 export { FILTER_TEXT_UNITS_MAX as MAX_FILTER_TEXT } from "../platform/stored-bounds";
 export const MAX_FILTER_REQUEST_TEXT = 400_000;
 
-// For texts of `lengths` code units (each already cut to MAX_FILTER_TEXT), how many of each are matched.
 export function filterTextLimits(lengths: readonly number[]): number[] {
   const level = filterTextLevel(lengths);
   return lengths.map((length) => Math.min(length, level));
 }
 
-// The level filterTextLimits cuts every text at: Infinity when the texts fit MAX_FILTER_REQUEST_TEXT whole. It depends
-// on the lengths alone, so an answer presented in chunks applies one level computed over all its candidates.
+// Depends on the lengths alone, so an answer presented in chunks applies one level computed over all its candidates.
 export function filterTextLevel(lengths: readonly number[]): number {
   const total = lengths.reduce((sum, length) => sum + length, 0);
   if (total <= MAX_FILTER_REQUEST_TEXT) {
@@ -884,17 +807,11 @@ export function filterTextLevel(lengths: readonly number[]): number {
   return 0;
 }
 
-// What a status is matched by: its text (Status#searchable_text, of the boosted original for a boost, as much of it as
-// filterTextLimits gives), and the ids
-// filter statuses may name (the status and, for a boost, its original).
-// `text` is the matched text up to `cut` code units, followed, when the text was cut, by the code point after the cut,
-// read only as the boundary after a match: a match must end by `cut`.
+// `text` may hold one code point past `cut`, read only as the boundary after a match: a match must end by `cut`.
 export type FilterTarget = { text: string; cut: number; ids: readonly string[] };
 
-// CustomFilter.apply_cached_filters: for each active filter, the first keyword match (the leftmost in the text, the
-// earlier keyword at the same place, as Regexp.union finds it) and the ids of the target a filter status names. A
-// filter that names statuses, none of them these, reports [] for status_matches when a keyword matched; one that names
-// none reports null.
+// CustomFilter.apply_cached_filters: the first keyword match, as Regexp.union finds it. A filter that names statuses,
+// none of them these, reports [] for status_matches when a keyword matched; one that names none reports null.
 export function applyFilters(
   active: ActiveFilters,
   statusMatches: ReadonlyMap<string, ReadonlySet<string>>,
@@ -904,9 +821,8 @@ export function applyFilters(
   for (const { filter, keywords, hasStatuses } of active.filters) {
     let keywordMatches: string[] | null = null;
     if (keywords !== null) {
-      // The leftmost match that ends by the cut. One crossing it starts before the cut, within a keyword's length of
-      // it, so the search goes on from the next code point (a whole one: the u flag moves a lastIndex inside a
-      // surrogate pair back to its start) and stops at the cut, where no match can end by it.
+      // A match crossing the cut starts within a keyword's length of it: search on from the next whole code point (the
+      // u flag moves a lastIndex inside a surrogate pair back to its start).
       keywords.lastIndex = 0;
       for (let match = keywords.exec(target.text); match !== null; match = keywords.exec(target.text)) {
         if (match.index + match[0].length <= target.cut) {
