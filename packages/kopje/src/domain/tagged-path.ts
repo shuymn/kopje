@@ -5,17 +5,13 @@ export function taggedPath(acct: string, tag: string): string {
   return `/@${acct}/tagged/${encodeURIComponent(tag)}`;
 }
 
-// At most MAX_HASHTAG_NAME_LENGTH UTF-16 code units of the segment as requested, not its normalized key. The page
-// repeats the segment in its heading and four links, which stay within the markup allowance only for a bounded segment
-// (test/web-page-maxima.test.ts). Mastodon serves any segment (config/routes.rb:167); the hashtag page adds its own
-// rule (tag-page-name.ts).
+// The page repeats the segment five times, within the markup allowance only for a bounded one. Mastodon serves any
+// segment (config/routes.rb:167).
 export function taggedSegmentServes(segment: string): boolean {
   return segment.length <= MAX_HASHTAG_NAME_LENGTH;
 }
 
-// Undefined unless a URL parser reads the URL back as the tagged route of `acct`: `acct` non-empty without `/`, and a
-// pathname that parses back unchanged. Refuses a stored username such as `u/../v` or one holding `?` or `#`, and a
-// hashtag `.` or `..`.
+// Refuses a stored username such as `u/../v` or one holding `?` or `#`, and a hashtag `.` or `..`.
 export function taggedRouteUrl(origin: string, acct: string, tag: string): string | undefined {
   if (acct === "" || acct.includes("/")) {
     return undefined;

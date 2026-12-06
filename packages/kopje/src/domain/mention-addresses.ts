@@ -17,32 +17,21 @@ import {
 } from "./remote-actors";
 import { mentionKey, parseStatusText } from "./status-text";
 
-// Unknown mention addresses of a post, scheduled post or edit, resolved before the write as Mastodon's
-// ProcessMentionsService does (find_remote, then ResolveAccountService). The Store's gate (postMentionGate,
-// editMentionGate) selects up to MENTION_ADDRESSES_PER_POST unheld `@user@host` addresses in text order; the Worker
-// resolves them as search does (createAddressResolver, one budget, RES-6); the write stores each actor (storeMentioned)
-// before composing, which finds it by the typed address (resolveMentions). Only the typed address's own account is
-// mentioned (isOwnAccount); an alias, a split-domain server host or an old domain stays text
-// (docs/mastodon-deviations.md, Posting). Publishing a scheduled post resolves nothing: it finds what scheduling
-// stored.
+// Unknown mention addresses, resolved before the write as Mastodon's ProcessMentionsService does (find_remote, then
+// ResolveAccountService). Only the typed address's own account is mentioned; an alias, a split-domain server host or an
+// old domain stays text (docs/mastodon-deviations.md, Posting).
 
-// The rest stay text (docs/mastodon-deviations.md, Posting).
 export const MENTION_ADDRESSES_PER_POST = 4;
 
-// key: the mentionKey resolveMentions seeks by; username and domain as parseAddress reads them.
 type RemoteAddress = { key: string; username: string; domain: string };
 
-// `prepared`: the first address's WebFinger preparation (its verdict and the signer of every signed fetch), null for
-// none.
 export type MentionStart = { domain: string; prepared: FetchPreparation | null; addresses: RemoteAddress[] };
 
-// With the revision read before its document was fetched (ID-1).
+// ID-1.
 export type ResolvedAddress = { key: string; actor: RemoteActorInput; revision: DocumentRevision };
 
 export type AddressResolver = (env: Env, start: MentionStart) => Promise<ResolvedAddress[]>;
 
-// `refused`: why a write would be refused now; else the credential's judgment, then `none` (the write would refuse, or
-// nothing needs a fetch) or the resolution's start.
 export type MentionGate =
   | { status: "refused"; reason: MaintenanceReason }
   | Authorized<{ kind: "none" } | ({ kind: "prepared" } & MentionStart)>;
@@ -51,10 +40,8 @@ export type MentionGateInput = { credential: UserCredential; now: number; refuse
 
 const NONE = { kind: "none" } as const;
 
-// Run before any network work, with `refused` decided in its transaction (store-kernel.ts executeDeciding): a write
-// refusal is answered first and reads nothing more, so no key leaves the Store for a request that cannot write (OPS-8);
-// then the credential, as the write judges it; then `run` (advisory: the write judges every check again at its own
-// time).
+// A write refusal is answered first and reads nothing more, so no key leaves the Store for a request that cannot write
+// (OPS-8). Advisory: the write judges every check again.
 export function mentionGateOperation<I extends MentionGateInput>(
   run: (db: Db, input: I, viewer: UserViewer, domain: string) => RemoteAddress[] | null,
 ) {
@@ -72,14 +59,13 @@ export function mentionGateOperation<I extends MentionGateInput>(
     if (domain === null || addresses === null || first === undefined) {
       return { status: "ok", value: NONE };
     }
-    // The instance actor signs (DATA-7).
+    // DATA-7.
     const prepared = fetchPreparation(db, null, webfingerUrl(first.username, first.domain));
     return { status: "ok", value: { kind: "prepared", domain, prepared, addresses } };
   });
 }
 
-// Every mention segment (not parseStatusText's mentions, which keep a key's last spelling) that parseAddress reads,
-// each key once by its first spelling. Callers check exceedsRawLength first.
+// Not parseStatusText's mentions, which keep a key's last spelling.
 export function remoteAddresses(text: string, localHost: string): RemoteAddress[] {
   const found = new Map<string, RemoteAddress>();
   for (const segment of parseStatusText(text).segments) {
@@ -95,9 +81,7 @@ export function remoteAddresses(text: string, localHost: string): RemoteAddress[
   return [...found.values()];
 }
 
-// At most MENTION_ADDRESSES_PER_POST in text order, skipping (without taking a slot) any an account holds (any row, as
-// find_remote: one seek of accounts_domain_username each), any on a domain the author blocks (the write would drop it,
-// R17), and any whose WebFinger domain policy or the loader would refuse (ticketFor).
+// R17: an address on a domain the author blocks is skipped.
 export function selectAddresses(db: Db, text: string, accountId: string, domain: string): RemoteAddress[] {
   const candidates = remoteAddresses(text, domain);
   if (candidates.length === 0) {
@@ -133,17 +117,11 @@ export function selectAddresses(db: Db, text: string, accountId: string, domain:
   return selected;
 }
 
-// WebFinger confirmed its handle (federation/resolve.ts confirmHandle) and that handle is the address.
 export function isOwnAccount(key: string, actor: RemoteActorInput): boolean {
   return actor.confirmed !== null && mentionKey(actor.confirmed) === key;
 }
 
-// Stores each of the first MENTION_ADDRESSES_PER_POST resolved accounts that is its address's own and a reference of
-// `text`, each in its own savepoint: none when another actor already holds the address (the holder is mentioned, never
-// invalidated here), else upsertRemoteActor under the revision read before the fetch (ID-1; a superseded, covered or
-// refused document stores nothing, a frozen row takes only its routing refresh). Composing then finds whatever row
-// holds the address, under mentionableBySql (R17). `origin`: the author's (ID-5). `doorbell` rings when a committed
-// store left a collection sync waiting.
+// ID-1, ID-5, R17. The holder of an address is mentioned, never invalidated here.
 export function storeMentioned(
   db: Db,
   text: string,

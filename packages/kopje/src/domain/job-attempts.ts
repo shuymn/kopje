@@ -4,9 +4,7 @@ import { writeOperation } from "./operation";
 
 export type Isolated<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
-// fn's writes roll back when it throws, and its error (any thrown value) is returned; the operation goes on. An error
-// that is not fn's own (the savepoint unavailable, its rollback failed) propagates. Not a transaction-health check:
-// after an error SQLite cannot recover from, workerd may skip the rollback and rethrow fn's error, and the enclosing
+// After an error SQLite cannot recover from, workerd may skip the rollback and rethrow fn's error, and the enclosing
 // operation then fails at commit. Create a step's row budget inside fn: the rollback does not reduce total_changes().
 export function isolated<T>(db: Db, fn: () => T): Isolated<T> {
   const thrown: { error?: unknown; by: boolean } = { by: false };
@@ -29,27 +27,18 @@ export function isolated<T>(db: Db, fn: () => T): Isolated<T> {
   }
 }
 
-// ---- Retry state of a job row (RES-5)
+// RES-5.
 
-// The delays after a job's 1st…5th consecutive failed or stalled batch; the 6th parks it (MAX_JOB_ATTEMPTS).
 export const JOB_RETRY_DELAYS_MS: readonly number[] = [5, 10, 20, 40, 80].map((minutes) => minutes * 60_000);
 export const MAX_JOB_ATTEMPTS = JOB_RETRY_DELAYS_MS.length + 1;
-// A time in ms a JavaScript number holds exactly (2^53 − 1).
 export const SAFE_MS = Number.MAX_SAFE_INTEGER;
 export const RETRY_JOBS_LIMIT = 100;
 
 export const FRESH_ATTEMPTS_SQL = "attempts = 0, due_at = NULL";
 
-// An item's attempt or reset after its batch (runJobItem). A family whose rounds have a row budget reserves it before
-// granting the batch any.
 export const JOB_BOOKKEEPING_ROWS = 1;
 
-// `key`: the columns a row is named by, in bind order; `fresh`: its fresh index's columns; `order`: the fresh rows' run
-// order, which that index serves (its own columns, or a rowid table's rowid after an index on attempts); `pending`: the
-// predicate of a row with work left (both partial indexes carry it), absent where a finished job's row is deleted;
-// `rowid`: the retry walk finds rows by rowid (a lookup whatever the statistics say); `integerKey`: one INTEGER key
-// column, read as TEXT and bound back with CAST, never through a JavaScript number (an imported id may pass 2^53,
-// DATA-6).
+// `integerKey`: read as TEXT and bound back with CAST, since an imported id may pass 2^53 (DATA-6).
 export type JobTable = {
   table: string;
   family: string;
@@ -70,8 +59,6 @@ export const INBOUND_JOBS: JobTable = {
   pending: "done_at IS NULL",
 };
 
-// Migration 0084_family_job_attempts. Each round's job reads by its key. The fresh index of a rowid table run in rowid
-// order holds attempts alone; the domain block cleanups run by their time, their fresh index on it.
 export const QUOTE_REVOCATIONS: JobTable = {
   table: "quote_revocations",
   family: "revocations",
@@ -139,7 +126,6 @@ export const REMOTE_MODERATION_JOBS: JobTable = {
   integerKey: true,
 };
 
-// Migration 0108_collection_jobs: run in id order, as the moderation jobs.
 export const COLLECTION_JOBS: JobTable = {
   table: "collection_jobs",
   family: "collection_removals",
@@ -150,7 +136,6 @@ export const COLLECTION_JOBS: JobTable = {
   integerKey: true,
 };
 
-// Migration 0088_handshake_replays: a hold runs at its check_at, equal times in follow id order.
 export const HANDSHAKE_REPLAYS: JobTable = {
   table: "handshake_replays",
   family: "handshake_replays",
@@ -161,7 +146,6 @@ export const HANDSHAKE_REPLAYS: JobTable = {
   integerKey: true,
 };
 
-// Migration 0092_reject_replays: the held handshakes' family and rounds, whose selection merges both tables.
 export const REJECT_REPLAYS: JobTable = {
   table: "reject_replays",
   family: "handshake_replays",
@@ -172,7 +156,7 @@ export const REJECT_REPLAYS: JobTable = {
   integerKey: true,
 };
 
-// retryParkedJobs walks them in this order: a jobs round's (src/jobs/queue.ts STORE_JOB_FAMILIES).
+// A jobs round's order (src/jobs/queue.ts STORE_JOB_FAMILIES).
 export const JOB_TABLES: readonly JobTable[] = [
   INBOUND_JOBS,
   QUOTE_REVOCATIONS,
@@ -191,9 +175,7 @@ function pendingAnd(t: JobTable, condition: string): string {
   return t.pending === undefined ? condition : `${t.pending} AND ${condition}`;
 }
 
-// The CHECKs make every accepted row, imported ones included, exactly one state: fresh (attempts 0, due_at NULL),
-// backing off (attempts 1…MAX − 1, due_at in 0…SAFE_MS) or parked (attempts MAX, due_at NULL). A migration holds this
-// output (test/migrations.test.ts).
+// A migration holds this output (test/migrations.test.ts).
 export function jobAttemptColumnsSql(table: string): string {
   const last = MAX_JOB_ATTEMPTS;
   return `ALTER TABLE ${table} ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0
@@ -205,14 +187,12 @@ ALTER TABLE ${table} ADD COLUMN due_at INTEGER CHECK (
 `;
 }
 
-// The fresh rows in their order, and the failing rows (backing off, then parked with due_at NULL first) by due_at.
 export function jobAttemptIndexesSql(t: JobTable): string {
   return `CREATE INDEX ${t.table}_fresh ON ${t.table} (${t.fresh}) WHERE ${pendingAnd(t, "attempts = 0")};
 CREATE INDEX ${t.table}_failing ON ${t.table} (due_at) WHERE ${pendingAnd(t, "attempts > 0")};
 `;
 }
 
-// ?1 is now. A parked row's NULL due_at never is due.
 export function jobDueSql(alias = ""): string {
   const a = alias === "" ? "" : `${alias}.`;
   return `(${a}attempts = 0 OR ${a}due_at <= ?1)`;
@@ -234,12 +214,8 @@ function keyColumns(t: JobTable): string {
 
 type JobKey = Record<string, SqlStorageValue>;
 
-// `columns` must read an INTEGER key as TEXT. `after` (for a table ordered by its INTEGER key): the fresh seek takes
-// the first row past it, so a call's jobs take turns.
 type NextJobOptions = { columns?: string; after?: string };
 
-// The first due backing-off row, else the oldest fresh one past `after`; each one seek of its partial index. Undefined
-// when the family has no runnable work (backing-off and parked rows may remain).
 export function nextJob<K extends JobKey>(
   db: Db,
   t: JobTable,
@@ -247,8 +223,7 @@ export function nextJob<K extends JobKey>(
   options: NextJobOptions = {},
 ): (K & { attempts: number }) | undefined {
   const columns = options.columns ?? keyColumns(t);
-  // Qualified by the table: a key read as TEXT takes its column's name as alias, which ORDER BY would take first (a
-  // sort by text through a temporary B-tree).
+  // Qualified by the table: a key read as TEXT takes its column's name as alias, which ORDER BY would take first.
   const order = t.order
     .split(", ")
     .map((column) => `${t.table}.${column}`)
@@ -271,8 +246,6 @@ export function nextJob<K extends JobKey>(
   );
 }
 
-// One more attempt and its delay (clamped to SAFE_MS) or, at MAX_JOB_ATTEMPTS, parked. A parked row is never selected,
-// so a selected one has attempts < MAX and the transition is total.
 function attemptSql(t: JobTable): string {
   const delays = JOB_RETRY_DELAYS_MS.map((ms, i) => `WHEN ${i + 1} THEN ${ms}`).join(" ");
   return `UPDATE ${t.table} SET attempts = attempts + 1,
@@ -284,8 +257,7 @@ function attemptSql(t: JobTable): string {
 
 export type JobFailure = { outcome: "error"; error: unknown } | { outcome: "stall" };
 
-// Logs kopje.jobs.item.failed, and kopje.jobs.item.parked when this attempt parks it; the logs name the family, never
-// the row (DATA-5). Written after the batch's savepoint rolled back, so it commits with the enclosing operation.
+// The logs name the family, never the row (DATA-5).
 export function recordJobAttempt(
   db: Db,
   t: JobTable,
@@ -315,8 +287,7 @@ export function resetJobAttempts(db: Db, t: JobTable, key: readonly SqlStorageVa
   db.run(`UPDATE ${t.table} SET ${FRESH_ATTEMPTS_SQL} WHERE ${keyMatch(t, 1)} AND attempts > 0`, ...key);
 }
 
-// Only for families whose every item that runs moves its durable state (a cursor, a phase, a deleted row) or finishes,
-// so that only a failure counts (RES-5).
+// Only for families whose every item that runs moves its durable state or finishes, so only a failure counts (RES-5).
 export function runJobItem<T>(
   db: Db,
   t: JobTable,
@@ -345,8 +316,8 @@ function retryKeys(db: Db, t: JobTable, limit: number): number {
   ).length;
 }
 
-// Rowids first, then one update each: a single rowid IN … update is planned as a table scan when statistics predate the
-// table's growth (RES-7). Each rowid read as TEXT and bound back with CAST: an imported one may pass 2^53 (DATA-6).
+// A single rowid IN … update is planned as a table scan when statistics predate the table's growth (RES-7); an
+// imported rowid may pass 2^53 (DATA-6).
 function retryRowids(db: Db, t: JobTable, limit: number): number {
   const rows = db.all<{ r: string }>(
     `SELECT CAST(rowid AS TEXT) AS r FROM ${t.table} INDEXED BY ${t.table}_failing
@@ -359,8 +330,7 @@ function retryRowids(db: Db, t: JobTable, limit: number): number {
   return rows.length;
 }
 
-// RES-5: at most `limit` failing rows made fresh, through each table's failing index in JOB_TABLES order; nothing else
-// of a row changes. A reset row leaves the index, so the next call continues without a cursor.
+// RES-5.
 export const retryParkedJobs = writeOperation<{ limit?: number }, { reset: number; more: boolean }>((db, input) => {
   let left = Math.min(Math.max(Math.trunc(input.limit ?? RETRY_JOBS_LIMIT), 1), RETRY_JOBS_LIMIT);
   let reset = 0;

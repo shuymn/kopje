@@ -3,22 +3,16 @@ import { railsBlank } from "../platform/rails-blank";
 import { sqliteLength } from "../platform/stored-bounds";
 import { userReadOperation, userWriteOperation } from "./auth";
 
-// Timeline markers (Mastodon's Marker, Api::V1::MarkersController). last_read_id is kept as sent and never checked to
-// name anything, as in Mastodon; no status is shown, so no visibility rule applies.
-//
-// Mastodon locks optimistically (lock_version) and answers 409 on a conflict. The Store runs one write at a time, so a
-// write always sees the latest version and never conflicts: of two concurrent updates, the later wins, each counted in
-// the version.
+// Timeline markers (Mastodon's Marker). last_read_id is never checked to name anything, as in Mastodon. Mastodon locks
+// optimistically and answers 409; the Store runs one write at a time, so the later of two updates wins.
 
-// In the order an update answers them.
 export const MARKER_TIMELINES = ["home", "notifications"] as const;
 
 export type MarkerTimeline = (typeof MARKER_TIMELINES)[number];
 
-// Mastodon's bigint bounds last_read_id; Kopje keeps the string as sent, up to this many characters (RES-1).
+// Mastodon's bigint bounds last_read_id; Kopje keeps the string as sent (RES-1).
 export const MAX_LAST_READ_ID = 255;
 
-// REST::MarkerSerializer.
 type Marker = { last_read_id: string; version: number; updated_at: string };
 
 export type Markers = Partial<Record<MarkerTimeline, Marker>>;
@@ -40,7 +34,6 @@ function markersOf(db: Db, accountId: string, timelines: readonly MarkerTimeline
   return markers;
 }
 
-// A timeline without a marker is left out.
 export const getMarkers = userReadOperation<{ timelines: MarkerTimeline[] }, Markers>((db, input, { accountId }) =>
   markersOf(db, accountId, input.timelines),
 );
@@ -49,8 +42,7 @@ export type MarkerUpdate = { timeline: MarkerTimeline; lastReadId: string | unde
 
 export type SaveMarkersResult = { status: "ok"; markers: Markers } | { status: "invalid"; errors: string[] };
 
-// Rails' presence message, plus Kopje's bounds: the length, and no U+0000 at the start, which the column's length CHECK
-// reads as empty (Mastodon reads it as bigint 0).
+// A U+0000 at the start is refused: the column's length CHECK reads it as empty, where Mastodon reads bigint 0.
 function lastReadIdErrors(lastReadId: string): string[] {
   if (railsBlank(lastReadId)) {
     return ["Last read can't be blank"];
@@ -64,10 +56,7 @@ function lastReadIdErrors(lastReadId: string): string[] {
   return [];
 }
 
-// POST /api/v1/markers, in Marker::TIMELINES order: find_or_create_by (a new marker reads "0" at version 0), then the
-// value sent, if any. A changed value counts a version and sets updated_at; the same value changes nothing (update!
-// saves no unchanged record). The first invalid value refuses the whole request and nothing changes
-// (Marker.transaction).
+// Marker.transaction: the first invalid value refuses the whole request; update! saves no unchanged record.
 export const saveMarkers = userWriteOperation<{ updates: MarkerUpdate[] }, SaveMarkersResult>(
   (db, { updates }, { accountId, now }) => {
     for (const { lastReadId } of updates) {

@@ -15,13 +15,12 @@ import { endorsementListedSql, endorsementsShownSql } from "./audience";
 import { optionalUserReadOperation, userReadOperation, userWriteOperation } from "./auth";
 import { ownedAccountsPage, ownedAccountsWindow } from "./lists";
 
-// Endorsed accounts (Mastodon's AccountPin). A local user endorses only accounts it follows
-// (AccountPin#validate_follow_relationship); when the follow ends, the endorsement goes with it (trigger of
-// 0014_account_notes_and_pins, as Follow#remove_endorsements). Endorsements are public (R28) and not federated:
-// Mastodon's actor has no endorsements collection.
+// Endorsed accounts (Mastodon's AccountPin): only accounts the user follows (AccountPin#validate_follow_relationship),
+// gone with the follow (Follow#remove_endorsements). Public (R28) and not federated: Mastodon's actor has no
+// endorsements collection.
 
-// limit=0 answers every endorsement in Mastodon (EndorsementsController#unlimited?); Kopje stops here, newest by
-// account id, and at ANSWER_BYTES (RES-3).
+// Mastodon answers every endorsement for limit=0 (EndorsementsController#unlimited?); Kopje stops here and at
+// ANSWER_BYTES (RES-3).
 export const MAX_ENDORSEMENTS_ANSWERED = 1_000;
 
 // accounts.pin_errors.following, as ActiveRecord::RecordInvalid words it.
@@ -29,7 +28,7 @@ export const NOT_FOLLOWING = "You must be already following the person you want 
 
 export type EndorseResult = RelationshipResult | { status: "invalid"; errors: string[] };
 
-// AccountPin.find_or_create_by!: an existing endorsement stays; a new one needs the viewer's accepted follow.
+// AccountPin.find_or_create_by!.
 export const endorse = userWriteOperation<{ target: string; now: number }, EndorseResult>(
   (db, { target, now }, { accountId: viewerId }) => {
     const id = routeAccountId(db, target);
@@ -69,7 +68,6 @@ export const unendorse = userWriteOperation<{ target: string; now: number }, Rel
   },
 );
 
-// Through account_pins' primary key (account_id, target_account_id).
 const endorsedCandidates = (order: "ASC" | "DESC") => `SELECT p.target_account_id AS id FROM account_pins p
 	WHERE p.account_id = ?1 AND p.target_account_id < ?2 AND p.target_account_id > ?3
 	ORDER BY p.target_account_id ${order} LIMIT ?4`;
@@ -78,8 +76,7 @@ function endorsementsShown(db: Db, owner: string): boolean {
   return db.first(`SELECT 1 AS shown WHERE ${endorsementsShownSql("?1")}`, owner) !== undefined;
 }
 
-// Paged by account id (paginate_by_max_id, and min_id as the other account lists); page null reads up to
-// MAX_ENDORSEMENTS_ANSWERED within ANSWER_BYTES.
+// paginate_by_max_id, and min_id as the other account lists.
 function endorsedPage(
   db: Db,
   owner: string,
@@ -98,7 +95,7 @@ function endorsedPage(
   );
 }
 
-// R28 does not depend on a viewer. Admitted by `admission` (the API answer's by default).
+// R28 does not depend on a viewer.
 export function accountEndorsementsWithin(
   db: Db,
   owner: string,
@@ -118,7 +115,6 @@ export const listEndorsements = userReadOperation<
   endorsedPage(db, accountId, { ...query, present: presentFor(present, accountId) }),
 );
 
-// Null when no account has the id.
 export const accountEndorsements = optionalUserReadOperation<
   { account: string; page: PageQuery; present: PresentInput },
   Page<Account> | null

@@ -3,18 +3,13 @@ import type { ImportAuthority } from "../platform/store-admin";
 import type { Admin } from "./auth";
 import { readOperation } from "./operation";
 
-// The moderation log (VIS-29): one row per admin write, in the write's transaction. OAuth admin writes name its account
-// and client (as Admin::ActionLog); Access admin operations name the Access identity. Targets are type and id without
-// foreign keys, so a row outlives what it names.
-//
-// Each insert deletes at most MODERATION_LOG_PRUNE rows below the newest MODERATION_LOG_KEEP, oldest first: bounded
-// work per insert, and the log never grows past the window (one row in, up to ten out). Read only through the
-// Access-gated GET /admin/moderation-log.
+// The moderation log (VIS-29), one row per admin write in its transaction, as Admin::ActionLog. Targets have no foreign
+// keys, so a row outlives what it names. Each insert prunes a bounded number of old rows, so the log stays in its
+// window.
 
 export const MODERATION_LOG_KEEP = 10_000;
 export const MODERATION_LOG_PRUNE = 10;
 
-// Checked by the operation (accessAdminRefusal).
 export type ModerationActor = Admin | Extract<ImportAuthority, { kind: "access" }>;
 
 export type ModerationTarget = {
@@ -34,8 +29,7 @@ export type ModerationTarget = {
   id: string;
 };
 
-// The id is decimal TEXT (DATA-6), never given twice, so it orders the writes (the report fence, reports.ts
-// resolveSuspensionReports).
+// Never given twice, so it orders the writes (the report fence, reports.ts resolveSuspensionReports; DATA-6).
 export function logAction(
   db: Db,
   actor: ModerationActor,

@@ -3,11 +3,8 @@ import type { RowCheck } from "../platform/store-dump";
 import { fetchableMove, namedMove } from "./collection-requests";
 import { actorUriSql } from "./profile-bounds";
 
-// Import verification (`move-pending-invalid`) of accounts.move_pending, a state the Store's writers never leave: an
-// account pending without an unread collection sync (generation > read_through), which no claim would end, or whose
-// stored document names no destination the sync may fetch (fetchableMove against `https://<domain>`). A valid pending
-// row keeps its sync and lease as dumped, so the restored claim resumes or gives up. Runs once every row is in: one key
-// seek of the account and one of its sync.
+// Import verification (`move-pending-invalid`): accounts.move_pending is a state the Store's writers never leave without
+// an unread collection sync whose stored document names a destination the sync may fetch.
 export function pendingMoveCheck(sql: SqlStorage, domain: string | null): RowCheck {
   const origin = domain === null ? "" : `https://${domain}`;
   return (spec, row) => {

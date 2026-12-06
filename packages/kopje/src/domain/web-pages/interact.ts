@@ -4,9 +4,8 @@ import { localPageAccount } from "./profile";
 import { anonymous, localUsername, pageRead } from "./site";
 import { targetStatus } from "./status";
 
-// /@username/interact or /@username/:id/interact, read as the anonymous viewer (VIS-4) by the profile and status pages'
-// own reads, so the handoff exists exactly when that page does. A suspended account, and every status its page would
-// not show, is not_found: the handoff has no 410. Nothing is fetched or written.
+// VIS-4, by the profile and status pages' own reads, so the handoff exists exactly when that page does. Nothing is
+// fetched or written.
 
 export type InteractInput = { handle: string; id: string | null; now: number };
 

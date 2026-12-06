@@ -10,16 +10,13 @@ import { FRESH_ATTEMPTS_SQL } from "./job-attempts";
 import { readOperation, writeOperation } from "./operation";
 import { edgeRangeSql } from "./windows";
 
-// Instance domain blocks (R38, VIS-30; Mastodon's DomainBlock). Each operation commits in one transaction and fetches
-// nothing. A host's rule is its longest matching block (audience.ts hostCoveredSql); what a suspend denies:
-// docs/visibility.md, "Instance domain blocks". Rules read the live blocks, so a change applies from its commit. A
-// change in coverage resets the domain job in its transaction (resetDomainJob), which reconciles the domain marks and
-// severs newly covered accounts.
+// Instance domain blocks (R38, VIS-30; Mastodon's DomainBlock); docs/visibility.md, "Instance domain blocks". A change
+// in coverage resets the domain job in its transaction.
 
 export type Severity = "suspend" | "noop";
 
 export type InstanceDomainBlock = {
-  // Read as TEXT and bound back with CAST (DATA-6).
+  // DATA-6.
   id: string;
   domain: string;
   severity: Severity;
@@ -66,13 +63,10 @@ function labels(domain: string): number {
 // Mastodon's DomainValidator (domain_validator.rb:4-6, 24-31): shorter than 256 characters, each label 1 to 63.
 export const MAX_DOMAIN_LENGTH = 255;
 const MAX_LABEL_LENGTH = 63;
-// No normalization of a longer trimmed input gives a domain within MAX_DOMAIN_LENGTH.
 export const MAX_DOMAIN_INPUT = 1_024;
 
 export type BlockDomain = { ok: true; domain: string } | { ok: false; error: "invalid-domain" | "too-deep" };
 
-// Held to Mastodon's limits (invalid-domain) and to MAX_BLOCK_LABELS labels (too-deep), the bound hostCoveredSql and
-// ruleFor rely on.
 export function blockDomainOf(raw: string): BlockDomain {
   const trimmed = raw.trim();
   const domain = trimmed.length > MAX_DOMAIN_INPUT ? null : blockedDomain(trimmed);
@@ -86,7 +80,7 @@ export function blockDomainOf(raw: string): BlockDomain {
   return labels(domain) > MAX_BLOCK_LABELS ? { ok: false, error: "too-deep" } : { ok: true, domain };
 }
 
-// Mastodon's DomainBlock.rule_for. Only suffixes of 2 to MAX_BLOCK_LABELS labels are built: no stored block has more.
+// Mastodon's DomainBlock.rule_for. No stored block has more than MAX_BLOCK_LABELS labels.
 function ruleFor(db: Db, domain: string): BlockRow | undefined {
   const tail = domain.split(".").slice(-MAX_BLOCK_LABELS);
   const suffixes = tail.map((_, i) => tail.slice(i).join(".")).filter((suffix) => labels(suffix) >= 2);
@@ -97,15 +91,13 @@ function ruleFor(db: Db, domain: string): BlockRow | undefined {
   );
 }
 
-// DomainBlock.reject_reports? (domain_block.rb:62-64): an inbound Flag from it files nothing. A nearer block without
-// reject_reports, a noop included, exempts its subdomains from a parent's.
+// DomainBlock.reject_reports? (domain_block.rb:62-64): a nearer block without it, a noop included, exempts its
+// subdomains from a parent's.
 export function reportsRejected(db: Db, domain: string): boolean {
   return ruleFor(db, domain)?.reject_reports === 1;
 }
 
-// Resets remote-suspension.ts's job in the caller's transaction: its walks restart, its follow bound is the newest
-// follow, and a failing or parked job is fresh again (RES-5). Lives here because deliveries.ts reads hostCovered and
-// remote-suspension.ts imports deliveries.ts.
+// RES-5. Lives here because deliveries.ts reads hostCovered and remote-suspension.ts imports deliveries.ts.
 function resetDomainJob(db: Db): void {
   db.run(
     `INSERT INTO remote_moderation_jobs (kind, subject, mode, follow_bound, phase, cursor)
@@ -121,12 +113,10 @@ function transition(db: Db, was: boolean, is: boolean): void {
   }
 }
 
-// DomainBlock#stricter_than? (domain_block.rb:81-87). `severity` is a request's, which may be one Kopje does not store
-// (silence, or an unknown value), as Mastodon compares an unsaved block.
+// DomainBlock#stricter_than? (domain_block.rb:81-87), with a request's severity, which may be one Kopje does not store,
+// as Mastodon compares an unsaved block.
 export type Strictness = { severity: string; rejectMedia: boolean; rejectReports: boolean };
 
-// Against a stored block (suspend or noop): a suspend is stricter than anything, nothing is stricter than a suspend,
-// otherwise the flags decide.
 function stricterThan(block: Strictness, other: BlockRow): boolean {
   if (block.severity === "suspend") {
     return true;
@@ -137,8 +127,7 @@ function stricterThan(block: Strictness, other: BlockRow): boolean {
   return (block.rejectMedia || other.reject_media === 0) && (block.rejectReports || other.reject_reports === 0);
 }
 
-// As Mastodon's create refuses it (domain_blocks_controller.rb:32-33, 58-60): the block of `domain` itself, or one at
-// least as strict.
+// As Mastodon's create refuses it (domain_blocks_controller.rb:32-33, 58-60).
 function conflicts(domain: string, block: Strictness, ruling: BlockRow): boolean {
   return ruling.domain === domain || !stricterThan(block, ruling);
 }
@@ -184,7 +173,6 @@ export function createBlock(db: Db, input: BlockFields & { domain: string; now: 
 
 export const createInstanceDomainBlock = writeOperation(createBlock);
 
-// The domain and omitted fields stay. Null for an unknown id.
 export function updateBlock(
   db: Db,
   input: { [K in keyof BlockFields]?: BlockFields[K] | undefined } & { id: string; now: number },
@@ -238,9 +226,7 @@ export function blockById(db: Db, id: string): InstanceDomainBlock | null {
   return row === undefined ? null : present(row);
 }
 
-// Mastodon's to_a_paginated_by_id (paginable.rb:24-30): newest first below max_id and above since_id, or, given min_id,
-// the oldest above it and below max_id (since_id unused), still answered newest first. Direct ranges on the primary
-// key.
+// Mastodon's to_a_paginated_by_id (paginable.rb:24-30).
 export function blocksPage(db: Db, page: PageQuery): InstanceDomainBlock[] {
   const ascending = page.minId !== undefined;
   const rows = db.all<BlockRow>(
@@ -257,21 +243,15 @@ export function hostCovered(db: Db, host: string): boolean {
   return db.first<{ covered: number }>(`SELECT ${hostCoveredSql("?1")} AS covered`, host)?.covered === 1;
 }
 
-// The remote media cache enqueues nothing of it (remote-media.ts noteEmojiSnapshot).
 export function hostMediaRejected(db: Db, host: string): boolean {
   return db.first<{ rejected: number }>(`SELECT ${hostMediaRejectedSql("?1")} AS rejected`, host)?.rejected === 1;
 }
 
-// The Worker reads this before each fetch and makes no request to a covered host (as FetchRemoteActorService).
-// Advisory: a block committed between this read and the fetch costs one request, whose result the writes refuse
-// (upsertRemoteActor, storeRemoteStatus). The first request after a Store answer that decided the fetch takes the
-// verdict from that answer instead (ticketFor).
+// As FetchRemoteActorService. Advisory: a block committed between this read and the fetch costs one request, whose
+// result the writes refuse.
 export const fetchRefused = readOperation<{ host: string }, boolean>((db, { host }) => hostCovered(db, host));
 
-// fetchRefused's verdict for `target`'s host as the loader normalizes it, read in the Store answer that decided the
-// fetch (fetchPreparation, and getActorState for a search resolution). The Worker spends it on the next request alone,
-// when that request is to this host (federation.ts refusesHost, VIS-30). Null when the loader would refuse the target
-// before asking (fetchableHref).
+// VIS-30: spent by the Worker on the next request alone, when it is to this host.
 export type PolicyTicket = { host: string; refused: boolean };
 
 export function ticketFor(db: Db, target: string): PolicyTicket | null {
@@ -283,17 +263,14 @@ export function ticketFor(db: Db, target: string): PolicyTicket | null {
   return { host, refused: hostCovered(db, host) };
 }
 
-// A DNS name of 253 bytes, and room for a port.
 const HOP_HOST_LIMIT = DNS_NAME_OCTETS + ":65535".length;
 
-// For a cron round's web page fetches (federation/web-page.ts admittedHops), as a write, so the Store refuses it in any
-// maintenance, read-only included, and during a dump or import (NET-3). A host past its bound is refused.
+// A write, so the Store refuses it in any maintenance and during a dump or import (NET-3).
 export const webHopRefused = writeOperation<{ host: string }, boolean>((db, { host }) =>
   typeof host === "string" && host.length <= HOP_HOST_LIMIT ? hostCovered(db, host) : true,
 );
 
-// By the actor URI's host or its stored account's domain. Inbound cleanups then need a stored key and fetch nothing
-// (R38).
+// R38: inbound cleanups then need a stored key and fetch nothing.
 export function actorDomainBlocked(db: Db, uri: string): boolean {
   let host: string;
   try {
@@ -307,26 +284,21 @@ export function actorDomainBlocked(db: Db, uri: string): boolean {
   );
 }
 
-// ---- The public block list: GET /api/v1/instance/domain_blocks, Mastodon's Instances::DomainBlocksController
+// Mastodon's Instances::DomainBlocksController.
 
-// REST::DomainBlockSerializer: the domain obfuscated when the block says so, the SHA-256 of the stored domain, the
-// public comment only when the rationale is shown. At most about 6.4 KB: a MAX_DOMAIN_LENGTH domain, a 64-character
-// digest and a MAX_BLOCK_COMMENT comment at up to 6 JSON bytes per character (test/instance-reads.test.ts measures it).
+// REST::DomainBlockSerializer.
 export type PublicDomainBlock = { domain: string; digest: string; severity: "suspend"; comment: string | null };
 
-// DomainBlock#public_domain (domain_block.rb:89-102): with r = length / 4 (integer division), each character at index i
-// with r < i < length - r becomes '*', except '.'.
+// DomainBlock#public_domain (domain_block.rb:89-102).
 export function publicDomain(domain: string): string {
   const chars = [...domain];
   const visible = Math.floor(chars.length / 4);
   return chars.map((char, i) => (i > visible && i < chars.length - visible && char !== "." ? "*" : char)).join("");
 }
 
-// Suspend blocks read per query, in domain order.
 const PUBLIC_BLOCK_CHUNK = 500;
 
-// In SQLite's binary order, a chunk at a time from 0049's partial index (named, as availableSql names its sibling),
-// each chunk read only once the previous is used up. The index holds suspends only.
+// In SQLite's binary order from 0049's partial index, which holds suspends only.
 function* publicBlocks(db: Db, rationale: boolean): Generator<PublicDomainBlock> {
   let after = "";
   for (;;) {
@@ -352,11 +324,8 @@ function* publicBlocks(db: Db, rationale: boolean): Generator<PublicDomainBlock>
   }
 }
 
-// VIS-30, as Mastodon serves it: a suspended user's token is refused first (require_not_suspended!, 403), then
-// show_domain_blocks decides (absent: disabled): `all` to anyone, `users` to a user's valid token, `disabled` to no one
-// (null: Mastodon's empty 404). An unknown token, an expired or stale one of an available user and an app token read as
-// anonymous. show_domain_blocks_rationale decides comments alike. RES-3: admitted whole in domain order within
-// ARRAY_ANSWER_BYTES, no continuation; rows read are at most the admitted ones and one chunk.
+// VIS-30, as Mastodon serves it: require_not_suspended! (403) first, then show_domain_blocks. RES-3: admitted whole
+// within ARRAY_ANSWER_BYTES, no continuation.
 export const publicDomainBlocks = readOperation<
   { credential: Credential | null },
   Authorized<PublicDomainBlock[] | null>

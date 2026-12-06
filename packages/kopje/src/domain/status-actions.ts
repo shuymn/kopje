@@ -10,31 +10,20 @@ import { MAX_REMOTE_PINS } from "./remote-collections";
 import type { Status } from "./status-presenter";
 import { type Acted, presented, viewable } from "./statuses";
 
-// Status actions that keep a viewer's own choice (R31): pins (StatusPin) and conversation mutes (ConversationMute).
-// Each acts on a status the viewer may see (set_status authorizes show?; else not found) and answers with it as GET
-// /api/v1/statuses/:id shows it.
-//
-// A pin is public: listed to whoever may see each status (R11), served in the actor's featured collection, and
-// federated as Add and Remove. A conversation mute is the viewer's alone: it shows in `muted` and stops notifications
-// about the conversation (notifiedSql); only audience.ts reads it.
+// Status actions that keep a viewer's own choice (R31): pins (StatusPin), public and federated, and conversation mutes
+// (ConversationMute), the viewer's alone.
 
 type ActionInput = { id: string; now: number; present: PresentInput };
 
-// ---- The stored bound of pins: migration 0089_pin_cap (RES-2, RES-4)
-//
-// At most PIN_LIMIT pins per local account (StatusPinValidator, checked in pin's transaction) and MAX_REMOTE_PINS per
-// remote one (remote-collections.ts keeps a slot below it); the trigger only refuses an import or a write past it. Pins
-// are read newest first through the primary key: at most MAX_REMOTE_PINS rows.
+// Pins' stored bound: migration 0089_pin_cap (RES-2, RES-4).
 
-// An account is local by its own row (accounts.domain IS NULL), which a pin's foreign key requires before the pin, so
-// no import order lets a local account's pins be judged by the remote limit; a missing account row reads as local, the
-// lower limit.
+// A pin's foreign key requires the account row first, so no import order lets a local account's pins be judged by the
+// remote limit.
 function pinCapSql(account: string): string {
   return `iif((SELECT a.domain FROM accounts a WHERE a.id = ${account}) IS NULL, ${PIN_LIMIT}, ${MAX_REMOTE_PINS})`;
 }
 
-// Whether a new pin of `account` other than `status` would pass its limit. Reads at most MAX_REMOTE_PINS + 1 rows
-// through the primary key. The WHEN of 0089's triggers.
+// The WHEN of 0089's triggers.
 export function pinsFullSql(account: string, status: string): string {
   return `NOT EXISTS (SELECT 1 FROM status_pins WHERE account_id = ${account} AND status_id = ${status})
   AND (SELECT count(*) FROM (SELECT 1 FROM status_pins WHERE account_id = ${account} LIMIT ${MAX_REMOTE_PINS}))
@@ -57,9 +46,8 @@ function actorUri(db: Db, accountId: string): string {
   return row.uri;
 }
 
-// StatusPin.create!: StatusPinValidator refuses a boost, someone else's status, a direct status and a pin past
-// PIN_LIMIT, with every message that applies ("Validation failed: ..."); an existing pin then answers "Duplicate
-// record" (RecordNotUnique). A limited status is refused as direct.
+// StatusPin.create!: every message that applies, then "Duplicate record" (RecordNotUnique). A limited status is refused
+// as direct.
 export const pin = userWriteOperation<ActionInput, Acted<Status>>((db, input, { accountId }, viewer) => {
   const id = viewable(db, accountId, input.id);
   if (id === null) {
@@ -101,7 +89,6 @@ export const pin = userWriteOperation<ActionInput, Acted<Status>>((db, input, { 
   return presented(db, id, viewer, input.present);
 });
 
-// Without a pin, nothing changes.
 export const unpin = userWriteOperation<ActionInput, Acted<Status>>((db, input, { accountId }, viewer) => {
   const id = viewable(db, accountId, input.id);
   if (id === null) {
@@ -131,8 +118,7 @@ function recordFeatured(db: Db, type: "Add" | "Remove", accountId: string, statu
   );
 }
 
-// The thread is the conversation (a boost has its own, as in Mastodon). A status without one raises
-// Mastodon::ValidationError.
+// A boost has its own thread, as in Mastodon. A status without one raises Mastodon::ValidationError.
 const conversationMuteChange = (change: (db: Db, accountId: string, thread: string) => void) =>
   userWriteOperation<ActionInput, Acted<Status>>((db, input, { accountId }, viewer) => {
     const id = viewable(db, accountId, input.id);

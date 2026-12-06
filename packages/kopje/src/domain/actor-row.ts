@@ -5,9 +5,7 @@ import {
   presentedLocalFieldsSql,
 } from "../platform/stored-bounds";
 
-// A local actor's row as ACTOR_ROW_COLUMN_MAP selects it, shared by the actor endpoint and the profile Update. Text is
-// read within its stored bound (attributionDomainsSql, displayNameReadSql) and bounded again after decoding by the
-// presenters (RES-3); the image descriptions and display settings are read as stored (0097's triggers bound them).
+// RES-3.
 export type ActorRow = {
   uri: string;
   username: string;
@@ -58,8 +56,7 @@ export const ACTOR_ROW_COLUMN_MAP = {
   emojis: "a.emojis",
 } as const satisfies Record<keyof ActorRow, string>;
 
-// ActivityPub::ActorSerializer#published (created_at.midnight.iso8601): midnight UTC of the creation day when the
-// stored value is a stored time (isIsoTime, as storedTimeSql), else the stored value.
+// ActivityPub::ActorSerializer#published (created_at.midnight.iso8601).
 export function actorPublished(createdAt: string): string {
   return isIsoTime(createdAt) ? `${createdAt.slice(0, 10)}T00:00:00Z` : createdAt;
 }

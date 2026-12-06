@@ -9,21 +9,14 @@ import { type LoginAccount, loginAccount } from "./oauth";
 import { readOperation, writeOperation } from "./operation";
 import { insertLocalAccount } from "./setup";
 
-// Account invitations (MD-1, AUTH-9): an Access-asserted email and the username its account takes. The first sign-in of
-// that email makes the account and removes the invitation in one transaction. Nothing else makes an account but the
-// setup's bootstrap: POST /api/v1/accounts stays closed, and passing Access decides nothing alone.
-//
-// An email names an invitation or a local account by the sign-in's rule (login-email.ts loginEmailMatchSql: SQLite's
-// lower(), ASCII case only), in SQL at every stage: the add's refusals, the unique index, the consent page's read and
-// the account's creation. Usernames are ASCII (LOCAL_USERNAME), where SQLite's lower() and JavaScript's agree, sought
-// by the unique indexes on lower(username).
+// Account invitations (MD-1, AUTH-9). An email matches by the sign-in's rule (loginEmailMatchSql: SQLite's lower(),
+// ASCII case only) in SQL at every stage; usernames are ASCII, where SQLite's lower() and JavaScript's agree.
 
 export type Invitation = { email: string; username: string; created_at: string };
 
-// rowid as TEXT, bound back with CAST (DATA-6).
+// DATA-6.
 type InvitationRow = Invitation & { rowid: string };
 
-// A scan of at most MAX_ACCOUNT_INVITATIONS rows (its cap trigger).
 function invitations(db: Db): Invitation[] {
   return db.all<Invitation>("SELECT email, username, created_at FROM account_invitations ORDER BY created_at, rowid");
 }
@@ -47,7 +40,7 @@ function usernameTaken(db: Db, username: string): boolean {
 
 const ACCESS_ONLY = "only an Access admin manages invitations";
 
-// Access-only (app/admin.ts): the list names emails.
+// Access only (AUTH-5): the list names emails.
 export const listInvitations = readOperation<void, { invitations: Invitation[] }>((db) => ({
   invitations: invitations(db),
 }));
@@ -66,9 +59,7 @@ export type AddInvitationResult =
       message: string;
     };
 
-// Access only (AUTH-5). Each refusal (email or username taken by a local account or another invitation,
-// MAX_ACCOUNT_INVITATIONS pending) is checked before the insert by the rules its CHECKs, unique index and cap trigger
-// apply, so the insert never fails on them.
+// Access only (AUTH-5).
 export const addInvitation = writeOperation<
   { authority: ImportAuthority; email: string; username: string; now: number },
   AddInvitationResult
@@ -135,8 +126,7 @@ export const removeInvitation = writeOperation<
 
 export type SignInState = LoginAccount | { status: "invited"; username: string };
 
-// Read at once so no account made between two reads is missed. The consent page writes nothing (WEB-1); the approval
-// reads it before it makes a key for createInvitedAccount.
+// The consent page writes nothing (WEB-1).
 export const signInState = readOperation<{ email: string }, SignInState>((db, { email }) => {
   const login = loginAccount(db, email);
   if (login.status !== "no_account") {
@@ -148,11 +138,7 @@ export const signInState = readOperation<{ email: string }, SignInState>((db, { 
 
 export type CreateInvitedResult = LoginAccount;
 
-// AUTH-9. `email` is the identity Access asserted (security/access-jwt.ts); `key` its new key pair, wrapped. An
-// identity that already has a local account by the login's match gets that account's state (a concurrent first sign-in
-// made it). Refused (no_account), nothing written, without an invitation, when its username is now held by a local
-// account (an import can bring one), or before setup. The account's email is copied in SQL from the invitation (the
-// stored spelling), never the decoded value.
+// AUTH-9. The account's email is copied in SQL from the invitation (the stored spelling), never the decoded value.
 export const createInvitedAccount = writeOperation<
   { email: string; key: { privkey: Uint8Array; salt: Uint8Array; pubkey: string }; now: number },
   CreateInvitedResult

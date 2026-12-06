@@ -10,11 +10,9 @@ import { publicTagKeyCarried } from "./tags";
 export type CollectionPage =
   | {
       status: "ok";
-      // As presented to an anonymous viewer: the accepted members R45 shows, in position order, at most
-      // COLLECTION_MAX_ITEMS.
+      // R45, as presented to an anonymous viewer.
       collection: Collection;
       owner: Account;
-      // The normalized name of the hashtag page its tag links (tagPageName), or null.
       tag: string | null;
       accounts: Account[];
     }
@@ -22,10 +20,7 @@ export type CollectionPage =
   | { status: "suspended" }
   | { status: "document"; path: string };
 
-// /collections/:id (Mastodon's CollectionsController#show as HTML), read as an anonymous viewer (VIS-4); the owner is
-// answered for as its profile is (suspended: 410). An unknown id, a remote collection, or one R45 does not find is not
-// found. `document`: an ActivityPub request, answered with the FeaturedCollection's path, whose own read applies R45
-// (federation/routes.ts).
+// Mastodon's CollectionsController#show as HTML, read as an anonymous viewer (VIS-4); R45.
 export const webCollectionPage = pageRead<{ id: string; document?: true }, CollectionPage>((db, input, site) => {
   if (input.document === true) {
     const path = localCollectionPath(db, input.id);
@@ -37,8 +32,7 @@ export const webCollectionPage = pageRead<{ id: string; document?: true }, Colle
     return found;
   }
   const { collection, owner } = found;
-  // Within WEB_PAGE_BYTES: members' accounts are admitted in order while they fit. A collection holds at most
-  // COLLECTION_MAX_ITEMS members, so the page has no pager.
+  // A collection holds at most COLLECTION_MAX_ITEMS members, so the page has no pager.
   const budget = pageBudget({
     status: "ok",
     collection: null,

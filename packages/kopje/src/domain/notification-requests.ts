@@ -23,20 +23,10 @@ import { presentation, type PresentOptions, type Status, statusStream } from "./
 import { streamMerged } from "./streaming";
 import { edgeRangeSql, readWindow, singleWindow, windowJson, windowPage } from "./windows";
 
-// Notification policies and requests (Mastodon's NotificationPolicy, NotificationRequest, NotificationPermission).
-// notify applies the policy as it writes (notificationPolicySql, R15): it drops what a condition drops, and writes what
-// one filters with `filtered` set, opening the sender's request for a mention. Lists, counts and pushes leave filtered
-// notifications out unless asked.
-//
-// Accepting (AcceptNotificationRequestService) records a permission for the sender and unfilters their filtered
-// notifications, adding the direct mentions to the recipient's conversations (UnfilterNotificationsWorker). Dismissing
-// (DismissNotificationRequestService) deletes them (FilteredNotificationCleanupWorker). Mastodon does both in a worker;
-// Kopje too, bounded (RES-6, RES-7): a job walks the sender's notifications by id, newest first, REQUEST_JOB_WINDOW at
-// a time, from the newest when the request was answered. The first batches run in the request, the rest with the
-// inbound jobs (runNotificationRequestJobs). `merged` answers whether an accepted request's notifications are all
-// unfiltered, as Mastodon's counter of pending UnfilterNotificationsWorker jobs.
+// Mastodon's NotificationPolicy, NotificationRequest and NotificationPermission; notify applies the policy as it writes
+// (R15). Accepting and dismissing run as Mastodon's workers do, as bounded jobs (RES-6, RES-7). `merged` answers as
+// Mastodon's counter of pending UnfilterNotificationsWorker jobs.
 
-// The sender's notifications one job batch walks, and the batches one request or one round runs at most.
 export const REQUEST_JOB_WINDOW = 500;
 export const REQUEST_JOB_BATCHES = 4;
 
@@ -45,7 +35,7 @@ export const MAX_BULK_REQUESTS = 100;
 
 export type Policy = Record<PolicyColumn, PolicyChoice>;
 
-// NotificationPolicy#summarize!: from available senders.
+// NotificationPolicy#summarize!.
 export type PolicySummary = { pending_requests_count: number; pending_notifications_count: number };
 
 export type PolicyView = { policy: Policy; summary: PolicySummary };
@@ -60,9 +50,8 @@ function policyOf(db: Db, accountId: string): Policy {
   return row ?? { ...POLICY_DEFAULTS };
 }
 
-// NotificationPolicy#pending_notification_requests, among the newest MAX_MEANINGFUL_COUNT requests. Mastodon names that
-// limit, but `limit(100).pick(...)` replaces it with pick's LIMIT 1, so it counts every request; Kopje reads at most
-// 100 (RES-7), availability applied after the window (windows.ts), so unavailable senders cost nothing beyond it.
+// NotificationPolicy#pending_notification_requests: Mastodon's `limit(100).pick(...)` replaces its limit with pick's
+// LIMIT 1, so it counts every request; Kopje reads at most 100 (RES-7).
 function summaryOf(db: Db, accountId: string): PolicySummary {
   const row = db.first<{ requests: number; notifications: number }>(
     `SELECT count(*) AS requests, coalesce(sum(w.c), 0) AS notifications FROM (
@@ -75,13 +64,13 @@ function summaryOf(db: Db, accountId: string): PolicySummary {
   return { pending_requests_count: row?.requests ?? 0, pending_notifications_count: row?.notifications ?? 0 };
 }
 
-// NotificationPolicy.find_or_initialize_by: the defaults without a row.
+// NotificationPolicy.find_or_initialize_by.
 export const getNotificationPolicy = userReadOperation<object, PolicyView>((db, _input, { accountId }) => ({
   policy: policyOf(db, accountId),
   summary: summaryOf(db, accountId),
 }));
 
-// NotificationPolicy#update!: the choices sent, the others kept.
+// NotificationPolicy#update!.
 export const updateNotificationPolicy = userWriteOperation<{ changes: Partial<Policy>; now: number }, PolicyView>(
   (db, { changes, now }, { accountId }) => {
     const policy = { ...policyOf(db, accountId), ...changes };
@@ -107,8 +96,7 @@ export const updateNotificationPolicy = userWriteOperation<{ changes: Partial<Po
   },
 );
 
-// REST::NotificationRequestSerializer. last_status is null when gone or when the notification rule no longer shows its
-// mention to the viewer. A block deletes the pair's request (AfterBlockService#clear_notification_requests!).
+// REST::NotificationRequestSerializer.
 export type NotificationRequest = {
   id: string;
   created_at: string;
@@ -130,15 +118,13 @@ type RequestRow = {
 const REQUEST_COLUMNS = `CAST(r.id AS TEXT) AS id, r.from_account_id, r.last_status_id, r.notifications_count,
 	r.created_at, r.updated_at`;
 
-// Each one atomic, presented when the admission reaches it (NOTIFICATION_CHUNK at a time); undefined when the presenter
-// cannot show its sender.
 function* requestStream(
   db: Db,
   viewer: { accountId: string; now: string },
   rows: readonly RequestRow[],
   present: PresentInput & Pick<PresentOptions, "proper">,
 ): Generator<NotificationRequest | undefined, undefined> {
-  // R15 at read time (which includes R2): not after the viewer blocks or mutes its sender, or one it mentions.
+  // R15 at read time.
   const visible = statusReads(viewer, { viewer: "?1", now: "?3" }).select(
     db,
     "visible",
@@ -184,8 +170,7 @@ function* requestStream(
   }
 }
 
-// without_suspended, newest first, paged by id (to_a_paginated_by_id). A page reads one window of readWindow(limit)
-// from the cursor (notification_requests_account), then keeps available senders.
+// without_suspended, to_a_paginated_by_id.
 export const listNotificationRequests = userReadOperation<
   { page: PageQuery; present: PresentInput },
   Page<NotificationRequest>
@@ -223,8 +208,7 @@ export const listNotificationRequests = userReadOperation<
   );
 });
 
-// Whoever its sender (Mastodon's find has no without_suspended); anyone else's is not found. Rendered without
-// relationships, so a boost as last status shows its original's flags (PresentOptions.proper).
+// Mastodon's find has no without_suspended.
 export const getNotificationRequest = userReadOperation<
   { id: string; present: PresentInput },
   NotificationRequest | null
@@ -242,17 +226,12 @@ export const getNotificationRequest = userReadOperation<
     : (requestStream(db, viewer, [row], { ...present, proper: true }).next().value ?? null);
 });
 
-// Read as TEXT and bound back with CAST (DATA-6: an imported id may pass 2^53).
+// DATA-6: an imported id may pass 2^53.
 type Job = { id: string; account_id: string; from_account_id: string; kind: "accept" | "dismiss"; cursor: string };
 
-// One batch: the next REQUEST_JOB_WINDOW of the sender's notifications by id, newest first, whoever they notify (so
-// rows read are bounded however few are the recipient's); the recipient's filtered ones are unfiltered (accept: direct
-// mentions join the recipient's conversations first, as push_to_conversations!) or deleted (dismiss). An accept
-// unfilters only what notify would write now (notifiedSql, R15 at `now`) and the recipient has not cleared (keptSql),
-// so a later batch never brings back what a block cleared, and a cleared mention joins no conversation. Done when the
-// walk reaches the sender's first notification. The cursor is inclusive, the highest id still to read: a job starts at
-// the newest notification and goes on below its window's lowest id, so no cursor passes an INTEGER's range; a window
-// that reaches INT64_MIN ends it.
+// Whoever the notifications notify, so rows read are bounded however few are the recipient's. An accept unfilters only
+// what notify would write now (R15) and the recipient has not cleared, so a later batch never brings back what a block
+// cleared.
 function jobBatch(db: Db, job: Job, now: string): void {
   const window = db.first<{ low: string | null; walked: number; bottom: number | null }>(
     `SELECT CAST(min(id) AS TEXT) AS low, count(*) AS walked, min(id) = -9223372036854775808 AS bottom FROM (
@@ -308,13 +287,13 @@ function jobBatch(db: Db, job: Job, now: string): void {
 
 const JOB_COLUMNS = "CAST(id AS TEXT) AS id, account_id, from_account_id, kind, CAST(cursor AS TEXT) AS cursor";
 
-// Each in its own savepoint (runJobItem, RES-5). `ids` null: any job, through nextJob.
+// RES-5.
 function runJobs(db: Db, ids: readonly string[] | null, batches: number, now: number): void {
   for (let batch = 0; batch < batches; batch++) {
     const job =
       ids === null
         ? nextJob<Job>(db, NOTIFICATION_REQUEST_JOBS, now, { columns: JOB_COLUMNS })
-        : // Each id read by key (CROSS JOIN: at most MAX_BULK_REQUESTS of them, whatever the statistics say).
+        : // CROSS JOIN, whatever the statistics say.
           db.first<Job & { attempts: number }>(
             `SELECT CAST(j.id AS TEXT) AS id, j.account_id, j.from_account_id, j.kind,
 							CAST(j.cursor AS TEXT) AS cursor, j.attempts
@@ -330,11 +309,8 @@ function runJobs(db: Db, ids: readonly string[] | null, batches: number, now: nu
   }
 }
 
-// From the newest notification stored on down (the table in rowid order from its end, one row: NOT INDEXED keeps the
-// plan off an index). null when no notification is stored. A pair has one job at most: the latest answer replaces an
-// earlier job and applies to all the pair's remaining filtered notifications, so the outcome does not depend on round
-// order. A dismiss that replaces the recipient's last accept job ends their pending merge (mergedIfDone); an accept
-// replacing one does not.
+// NOT INDEXED keeps the plan off an index. The latest answer replaces an earlier job, so the outcome does not depend on
+// round order.
 function startJob(db: Db, kind: Job["kind"], accountId: string, fromId: string, now: string): string | null {
   const replaced = db.first<{ kind: Job["kind"] }>(
     "DELETE FROM notification_request_jobs WHERE account_id = ? AND from_account_id = ? RETURNING kind",
@@ -358,8 +334,7 @@ function startJob(db: Db, kind: Job["kind"], accountId: string, fromId: string, 
   return id;
 }
 
-// `notifications_merged` (UnfilterNotificationsWorker#notify_streaming!): on the recipient's transition to no pending
-// accept job. Cancellation by the sender's purge (inbox.ts) emits nothing.
+// UnfilterNotificationsWorker#notify_streaming!.
 function mergedIfDone(db: Db, accountId: string, now: string): void {
   if (!pendingAccept(db, accountId)) {
     streamMerged(db, accountId, now);
@@ -386,8 +361,7 @@ function takeRequests(db: Db, accountId: string, ids: readonly string[]): Answer
   );
 }
 
-// AcceptNotificationRequestService#call per request, then the first batches (a failed batch leaves the request's own
-// writes committed).
+// AcceptNotificationRequestService#call per request.
 function accept(db: Db, accountId: string, requests: readonly Answered[], now: number): void {
   const jobs: string[] = [];
   for (const { from_account_id } of requests) {
@@ -406,7 +380,7 @@ function accept(db: Db, accountId: string, requests: readonly Answered[], now: n
   runJobs(db, jobs, REQUEST_JOB_BATCHES, now);
 }
 
-// DismissNotificationRequestService#call per request (the request already gone), then the first batches, as accept.
+// DismissNotificationRequestService#call per request.
 function dismiss(db: Db, accountId: string, requests: readonly Answered[], now: number): void {
   const jobs = requests.flatMap(({ from_account_id }) => {
     const job = startJob(db, "dismiss", accountId, from_account_id, iso(now));
@@ -431,7 +405,7 @@ export const dismissNotificationRequest = userWriteOperation<{ id: string; now: 
   },
 );
 
-// accept_bulk: ids that name none are ignored.
+// accept_bulk.
 export const acceptNotificationRequests = userWriteOperation<{ ids: string[]; now: number }, null>(
   (db, { ids, now }, { accountId }) => {
     accept(db, accountId, takeRequests(db, accountId, ids), now);
@@ -439,9 +413,8 @@ export const acceptNotificationRequests = userWriteOperation<{ ids: string[]; no
   },
 );
 
-// dismiss_bulk: ids that name none are ignored. Mastodon 4.5.21 destroys the requests and has
-// FilteredNotificationCleanupWorker delete the filtered notifications (requests_controller.rb:47-50), as a single
-// dismiss does.
+// dismiss_bulk: Mastodon 4.5.21 has FilteredNotificationCleanupWorker delete the filtered notifications
+// (requests_controller.rb:47-50), as a single dismiss does.
 export const dismissNotificationRequests = userWriteOperation<{ ids: string[]; now: number }, null>(
   (db, { ids, now }, { accountId }) => {
     dismiss(db, accountId, takeRequests(db, accountId, ids), now);
@@ -449,14 +422,11 @@ export const dismissNotificationRequests = userWriteOperation<{ ids: string[]; n
   },
 );
 
-// No accept job left.
 export const notificationRequestsMerged = userReadOperation<object, { merged: boolean }>(
   (db, _input, { accountId }) => ({ merged: !pendingAccept(db, accountId) }),
 );
 
-// At most REQUEST_JOB_BATCHES job batches and REMOVAL_BATCHES removal batches (notifications.ts runRemovals), each in
-// its own savepoint, so a failed removal rolls back no job's batch (a family of its own in src/jobs/queue.ts). pending:
-// a job or removal may run a batch now.
+// Each in its own savepoint, so a failed removal rolls back no job's batch.
 export const runNotificationRequestJobs = writeOperation<{ now: number }, { pending: boolean; delivers: boolean }>(
   (db, { now }) => {
     runJobs(db, null, REQUEST_JOB_BATCHES, now);

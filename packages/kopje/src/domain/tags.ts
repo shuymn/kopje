@@ -13,8 +13,8 @@ import { listedTagName, listedTagNameSql, TAG_NAME_TOO_LONG, withinTagNameBound 
 import { normalizeTag } from "./tag-name";
 import { edgeRangeSql } from "./windows";
 
-// REST::TagSerializer. Kopje has no tags table: any valid name is a tag, as Mastodon builds an unsaved Tag for an
-// unseen name (TagsController#set_or_create_tag).
+// REST::TagSerializer. Any valid name is a tag, as Mastodon builds an unsaved Tag for an unseen name
+// (TagsController#set_or_create_tag).
 
 export type TagHistory = { day: string; uses: string; accounts: string };
 
@@ -27,10 +27,9 @@ export type Tag = {
   featuring?: boolean;
 };
 
-// Mastodon 4.3.1+ sends its tags row id. Kopje derives it from the normalized name: 64-bit FNV-1a of its UTF-8 bytes,
-// cut to 63 bits so it reads as a positive bigint, in decimal. Stable across endpoints, instances and releases;
-// collisions are about n²/2⁶⁴ for n names. Nothing takes it back: /api/v1/tags/:id takes the name, and surveyed clients
-// use a Tag's id only to tell tags apart (Phanpy, Mastodon Android) or use the name (Ice Cubes).
+// Mastodon 4.3.1+ sends its tags row id; Kopje derives it from the name (64-bit FNV-1a, cut to 63 bits). Collisions are
+// about n²/2⁶⁴ for n names. Nothing takes it back: surveyed clients use a Tag's id only to tell tags apart (Phanpy,
+// Mastodon Android) or use the name (Ice Cubes).
 const FNV_OFFSET = 0xcbf29ce484222325n;
 const FNV_PRIME = 0x100000001b3n;
 const MASK_64 = (1n << 64n) - 1n;
@@ -48,8 +47,7 @@ export function idOfBytes(bytes: Uint8Array): string {
   return (hash & MASK_63).toString();
 }
 
-// `key` is the hex of the stored bytes: the identity its id, history and relationships are read by, so a stored name
-// whose bytes are not UTF-8 (an import's) never takes another row's identity.
+// The hex of the stored bytes, so a name that is not UTF-8 (an import's) never takes another row's identity.
 export type TagKey = { name: string; key: string };
 
 export function tagKey(name: string): TagKey {
@@ -65,22 +63,13 @@ function hexOf(bytes: Uint8Array): string {
 const HISTORY_DAYS = 7;
 const DAY_MS = 86_400_000;
 
-// Mastodon has none: home reads a window of each followed hashtag's public statuses on every page (timelines.ts), so
-// this bounds that read (RES-7).
+// Mastodon has none: home reads a window of each followed hashtag on every page (RES-7).
 export const MAX_FOLLOWED_TAGS = 100;
 const TOO_MANY_FOLLOWED = "You have reached the maximum number of followed hashtags";
 
-// Seven days of uses and distinct authors, today (UTC) first (TagSerializer#history): an anonymous public aggregate
-// (VIS-12). Counts public originals (as Trends::Tags) of available authors (visibleSql with no viewer), so it is the
-// same for every viewer and reveals nothing an audience hides. Days come from statusPublishedSql. The work is a range
-// of status_tags_public cut by status id (RES-7): ids carry the publication time (or a cutover's receipt time,
-// domain/ids.ts), so the range is the tag's public statuses received in the last seven days; each status is sought by
-// id.
-// `rows` 'full' (one hashtag) applies the rule to the whole range, so the work follows receive volume. A number (a
-// list, MD-5) takes the newest that many entries raw, before the rule, so a list may undercount. The cap is per
-// hashtag, so counts do not depend on the list.
+// TagSerializer#history, an anonymous public aggregate (VIS-12) of public originals (as Trends::Tags) of available
+// authors. A number (a list, MD-5) takes the newest entries before the rule, so a list may undercount.
 export type HistoryRows = "full" | number;
-// The trends lists' cap, and every other list's: those page up to 200 hashtags, which LISTED_HISTORY_ROWS keeps within
 // RES-7.
 export const TREND_HISTORY_ROWS = 200;
 export const LISTED_HISTORY_ROWS = 20;
@@ -118,7 +107,7 @@ export function historyDays(
   });
 }
 
-// TagRelationshipsPresenter: two seeks of the (account_id, name) indexes per name, by its stored bytes.
+// TagRelationshipsPresenter.
 function tagRelationships(
   db: Db,
   viewerId: string,
@@ -138,8 +127,6 @@ function tagRelationships(
   return { following: of("tag_follows"), featuring: of("featured_tags") };
 }
 
-// A name given as text is keyed by its UTF-8 bytes. A list's names are read through listedTagNameSql and listedTagName,
-// v2 search's through searchedTagKey (tag-bounds.ts).
 export function presentTags(
   db: Db,
   names: readonly (string | TagKey)[],
@@ -176,7 +163,7 @@ export const getTag = optionalUserReadOperation<{ name: string; now: number; pre
   },
 );
 
-// Tag::HASHTAG_NAME_RE, normalized; null when it leaves no name (a lone combining mark).
+// Tag::HASHTAG_NAME_RE, normalized.
 export function tagName(name: string): string | null {
   const tag = isHashtagName(name) ? normalizeTag(name) : "";
   return tag === "" ? null : tag;
@@ -189,7 +176,6 @@ export type TagResult =
   | { status: "not_found" }
   | { status: "invalid"; errors: string[] };
 
-// A non-hashtag name is not found; the response is the hashtag as the viewer now sees it.
 function tagWrite(
   change: (
     db: Db,
@@ -209,8 +195,7 @@ function tagWrite(
   });
 }
 
-// TagFollow.find_or_create_by!. Kopje's own caps refuse a name past the list bound (tag-bounds.ts), even one an import
-// already follows, and MAX_FOLLOWED_TAGS.
+// TagFollow.find_or_create_by!, with Kopje's caps, which refuse even a name an import already follows.
 export const followTag = tagWrite((db, accountId, { tag, now }) => {
   if (!withinTagNameBound(tag)) {
     return { status: "invalid", errors: [TAG_NAME_TOO_LONG] };
@@ -237,7 +222,7 @@ export const unfollowTag = tagWrite((db, accountId, { tag }) => {
   return { status: "ok" };
 });
 
-// CreateFeaturedTagService / RemoveFeaturedTagService. Shown under its normalized name.
+// CreateFeaturedTagService / RemoveFeaturedTagService.
 export const featureTagOperation = tagWrite((db, accountId, { tag, now }) => featureTag(db, accountId, tag, now));
 
 export const unfeatureTagOperation = tagWrite((db, accountId, { tag, now }) => {
@@ -245,12 +230,10 @@ export const unfeatureTagOperation = tagWrite((db, accountId, { tag, now }) => {
   return { status: "ok" };
 });
 
-// Paged by the follow's id through tag_follows_account.
 export const followedTags = userReadOperation<{ page: PageQuery; present: PresentInput }, Page<Tag>>(
   (db, { page, present }, { accountId, now }) => {
     const ascending = page.minId !== undefined;
-    // A name the list bound refuses (an import's) is left out; the page still counts its rows (Page.cut), so the Link
-    // header passes it.
+    // A name the list bound refuses (an import's) is left out; the page still counts its rows (Page.cut).
     const rows = db.all<{ id: string; key: string | null }>(
       `SELECT CAST(f.id AS TEXT) AS id, ${listedTagNameSql("f.name")} AS key FROM tag_follows f
 			WHERE f.account_id = ?1 AND ${edgeRangeSql("f.id", "?2", "?3")}
@@ -295,17 +278,13 @@ export function yearBefore(ms: number): number {
   );
 }
 
-// Mastodon::Snowflake.id_at(1.year.ago) without its random bits, raised to the earliest 18-digit id so it compares as
-// stored ids do.
+// Mastodon::Snowflake.id_at(1.year.ago) without its random bits.
 export function suggestionsSince(now: number): string {
   return (BigInt(Math.max(yearBefore(now), EARLIEST_MS)) << 16n).toString();
 }
 
-// Tag.suggestions_for_account: of the viewer's newest RECENT_STATUSES statuses of the last calendar year, the hashtags
-// more than one kept original carries and the viewer does not feature, most used first (ties by name), at most
-// SUGGESTIONS. The window is pinned to statuses_account, which the id bound cannot draw the planner off, and the
-// filters stay outside its LIMIT: a withdrawn status or a legacy boost row takes a place and counts no hashtag
-// (docs/mastodon-deviations.md, "Hashtags"). Every hashtag row in the window is read (RES-7's gap).
+// Tag.suggestions_for_account. A withdrawn status or a legacy boost row takes a place in the window and counts no
+// hashtag (docs/mastodon-deviations.md, "Hashtags"). Every hashtag row in the window is read (RES-7's gap).
 export const featuredTagSuggestions = userReadOperation<{ present: PresentInput }, Tag[]>(
   (db, { present }, { accountId, now }) => {
     const rows = db.all<{ key: string }>(

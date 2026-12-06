@@ -9,37 +9,25 @@ import { isIntegerKey, requireExactIncrement } from "./ids";
 import { presentation, type Status, statusStream } from "./status-presenter";
 import { statusCursor } from "./windows";
 
-// Conversations (Mastodon's AccountConversation). A row belongs to a local account and is written when a direct status
-// is stored, never worked out when read:
-//   - a local author's direct status goes into the author's conversation, read (deliver_to_conversation!);
-//   - a direct status a local account is notified of as a mention goes into that account's, unread (notify(),
-//     NotifyService#push_to_conversation!). R15 decides, so a blocked or notification-muted author adds nothing.
-// A row is keyed by owner, thread and participants (conversation-rows.ts). The trigger of 0009_conversations moves the
-// last status back when a status leaves, or deletes the row when it has none (AccountConversation.remove_status). A
-// block ends the blocker's conversations with the blocked account (AfterBlockService#clear_conversations!).
-//
-// Each write takes the owner's next stream sequence while the owner has a mark (nextStreamSeq), so the `direct` stream
-// sends the change. Reading shows the owner's rows only, newest last status first. The last status is shown only if the
-// owner may still see it (R2) and it is not a boost; otherwise null, as Mastodon shows one it cannot load (a restored
-// row may name a boost, RES-3). The accounts are the other participants (the owner when there are none).
+// Conversations (Mastodon's AccountConversation), written when a direct status is stored, never worked out when read:
+// a local author's own (deliver_to_conversation!) and, under R15, a mentioned local account's
+// (NotifyService#push_to_conversation!). The last status is shown only under R2 and when not a boost, otherwise null as
+// Mastodon shows one it cannot load (RES-3).
 
-// First by account id, the stored order (participantsSql). Mastodon presents every participant; this keeps one
-// conversation within its share of an answer (docs/threat-model.md, "Maxima of presented units"). The stored
-// participants, which key the row, are unchanged.
+// Mastodon presents every participant; this keeps one conversation within its share of an answer (docs/threat-model.md,
+// "Maxima of presented units").
 export const MAX_PRESENTED_PARTICIPANTS = 12;
 
-// REST::ConversationSerializer.
 export type Conversation = { id: string; unread: boolean; accounts: Account[]; last_status: Status | null };
 
 type ConversationRow = { id: string; participants: string; last_status_id: string; unread: number };
 
-// Cut in SQL: a converted row may store many more participants. The row's key stays the whole stored list.
+// A converted row may store many more participants.
 const COLUMNS = `CAST(id AS TEXT) AS id, last_status_id, unread,
 	(SELECT json_group_array(value ORDER BY key) FROM json_each(participants) WHERE key < ${MAX_PRESENTED_PARTICIPANTS})
 		AS participants`;
 
-// AccountConversation.add_status. `statusId` is not a boost. A status already in the conversation changes nothing;
-// otherwise it becomes the last status if newest, and the conversation unread unless it is the owner's own.
+// AccountConversation.add_status.
 export function addToConversation(db: Db, ownerId: string, statusId: string): void {
   const status = db.first<{ account_id: string; thread: string; participants: string }>(
     `SELECT s.account_id, s.thread, ${participantsSql("s", "?2")} AS participants
@@ -60,7 +48,7 @@ export function addToConversation(db: Db, ownerId: string, statusId: string): vo
   if (held !== undefined) {
     return;
   }
-  // As TEXT, bound back with CAST (DATA-6).
+  // DATA-6.
   const row = db.first<{ id: string }>(
     `INSERT INTO conversations (account_id, thread, participants, last_status_id, unread, stream_seq)
 		VALUES (?1, ?2, ?3, ?4, ?5, coalesce(CAST(?6 AS INTEGER), 0))
@@ -83,10 +71,8 @@ export function addToConversation(db: Db, ownerId: string, statusId: string): vo
   );
 }
 
-// The owner's `direct` mark moved to its next value, or null when the owner never subscribed (then nothing more is
-// written). The mark is never lowered, so a turn sends each change once (stream-hub.ts). Every writer of a conversation
-// row must take it, the trigger conversation_statuses_removed included. Read as TEXT and bound back with CAST; a mark
-// at the largest INTEGER throws and rolls back (requireExactIncrement, DATA-6).
+// Every writer of a conversation row must take it, the trigger conversation_statuses_removed included. The mark is
+// never lowered, so a turn sends each change once (DATA-6 at its largest value).
 function nextStreamSeq(db: Db, ownerId: string): string | null {
   const mark = db.first<{ seq: string; exact: number }>(
     `UPDATE stream_conversation_marks SET seq = seq + 1 WHERE account_id = ?
@@ -110,8 +96,7 @@ export function leaveConversationsWith(db: Db, ownerId: string, accountId: strin
   );
 }
 
-// Each conversation is one atomic chunk: its accounts and last status read for it alone, the status sought by id
-// (RES-7) and shown only under R2 and when not a boost (RES-3).
+// RES-3, RES-7.
 function* conversationStream(
   db: Db,
   rows: readonly ConversationRow[],
@@ -154,8 +139,7 @@ function* conversationStream(
   }
 }
 
-// AccountConversation.to_a_paginated_by_id. The cursor is a plain range (':' and '' sort above and below every id), so
-// the read starts in the (account, last status) index at the cursor.
+// AccountConversation.to_a_paginated_by_id.
 export const listConversations = userReadOperation<{ page: PageQuery; present: PresentInput }, Page<Conversation>>(
   (db, { page, present }, _viewer, viewer) => {
     const ascending = page.minId !== undefined;
@@ -181,8 +165,7 @@ export const listConversations = userReadOperation<{ page: PageQuery; present: P
   },
 );
 
-// R33 for `conversation` on the `direct` stream: the viewer's row by key, presented as the list presents it (last
-// status under R25). Null when gone or not the viewer's.
+// R33 for `conversation` on the `direct` stream (last status under R25).
 export function streamedConversation(
   db: Db,
   viewer: ViewerContext & { readonly accountId: string },
@@ -227,7 +210,6 @@ export const markConversation = userWriteOperation<
   return row === undefined ? null : (conversationStream(db, [row], viewer, present).next().value ?? null);
 });
 
-// Its statuses stay.
 export const deleteConversation = userWriteOperation<{ id: string }, boolean>(
   (db, { id }, { accountId }) =>
     isIntegerKey(id) &&
