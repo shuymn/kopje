@@ -1,5 +1,6 @@
 // The browser returns focus to a dialog's opener when it closes, but an opener in a post's actions menu is hidden by
-// then, so focus would fall to the body: this focuses the button that toggles the popover instead. No HTML sink (WEB-2).
+// then, so focus would fall to the body: this focuses the button that toggles the popover instead. No HTML sink
+// (WEB-2).
 
 // The parts of a CommandEvent (invoker commands) this reads; the DOM types may not have it yet.
 type Command = Event & { command?: string; source?: Element | null };

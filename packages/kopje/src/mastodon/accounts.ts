@@ -107,7 +107,8 @@ function accountChanges(p: Params, images: ImageProblems): { changes: Credential
   if (attribution !== undefined) {
     const domains = normalizeAttributionDomains(attribution);
     // One past ATTRIBUTION_DOMAIN_BYTES is refused as not valid, so every stored domain is presented
-    // (docs/mastodon-deviations.md). Only the first MAX_ATTRIBUTION_DOMAINS invalid ones are reported, bounding the answer.
+    // (docs/mastodon-deviations.md). Only the first MAX_ATTRIBUTION_DOMAINS invalid ones are reported, bounding the
+    // answer.
     const invalid = domains.filter((d) => !compliantDomain(d) || !withinAttributionDomainBound(d));
     for (const domain of invalid.slice(0, MAX_ATTRIBUTION_DOMAINS)) {
       problems.push({
@@ -140,8 +141,8 @@ function accountChanges(p: Params, images: ImageProblems): { changes: Credential
     }
     changes.note = note;
   }
-  // Account#fields_attributes= (account.rb:399-416) and Account::Field#sanitize: stored as Mastodon's read gives them, so
-  // the count and the labels are judged on it. An empty JSON object (`{}`, `{"0":{}}`) clears the fields.
+  // Account#fields_attributes= (account.rb:399-416) and Account::Field#sanitize: stored as Mastodon's read gives them,
+  // so the count and the labels are judged on it. An empty JSON object (`{}`, `{"0":{}}`) clears the fields.
   if (p.has("fields_attributes") || p.sentObject("fields_attributes") || p.objects("fields_attributes").length > 0) {
     const fields: FieldSource[] = p.objects("fields_attributes", { nulls: "absent" }).flatMap(({ name, value }) =>
       name === undefined || value === undefined || (railsBlank(name) && railsBlank(value))

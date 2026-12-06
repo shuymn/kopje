@@ -17,7 +17,8 @@ import { rubyNumberToI, rubyToI } from "../platform/ruby-to-i";
 
 // Request parameters as Mastodon reads them: the query merged with a JSON, urlencoded or multipart body, each form
 // nested as Rack and Rails nest them (platform/rails-params.ts) and read back as form names, so JSON
-// `{"source":{"privacy":"public"}}` reads as `source[privacy]`. Every bound is RES-1's, in force before or while parsing.
+// `{"source":{"privacy":"public"}}` reads as `source[privacy]`. Every bound is RES-1's, in force before or while
+// parsing.
 
 export const API_BODY_LIMIT = 1024 * 1024;
 export const FILE_PART_SLACK = 16 * 1024;
@@ -51,8 +52,8 @@ function integerText([, text, json]: ParamEntry): string {
   return typeof json === "number" ? String(rubyNumberToI(json)) : text;
 }
 
-// Rails' `params[name]`: the last of `name`. Read without the accessors, which the parameter conformance check counts as
-// the handler's reads.
+// Rails' `params[name]`: the last of `name`. Read without the accessors, which the parameter conformance check counts
+// as the handler's reads.
 function selected(entries: readonly ParamEntry[], name: string): ParamEntry | undefined {
   return entries.findLast(([key]) => key === name);
 }
@@ -173,8 +174,8 @@ export class Params {
     return [...ordered, ...sequential].map((fields) => record(fields));
   }
 
-  // Rails' strong parameters `name: []`, which drop a scalar `name`; a form's `name[]=` is one blank value, as Rack reads
-  // it.
+  // Rails' strong parameters `name: []`, which drop a scalar `name`; a form's `name[]=` is one blank value, as Rack
+  // reads it.
   list(name: string): string[] | undefined {
     const values = this.entries.filter(([key]) => key === `${name}[]`).map(([, value]) => value);
     if (this.emptyLists.has(name)) {
@@ -447,7 +448,8 @@ async function parseCounted(
       files += typeof value === "string" ? 0 : 1;
       parts.push({ rackKey: key, name: key, value });
     }
-    // Rack refuses these as MultipartTotalPartLimitError and MultipartPartLimitError, which Mastodon answers 500: 400 here.
+    // Rack refuses these as MultipartTotalPartLimitError and MultipartPartLimitError, which Mastodon answers 500: 400
+    // here.
     if (parts.length >= MULTIPART_PARTS || files >= MULTIPART_FILES) {
       throw new ParamsRefused(400);
     }

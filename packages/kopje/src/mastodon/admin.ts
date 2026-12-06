@@ -237,8 +237,8 @@ type ParsedAccountFilter = { filter: AdminAccountFilter; names: readonly string[
 
 // AccountFilter after each controller's translated_filter_params: a blank parameter is not sent, and a sent search
 // attribute is kept even when it reads empty (by_domain=%00 is `where(domain: '')`). Fedilab sends v1's names to v2
-// (MastodonAdminService#getAccounts), which Mastodon's v2 ignores; with no v2 filter name sent, Kopje's v2 reads them as
-// v1 does without its defaults, for that client.
+// (MastodonAdminService#getAccounts), which Mastodon's v2 ignores; with no v2 filter name sent, Kopje's v2 reads them
+// as v1 does without its defaults, for that client.
 function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
   const sent = (name: string) => {
     const value = p.get(name);
@@ -285,8 +285,8 @@ function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
       names = [...new Set([...V2_ACCOUNT_PARAMS, ...V1_ACCOUNT_PARAMS])];
     }
   }
-  // AccountFilter checks origin before status; Mastodon::InvalidParameterError is 400. by_domain replaces origin's domain
-  // condition (scope.merge!).
+  // AccountFilter checks origin before status; Mastodon::InvalidParameterError is 400. by_domain replaces origin's
+  // domain condition (scope.merge!).
   if (origin !== null && origin !== "local" && origin !== "remote") {
     return { error: `Unknown origin: ${origin}` };
   }

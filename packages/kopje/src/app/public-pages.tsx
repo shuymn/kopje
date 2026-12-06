@@ -106,7 +106,8 @@ const MASTODON_ACCOUNT_ROUTES: readonly RegExp[] = [
 );
 
 // Whether Mastodon 4.7.5 answers the URL with its web app's shell: a `/@…` path none of its account routes takes
-// reaches home#index (config/routes.rb:179). The path is squeezed and loses a trailing `/` first, as Rails' router does.
+// reaches home#index (config/routes.rb:179). The path is squeezed and loses a trailing `/` first, as Rails' router
+// does.
 function mastodonShell(c: PublicContext): boolean {
   const path = new URL(c.req.url).pathname.replace(/\/{2,}/g, "/").replace(/(.)\/$/, "$1");
   return /^\/@[^/]/.test(path) && !MASTODON_ACCOUNT_ROUTES.some((route) => route.test(path));
@@ -404,8 +405,8 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     return c.html(<EmbedPage status={page.value} domain={domain} />, 200, embedHeaders(domain));
   });
 
-  // HTML only, also for an ActivityPub client (docs/mastodon-deviations.md). A spelling that tagPageName admits serves its
-  // normalized name's page, named as canonical, without a redirect.
+  // HTML only, also for an ActivityPub client (docs/mastodon-deviations.md). A spelling that tagPageName admits serves
+  // its normalized name's page, named as canonical, without a redirect.
   pageGet("/tags/:name", async (c) => {
     const cursor = pageCursor(c.req.query("max_id"), c.req.query("min_id"));
     const page = await pageCall(c, (s, b) => s.webTagPage(b, { name: c.req.param("name"), cursor, now: deps.now() }));

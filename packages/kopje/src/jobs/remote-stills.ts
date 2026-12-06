@@ -11,8 +11,9 @@ import { type RemoteStillMaker, STILL_CALL_MS, type StillOutcome } from "../plat
 import type { StoreStub } from "../platform/store-client";
 
 // The remote stills' round (MEDIA-6 to MEDIA-9, RES-6; docs/media-processor.md, "Remote stills"): at most one still a
-// cron tick for a cached remote video or gifv the Store queued, each step started only when its budget fits what is left
-// of STILL_ROUND_MS. A put given up may still land under a key no row names, which the hourly sweep deletes (MEDIA-2).
+// cron tick for a cached remote video or gifv the Store queued, each step started only when its budget fits what is
+// left of STILL_ROUND_MS. A put given up may still land under a key no row names, which the hourly sweep deletes
+// (MEDIA-2).
 
 // As AV_GRANT_MS.
 export const STILL_PUT_GRANT_MS = 2_000;

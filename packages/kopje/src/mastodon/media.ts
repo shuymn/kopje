@@ -602,8 +602,8 @@ const updateWithParams = withParams(
     const credential = userCredential(c, deps);
     const problem = descriptionProblem(description);
     if (problem !== undefined) {
-      // MediaController#set_media_attachment finds the media (404) before update! validates it (422): a read, answered in
-      // readonly maintenance too.
+      // MediaController#set_media_attachment finds the media (404) before update! validates it (422): a read, answered
+      // in readonly maintenance too.
       const found = authorized(await storeCall(c, deps, (s, b) => s.getMedia(b, { credential, id: mediaId(c) })));
       return found.status === "not_found" ? recordNotFound() : mastodonError(422, problem);
     }

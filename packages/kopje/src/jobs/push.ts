@@ -118,8 +118,8 @@ export async function pushRound(env: Env, deps: DeliveryDeps): Promise<PushRound
 
 type Signing = { jwk: JsonWebKey; publicKey: string; subject: string; deadline: number };
 
-// PUSH-3: the Store confirms the push under its lease right before the POST. A push carries no HTTP signature, so it has
-// no RFC 9421 retry.
+// PUSH-3: the Store confirms the push under its lease right before the POST. A push carries no HTTP signature, so it
+// has no RFC 9421 retry.
 async function sendPush(
   post: PostDeps,
   push: ClaimedPush,

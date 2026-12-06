@@ -27,8 +27,8 @@ export function storeSqlView(
   return view;
 }
 
-// The text instance-domain.ts builds as INSTANCE_DOMAIN_SQL, which db may not import (test/instance-domain.test.ts holds
-// the two equal).
+// The text instance-domain.ts builds as INSTANCE_DOMAIN_SQL, which db may not import (test/instance-domain.test.ts
+// holds the two equal).
 export const STORE_DOMAIN_SQL = "SELECT s.value AS value FROM instance_settings s WHERE s.name = 'domain'";
 
 // Read through a Db of the class's own over a registered handle, so no override of db's methods takes part; the

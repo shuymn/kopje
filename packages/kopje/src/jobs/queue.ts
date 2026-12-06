@@ -68,8 +68,8 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
       message.retry({ delaySeconds: QUEUE_RETRY_DELAY_SECONDS });
       continue;
     }
-    // A request a cutover rollback already handed to the legacy instance is never journaled or replayed again: a copy of it
-    // may still be in the Queue (docs/cutover-runbook.md).
+    // A request a cutover rollback already handed to the legacy instance is never journaled or replayed again: a copy
+    // of it may still be in the Queue (docs/cutover-runbook.md).
     const digest = await spoolDigest(body);
     const handedOff = await handedOffOrUnknown(digest, env, deps);
     if (handedOff === "error") {

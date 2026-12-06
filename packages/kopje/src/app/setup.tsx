@@ -47,8 +47,8 @@ import {
 import { PRIVATE_HEADERS } from "./web-headers";
 
 // The /setup wizard (docs/setup.md): before bootstrap a setup session from SETUP_TOKEN (AUTH-5), after it only the
-// admin's web session (SETUP-2); domain/setup.ts authorizes each operation again. WEB-1 to WEB-5 as for every page, and a
-// Cloudflare API token lives only in the request that carries it (SETUP-4).
+// admin's web session (SETUP-2); domain/setup.ts authorizes each operation again. WEB-1 to WEB-5 as for every page, and
+// a Cloudflare API token lives only in the request that carries it (SETUP-4).
 
 export type SetupDeps = ApiDeps & { fetch: typeof fetch; keygen: KeyGen };
 
@@ -545,8 +545,8 @@ export function setupRoutes(deps: SetupDeps): Hono<SetupEnv> {
     });
   });
 
-  // Step 4. Its charge to the monthly budget is taken once per UTC month; the answer redirects so a reload does not run it
-  // again.
+  // Step 4. Its charge to the monthly budget is taken once per UTC month; the answer redirects so a reload does not run
+  // it again.
   app.post("/setup/check/images", async (c) => {
     const checked = await checkForm(c);
     if (checked instanceof Response) {

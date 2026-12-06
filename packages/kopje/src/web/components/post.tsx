@@ -153,7 +153,8 @@ export const MediaGrid: FC<{
     return null;
   }
   const nextId = usePageId("alt");
-  // A popover (light dismiss, no script) that names its player (aria-labelledby), so the description is on the page once.
+  // A popover (light dismiss, no script) that names its player (aria-labelledby), so the description is on the page
+  // once.
   const altBadge = (item: MediaView, id: string | undefined) => {
     if (id === undefined) {
       return null;

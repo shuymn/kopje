@@ -21,8 +21,8 @@ const MAX_STATUS_LIMIT = 40;
 // Mastodon reads at most 4 extra tags each for any[], all[] and none[].
 const MAX_EXTRA_TAGS = 4;
 
-// Rails booleans, where 5.0 excludes on any value but a bare name (docs/mastodon-deviations.md, "Paged status lists with
-// request conditions").
+// Rails booleans, where 5.0 excludes on any value but a bare name (docs/mastodon-deviations.md, "Paged status lists
+// with request conditions").
 export const home: ApiHandler = withParams(async (c, deps, p) => {
   const page = feedPageQuery(p, STATUS_LIMIT, MAX_STATUS_LIMIT);
   const credential = userCredential(c, deps);

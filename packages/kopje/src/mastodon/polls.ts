@@ -19,8 +19,8 @@ import { mastodonError, recordNotFound } from "./errors";
 // RES-1: a poll has at most 100 choices, and a vote is refused at its first failing choice.
 const MAX_CHOICES_READ = 101;
 
-// A signed-in user's read of a remote poll that may be stale refreshes it first, as Api::V1::PollsController#refresh_poll
-// does; nothing is fetched while the env's MAINTENANCE is not off.
+// A signed-in user's read of a remote poll that may be stale refreshes it first, as
+// Api::V1::PollsController#refresh_poll does; nothing is fetched while the env's MAINTENANCE is not off.
 export const showPoll: ApiHandler = async (c, deps) => {
   const credential = optionalCredential(c, deps);
   const id = c.req.param("id") ?? "";

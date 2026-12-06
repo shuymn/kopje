@@ -595,9 +595,9 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
 
   // ---- media processor (src/media-processor.ts)
 
-  // A probe of one execution profile (docs/media-processor.md). It starts a container and writes R2, so maintenance and a
-  // read-only Store refuse it before anything starts. Every step ends by PROBE_ROUTE_MS from the arrival; a credential
-  // check or body that does not answer by its step answers 504.
+  // A probe of one execution profile (docs/media-processor.md). It starts a container and writes R2, so maintenance and
+  // a read-only Store refuse it before anything starts. Every step ends by PROBE_ROUTE_MS from the arrival; a
+  // credential check or body that does not answer by its step answers 504.
   admin.post("/media-processor/probe", async (c) => {
     const end = c.get("probeEnd");
     const retain = (work: Promise<unknown>) => c.executionCtx.waitUntil(work.catch(() => {}));

@@ -16,9 +16,9 @@ import {
 import type { StoreStub } from "../platform/store-client";
 
 // The rollback drain of a cutover (docs/cutover-runbook.md, "Rolling back"): the inbox requests Kopje accepted during
-// the window go to the legacy instance in spooled order, one a round, only while Kopje's Queue, the legacy Queue and its
-// dead-letter queue all hold nothing, each reading failing closed. A record is marked as being sent before the send, so
-// after a crash it is sent again (at least once); one drain runs at a time under a Store lease.
+// the window go to the legacy instance in spooled order, one a round, only while Kopje's Queue, the legacy Queue and
+// its dead-letter queue all hold nothing, each reading failing closed. A record is marked as being sent before the
+// send, so after a crash it is sent again (at least once); one drain runs at a time under a Store lease.
 
 type DrainRound = {
   sent: number;

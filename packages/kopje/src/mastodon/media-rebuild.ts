@@ -25,9 +25,10 @@ import { storedBlurhash } from "../platform/stored-bounds";
 import { avComplete, MAX_AV_BUILDS_PER_CALL, metadataOf, rebuildAv } from "./media-rebuild-av";
 
 // Rebuilds the served files of local media from their originals, one bounded call at a time from /admin/media/rebuild
-// (`kopje-admin media-rebuild` follows the cursor). Its fences, its lease and the lease's accepted overlap are MEDIA-2's
-// (docs/threat-model.md); video and audio rows are media-rebuild-av.ts's. A call answers within REBUILD_CALL_BUDGET_MS
-// and one row, inside the 300 seconds Node's fetch waits for response headers by default (undici's headersTimeout).
+// (`kopje-admin media-rebuild` follows the cursor). Its fences, its lease and the lease's accepted overlap are
+// MEDIA-2's (docs/threat-model.md); video and audio rows are media-rebuild-av.ts's. A call answers within
+// REBUILD_CALL_BUDGET_MS and one row, inside the 300 seconds Node's fetch waits for response headers by default
+// (undici's headersTimeout).
 
 export const MAX_BUILDS_PER_CALL = 10;
 export const REBUILD_CALL_BUDGET_MS = 120_000;
@@ -275,7 +276,8 @@ async function pass(
     }
     const asked = now();
     const owned = await within(() => control.lease(false), deadline, now);
-    // The grant ran from no earlier than `asked`, so less than LEASE_MARGIN_MS left of it may be of a lease that has ended.
+    // The grant ran from no earlier than `asked`, so less than LEASE_MARGIN_MS left of it may be of a lease that has
+    // ended.
     if (owned.status !== "ok" || asked + owned.remainingMs - now() < LEASE_MARGIN_MS) {
       control.lost = true;
     }

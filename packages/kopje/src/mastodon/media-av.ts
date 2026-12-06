@@ -58,8 +58,8 @@ import { API_BODY_LIMIT, MULTIPART_PARTS, type Params, parseBody, readQuery, ref
 // MEDIA_UPLOAD_MONTHLY_JOBS is positive and the Store finds a passed probe for this build (docs/media-processor.md,
 // "Uploads"; spec/media-upload). The first `file` part chooses the path: image signatures first, so AVIF stays an
 // image. An image, an unknown type, or video or audio when S1 answers `inactive` is replayed whole to the image
-// pipeline. Video and audio take S1-S10 (domain/media-processing.ts), v1 bounded by the route's cut (W5); only durations
-// cross a clock boundary.
+// pipeline. Video and audio take S1-S10 (domain/media-processing.ts), v1 bounded by the route's cut (W5); only
+// durations cross a clock boundary.
 
 export function avUploadActivation(
   env: Env,
@@ -502,7 +502,8 @@ class AvUpload {
     return this.#a.upload.token;
   }
 
-  // D45: nothing between S10's reply and the answer waits on I/O, so the answer settles before the give-up's timer fires.
+  // D45: nothing between S10's reply and the answer waits on I/O, so the answer settles before the give-up's timer
+  // fires.
   async v1(today: (from: Request) => Promise<Response>): Promise<Response> {
     const flow = this.run(today);
     flow.catch(() => {});
@@ -676,8 +677,8 @@ class AvUpload {
       if (deps.now() >= end) {
         throw new Cut();
       }
-      // A create answering after the cut is aborted by the cleanup; one that never reaches a live Worker is left to R2's
-      // lifecycle rule (W8).
+      // A create answering after the cut is aborted by the cleanup; one that never reaches a live Worker is left to
+      // R2's lifecycle rule (W8).
       const creating = this.#c.env.MEDIA.createMultipartUpload(incomingKey(this.#id));
       const created = await by(deps, () => creating, end);
       if (created === CUT) {
@@ -781,8 +782,8 @@ class AvUpload {
     }
   }
 
-  // Re-parsed by the runtime's form parser, files as zero-byte stand-ins, so the form's rules are judged as on the image
-  // path.
+  // Re-parsed by the runtime's form parser, files as zero-byte stand-ins, so the form's rules are judged as on the
+  // image path.
   async #params(query: Params): Promise<Params | { error: string; status?: 400 | 413 }> {
     const { boundary, quoted } = this.#boundary;
     const encoder = new TextEncoder();

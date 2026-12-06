@@ -16,8 +16,8 @@ export const FOLLOW_DIALOG = "follow";
 export const INTERACT_DIALOG = "interact";
 export const EMBED_DIALOG = "embed";
 
-// Its copy button only on a page that loads the L1 bundle (L1Context), rendered hidden with its slot reserved so nothing
-// moves when the bundle shows it; elsewhere the value is copied by hand, with no space kept for it.
+// Its copy button only on a page that loads the L1 bundle (L1Context), rendered hidden with its slot reserved so
+// nothing moves when the bundle shows it; elsewhere the value is copied by hand, with no space kept for it.
 export const CopyField: FC<{ value: string; label: string; hint: string; copyLabel: string; oneLine?: boolean }> = ({
   value,
   label,

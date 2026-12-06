@@ -15,8 +15,8 @@ import { LOCAL_EMOJI_SHORTCODE, storedEmojiCategory } from "../platform/stored-b
 import { writeFiles } from "./media";
 
 // The Access admin's upload of a local custom emoji (POST /admin/emojis). The admin CLI holds an Access service token,
-// not an OAuth token, so the image comes base64 in the JSON body. The free info() is judged before the Store reserves and
-// charges (RES-1, RES-6, MEDIA-4), and the output before any R2 write (MEDIA-3).
+// not an OAuth token, so the image comes base64 in the JSON body. The free info() is judged before the Store reserves
+// and charges (RES-1, RES-6, MEDIA-4), and the output before any R2 write (MEDIA-3).
 
 export type EmojiUploadDeps = {
   build: string;

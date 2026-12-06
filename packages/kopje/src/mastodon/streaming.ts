@@ -5,9 +5,9 @@ import { sha256Hex } from "../security/tokens";
 import type { ApiDeps } from "./context";
 
 // The streaming API's Worker side (Mastodon 4.5's streaming server; the sockets live in the Store, stream-hub.ts). The
-// WebSocket is served at /api/v1/streaming and any path below it, as Mastodon's server takes an upgrade on any path. SSE
-// is not served: no surveyed client uses it. The token comes from the Authorization header, else Sec-WebSocket-Protocol,
-// whose offered value is echoed or browsers fail the handshake; never from the query (DATA-5).
+// WebSocket is served at /api/v1/streaming and any path below it, as Mastodon's server takes an upgrade on any path.
+// SSE is not served: no surveyed client uses it. The token comes from the Authorization header, else
+// Sec-WebSocket-Protocol, whose offered value is echoed or browsers fail the handshake; never from the query (DATA-5).
 
 const STORE_UPGRADE = "https://store.internal/stream/upgrade";
 

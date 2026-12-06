@@ -127,8 +127,8 @@ export function createApp({
     app.use(path, documentCors);
   }
 
-  // WEB-5, WEB-7 (mastodon/caching.ts): after CORS, whose preflight keeps none, and before the gates, so their answers get
-  // them too.
+  // WEB-5, WEB-7 (mastodon/caching.ts): after CORS, whose preflight keeps none, and before the gates, so their answers
+  // get them too.
   for (const path of API_HEADER_PATHS) {
     app.use(path, apiHeaders);
   }
@@ -291,8 +291,8 @@ export function createApp({
   app.route("/", interaction);
   app.route("/", publicPages);
 
-  // The error answers that negotiate (negotiation.ts): a GET or HEAD of a page route, and of a path outside the document
-  // namespaces that no route serves.
+  // The error answers that negotiate (negotiation.ts): a GET or HEAD of a page route, and of a path outside the
+  // document namespaces that no route serves.
   const pageRoute = pageRoutes([authorize, setup, web, interaction, publicPages]);
   function negotiate(c: Context, status: ErrorStatus, document: Response, type: MediaType) {
     if (prefersPage(c.req.header("accept"), type)) {

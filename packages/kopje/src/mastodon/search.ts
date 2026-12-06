@@ -22,8 +22,8 @@ import { limitParam, offsetParam, type Params, parseBoolean } from "./params";
 
 // GET /api/v2/search from local data (domain/search.ts), with Mastodon 4.7.5's limit and offset rules
 // (Api::V2::SearchController, search_service.rb). resolve=true fetches a URL or user@domain only after the token is
-// verified, never past offset 0 or for a type the lookup cannot answer (docs/mastodon-deviations.md, Search), and puts a
-// resolved account first, within the answer budget (RES-3).
+// verified, never past offset 0 or for a type the lookup cannot answer (docs/mastodon-deviations.md, Search), and puts
+// a resolved account first, within the answer budget (RES-3).
 
 // The raw bound of q before it is normalized and split (RES-1). Terms beyond the eighth are ignored (search-text.ts).
 const MAX_QUERY_LENGTH = 500;

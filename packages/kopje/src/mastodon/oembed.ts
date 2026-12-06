@@ -44,8 +44,8 @@ export const oembed: ApiHandler = async (c, deps) => {
     provider_url: `https://${domain}/`,
     cache_age: CACHE_AGE,
     html: embedHtml(status, domain),
-    // OEmbedSerializer#width and #height: Ruby's to_i; a blank maxheight (Rails' blank?: U+0085 is a space, U+FEFF not) is
-    // no height.
+    // OEmbedSerializer#width and #height: Ruby's to_i; a blank maxheight (Rails' blank?: U+0085 is a space, U+FEFF not)
+    // is no height.
     width: rubyToI(c.req.queries("maxwidth")?.at(-1) ?? String(DEFAULT_WIDTH)),
     height: maxheight === undefined || railsBlank(maxheight) ? null : rubyToI(maxheight),
   });

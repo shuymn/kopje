@@ -17,8 +17,8 @@ import { StoreUnavailableError } from "../platform/store-errors";
 import { incomingOrphans, mediaDispatchRound, mediaProbeRound } from "./media-jobs";
 import { remoteStillsRound, type RemoteStillsDeps } from "./remote-stills";
 
-// The 5-minute cron. Nothing runs while the env sets maintenance or is invalid; in the Store's own maintenance its writes
-// are refused and each task waits for the next run. Each task is its own error boundary.
+// The 5-minute cron. Nothing runs while the env sets maintenance or is invalid; in the Store's own maintenance its
+// writes are refused and each task waits for the next run. Each task is its own error boundary.
 export type ScheduledDeps = SweepDeps & {
   now: () => number;
   doorbell?: (env: Env) => Promise<void>;
@@ -121,8 +121,8 @@ type RemoteStillsRoundDeps = {
   now: () => number;
 };
 
-// Workers hand each invocation a fixed env, and readConfig memoizes it, so a change of MAINTENANCE takes effect from the
-// next invocation.
+// Workers hand each invocation a fixed env, and readConfig memoizes it, so a change of MAINTENANCE takes effect from
+// the next invocation.
 export function remoteStillsDeps(env: Env, deps: RemoteStillsRoundDeps): RemoteStillsDeps | null {
   const config = readConfig(env);
   if (!config.ok) {

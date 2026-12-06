@@ -205,8 +205,8 @@ async function copyFull(call: AvCall, row: RebuildRow, av: RebuildAv, until: num
   const type = row.contentType as AvType;
   const verifier = avVerifier(type, original.size);
   let kindMismatch = false;
-  // The last non-empty chunk waits for the verdict, so R2 gets every byte only of a file the verifier accepted; an empty
-  // chunk cannot release it early.
+  // The last non-empty chunk waits for the verdict, so R2 gets every byte only of a file the verifier accepted; an
+  // empty chunk cannot release it early.
   let held: Uint8Array | null = null;
   const hold = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {

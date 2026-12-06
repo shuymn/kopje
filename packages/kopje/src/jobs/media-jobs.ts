@@ -246,7 +246,8 @@ export async function runUpload(deps: UploadDeps, job: UploadJob): Promise<Uploa
     stage.name = "still";
     stage.at = deps.now();
     const previewEnd = previewCut(allocation, stage.at);
-    // Optional: begun only with T_PREVIEW_MIN left; past its cut, or on its failure, the upload goes on with its poster.
+    // Optional: begun only with T_PREVIEW_MIN left; past its cut, or on its failure, the upload goes on with its
+    // poster.
     let preview: Preview | null = null;
     if (previewEnd - deps.now() >= T_PREVIEW_MIN) {
       const asked = result.still().catch((error: unknown) => {

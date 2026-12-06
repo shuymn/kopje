@@ -97,8 +97,8 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
   const settled = await Promise.all(
     claim.deliveries.map(async (delivery): Promise<Completion | Dropped | null> => {
       let withheld: Dropped | "stale" | "unconfirmed" | null = null;
-      // VIS-30: nothing is sent unless the Store confirms the row under its lease, after the host check; the RFC 9421 retry
-      // and the reference form after a 413 are confirmed again the same way.
+      // VIS-30: nothing is sent unless the Store confirms the row under its lease, after the host check; the RFC 9421
+      // retry and the reference form after a 413 are confirmed again the same way.
       let referable = false;
       const confirmed = async (method: keyof RequestSigning, form?: "reference") => {
         const signer = await signerOf(delivery.signer);

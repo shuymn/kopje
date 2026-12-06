@@ -78,8 +78,8 @@ export const PRIVATE_HEADERS = {
   link: PRELOAD,
 };
 
-// No form-action (WEB-2), as Mastodon's OAuth::AuthorizationsController: browsers check form-action on every redirect of
-// a form submission, and the decision's 302 may lead on to origins and schemes Kopje cannot know.
+// No form-action (WEB-2), as Mastodon's OAuth::AuthorizationsController: browsers check form-action on every redirect
+// of a form submission, and the decision's 302 may lead on to origins and schemes Kopje cannot know.
 export const CONSENT_HEADERS = {
   ...PRIVATE_HEADERS,
   "content-security-policy": cspWith(false, null, false, NO_FRAMING),

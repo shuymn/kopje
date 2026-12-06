@@ -18,8 +18,9 @@ import {
 import { mastodonError, recordNotFound } from "./errors";
 import { type Params, parseBoolean } from "./params";
 
-// /api/v1/push/subscription (Mastodon 4.5): the request's own token's subscription (PUSH-1). Without VAPID_JWK, reading,
-// creating or updating answers 404, as on a server without the endpoint. The endpoint is an outbound sink (PUSH-2).
+// /api/v1/push/subscription (Mastodon 4.5): the request's own token's subscription (PUSH-1). Without VAPID_JWK,
+// reading, creating or updating answers 404, as on a server without the endpoint. The endpoint is an outbound sink
+// (PUSH-2).
 
 const MISSING = () => mastodonError(400, "param is missing or the value is empty or invalid: subscription");
 const invalid = (what: string) => mastodonError(422, `Validation failed: ${what}`);
