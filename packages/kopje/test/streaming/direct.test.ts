@@ -146,6 +146,44 @@ describe("conversation on direct", () => {
     expect(conversations(inbox).map((c) => c.last_status?.id)).toEqual([second]);
   });
 
+  // stream_conversation_changed journals no new row while the owner's unsent one is past the cursor, so a change
+  // written after a socket opened joins a row journaled before it: the socket is chosen by convSeq, not by `since`.
+  it("sends a change that joins an event journaled before the socket opened", async () => {
+    const h = await community(["alice", "bob"]);
+    const { alice, bob } = h.users;
+    const early = await subscribed(h, alice.token, "direct");
+    const direct = (inReplyToId?: string) =>
+      seedStatus(h.store, {
+        accountId: bob.id,
+        visibility: "direct",
+        mentions: [{ accountId: alice.id }],
+        ...(inReplyToId === undefined ? {} : { inReplyToId }),
+      });
+    const journaled = () =>
+      sql<{ id: string }>(h.store, "SELECT CAST(id AS TEXT) AS id FROM stream_events WHERE kind = 'conversation'");
+    const first = await direct();
+    await runInDurableObject(h.store, (_instance, state) =>
+      addToConversation(new Db(state.storage.sql), alice.id, first),
+    );
+    const [event] = await journaled();
+    const late = await connect(h, alice.token);
+    late.send({ type: "subscribe", stream: "direct" });
+    await echo(late);
+    const since = await runInDurableObject(h.store, (_instance, state: DurableObjectState) =>
+      state.getWebSockets(`a:${alice.id}`).map((ws) => (ws.deserializeAttachment() as { since: string }).since),
+    );
+    expect(since.filter((s) => BigInt(s) >= BigInt(event!.id))).toHaveLength(1);
+    const second = await direct(first);
+    await runInDurableObject(h.store, (_instance, state) =>
+      addToConversation(new Db(state.storage.sql), alice.id, second),
+    );
+    expect(await journaled()).toEqual([event]);
+    await h.store.streamTick(BUILD);
+    await drained(h, early, late);
+    expect(conversations(late).map((c) => c.last_status?.id)).toEqual([second]);
+    expect(conversations(early).map((c) => c.last_status?.id)).toEqual([second]);
+  });
+
   it("sends nothing of another owner's conversations, or of changes before the subscription", async () => {
     const h = await community(["alice", "bob", "carol"]);
     await follow(h, h.users.alice, h.users.bob.id);
