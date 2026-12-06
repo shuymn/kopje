@@ -58,20 +58,9 @@ import { linkCarriesLimit, type Params, parseBoolean } from "./params";
 import { reportResponse } from "./reports";
 import * as trends from "./trends";
 
-// The Mastodon admin API (/api/v1/admin/*, /api/v2/admin/*). Every route is gated as Mastodon's admin controllers
-// are (VIS-29): require_not_suspended!, then Admin::PermissionsConcern refuses anyone but the OAuth admin with 403
-// "Forbidden", no token, an app token and a token that is not valid included (domain/auth.ts adminGate; the access
-// middleware answers a request without a token). Only then authorize_if_got_token! judges the OAuth admin's token
-// (401, the route's admin scope), then the route's lookups (404) and parameters (400, 422), and Mastodon's Pundit
-// policy refuses a role without the route's permission bit (403 "This action is not allowed"). Every answer a handler
-// gives before or without its admin operation passes the gate first (checkAdminCredential, refuseAfterAuth).
-//
-// Reports, accounts, domain blocks and allows, and the metrics (below) are served as admin operations
-// (adminReadOperation, domain/auth.ts), granting only ADMIN_PERMISSIONS to the OAuth admin. The other handlers are
-// routes Kopje does not serve: past the gate, they answer the OAuth admin as Mastodon does a role without the route's
-// permission, with no further Store read. A route that finds its record before authorizing (a before_action with find)
-// answers 404 for a kind Kopje stores none of; one that authorizes first, or whose records Kopje stores (accounts,
-// reports, domain blocks, tags), answers 403.
+// The Mastodon admin API (/api/v1/admin/*, /api/v2/admin/*), gated as Mastodon's admin controllers are (VIS-29;
+// domain/auth.ts adminGate). A route Kopje does not serve answers the OAuth admin past the gate as Mastodon answers a
+// role without the permission: 404 where a before_action finds a record Kopje never stores, 403 otherwise.
 
 const NOT_ALLOWED = "This action is not allowed";
 
@@ -82,47 +71,37 @@ const afterGate =
     return answer(c, deps);
   };
 
-// Mastodon's policy refusal for a role without the route's permission (ApplicationPolicy, Api::ErrorHandling's
-// Mastodon::NotPermittedError rescue).
+// Mastodon's policy refusal (ApplicationPolicy, Mastodon::NotPermittedError).
 export const notAllowed = afterGate(() => mastodonError(403, NOT_ALLOWED));
 
-// A route whose before_action finds the record by id before the policy runs (set_domain_allow, set_ip_block,
-// set_email_domain_block, set_canonical_email_block): RecordNotFound, since Kopje stores none of these.
+// A before_action finds the record before the policy runs (set_domain_allow, set_ip_block, set_email_domain_block,
+// set_canonical_email_block), and Kopje stores none.
 export const recordNotFound = afterGate(notFound);
 
-// GET /api/v1/admin/trends/{tags,statuses,links} (Api::V1::Admin::Trends::*Controller#index): past the gate, the public
-// trends (`super`, as the OAuth admin has no manage_taxonomies), answered as to a signed-in caller, so not cached
-// publicly (cache_if_unauthenticated!).
+// Past the gate, the public trends, answered as to a signed-in caller (cache_if_unauthenticated!).
 export const trendTags = afterGate(trends.trendTags);
 export const trendStatuses = afterGate(trends.trendStatuses);
 export const trendLinks = afterGate(trends.trendLinks);
 
-// ---- Reports (Api::V1::Admin::ReportsController, app/controllers/api/v1/admin/reports_controller.rb;
-// domain/reports.ts). Mastodon's set_report precedes manage_reports policy, after the gate; Kopje's operation checks
-// the permission first (R37, VIS-29), and an authorized lookup of a missing report returns 404.
+// ---- Reports (Api::V1::Admin::ReportsController): the permission is checked before the lookup (R37, VIS-29).
 
 // A parameter as ActiveModel::Type::Boolean casts it, true or not: absent is nil.
 function railsTrue(value: string | null | undefined): boolean {
   return railsBoolean(value) === true;
 }
 
-// The parameters the index's Link URLs carry (PAGINATION_PARAMS, reports_controller.rb:18-25, 108-110), with the
-// cursor, in the sorted order Rails' URL helpers write them.
+// reports_controller.rb PAGINATION_PARAMS, in the sorted order Rails' URL helpers write them.
 const REPORT_PAGINATION_PARAMS = ["limit", "resolved", "unresolved", "account_id", "target_account_id"];
 
 const ARRAY_PARAMS = new Set(["role_ids"]);
 
-// An array parameter as Mastodon permits it in both forms (`name` and `name[]`) and reads it (Array(value)): every
-// value of `name[]` (an explicitly empty list is one blank value, still sent) and a `name` sent not blank; undefined
-// when neither was sent.
+// Mastodon permits both `name` and `name[]` and reads Array(value).
 function arrayParam(p: Params, name: string): string[] | undefined {
   const scalar = p.get(name);
   const values = [...(scalar !== undefined && !railsBlank(scalar) ? [scalar] : []), ...(p.list(name) ?? [])];
   return values.length === 0 ? undefined : values;
 }
 
-// A list's Link URL: `names` as the request sent them (an array parameter's values each as `name[]`; `limit` only as
-// linkCarriesLimit keeps it) and the cursor.
 function listUrl(c: ApiContext, path: string, names: readonly string[], p: Params, cursor: Record<string, string>) {
   const url = new URL(path, c.req.url);
   const entries: [string, string][] = [
@@ -144,7 +123,7 @@ function listUrl(c: ApiContext, path: string, names: readonly string[], p: Param
   return url.toString();
 }
 
-// next (max_id) when there is more, prev (min_id) whenever the page has items (next_path and prev_path).
+// reports_controller.rb next_path and prev_path.
 function listLinks(
   c: ApiContext,
   url: (cursor: Record<string, string>) => string,
@@ -198,7 +177,6 @@ export const updateReport: ApiHandler = withParams(async (c, deps, p) => {
   const input = {
     id: c.req.param("id") ?? "",
     category: p.get("category"),
-    // A JSON empty array reads as one blank value (params.ts): no rules.
     ruleIds: p.has("rule_ids") ? p.getAll("rule_ids").filter((id) => id !== "") : undefined,
     present: present(c),
     credential: optionalCredential(c, deps),
@@ -218,8 +196,7 @@ export function actOnReport(action: ReportAction): ApiHandler {
   };
 }
 
-// ---- Accounts (Api::V{1,2}::Admin::AccountsController; domain/admin-accounts.ts): set_account precedes the policy.
-// Kopje requires the OAuth admin's manage_users before lookup; see the Reports note above for the disclosure rule.
+// ---- Accounts (Api::V{1,2}::Admin::AccountsController): the permission is checked before the lookup.
 
 // Each version's FILTER_PARAMS (accounts_controller.rb:18-33; v2 3-14), which with limit are its PAGINATION_PARAMS.
 const V1_ACCOUNT_PARAMS = [
@@ -258,18 +235,10 @@ const TOO_BROAD = "search term too broad; add a filter or a longer prefix";
 
 type ParsedAccountFilter = { filter: AdminAccountFilter; names: readonly string[] } | { error: string };
 
-// The filter as AccountFilter reads it after each controller's translated_filter_params, with the names the Link URLs
-// carry. A parameter sent blank (railsBlank) is not sent (`value.present?`); a search attribute that is sent is then
-// read as AccountFilter reads it (`text`), and kept even when that leaves it empty: by_domain=%00 is `where(domain:
-// '')`, never no condition. v1 lists local accounts that are active unless told otherwise: remote selects remote
-// accounts (whatever local says), the last of the states sent wins, and staff selects the staff. v2 has no defaults,
-// and reads origin, status, permissions=staff and role_ids[].
-//
-// Fedilab sends v1's names to v2 (MastodonAdminService#getAccounts; its "all" sends local, remote and all five states),
-// which Mastodon's v2 ignores, listing every account. When no v2 filter name (origin, status, permissions, role_ids) is
-// sent, v2 reads them as v1 would, except that it keeps no default: exactly one of local and remote gives the origin,
-// exactly one of the five states gives the status (several give none, as Fedilab's "all" means), and staff gives the
-// staff. A deliberate difference from Mastodon, for the one client that sends these names to v2.
+// AccountFilter after each controller's translated_filter_params: a blank parameter is not sent, and a sent search
+// attribute is kept even when it reads empty (by_domain=%00 is `where(domain: '')`). Fedilab sends v1's names to v2
+// (MastodonAdminService#getAccounts), which Mastodon's v2 ignores; with no v2 filter name sent, Kopje's v2 reads them as
+// v1 does without its defaults, for that client.
 function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
   const sent = (name: string) => {
     const value = p.get(name);
@@ -316,9 +285,8 @@ function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
       names = [...new Set([...V2_ACCOUNT_PARAMS, ...V1_ACCOUNT_PARAMS])];
     }
   }
-  // AccountFilter checks origin before status (KEYS order); Mastodon::InvalidParameterError is 400. by_domain is
-  // applied after origin and replaces its condition on the domain (scope.merge!), so with by_domain a valid origin
-  // selects nothing more: v1's default local origin included.
+  // AccountFilter checks origin before status; Mastodon::InvalidParameterError is 400. by_domain replaces origin's domain
+  // condition (scope.merge!).
   if (origin !== null && origin !== "local" && origin !== "remote") {
     return { error: `Unknown origin: ${origin}` };
   }
@@ -340,8 +308,7 @@ function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
   };
 }
 
-// An unknown origin or status is answered 400 after the gate and before the policy (set_accounts runs before index's
-// authorize), so to the OAuth admin only.
+// Answered 400 after the gate and before the policy (set_accounts runs before index's authorize).
 export function adminAccounts(version: 1 | 2): ApiHandler {
   return withParams(async (c, deps, p) => {
     const parsed = accountFilter(version, p);
@@ -398,10 +365,7 @@ export function actOnAccount(action: AdminAccountAction): ApiHandler {
   };
 }
 
-// Api::V1::Admin::AccountActionsController#create, as form fields (Fedilab) or JSON. A type, report_id or
-// warning_preset_id sent blank (railsBlank) is not sent (`present?`); text is as sent, empty when absent
-// (text_for_warning's compact.join). No email is sent: send_email_notification decides whether a local target is warned
-// (domain/admin-accounts.ts). Answers an empty object (render_empty).
+// Api::V1::Admin::AccountActionsController#create; send_email_notification decides whether a local target is warned.
 export const accountAction: ApiHandler = withParams(async (c, deps, p) => {
   const sent = (name: string) => {
     const value = p.get(name);
@@ -433,9 +397,7 @@ export const unsuspendAccount: ApiHandler = async (c, deps) => {
   return accountResponse(authorized(await storeCall(c, deps, (s, b) => s.unsuspendAdminAccount(b, input))), c);
 };
 
-// ---- Domain blocks (Api::V1::Admin::DomainBlocksController, domain_blocks_controller.rb;
-// domain/admin-domain-blocks.ts).
-// set_domain_block precedes the policy in Mastodon; Kopje authorizes the OAuth admin first, as for reports.
+// ---- Domain blocks (Api::V1::Admin::DomainBlocksController): the permission is checked before the lookup.
 
 // REST::Admin::DomainBlockSerializer (app/serializers/rest/admin/domain_block_serializer.rb), in its attribute order;
 // digest is the SHA-256 of the domain (DomainBlock#domain_digest, domain_block.rb:104-106).
@@ -539,17 +501,12 @@ export const domainAllows: ApiHandler = async (c, deps) => {
 
 // ---- Metrics (Api::V1::Admin::{Measures,Dimensions,Retention}Controller; domain/admin-measures.ts), view_dashboard.
 
-// The refusal order of Mastodon 4.7.5's metrics: the admin gate (require_not_suspended!, then
-// require_moderator_or_admin_permissions, permissions_concern.rb), then the optional token (authorize_if_got_token!),
-// each before the body is read (set_measures, set_retention). adminDashboardGranted makes both checks, and checks
-// view_dashboard, which the OAuth admin holds.
+// Mastodon 4.7.5's metrics refuse at the admin gate, then the optional token, each before the body is read.
 async function dashboardGranted(c: ApiContext, deps: ApiDeps): Promise<void> {
   const input = { credential: optionalCredential(c, deps) };
   authorized(await storeCall(c, deps, (s, b) => s.adminDashboardGranted(b, input)));
 }
 
-// dashboardGranted refuses every other caller before the body is parsed (withParams), so no other caller's body, a
-// malformed one included, is read.
 function dashboardParams(
   handler: (c: ApiContext, deps: ApiDeps, p: Params) => Response | Promise<Response>,
 ): ApiHandler {
@@ -570,11 +527,8 @@ export const emptyMetric: ApiHandler = async (c, deps) => {
   return c.json([]);
 };
 
-// POST /api/v1/admin/retention (retention_controller.rb:21-22, Mastodon 4.5.21): to the OAuth admin, a missing or
-// blank start_at, then end_at, answers 400 (params.require), and a date that is none 422 (Retention#initialize reads
-// start_at.to_date, then end_at.to_date). No sign-in is recorded (MD-2), so the cohorts are `[]`, whatever the
-// frequency. Kopje reads both dates as measureTime does (ISO 8601 only), where Mastodon reads any date Date.parse
-// reads (docs/mastodon-deviations.md, "Admin measures and retention").
+// retention_controller.rb (Mastodon 4.5.21): a missing start_at, then end_at, answers 400, a date that is none 422. No
+// sign-in is recorded (MD-2), so the cohorts are `[]`; dates are read as ISO 8601 only (docs/mastodon-deviations.md).
 export const retention: ApiHandler = dashboardParams((c, _deps, p) => {
   const dates = (["start_at", "end_at"] as const).map((name) => ({ name, value: p.get(name) }));
   const missing = dates.find(({ value }) => value === undefined || railsBlank(value));
@@ -594,9 +548,8 @@ export const retention: ApiHandler = dashboardParams((c, _deps, p) => {
 const ISO_TIME =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:(Z)|([+-])(\d{2}):?(\d{2}))?)?$/i;
 
-// A start_at or end_at as BaseMeasure reads it (`to_datetime`, base_measure.rb:14-16): blank is none; otherwise the
-// calendar day written and the instant named (MeasureTime), the fraction kept to the nanosecond. Kopje reads ISO 8601
-// values only, where Ruby's DateTime.parse reads more, and only within the days measurableTime accepts.
+// BaseMeasure's `to_datetime` (base_measure.rb:14-16): blank is none. ISO 8601 only, within the days measurableTime
+// accepts.
 function measureTime(value: string | undefined): { at: MeasureTime | null } | "invalid" {
   if (value === undefined || value.trim() === "") {
     return { at: null };
@@ -647,9 +600,7 @@ const MEASURE_KEYS = new Map<string, boolean>([
 
 const SERVED: ReadonlySet<string> = new Set(SERVED_MEASURES);
 
-// Measures one answer may hold, repeats included: each repeats the whole series (at most MEASURE_DAYS points), so
-// the answer is at most MAX_MEASURE_KEYS times one measure. Keys left out (unknown) do not count. Mastodon has 14
-// measure keys.
+// Each measure repeats the whole series, so this bounds the answer. Mastodon has 14 measure keys.
 export const MAX_MEASURE_KEYS = 16;
 
 const TOO_MANY: Record<MeasureRows, string> = {
@@ -661,11 +612,8 @@ const TOO_MANY: Record<MeasureRows, string> = {
   domains: `too many domains to search (more than ${MEASURE_DOMAINS}); the total is not known`,
 };
 
-// A measure as REST::Admin::MeasureSerializer writes it (measure_serializer.rb:4-20): key, unit, total, human_value
-// (instance_media_attachments only: number_to_human_size of its total in bytes, in English, humanSize), previous_total
-// (in-range measures only) and data, numbers as strings. A data point's date is the axis' SQL date, which Rails writes
-// as YYYY-MM-DD (query_helper.rb:6-8), or for active_users the day as YYYY-MM-DDT00:00:00Z
-// (active_users_measure.rb:17-24, as the measure dates it).
+// REST::Admin::MeasureSerializer (measure_serializer.rb:4-20), numbers as strings; a date as Rails writes the axis' SQL
+// date, or active_users' as YYYY-MM-DDT00:00:00Z (active_users_measure.rb:17-24).
 function presentMeasure(key: ServedMeasure, measure: MeasureValue) {
   const media = key === "instance_media_attachments";
   return {
@@ -678,22 +626,9 @@ function presentMeasure(key: ServedMeasure, measure: MeasureValue) {
   };
 }
 
-// POST /api/v1/admin/measures (measures_controller.rb, Admin::Metrics::Measure.retrieve, measure.rb:21-26): one
-// measure per known key in `keys`, in order, repeats included; unknown keys are left out (filter_map). In Mastodon
-// 4.7.5's refusal order (dashboardParams), only the OAuth admin's body is read. Then, to the OAuth admin:
-// - no `keys` answers 400 (params.require(:keys), measures_controller.rb:21): absent, blank, `[]` or `{}`;
-// - in retrieve's order, a key that reads its object without one answers 400 (params.require) and, at the first known
-//   key, a date that is none 422 (Date::Error, error_handling.rb:15-17);
-// - a key Kopje does not serve (MD-2) answers 422, the whole request;
-// - more than MAX_MEASURE_KEYS known keys answer 422;
-// - an in-range key without both dates answers 422 (Mastodon's is a server error);
-// - the axis past MEASURE_DAYS days answers 422, built and judged only when a key other than active_users is
-//   requested; active_users' window as written (its series' days) past MEASURE_DAYS days answers 422 too, judged only
-//   when it is requested;
-// - each distinct key is computed once, in its own read (adminMeasure), and a walk past its cap or an unreadable
-//   stored time or value answers 422.
-// Fediblockhole sends instance_follows with no dates (fetch_instance_follows, __init__.py:529-567), so its data is
-// empty, as generate_series of NULLs is.
+// measures_controller.rb and Measure.retrieve: one measure per known key in order, repeats included, unknown keys left
+// out, refused in retrieve's order. A key Kopje does not serve (MD-2), more than MAX_MEASURE_KEYS keys, an in-range key
+// without both dates or an axis past MEASURE_DAYS answers 422. Fediblockhole sends instance_follows with no dates.
 export const measures: ApiHandler = dashboardParams(async (c, deps, p) => {
   const credential = optionalCredential(c, deps);
   const scalar = p.get("keys");
@@ -748,7 +683,6 @@ export const measures: ApiHandler = dashboardParams(async (c, deps, p) => {
       case "too_many":
         return mastodonError(422, TOO_MANY[result.rows]);
       case "unreadable": {
-        // instance_media_attachments' ledger values (B1 to B9) or a needed time; any other walked key's times.
         const stored = key === "instance_media_attachments" ? "values" : "times";
         return mastodonError(422, `measure ${key}: stored ${stored} not readable; the total is not known`);
       }

@@ -32,50 +32,10 @@ import type { StoreStub } from "../platform/store-client";
 import { storedBlurhash } from "../platform/stored-bounds";
 import { imagesVerdict, NOT_STARTED, pngSize, stillProbeVerdict } from "./media-activation";
 
-// The media rebuild of a video or audio row (mastodon/media-rebuild.ts runs the call, its lease and its fences). Its
-// served `full` is the verified output the original already is (D11), and a video's `small` is the still the media
-// processor makes, re-encoded by Images. In order:
-//
-//   full   when missing, originals/<id> is read once and streamed through the output verifier (avVerifier) into a put
-//          of files/<token>/full. The last chunk is held back until the verifier accepted the whole stream and its kind
-//          is the row's, so R2 never receives every byte of a refused file; a refusal, a source that ends early or the
-//          stage's deadline errors the stream, and the put fails.
-//   small  for a video with a preview (or, with `--stills`, without one). Every small Kopje writes carries custom
-//          metadata {width, height, blurhash}, the blurhash "" when it has none. An existing small is adopted as it
-//          is: read within STILL_OUTPUT_LIMIT, it must walk as a still WebP with no retained metadata and a long edge
-//          of at most STILL_LONG_EDGE; its geometry is the object's own, its blurhash the metadata's when that is
-//          valid. Metadata that is missing or invalid has its blurhash recomputed by Images (charged), and the same
-//          bytes are put again with the metadata, so the next run's skip holds. A missing small is made: the
-//          `still@standard-1` probe passed for this build (run first when not, below), the row charged (Images as an
-//          upload and one upload unit, chargeRebuild), the StillMaker's PNG through verifyStill, Images' WebP and its
-//          RGBA blurhash (stillPreview), then the put with its metadata. Only then does the Store record meta.small and
-//          the blurhash; with `--stills` it also sets preview_url in the same call.
-//   fallback  only when the small cannot be made for good: no processor bound, a failed probe, the configured budget
-//          spent, the container refusing this row's input (one of STILL_INPUT_REFUSALS, typed by the processor from
-//          the answer's status and code), verifyStill refusing its PNG, Images refusing the still as input, or a meta
-//          that cannot take the still's meta.small (not a JSON object, or past MEDIA_META_BYTES with this still's
-//          edges, avMetaFits: checked before anything of the small is charged or put, and by the Store). The
-//          Store clears preview_url, meta.small and the blurhash, and nothing is written. A plain rebuild never
-//          revisits it; `--stills` does.
-//   stop   every other failure: the processor busy, unavailable, not ready, failing inside (500) or timing out (504),
-//          and Images' quota or any other failure of the service, its RGBA blurhash included. The call stops at the
-//          row with `retry` or `quota` before any put or Store update of the small: the row keeps its preview fields
-//          and its `full`, the cursor stays before it, and units already charged stay charged. A still whose
-//          container's destroy is still pending stops the call as a deadline does, keeping the lease.
-//
-// A row is complete (skipped, nothing read, written or charged) when `full` exists and it is audio, or a video without
-// a preview (not under `--stills`), or a video whose small's metadata (one HEAD) equals its meta.small and blurhash. A
-// row interrupted after `full` resumes at the small; one interrupted after the still's put adopts that small. An
-// existing small that fails its checks is reported and never overwritten.
-//
-// Bounds: one AV row a call (MAX_AV_BUILDS_PER_CALL), within REBUILD_AV_MS; stages end at AV_COPY_MS (read, verify and
-// copy), AV_PROBE_MS (the probe) and AV_STILL_MS (the still) from their start, and at the row's end. The probe runs at
-// most once a call, under the rebuild's lease and the probe's one claim (domain/media-probes.ts), whatever the budgets:
-// the probe clip is copied to incoming/probe-<nonce>, the StillMaker runs /still on the profile's probe object (one
-// container per profile), its PNG goes through verifyStill and Images (stillEncodes), the copy is deleted, and the
-// Store records the verdict (mastodon/media-activation.ts stillProbeVerdict, imagesVerdict) under the claim. A pass
-// Images did not verify (9422) stops the call as its quota, before any charge or still. Every R2 write and delete goes
-// through the call's `settled` (the Store confirms the lease first).
+// The media rebuild of a video or audio row, within media-rebuild.ts's call, lease and fences (MEDIA-2, MEDIA-3;
+// docs/threat-model.md): `full` is the original streamed through the output verifier, and a video's `small` is a still
+// the media processor makes or an existing one adopted. A row whose still cannot be made for good falls back to the
+// poster; any other failure stops the call at the row.
 
 export const REBUILD_AV_MS = 120_000;
 const AV_COPY_MS = 60_000;
@@ -96,9 +56,7 @@ export type AvCall = {
   monthlyUploads: number;
   stills: Omit<StillMaker, "remote"> | null;
   publish: boolean;
-  // Given up at `end` or the call's deadline, whichever is first.
   bounded: <T>(work: () => Promise<T>, end?: number) => Promise<T>;
-  // Started only while the Store confirms the lease, then awaited.
   settled: <T>(start: () => Promise<T>) => Promise<T>;
 };
 
@@ -107,8 +65,6 @@ export type AvOutcome =
   | { kind: "problem"; outcome: "original-missing" | "type-mismatch" | "failed"; detail?: string }
   | { kind: "refused"; code: "wrong-authority" | "rebuild-lease-lost"; message: string }
   | { kind: "budget" }
-  // A transient failure: the call stops at this row, which keeps its preview fields and its written `full`, and the
-  // next call starts at it again.
   | { kind: "stop"; stopped: "retry" | "quota" };
 
 const RETRY: AvOutcome = { kind: "stop", stopped: "retry" };
@@ -117,10 +73,7 @@ const QUOTA: AvOutcome = { kind: "stop", stopped: "quota" };
 const FALLBACK: unique symbol = Symbol("fallback");
 type Fallback = typeof FALLBACK;
 
-// Only the container's refusal of the input itself (`input`, one of STILL_INPUT_REFUSALS) is about the row: the
-// fallback. An original that went is reported. Every other failure is the processor's state: the call stops and a later
-// one makes the still. A destroy that has not finished keeps the call's lease until it expires, as a step given up
-// does.
+// Only the container's refusal of the input itself is about the row (the fallback); any other failure stops the call.
 function stillFailure(made: Extract<StillOutcome, { ok: false }>): Fallback | AvOutcome {
   if (made.pending === true) {
     throw new DeadlinePassed();
@@ -133,7 +86,6 @@ function stillFailure(made: Extract<StillOutcome, { ok: false }>): Fallback | Av
 
 type StillFacts = Size & { blurhash: string | null };
 
-// "" for no blurhash; an image's `small` carries it too (media-rebuild.ts smallMetadata).
 export function metadataOf(facts: StillFacts): Record<string, string> {
   return { width: String(facts.width), height: String(facts.height), blurhash: facts.blurhash ?? "" };
 }
@@ -142,7 +94,6 @@ function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-// See the header.
 export function avComplete(av: RebuildAv, full: R2Object | null, small: R2Object | null, publish: boolean): boolean {
   if (full === null) {
     return false;
@@ -180,7 +131,6 @@ export async function rebuildAv(
   if (av.kind === "audio" || (!av.preview && !call.publish)) {
     return { kind: "built" };
   }
-  // A meta that cannot take even the smallest still (not an object, or no room left): the poster, nothing made.
   let facts: StillFacts | AvOutcome | Fallback;
   if (!avMetaFits(av, { width: 1, height: 1 })) {
     facts = FALLBACK;
@@ -210,14 +160,12 @@ export async function rebuildAv(
   if (recorded.status === "denied" || recorded.status === "lease-lost") {
     return refusedBy(recorded);
   }
-  // The meta changed since it was listed and cannot take this still: the poster, as when it could not before.
   if (recorded.status === "meta") {
     return fallBack(call, row, av);
   }
   return { kind: recorded.status === "gone" ? "gone" : "built" };
 }
 
-// Its `full` stays.
 async function fallBack(call: AvCall, row: RebuildRow, av: RebuildAv): Promise<AvOutcome> {
   if (av.preview) {
     const cleared = await call.bounded<RebuildRecord>(
@@ -245,7 +193,6 @@ function refusedBy(result: { status: "denied"; reason: string } | { status: "lea
     : { kind: "refused", code: "rebuild-lease-lost", message: "the rebuild lease expired during the call" };
 }
 
-// null once written.
 async function copyFull(call: AvCall, row: RebuildRow, av: RebuildAv, until: number): Promise<AvOutcome | null> {
   const original = await call.bounded(() => call.bucket.get(originalKey(row.id)), until);
   if (original === null) {
@@ -258,8 +205,8 @@ async function copyFull(call: AvCall, row: RebuildRow, av: RebuildAv, until: num
   const type = row.contentType as AvType;
   const verifier = avVerifier(type, original.size);
   let kindMismatch = false;
-  // The last non-empty chunk waits for the verdict: R2 gets every byte only of a file the verifier accepted. An empty
-  // chunk passes nothing and replaces nothing, so it cannot release the held one early.
+  // The last non-empty chunk waits for the verdict, so R2 gets every byte only of a file the verifier accepted; an empty
+  // chunk cannot release it early.
   let held: Uint8Array | null = null;
   const hold = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -312,7 +259,6 @@ async function copyFull(call: AvCall, row: RebuildRow, av: RebuildAv, until: num
     clearTimeout(timer);
     aborted.abort();
   }
-  // Defence in depth, as for images: nothing deletes rows while the lease is held.
   if (
     !(await call.bounded<boolean>(
       async () => await call.store.mediaRebuildRowLive(call.build, { id: row.id, token: row.token }),
@@ -324,7 +270,6 @@ async function copyFull(call: AvCall, row: RebuildRow, av: RebuildAv, until: num
   return null;
 }
 
-// The blurhash is recomputed (and the object put again with its metadata) when the metadata is missing or invalid.
 async function adopt(
   call: AvCall,
   row: RebuildRow,
@@ -380,8 +325,6 @@ async function adopt(
   if (hashed.stop === "deadline") {
     throw new DeadlinePassed();
   }
-  // 9422 or another failure of the RGBA output: nothing is written, so a later call computes the blurhash once Images
-  // is back.
   if (hashed.stop === "quota") {
     return QUOTA;
   }
@@ -434,7 +377,6 @@ async function make(
   if (verifyStill(made.png) !== null) {
     return FALLBACK;
   }
-  // Images' output is read within STILL_OUTPUT_LIMIT and every call of it given up at the row's end.
   const preview = await call.bounded(
     () =>
       stillPreview(call.images, made.png, pngSize(made.png), { end, now: call.now }, (work) =>
@@ -443,13 +385,11 @@ async function make(
     end,
   );
   if (!preview.ok) {
-    // Images refusing the still as input is about this still; 9422 or any other failure of the service is not.
     return preview.reason === "unsupported" ? FALLBACK : preview.reason === "quota" ? QUOTA : RETRY;
   }
   if (preview.blurhashStop === "deadline") {
     throw new DeadlinePassed();
   }
-  // The blurhash is part of the still's record: a failure of its RGBA output stops the call before the put.
   if (preview.blurhashStop === "quota") {
     return QUOTA;
   }
@@ -461,7 +401,6 @@ async function make(
   if (size === null || size.width !== preview.small.width || size.height !== preview.small.height) {
     return RETRY;
   }
-  // The row's meta must take this still's own meta.small before anything is put.
   if (!avMetaFits(av, size)) {
     return FALLBACK;
   }
@@ -475,10 +414,6 @@ async function make(
   return facts;
 }
 
-// Its claim is the probe's one claim (claimMediaRebuildProbe): a pass that needs no probe answers at once; within the
-// claim's cooldown the build's verdict stands (a failure falls back, a pass Images did not verify stops as its quota,
-// none stops the call); otherwise the probe runs once and its verdict is recorded under the claim. A probe object that
-// refused before it started a container records nothing, so the claim holds the profile for PROBE_CLAIM_MS only.
 async function probe(
   call: AvCall,
   stills: Pick<StillMaker, "probe" | "probeInput">,

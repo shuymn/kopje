@@ -62,9 +62,7 @@ import { limitParam, mediaTypeOf, offsetParam, type Params, parseBoolean, readPa
 import { MAX_SEARCH_OFFSET, resolveQuery, searchParams } from "./search";
 
 export const verifyCredentials: ApiHandler = withParams(async (c, deps, p) => {
-  // allow_nonfunctional (Mastodon 5.0) lets an app read a user who cannot use the API yet; every user AUTH-2 lets
-  // through is functional (domain/accounts.ts CredentialState), so a well-formed value changes nothing. An app token
-  // without a user is refused 422 either way, as Mastodon refuses it.
+  // allow_nonfunctional (Mastodon 5.0): every user AUTH-2 lets through is functional, so it changes nothing.
   void p.get("allow_nonfunctional");
   const credential = userCredential(c, deps);
   const account = authorized(
@@ -87,9 +85,7 @@ export type ImageProblems = Readonly<Record<ProfileImage, readonly Problem[]>>;
 
 const NO_IMAGE_PROBLEMS: ImageProblems = { avatar: [], header: [] };
 
-// Mastodon's account_params, validated in Mastodon's order: Account::Avatar's (the file's, then its description's) and
-// Account::Header's, Account::AttributionDomains', then the display name's, the note's and the fields'
-// (app/models/account.rb:33-50, 131-134).
+// Mastodon's account_params, validated in Mastodon's order (app/models/account.rb:33-50, 131-134).
 function accountChanges(p: Params, images: ImageProblems): { changes: CredentialChanges; problems: Problem[] } {
   const changes: CredentialChanges = {};
   const problems: Problem[] = [];
@@ -110,10 +106,8 @@ function accountChanges(p: Params, images: ImageProblems): { changes: Credential
   const attribution = p.list("attribution_domains");
   if (attribution !== undefined) {
     const domains = normalizeAttributionDomains(attribution);
-    // A domain past ATTRIBUTION_DOMAIN_BYTES (a host padded with characters IDNA ignores) is refused as not valid,
-    // so every stored domain is presented (presentedAttributionDomains; docs/mastodon-deviations.md). Each invalid
-    // domain is reported with its text, as DomainValidator reports it, but only the first MAX_ATTRIBUTION_DOMAINS:
-    // the cap bounds the answer (test/accounts.test.ts derives its maximum).
+    // One past ATTRIBUTION_DOMAIN_BYTES is refused as not valid, so every stored domain is presented
+    // (docs/mastodon-deviations.md). Only the first MAX_ATTRIBUTION_DOMAINS invalid ones are reported, bounding the answer.
     const invalid = domains.filter((d) => !compliantDomain(d) || !withinAttributionDomainBound(d));
     for (const domain of invalid.slice(0, MAX_ATTRIBUTION_DOMAINS)) {
       problems.push({
@@ -137,8 +131,7 @@ function accountChanges(p: Params, images: ImageProblems): { changes: Credential
     }
     changes.displayName = displayName;
   }
-  // The note is counted as NoteLengthValidator counts it (noteLength), after the raw bound of a status's text on the
-  // note as sent, before anything is parsed: a link counts 23 characters whatever its length.
+  // NoteLengthValidator's count (a link is 23 characters), after the raw bound of a status's text.
   const rawNote = p.get("note");
   if (rawNote !== undefined) {
     const note = rubyStrip(rawNote);
@@ -147,12 +140,8 @@ function accountChanges(p: Params, images: ImageProblems): { changes: Credential
     }
     changes.note = note;
   }
-  // fields_attributes replaces every field (Account#fields_attributes=, app/models/account.rb:399-416), which drops a
-  // pair whose name and value are both blank by Rails and stores the rest as sent; Account#fields reads each through
-  // Account::Field#sanitize, stripped by Ruby and cut to its first MAX_FIELD_NAME characters, and leaves out one without
-  // a name or a value (sanitize raises on nil), so a JSON null reads as not sent. Kopje stores what that read gives, so
-  // the count and the labels are judged on it as Mastodon judges them. An empty JSON object (`{}`, `{"0":{}}`) is a
-  // sent, empty hash, which clears the fields.
+  // Account#fields_attributes= (account.rb:399-416) and Account::Field#sanitize: stored as Mastodon's read gives them, so
+  // the count and the labels are judged on it. An empty JSON object (`{}`, `{"0":{}}`) clears the fields.
   if (p.has("fields_attributes") || p.sentObject("fields_attributes") || p.objects("fields_attributes").length > 0) {
     const fields: FieldSource[] = p.objects("fields_attributes", { nulls: "absent" }).flatMap(({ name, value }) =>
       name === undefined || value === undefined || (railsBlank(name) && railsBlank(value))
@@ -185,8 +174,7 @@ function accountChanges(p: Params, images: ImageProblems): { changes: Credential
   return { changes, problems };
 }
 
-// accountChanges and its source[...] (Mastodon's user_params). Shared by the API and the settings page (app/web.tsx),
-// which posts the same names.
+// accountChanges and source[...] (Mastodon's user_params).
 export function credentialChanges(
   p: Params,
   images: ImageProblems = NO_IMAGE_PROBLEMS,
@@ -230,9 +218,7 @@ function profileChanges(p: Params, images: ImageProblems): { changes: Credential
   return { changes, problems };
 }
 
-// Account::AttributionDomains' normalization: each value stripped as Ruby strips (rubyStrip) and of an http://,
-// https:// and *. prefix, then dropped when blank (`presence`: railsBlank), duplicates removed. Values are kept as
-// written otherwise.
+// Account::AttributionDomains' normalization.
 function normalizeAttributionDomains(values: readonly string[]): string[] {
   const domains = values
     .map((value) =>
@@ -249,12 +235,8 @@ const MAX_DOMAIN_LENGTH = 256;
 const DOMAIN_LABEL = /^[a-z0-9-]{1,63}$/;
 const MAX_LABEL_CHARACTERS = 64;
 
-// DomainValidator#compliant?: the host, lowercased and IDNA-encoded, shorter than 256 characters, of labels of 1 to 63
-// letters, digits and hyphens (a trailing dot is allowed, as Ruby's split drops the empty label after it). A value
-// with a character a host cannot hold (Addressable::URI::InvalidURIError) is not compliant. Addressable converts only
-// a '.'-separated label of fewer than 64 characters as written (addressable 2.9.2, idna/native.rb to_ascii) and keeps
-// a longer one, which then fails the label rule, so a label of 64 or more characters as written is not compliant
-// whatever IDNA would drop of it (U+00AD).
+// DomainValidator#compliant?. Addressable converts only a label of fewer than 64 characters as written (addressable
+// 2.9.2, idna/native.rb to_ascii), so a longer one is not compliant whatever IDNA would drop of it (U+00AD).
 function compliantDomain(value: string): boolean {
   if (value.split(".").some((label) => [...label].length >= MAX_LABEL_CHARACTERS)) {
     return false;
@@ -280,8 +262,7 @@ function compliantDomain(value: string): boolean {
 
 const PROFILE_FILES = { names: PROFILE_IMAGES, maxBytes: PROFILE_IMAGE_LIMIT };
 
-// Paperclip's content type validation of an image (validators/attachment_content_type_validator.rb): its error on the
-// content type, copied to the image as the message string it is (add_validation_errors_to: :both).
+// Paperclip's attachment_content_type_validator.rb, its error copied to the image (add_validation_errors_to: :both).
 function contentTypeProblems(kind: ProfileImage): Problem[] {
   return [
     { attribute: `${kind}_content_type`, type: "invalid", description: "is invalid" },
@@ -289,10 +270,8 @@ function contentTypeProblems(kind: ProfileImage): Problem[] {
   ];
 }
 
-// The avatar and header of a credentials form, each a file part or a base64 data URI (platform/data-uri.ts), checked
-// as Paperclip validates them before anything is reserved, each problem as Paperclip adds it (the content type's, then
-// the size's: attachment_size_validator.rb adds less_than to the image and then to its file size); or 'string' for any
-// other non-empty text value (Paperclip has no handler for it: 400). An empty value reads as absent.
+// Checked as Paperclip validates them, before anything is reserved; any other non-empty text is 'string' (Paperclip has
+// no handler for it: 400).
 export async function profileFiles(
   p: Params,
 ): Promise<{ images: Partial<Record<ProfileImage, Blob>>; problems: ImageProblems } | "string"> {
@@ -327,9 +306,7 @@ export async function profileFiles(
 // As an unsaved Account answers an expired upload.
 export const UPLOAD_EXPIRED: Problem = { attribute: "base", type: "invalid", description: "The upload expired" };
 
-// Each image in turn, its bytes read only then; the uploads made so far are passed to `owned` as they complete, so the
-// caller can discard them if the request fails. A validation failure is its problems: the content type's as
-// profileFiles reports it, the pixel limit as the image's invalid, an expired upload as UPLOAD_EXPIRED.
+// The uploads made so far go to `owned` as they complete, so the caller can discard them if the request fails.
 export async function storeProfileImages(
   c: UploadContext,
   deps: ApiDeps,
@@ -366,9 +343,7 @@ function profileFailure(kind: ProfileImage, failure: Failure): Failure | Problem
   }
 }
 
-// `changesOf` takes the changes from the parameters, `call` applies them and presents the account. A multipart body may
-// carry the avatar and header files, so its token is checked before the body is read (an invalid or under-scoped token
-// reads no 17.9 MB body); text, then images, are validated before anything is reserved, and the Store applies
+// The token is checked before the body is read (it may carry the avatar and header files), and the Store applies
 // everything in one transaction.
 function credentialsUpdate<A>(
   changesOf: (p: Params, images: ImageProblems) => { changes: CredentialChanges; problems: Problem[] },
@@ -450,7 +425,6 @@ export const getProfile: ApiHandler = async (c, deps) => {
   return profile === null ? recordNotFound() : c.json(profile);
 };
 
-// Other servers receive the Update; the removed image's files go with the sweep after the response.
 function removeProfileImage(kind: ProfileImage): ApiHandler {
   return async (c, deps) => {
     const credential = userCredential(c, deps);
@@ -493,9 +467,8 @@ export const getAccounts: ApiHandler = withParams(async (c, deps, p) => {
   );
 });
 
-// Kopje has no open registration, so it answers as Mastodon does with registrations closed, after Mastodon's checks in
-// their order: the token (doorkeeper_authorize! :write, :'write:accounts'), then an app token
-// (require_client_credentials!), then check_enabled_registrations's `forbidden`.
+// Answered as Mastodon with registrations closed, after its checks in order: the token, an app token, then
+// check_enabled_registrations.
 export const register: ApiHandler = async (c, deps) => {
   const value = tokenCredential(c, deps);
   const viewer = authorized(await storeCall(c, deps, (s, b) => s.checkCredential(b, value)));
@@ -508,7 +481,6 @@ export const register: ApiHandler = async (c, deps) => {
   return mastodonError(403, "Forbidden");
 };
 
-// acct (Rails' params[:acct], the last value the query gives); the instance's own host means a local account.
 export const lookupAccount: ApiHandler = async (c, deps) => {
   // ResolveAccountService: stripped as Ruby strips (rubyStrip), then one leading @ dropped.
   const acct = rubyStrip(c.req.queries("acct")?.at(-1) ?? "").replace(/^@/, "");
@@ -534,10 +506,8 @@ export const relationships: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(authorized(await storeCall(c, deps, (s, b) => s.relationships(b, { credential, ids, withSuspended }))));
 });
 
-// resolve=true (AccountSearchService#exact_match): at offset 0, a user@domain query is resolved as /api/v2/search
-// resolves it (resolveQuery), after the token is verified; a URL query is not. The resolution failing, a Store in
-// maintenance included, leaves the answer to local data (Mastodon's suppress_errors). The final search takes a fresh
-// credential, so a token that expired while resolving is refused.
+// resolve=true (AccountSearchService#exact_match): a failure, maintenance included, leaves the answer to local data
+// (suppress_errors); the final search takes a fresh credential.
 export const searchAccounts: ApiHandler = withParams(async (c, deps, p) => {
   const parsed = searchParams(p);
   if ("error" in parsed) {
@@ -546,10 +516,8 @@ export const searchAccounts: ApiHandler = withParams(async (c, deps, p) => {
   const { limit } = pageQuery(p);
   const following = parseBoolean(p.get("following")) ?? false;
   const resolving = parseBoolean(p.get("resolve")) === true && parsed.offset === 0;
-  // Mastodon's limit_param(40) can be 0 (`limit=0`, a non-number), which answers [] before resolving
-  // (account_search_service.rb:196); pageQuery serves at least one.
-  // AccountSearchService strips q as Ruby does (rubyStrip) and drops one leading @: a query then blank (railsBlank)
-  // finds nothing, before any resolution (account_search_service.rb:173, :200).
+  // Mastodon's limit_param can be 0, which answers [] before resolving (account_search_service.rb:196). A q blank after
+  // rubyStrip and one leading @ finds nothing (account_search_service.rb:173, :200).
   const query = rubyStrip(parsed.query);
   if (parsed.offset > MAX_SEARCH_OFFSET || limitParam(p, 40, 80) === 0 || railsBlank(query.replace(/^@/, ""))) {
     authorized(await storeCall(c, deps, (s, b) => s.checkCredential(b, userCredential(c, deps))));
@@ -661,9 +629,7 @@ export const endorsements: ApiHandler = withParams(async (c, deps, p) => {
   return page === null ? unlimitedResponse(c, result) : pageResponse(c, result, page.limit);
 });
 
-// Api::V1::DirectoriesController#show: `order` new or active (the default; Kopje reads any other value as active, where
-// Mastodon fails), `local` as a Rails boolean, `offset` (a negative or unreadable one is 0), and `limit` as limit_param
-// (the absolute value, at most 80; 0 or an unreadable one answers no accounts).
+// Api::V1::DirectoriesController#show; Kopje reads an unknown `order` as active, where Mastodon fails.
 export const directory: ApiHandler = withParams(async (c, deps, p) => {
   const credential = optionalTokenCredential(c, deps);
   const input = {
