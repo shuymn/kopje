@@ -1963,7 +1963,7 @@ describe("status deletes: the author's orders", () => {
     }
   });
 
-  // RES-6.
+  // RES-6: JOB_BATCHES_PER_ROUND (4, test/status-delete-model.ts) batches a round.
   it("five unboosts' jobs take two rounds", async () => {
     const cycles = Array.from({ length: 5 }, () => [{ k: "reblog" }, { k: "unreblog" }] as const).flat();
     const w = await run([{ k: "post", s: 0, snapshot: A }, deliver(), ...cycles, { k: "jobs" }]);

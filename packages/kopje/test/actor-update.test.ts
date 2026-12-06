@@ -490,6 +490,7 @@ describe("the actor's image descriptions", () => {
       "UPDATE accounts SET avatar_url = ?, header_url = ?, avatar_description = CAST(? AS TEXT) WHERE id = ?",
       AVATAR,
       AVATAR,
+      // One character to 0097's trigger, 600 U+FFFD once decoded.
       rawBytes(`\u00ff${"\u0080".repeat(PROFILE_DESCRIPTION_BYTES - 1)}`),
       h.users.alice.id,
     );

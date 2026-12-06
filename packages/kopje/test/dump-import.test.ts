@@ -1159,16 +1159,19 @@ describe("dump", () => {
       );
     };
     const first = lineOf("890000000000000011");
+    // D2.
     expect(await refused(text.replace(first, first.replace(AT_BOUND, `${AT_BOUND}a`)))).toMatch(
       /reject_replays_follow_uri/,
     );
+    // D5.
     expect(await refused(text.replace(first, first.replace("'890000000000000011'", `'${local}'`)))).toMatch(
       /reject_replays: the follower is local/,
     );
+    // D4.
     expect(await refused(text.replace(first, first.replace("890000000000000011", "890000000000000099")))).toMatch(
       /foreign_key_check reported 1 violation|FOREIGN KEY/,
     );
-    // 101 pairs, written past the guard, which is then put back as 0092 made it.
+    // D3: 101 pairs, written past the guard, which is then put back as 0092 made it.
     const full = await seeded(0);
     await runInDurableObject(full, (_instance, state) => {
       const sql = state.storage.sql;

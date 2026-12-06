@@ -514,7 +514,7 @@ describe("profile page", () => {
     expect(status).toContain('<p lang="ja">a<span lang="en">b</span></p><p><strong lang="de">t</strong></p>');
   });
 
-  // STORED_HTML_LIMIT.
+  // HTML-1, RES-2: STORED_HTML_LIMIT; nor in the page's description.
   it("shows stored HTML that sanitizing lengthened past the raw cap", async () => {
     const h = await community(["alice"]);
     const raw = (text: string) => `<p lang='${'"'.repeat(9000)}'>${text}</p>`;

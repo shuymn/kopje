@@ -1454,6 +1454,7 @@ describe("presentation", () => {
       CARD_IMAGE_URL_BYTES +
       BLURHASH_BYTES +
       (CARD_IMAGE_DESCRIPTION_JSON_BYTES - 2);
+    // An embed's growth over a link card's 8,513: the html, "video" for "link", two five-digit dimensions for 0.
     const growth = html - 2 + 1 + 2 * (String(CARD_DIMENSION_MAX).length - 1);
     const images =
       CARD_IMAGE_URL_BYTES +
@@ -1470,6 +1471,7 @@ describe("presentation", () => {
       max: CARD_JSON_MAX,
       perStatus: 9_923,
     });
+    // A link card's 8,513, an embed's growth, 0070's fields and `,"missing_attribution":false`.
     expect(jsonBytes({ a: 1, missing_attribution: false }) - jsonBytes({ a: 1 })).toBe(28);
     expect(CARD_JSON_MAX).toBe(8_513 + 740 + 646 + 28);
     const measured = (["escaped", "astral", "ascii"] as const).map((fill) =>
