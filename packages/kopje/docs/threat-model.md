@@ -2676,133 +2676,120 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 
 - **HTML-1: remote HTML is sanitized by allowlist.** Tags, attributes and URL schemes are allowlisted by a maintained
   sanitizer (or custom code that passes the vector suites below). Sanitized HTML enters only rich-content sinks
-  (`content`, `note`, field values) and is not escaped a second time. _Enforced (main)_ for bios: `sanitizeRemoteHtml`
-  in `src/security/html.ts` (sanitize-html with Mastodon's `MASTODON_STRICT` allowlist, styles never allowed and postcss
-  stubbed out); `test/html.test.ts`. _Enforced (main)_ for status content (sanitized once by the Worker before it is
-  stored, the converted text of an Article or Page included) and profile field values (read from the stored actor
-  document and sanitized when presented, at most 16 fields): the same `sanitizeRemoteHtml`;
-  `test/inbox-statuses.test.ts` ("sanitizes content by allowlist with http(s) links only", "shows PropertyValue fields
-  with sanitized values"). As `MASTODON_STRICT` does (`mastodon#39114`), every kept element keeps its `lang`, any value,
-  an empty one included, and a heading's goes on the `strong` it becomes. The sanitizer writes it double-quoted and
-  escaped, the `br` and heading rewrites included; it has no bound of its own beyond the output's (RES-1, RES-2).
-  _Enforced (main):_ `test/html.test.ts` ("keeps a hostile lang as one attribute of one %s", "keeps lang on every kept
-  element"), `test/inbox-statuses.test.ts` ("keeps it in a status’s content, a bio and a field value"),
-  `test/web-pages.test.ts` ("keeps the lang of stored HTML at the sink"). The web UI sanitizes again at the sink: bios,
-  status content and field values reach a page only as the sanitizer's output (`SafeHtml` in `src/web/safe-html.ts`),
-  whatever the Store holds. That pass cuts its input at `STORED_HTML_LIMIT` (`src/security/html.ts`: 131,072 UTF-16 code
-  units, the largest stored bound of status content, bios and presented field values), not at the raw cap: sanitizing
-  lengthens its input (`"` in an attribute value becomes `&quot;`), and a cut inside an attribute would drop the element
-  and everything after it. _Enforced (main):_ `test/web-pages.test.ts` ("sanitizes stored HTML at the sink and drops
-  non-http links", "shows stored HTML that sanitizing lengthened past the raw cap"), `test/html.test.ts` ("keeps a
-  stored value whose %s sanitizing lengthened past the raw cap", "cuts at a bound that admits every stored value"). Only
-  `Rich` (`src/web/components/basics.tsx`) sets `dangerouslySetInnerHTML`, only `src/web/safe-html.ts` casts to
-  `SafeHtml`, only the doctype (`src/web/components/html.tsx`) uses `hono/html`, and a route hands Hono's `c.html` only
-  JSX, never a string: _Enforced (main):_ `test-node/raw-html.test.ts`. Custom emoji in that HTML are added in the same
-  pass (`sanitizedWithEmoji`): sanitize-html hands each run of text it keeps, already escaped, to a filter whose output
-  it writes unescaped, and the filter keeps the text as given and adds only an image whose attributes it escapes, for a
-  shortcode within `EMOJI_SHORTCODE` and a url that passes the stored bounds again at the sink; attribute values and
-  dropped elements never reach it. In names, warnings, field names and poll choices, which are text, an emoji is an
-  element hono/jsx escapes. _Enforced (main):_ `src/security/html.ts` (`sanitizeStoredHtmlFiltered`),
-  `src/web/view/emoji.ts`; `test/web-emoji.test.ts` ("gets each run of text escaped and writes what it returns
-  unescaped", "are refused at the sink for a shortcode or url the stored bounds would refuse"). The operator's documents
-  (the extended description, the privacy policy and the terms of service) are stored as the admin wrote them or the
-  cutover converted them and sanitized once per sink by `sanitizeDocumentHtml`, the same allowlist with h2 to h4 kept as
-  headings, without attributes (`lang` included; the other elements keep it)
-  ([mastodon-deviations.md](mastodon-deviations.md), Instance and apps): in the Store for the API (`instanceDocument` in
-  `src/domain/instance.ts`), at the page for the web (`webDocument`, then `SafeHtml`). A link that is not absolute
-  http(s) loses its href and stays as text (HTML-3). At most 50,000 UTF-8 bytes each (RES-2, the instance's public
-  settings), so the sanitizer's raw cap never cuts one, however sanitizing lengthens it. _Enforced (main):_
-  `test/html.test.ts` ("keeps headings as h2 to h4, without attributes, under the page’s own h1", "keeps lang on its
-  other elements and none on its headings") , `test/instance-reads.test.ts` ("keeps a document’s headings in the API, as
-  the pages show them", "serves the privacy policy sanitized", "keeps the end of a document that sanitizing lengthens
-  past the raw cap"), `test/web-pages.test.ts` ("serve the privacy policy and the terms of service as stored, sanitized
-  at the sink", "shows the extended description sanitized at the sink").
-- **HTML-2: local text becomes HTML only by escaping and linking.** Status text and bios are escaped, then absolute
-  http(s) URLs, known mentions and hashtags are linked. Display names stay plain strings. _Enforced (main)_ for bios:
-  `src/domain/plain-text.ts`; `test/accounts.test.ts` ("stores plain-text profile fields safely"). _Enforced (main)_ for
-  status text: `src/domain/status-text.ts`; `test/status-text.test.ts`. Local profile fields are stored as plain text
-  and presented escaped with http(s) URLs linked (`renderFieldValue`), in the API and as the actor's `PropertyValue`
-  attachments: _Enforced (main):_ `renderFieldValue` in `src/domain/status-text.ts`; `test/web-session.test.ts` ("saves
-  the profile"), `test/profile-fields.test.ts` ("publishes fields as PropertyValue attachments of the actor").
-  _Enforced (main)_ for announcements: the Access admin's text is stored as plain text and rendered when presented, by
-  the status pipeline (`parseStatusText`, `renderStatusHtml`: escaped, http(s) URLs, mentions of available accounts and
-  hashtags linked), so an import can hold no HTML; `src/domain/announcements.ts`; `test/announcements.test.ts`
-  ("presents a published announcement in Mastodon’s key order").
+  (`content`, `note`, field values) and is not escaped a second time.
+  - _Enforced (main)_ for bios, status content (sanitized once before it is stored, an Article's or Page's converted
+    text included) and profile field values (sanitized when presented, at most 16): sanitize-html with Mastodon's
+    `MASTODON_STRICT` allowlist, styles never allowed, in `src/security/html.ts`; `test/html.test.ts`,
+    `test/inbox-statuses.test.ts` ("sanitizes content by allowlist with http(s) links only", "shows PropertyValue fields
+    with sanitized values").
+  - As `MASTODON_STRICT` does (`mastodon#39114`), every kept element keeps its `lang`, any value, and a heading's goes
+    on the `strong` it becomes, written double-quoted and escaped. _Enforced (main):_ `test/html.test.ts` ("keeps a
+    hostile lang as one attribute of one %s", "keeps lang on every kept element"), `test/inbox-statuses.test.ts` ("keeps
+    it in a status’s content, a bio and a field value"), `test/web-pages.test.ts` ("keeps the lang of stored HTML at the
+    sink").
+  - The web UI sanitizes again at the sink: stored HTML reaches a page only as the sanitizer's output (`SafeHtml`),
+    whatever the Store holds. That pass cuts its input at `STORED_HTML_LIMIT`, the largest stored bound, not at the raw
+    cap, since sanitizing lengthens its input and a cut inside an attribute would drop the rest. _Enforced (main):_
+    `src/web/safe-html.ts`; `test/web-pages.test.ts` ("sanitizes stored HTML at the sink and drops non-http links",
+    "shows stored HTML that sanitizing lengthened past the raw cap"), `test/html.test.ts` ("keeps a stored value whose
+    %s sanitizing lengthened past the raw cap", "cuts at a bound that admits every stored value").
+  - Only `Rich` sets `dangerouslySetInnerHTML`, only `src/web/safe-html.ts` casts to `SafeHtml`, only the doctype uses
+    `hono/html`, and a route hands Hono's `c.html` only JSX: _Enforced (main):_ `test-node/raw-html.test.ts`.
+  - Custom emoji in that HTML are added in the same pass: sanitize-html hands each kept text run, already escaped, to a
+    filter whose output it writes unescaped; the filter keeps the text and adds only an image whose attributes it
+    escapes, for a shortcode and url that pass the stored bounds again at the sink. In names, warnings, field names and
+    poll choices an emoji is an element hono/jsx escapes. _Enforced (main):_ `src/security/html.ts`,
+    `src/web/view/emoji.ts`; `test/web-emoji.test.ts` ("gets each run of text escaped and writes what it returns
+    unescaped", "are refused at the sink for a shortcode or url the stored bounds would refuse").
+  - The operator's documents (extended description, privacy policy, terms of service) are stored as written or converted
+    and sanitized once per sink with the same allowlist, h2 to h4 kept as headings without attributes
+    ([mastodon-deviations.md](mastodon-deviations.md), Instance and apps): in the Store for the API, at the page for the
+    web. A link that is not absolute http(s) stays as text (HTML-3). At most 50,000 UTF-8 bytes each (RES-2), so the raw
+    cap never cuts one.
+  - _Enforced (main):_ `src/domain/instance.ts`; `test/html.test.ts` ("keeps headings as h2 to h4, without attributes,
+    under the page’s own h1", "keeps lang on its other elements and none on its headings"),
+    `test/instance-reads.test.ts` ("keeps a document’s headings in the API, as the pages show them", "serves the privacy
+    policy sanitized", "keeps the end of a document that sanitizing lengthens past the raw cap"),
+    `test/web-pages.test.ts` ("serve the privacy policy and the terms of service as stored, sanitized at the sink",
+    "shows the extended description sanitized at the sink").
+- **HTML-2: local text becomes HTML only by escaping and linking.** Status text, bios, profile fields and announcements
+  are stored as plain text, escaped, then absolute http(s) URLs, known mentions and hashtags are linked (fields: URLs
+  only); an import can hold no HTML for them. Display names stay plain strings.
+  - _Enforced (main)_ for bios: `src/domain/plain-text.ts`; `test/accounts.test.ts` ("stores plain-text profile fields
+    safely"). _Enforced (main)_ for status text: `src/domain/status-text.ts`; `test/status-text.test.ts`. _Enforced
+    (main)_ for profile fields, in the API and as the actor's `PropertyValue` attachments: `src/domain/status-text.ts`;
+    `test/web-session.test.ts` ("saves the profile"), `test/profile-fields.test.ts` ("publishes fields as PropertyValue
+    attachments of the actor").
+  - _Enforced (main)_ for announcements, rendered when presented by the status pipeline: `src/domain/announcements.ts`;
+    `test/announcements.test.ts` ("presents a published announcement in Mastodon’s key order").
 - **HTML-3: navigable URLs are http(s) only.** Before a profile URL, avatar, header, attachment URL, field link or app
   website is emitted, it is parsed and must be http or https; anything else becomes absent or the default. This applies
-  to fetched and imported data too. The one other scheme a page emits is the about page's `mailto:` for the operator's
-  contact email, only for an address of one plain local part and domain (no space, `?`, `#`, `%`, `/`, `:` or second
-  `@`, so it adds no header or recipient), its local part and domain percent-encoded (RFC 6068 §6.1); anything else is
-  shown as text (`src/web/pages/about.tsx`, `test/web-pages.test.ts`). _Enforced (main)_ for app websites at
-  registration: `isAppWebsite` in `src/platform/stored-bounds.ts` (_Gap: untested_). _Enforced (main)_ for the account
-  presenter and local actor documents (profile URL, avatar, header, icon, image and aliases): `httpUrl` in
-  `src/platform/http-url.ts`, used by `presentAccount` in `src/domain/accounts.ts` and `localActorObject` in
-  `src/federation/federation.ts`; `test/accounts.test.ts`, `test/federation.test.ts`. _Enforced (main)_ for attachment
-  URLs in the API and in Note attachments: `presentMedia` in `src/domain/status-presenter.ts`, `noteOf` in
-  `src/domain/activities.ts` (_Gap: no test with a non-http stored attachment URL_); a remote attachment's `remote_url`
-  and `preview_remote_url` are the same values as its `url` and its icon, except for one withheld by a domain block's
-  `reject_media` (VIS-30), whose `url` and `preview_url` are the instance's `/media_proxy` paths and whose `remote_url`
-  keeps the stored file (`withheldMedia` in `src/domain/status-presenter.ts`;
-  `test/remote-media-reject-presenter.test.ts`). _Enforced (main)_ for edit history: every URL of a recorded attachment
-  passes `presentedMediaUrl`, the rule live media pass too: as decoded, within 2,048 UTF-8 bytes, well-formed and
-  without NUL, other C0 controls, DEL or U+FFFD, then normalized within 2,048 bytes and 4,098 JSON bytes
-  (`snapshotMedia` in `src/domain/statuses.ts`; `test/status-bounds.test.ts` ("judges a media URL as decoded, then as
-  normalized", "judges an imported snapshot's URLs and blurhash as live media")). _Enforced (main)_ for remote actors at
-  ingest (profile URL, avatar, header, inboxes) and links in remote
-  HTML: `src/federation/remote-actor.ts` (the profile URL, avatar and header read from the document's JSON by
-  `profileUrl` and `profileImage`), `src/security/html.ts`; `test/inbox.test.ts` ("stores the remote actor"),
-  `test/remote-actor-images.test.ts` ("keeps only an absolute http(s) URL within its bound"),
-  `test/remote-actor-url.test.ts` ("keeps Mastodon's URL for each form, or the listed difference"),
-  `test/html.test.ts`. _Enforced (main)_ for field links and remote
-  statuses at ingest (the status url and attachment and preview URLs, which are dropped unless http(s));
-  `src/federation/remote-status.ts`;
-  `test/inbox-statuses.test.ts` ("keeps only http(s) media (HTML-1, HTML-3)", "http(s) links only").
-  _Enforced (main)_ for custom emoji: an emoji's `url` and `static_url` pass `emojiHref` (http(s), serialized, within
-  512 bytes and `EMOJI_URL_ALPHABET`) when an `Emoji` tag is read and again whenever a snapshot is presented, so an
-  imported row is normalized too and an entry whose URL does not pass is dropped (`src/domain/custom-emojis.ts`,
-  `src/federation/remote-emoji.ts`); the stored-bound triggers refuse any other scheme (RES-2, emoji snapshots);
-  `test/custom-emojis.test.ts` ("drops what the trigger would refuse and still stores the status", "normalizes stored
-  urls again, drops one that does not pass, and cuts at the presented bound"), `test/emoji-bounds.test.ts`.
-  _Enforced (main)_ for local emoji: their URLs pass `emojiHref` when a snapshot is taken
-  (`localEmojiSnapshot`), in the list and in `icon.url`; the category is judged again on every presentation
-  (`presentedCategory`), so an imported value that is not well-formed UTF-8 is left out
-  (`test/local-emoji-api.test.ts`). Web UI pages emit only local paths and http(s) URLs (avatars, headers, media, field
-  and app links, the parent of a reply); a link goes through `linkTo`, which keeps a URL of another host, or a same-host
-  path starting with `//`, absolute; field links carry `rel="me"`: _Enforced (main):_ `src/web/view/link.ts`,
-  `src/web/view/account.ts`; `test/web-pages.test.ts`, `test/web-contracts.test.ts`. An attachment whose url is not
-  http(s) is left out, a poster is an attachment's own http(s) preview and never its file, and an attachment of a type
-  the page does not play is a link through `linkTo`, its stored type never written: `src/web/view/media.ts`;
-  `test/web-status-content.test.ts` ("shows an attachment of another type as a link, and nothing of a URL that is not
-  http(s)"). An attachment withheld by a domain block's `reject_media` (VIS-30) is a link to its http(s) `remote_url`
-  with no preview, poster or size, so the page loads none of its files and nothing under `/media_proxy/`, and one
-  without such a `remote_url` is left out: `mediaView` in `src/web/view/media.ts`; `test/web-reject-media.test.ts`
-  ("renders no media of a rejected domain, and links the attachment's remote_url").
-  _Enforced (main)_ for a card's video: its `html` is never a remote markup but Kopje's fixed iframe template
-  (`cardIframe` in `src/domain/status-presenter.ts`: `allowfullscreen`, `scrolling` and `frameborder` forced, a fixed
-  sandbox), from its src alone, which passes `presentedEmbedSrc` (`src/platform/stored-bounds.ts`) when it is kept and
-  again when it is presented: an absolute http(s) URL as decoded (no base, no protocol-relative form, none of
-  ``"<>\^`{|}``, controls or whitespace), within 512 bytes normalized and 512 once its `&` is escaped, which it is
-  exactly once, at render; a src that does not pass makes a link without html. `embed_url` is always `''`.
-  `test/link-cards.test.ts` ("presents a video from its fixed template, a photo without an image, and judges each
-  stored value again"), `test/card-oembed.test.ts` ("keeps a src only as an absolute http(s) URL within its bounds").
-  _Enforced (main)_ for a card's `image`: the instance builds it from the stored image's server token on its own
-  origin (`presentedCardImageUrl` in `src/domain/status-presenter.ts`, through `presentedMediaUrl`, within 342 bytes),
-  never from the remote source URL, which is never presented; `test/link-cards.test.ts` ("presents a stored image on
-  the instance origin with its blurhash").
-  _Enforced (main)_ for cached profile images: a remote account's `avatar`, `avatar_static`, `header` and
-  `header_static` are paths on the instance origin built from the cached object's server token and stored type
-  (`cachedImageUrls` in `src/domain/remote-media.ts`), shown only while the slot's URL is the account's current one
-  (`slotOwnsSql`, read once a presentation chunk by `cachedImagesOf`); otherwise the stored http(s) URLs as above;
-  `test/remote-media-presenter.test.ts` ("show the cached files of the current URLs, the still as the static, and the
-  remote URLs otherwise", "show the cache for a moved-to account and for a partial account", "never shows a slot for a
-  local account (ID-3)").
-  _Enforced (main)_ for cached custom emoji: of a remote snapshot's first 16 entries (`EMOJI_CACHE_LIMIT`), one whose
-  (domain, url) slot holds a stored file shows paths on the instance origin built from its server token and stored
-  types (its still as `static_url`), read with its row (`emojiCacheSql` in `src/platform/stored-bounds.ts`, presented by
-  `emojiCacheOf` and `presentEmojis` in `src/domain/custom-emojis.ts` through `cachedImageUrls`); every other entry its
-  stored http(s) URL as above; `test/remote-emoji-presenter.test.ts` ("show the cached file and its still for the first
-  entries, the remote URL past them or uncached", "reads an entry past the limit, or a malformed cache, as the remote
-  URL").
+  to fetched and imported data too.
+  - The one other scheme a page emits is the about page's `mailto:` for the operator's contact email, only for an
+    address of one plain local part and domain (no space, `?`, `#`, `%`, `/`, `:` or second `@`, so it adds no header or
+    recipient), percent-encoded (RFC 6068 §6.1); anything else is shown as text (`src/web/pages/about.tsx`,
+    `test/web-pages.test.ts`).
+  - _Enforced (main)_ for app websites at registration: `src/platform/stored-bounds.ts` (_Gap: untested_). _Enforced
+    (main)_ for the account presenter and local actor documents (profile URL, avatar, header, icon, image, aliases):
+    `src/platform/http-url.ts`; `test/accounts.test.ts`, `test/federation.test.ts`.
+  - _Enforced (main)_ for attachment URLs in the API and Note attachments: `src/domain/status-presenter.ts`,
+    `src/domain/activities.ts` (_Gap: no test with a non-http stored attachment URL_). A remote attachment's
+    `remote_url` and `preview_remote_url` equal its `url` and icon, except for one withheld by `reject_media` (VIS-30),
+    whose `url` and `preview_url` are `/media_proxy` paths; `test/remote-media-reject-presenter.test.ts`.
+  - _Enforced (main)_ for edit history: every URL of a recorded attachment passes the live media rule: as decoded,
+    within 2,048 UTF-8 bytes, well-formed, without NUL, other C0 controls, DEL or U+FFFD, then normalized within 2,048
+    bytes and 4,098 JSON bytes. `src/domain/statuses.ts`; `test/status-bounds.test.ts` ("judges a media URL as decoded,
+    then as normalized", "judges an imported snapshot's URLs and blurhash as live media").
+  - _Enforced (main)_ for remote actors at ingest (profile URL, avatar, header, inboxes) and links in remote HTML:
+    `src/federation/remote-actor.ts`, `src/security/html.ts`; `test/inbox.test.ts` ("stores the remote actor"),
+    `test/remote-actor-images.test.ts` ("keeps only an absolute http(s) URL within its bound"),
+    `test/remote-actor-url.test.ts` ("keeps Mastodon's URL for each form, or the listed difference"),
+    `test/html.test.ts`.
+  - _Enforced (main)_ for field links and remote statuses at ingest (the status url and attachment and preview URLs,
+    dropped unless http(s)): `src/federation/remote-status.ts`; `test/inbox-statuses.test.ts` ("keeps only http(s) media
+    (HTML-1, HTML-3)", "http(s) links only").
+  - _Enforced (main)_ for custom emoji: `url` and `static_url` pass the emoji URL rule (http(s), serialized, within 512
+    bytes and `EMOJI_URL_ALPHABET`) when an `Emoji` tag is read and again when a snapshot is presented, so an imported
+    entry that fails is dropped; stored-bound triggers refuse any other scheme (RES-2). `src/domain/custom-emojis.ts`,
+    `src/federation/remote-emoji.ts`; `test/custom-emojis.test.ts` ("drops what the trigger would refuse and still
+    stores the status", "normalizes stored urls again, drops one that does not pass, and cuts at the presented bound"),
+    `test/emoji-bounds.test.ts`.
+  - _Enforced (main)_ for local emoji: their URLs pass the same rule when a snapshot is taken, and the category is
+    judged again on every presentation, so an imported value that is not well-formed UTF-8 is left out
+    (`test/local-emoji-api.test.ts`).
+  - Web UI pages emit only local paths and http(s) URLs; a link of another host, or a same-host path starting with `//`,
+    stays absolute; field links carry `rel="me"`: _Enforced (main):_ `src/web/view/link.ts`, `src/web/view/account.ts`;
+    `test/web-pages.test.ts`, `test/web-contracts.test.ts`.
+  - An attachment whose url is not http(s) is left out, a poster is an attachment's own http(s) preview and never its
+    file, and an attachment of a type the page does not play is a link, its stored type never written:
+    `src/web/view/media.ts`; `test/web-status-content.test.ts` ("shows an attachment of another type as a link, and
+    nothing of a URL that is not http(s)").
+  - An attachment withheld by `reject_media` (VIS-30) is a link to its http(s) `remote_url` with no preview, poster or
+    size, so the page loads none of its files and nothing under `/media_proxy/`; one without such a `remote_url` is left
+    out: `test/web-reject-media.test.ts` ("renders no media of a rejected domain, and links the attachment's
+    remote_url").
+  - _Enforced (main)_ for a card's video: its `html` is never remote markup but Kopje's fixed iframe template (fixed
+    sandbox and attributes) from its src alone, which must be an absolute http(s) URL as decoded (no base, no
+    protocol-relative form, none of `"<>\^{|}`, a backtick, controls or whitespace) within 512 bytes normalized and once
+    its `&` is escaped (exactly once, at render), when kept and when presented; otherwise a link without html.
+    `embed_url` is always `''`.
+  - `src/domain/status-presenter.ts`, `src/platform/stored-bounds.ts`; `test/link-cards.test.ts` ("presents a video from
+    its fixed template, a photo without an image, and judges each stored value again"), `test/card-oembed.test.ts`
+    ("keeps a src only as an absolute http(s) URL within its bounds").
+  - _Enforced (main)_ for a card's `image`: built from the stored image's server token on the instance origin, never
+    from the remote source URL, which is never presented; `src/domain/status-presenter.ts`; `test/link-cards.test.ts`
+    ("presents a stored image on the instance origin with its blurhash").
+  - _Enforced (main)_ for cached profile images: a remote account's `avatar`, `avatar_static`, `header` and
+    `header_static` are instance-origin paths built from the cached object's server token and stored type, shown only
+    while the slot's URL is the account's current one, otherwise the stored http(s) URLs. `src/domain/remote-media.ts`;
+    `test/remote-media-presenter.test.ts` ("show the cached files of the current URLs, the still as the static, and the
+    remote URLs otherwise", "show the cache for a moved-to account and for a partial account", "never shows a slot for a
+    local account (ID-3)").
+  - _Enforced (main)_ for cached custom emoji: of a remote snapshot's first `EMOJI_CACHE_LIMIT` entries, one whose
+    (domain, url) slot holds a stored file shows instance-origin paths (its still as `static_url`); every other entry
+    its stored http(s) URL. `src/domain/custom-emojis.ts`, `src/platform/stored-bounds.ts`;
+    `test/remote-emoji-presenter.test.ts` ("show the cached file and its still for the first entries, the remote URL
+    past them or uncached", "reads an entry past the limit, or a malformed cache, as the remote URL").
 
 ### Media (MEDIA)
 
