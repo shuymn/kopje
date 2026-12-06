@@ -3,9 +3,8 @@ import { isEqual } from "es-toolkit";
 import type { Db } from "../db/sql";
 import { readOperation, writeOperation } from "./operation";
 
-// Fedify's KvStore over the fedify_kv table. Keys are JSON arrays of strings and values are JSON text, both encoded by
-// the caller (federation/kv-store.ts). A row whose expires_at is not after `now` reads as absent; expired rows are
-// deleted by a later sweep. The clock comes from the caller.
+// Fedify's KvStore over fedify_kv. Keys (JSON arrays of strings) and values (JSON text) are encoded by the caller
+// (federation/kv-store.ts). A row whose expires_at is not after `now` reads as absent; a later sweep deletes it.
 
 export type KvEntry = { key: string; value: string };
 
@@ -35,12 +34,12 @@ export const kvDelete = writeOperation<{ key: string }, void>((db, { key }) => {
   db.run("DELETE FROM fedify_kv WHERE key = ?", key);
 });
 
-// Compare-and-swap. expected and value are JSON text, or null for "absent"; a null value deletes the key.
+// expected and value are JSON text, or null for absent; a null value deletes the key.
 export const kvCas = writeOperation<
   { key: string; expected: string | null; value: string | null; expiresAt: number | null; now: number },
   boolean
 >((db, { key, expected, value, expiresAt, now }) => {
-  // Values compare as Fedify's MemoryKvStore compares them (es-toolkit isEqual), so property order does not matter.
+  // Compared as Fedify's MemoryKvStore compares (es-toolkit isEqual), so property order does not matter.
   const current = live(db, key, now);
   const equal =
     current === undefined || expected === null
@@ -57,9 +56,8 @@ export const kvCas = writeOperation<
   return true;
 });
 
-// Entries whose key equals the prefix or extends it. A prefix is matched as a key range, not with LIKE (keys hold URLs
-// longer than LIKE's 50-byte pattern limit): the children of '["a","b"]' are exactly the keys in ['["a","b",',
-// '["a","b"-'), since ',' + 1 is '-' and keys compare as bytes. A null prefix lists everything.
+// A prefix is a key range, not LIKE (keys hold URLs longer than LIKE's 50-byte pattern limit): the children of
+// '["a","b"]' are exactly the keys in ['["a","b",', '["a","b"-'), since ',' + 1 is '-' and keys compare as bytes.
 export const kvList = readOperation<{ prefix: string | null; now: number }, KvEntry[]>((db, { prefix, now }) => {
   const select = "SELECT key, value FROM fedify_kv WHERE (expires_at IS NULL OR expires_at > ?)";
   if (prefix === null) {

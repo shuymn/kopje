@@ -1,6 +1,5 @@
-// A local profile note is written as plain text and stored as HTML (accounts.note holds HTML for every row). The
-// HTML is generated here only, so it can be turned back into the source (with line endings and blank lines
-// normalized) for the edit form.
+// A local note is written as plain text and stored as HTML generated only here, so the edit form can turn it back into
+// the source (line endings and blank lines normalized).
 
 import { railsBlank } from "../platform/rails-blank";
 
@@ -11,11 +10,9 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
 }
 
-// Mastodon's TextFormatter for a local note: '' for a blank text (Rails' blank?; so a blank note's source is '' too,
-// docs/mastodon-deviations.md), else Rails' simple_format: blank lines separate paragraphs and single newlines become
-// <br>, every other character kept (no paragraph or line is trimmed). The note comes stripped as
-// Account#prepare_contents strips it (credentialChanges), so no paragraph is empty; one at an end of other input is
-// dropped.
+// Mastodon's TextFormatter for a local note: '' for a blank text (Rails' blank?, docs/mastodon-deviations.md), else
+// Rails' simple_format with no trimming. The note arrives stripped as Account#prepare_contents strips it
+// (credentialChanges), so no paragraph is empty.
 export function plainTextToHtml(text: string): string {
   if (railsBlank(text)) {
     return "";
@@ -28,7 +25,6 @@ export function plainTextToHtml(text: string): string {
     .join("");
 }
 
-// The inverse of plainTextToHtml, for HTML it produced.
 export function htmlToPlainText(html: string): string {
   return html
     .replace(/^<p>|<\/p>$/g, "")

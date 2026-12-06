@@ -11,18 +11,16 @@ import { instanceDomainOf, localActorOf, nodeInfoAccountsOf, nodeInfoUsageOf, re
 import { activeWindow } from "./instance";
 import { writeOperation } from "./operation";
 
-// What a snapshot body was rendered from, as the Worker read it from the Store: the local actor (actor documents and
-// WebFinger), the instance actor's public key, the NodeInfo usage at a given time, or nothing but the fixed domain.
+// What a snapshot body was rendered from, as the Worker read it from the Store.
 export type SnapshotSource =
   | { kind: "actor"; username: string; rendered: string }
   | { kind: "instance-actor"; rendered: string }
   | { kind: "nodeinfo"; now: number; rendered: string }
   | { kind: "static" };
 
-// Whether the source as the Store holds it now, in the form the Worker renders it from (JSON of the same read), is the
-// one the body was rendered from. A NodeInfo usage that differs at its render's `now` is checked again with the user
-// counts at the Store's own time when that falls on another UTC day: a sign-in after UTC midnight can move an
-// active_on past the render's day. Its localPosts does not depend on time and is read once.
+// A NodeInfo usage that differs at its render's `now` is checked again at the Store's own time when that falls on
+// another UTC day: a sign-in after UTC midnight can move an active_on past the render's day. localPosts does not depend
+// on time.
 function sourceMatches(db: Db, source: Exclude<SnapshotSource, { kind: "static" }>, storeNow: number): boolean {
   switch (source.kind) {
     case "actor":
@@ -40,23 +38,17 @@ function sourceMatches(db: Db, source: Exclude<SnapshotSource, { kind: "static" 
   }
 }
 
-// Keeps the last good response of an always-served GET (actor document, WebFinger, NodeInfo) for the rescue path,
-// which the Store serves through readSnapshot while it refuses domain operations. Writes only when the body changed,
-// so a steady document costs a read and no row write.
+// Keeps the last good response of an always-served GET (actor document, WebFinger, NodeInfo) for the rescue path, which
+// serves it through readSnapshot while the Store refuses domain operations. Writes only when the body changed.
 //
-// A body is kept only if its source still matches the Store in this transaction (sourceMatches; storeNow is the
-// Store's own time, atStoreTime). Saves run in the background and may arrive late, from any isolate; a document
-// rendered before a key rotation or a profile edit is thereby refused instead of replacing the newer one (false).
-//
-// A matching source is not enough where the answer also depends on time: a NodeInfo rendered earlier can recompute
-// the same from its own `now` after an account's active day has left the window. So each key also keeps the render time
-// of what it holds (renderedAt, the Worker's clock when it rendered), and an older render is refused. This applies to
-// every key, which keeps the rule uniform.
+// Saves run in the background and may arrive late, from any isolate, so a body is kept only if its source still matches
+// the Store in this transaction (sourceMatches); a document rendered before a key rotation or a profile edit is refused
+// (false). Where the answer also depends on time (NodeInfo's active window) a matching source is not enough, so each
+// key keeps its render time (renderedAt) and an older render is refused; every key, for one uniform rule.
 //
 // A malformed key or an oversized body is not stored (false); an oversized body of a current source also replaces the
-// kept snapshot of its key with an empty one, so the rescue path answers 503 instead of an outdated document while
-// the render time stays. A kept body records the domain of this transaction, the one it was rendered on, by which the
-// rescue path judges the request's host (WEB-6).
+// kept snapshot with an empty one, so the rescue path answers 503 instead of an outdated document. A kept body records
+// the domain it was rendered on, by which the rescue path judges the request's host (WEB-6).
 export const saveSnapshot = writeOperation.atStoreTime("storeNow")<
   { key: string; source: SnapshotSource; renderedAt: number; storeNow: number } & Snapshot,
   boolean
@@ -84,11 +76,9 @@ export const saveSnapshot = writeOperation.atStoreTime("storeNow")<
   return "body" in stored;
 });
 
-// Removes the kept snapshots of a local account's actor document and its WebFinger answers, so the rescue path answers
-// 503 for them until a live request saves them again. Suspension calls it: a document saved before the suspension
-// would otherwise be served unredacted while the Store refuses, and a save rendered before it is refused (its source
-// no longer matches). The keys are the canonical ones the Worker keeps (federation/routes.ts, federation/snapshot.ts):
-// the actor path and the acct: and actor URI WebFinger resources of the stored username.
+// So the rescue path answers 503 for them until a live request saves them again: suspension calls it, since a document
+// saved before would otherwise be served unredacted while the Store refuses. The keys are the canonical ones the Worker
+// keeps (federation/routes.ts, federation/snapshot.ts).
 export function forgetActorSnapshots(db: Db, accountId: string): void {
   const actor = db.first<{ username: string; domain: string | null }>(
     `SELECT a.username, (SELECT value FROM instance_settings WHERE name = 'domain') AS domain

@@ -21,11 +21,9 @@ import type { DeliveryEnvelope } from "./deliveries";
 import { allocateLocalId } from "./ids";
 import { renderFieldValue } from "./status-text";
 
-// Profile changes reach other servers as Update(Person), as Mastodon's ActivityPub::UpdateDistributionWorker sends
-// them: to Public, delivered to the followers' inboxes by domain/deliveries.ts. An Update supersedes earlier
-// Updates of the same actor, so several quick edits deliver only the latest document. The object is the actor document
-// with the fields Mastodon's ProcessAccountService reads from an Update; it matches what the actor endpoint publishes
-// (federation.ts, which renders it through Fedify).
+// Profile changes reach other servers as Update(Person) to Public, as Mastodon's ActivityPub::UpdateDistributionWorker
+// sends them. An Update supersedes earlier Updates of the same actor. The object matches what the actor endpoint
+// publishes (federation.ts).
 
 const CONTEXT = [
   "https://www.w3.org/ns/activitystreams",
@@ -48,17 +46,15 @@ const CONTEXT = [
     showMedia: "toot:showMedia",
     showRepliesInMedia: "toot:showRepliesInMedia",
     ...INTERACTION_POLICIES_TERMS,
-    // As ActivityPub::ActorSerializer's actor_featured_collections names it from Mastodon 4.6.12 and 4.7.6
-    // (mastodon#41728), and the actor endpoint's context does.
+    // As ActivityPub::ActorSerializer names it from Mastodon 4.6.12 and 4.7.6, and the actor endpoint's context does.
     featuredCollections: { "@id": "https://w3id.org/fep/7aa9#featuredCollections", "@type": "@id" },
   },
 ];
 
-// The context of a suspended actor's Update, which names `suspended` (toot:suspended) as Mastodon's context does.
+// Names `suspended` (toot:suspended) as Mastodon's context does.
 const SUSPENDED_CONTEXT = [...CONTEXT.slice(0, 3), { ...(CONTEXT[3] as object), suspended: "toot:suspended" }];
 
-// An image as the actor endpoint publishes it (federation.ts image): `summary` only when the presented description is
-// not railsBlank.
+// As the actor endpoint publishes it: `summary` only when the presented description is not railsBlank.
 function image(
   stored: string | null,
   description: string,
@@ -78,12 +74,9 @@ function actorRow(db: Db, accountId: string): ActorRow | undefined {
   );
 }
 
-// The document of an actor row. A suspended actor is presented as the actor endpoint presents it (federation.ts, as
-// Mastodon's ActivityPub::ActorSerializer): no name, summary, icon, image, aliases or fields, not locked or
-// discoverable or indexable, and `suspended: true`; its keys, inboxes, collections, `webfinger` handle and display
-// settings stay. Every
-// link, the handle's host included, is on the actor id's origin (ID-5), as the endpoint's are on the id it serves,
-// whatever domain /admin/config stores later.
+// A suspended actor is presented as the actor endpoint presents it (Mastodon's ActivityPub::ActorSerializer): no name,
+// summary, icon, image, aliases or fields, not locked, discoverable or indexable, and `suspended: true`. Every link,
+// the handle's host included, is on the actor id's origin (ID-5), whatever domain /admin/config stores later.
 function documentOf(db: Db, row: ActorRow): Record<string, unknown> {
   const actorId = new URL(row.uri);
   const origin = actorId.origin;
@@ -121,13 +114,12 @@ function documentOf(db: Db, row: ActorRow): Record<string, unknown> {
           })),
           ...(emojis.length === 0 ? {} : { tag: emojis }),
         }),
-    // The display settings as stored, on every actor, a suspended one's too (ActivityPub::ActorSerializer).
+    // On every actor, a suspended one's too (ActivityPub::ActorSerializer).
     showFeatured: row.show_featured !== 0,
     showMedia: row.show_media !== 0,
     showRepliesInMedia: row.show_media_replies !== 0,
     ...attributionDomainsOf(row.attribution_domains),
-    // Its collections and who may feature it, from the stored settings, as the actor endpoint publishes them; a change
-    // of discoverable or locked therefore sends this Update.
+    // A change of discoverable or locked therefore sends this Update.
     ...actorCollectionTerms(row.uri, {
       discoverable: row.discoverable === null ? null : row.discoverable === 1,
       locked: row.locked === 1,
@@ -135,16 +127,15 @@ function documentOf(db: Db, row: ActorRow): Record<string, unknown> {
   };
 }
 
-// The local actor document of an account, or null for none (or a suspended one, which sends no profile Update).
+// Null for a suspended account, which sends no profile Update.
 export function actorDocument(db: Db, accountId: string): Record<string, unknown> | null {
   const row = actorRow(db, accountId);
   return row === undefined || row.suspended_at !== null ? null : documentOf(db, row);
 }
 
-// The Update of the account's actor that a suspension or an unsuspension sends (SuspendAccountService and
-// UnsuspendAccountService#distribute_update_actor!): the document as it is now, redacted while the account is
-// suspended. Its audience is not the followers alone (AccountReachFinder): the moderation jobs stage it
-// (domain/suspension.ts), so the envelope names none. null for an account that is not local.
+// SuspendAccountService and UnsuspendAccountService#distribute_update_actor!: redacted while suspended. Its audience is
+// not the followers alone (AccountReachFinder): the moderation jobs stage it (domain/suspension.ts), so the envelope
+// names none.
 export function moderationUpdate(db: Db, accountId: string, now: number): DeliveryEnvelope | null {
   const row = actorRow(db, accountId);
   if (row === undefined) {
@@ -163,15 +154,14 @@ export function moderationUpdate(db: Db, accountId: string, now: number): Delive
   };
 }
 
-// `attributionDomains`, as ActivityPub::ActorSerializer adds it: only when the account has one presented.
+// As ActivityPub::ActorSerializer adds it: only when the account has one presented.
 function attributionDomainsOf(stored: string): { attributionDomains?: string[] } {
   const domains = presentedAttributionDomains(stored);
   return domains.length === 0 ? {} : { attributionDomains: domains };
 }
 
-// Records an Update of the account's actor if its document changed since `before` (actorDocument's earlier value,
-// serialized; null records it in any case). Called in the transaction that changed the profile. Returns whether it
-// recorded one.
+// Called in the transaction that changed the profile; `before` is actorDocument's earlier value, serialized (null
+// records in any case).
 export function recordActorUpdate(db: Db, accountId: string, before: string | null, now: number): boolean {
   const document = actorDocument(db, accountId);
   if (document === null || JSON.stringify(document) === before) {
@@ -194,16 +184,14 @@ export function recordActorUpdate(db: Db, accountId: string, before: string | nu
     },
     now,
   );
-  // The document carries the featured collections, so the Add or Remove of a pin or a featured hashtag needs no
-  // Update first (announceFeatured).
+  // The document carries the featured collections, so a later Add or Remove needs no Update first (announceFeatured).
   db.run("UPDATE local_accounts SET featured_announced = 1 WHERE account_id = ? AND featured_announced = 0", accountId);
   return true;
 }
 
-// Announces the featured collections once, before the account's first Add or Remove of a pin or a featured hashtag:
 // Mastodon's ActivityPub::Activity::Add and Remove act only when the target is the `featured` (or `featuredTags`) of
-// the actor it has stored, so servers that stored the actor before it published them are sent an Update of the actor
-// first, once (local_accounts.featured_announced; any Update of the actor sets it).
+// the actor it has stored, so servers that stored the actor before it published them get an Update first, once
+// (local_accounts.featured_announced; any Update sets it).
 export function announceFeatured(db: Db, accountId: string, now: number): void {
   const announced = db.first<{ featured_announced: number }>(
     "SELECT featured_announced FROM local_accounts WHERE account_id = ?",
@@ -214,11 +202,9 @@ export function announceFeatured(db: Db, accountId: string, now: number): void {
   }
 }
 
-// At publication, in its transaction: the local accounts whose avatar or header a cutover conversion changed
-// (PROFILE_UPDATES) get the Update a profile edit sends, since other servers keep the old image URLs in their copy of
-// the actor until they fetch it again. The list is deleted with it, so publishing again records nothing more. Returns
-// how many Updates it recorded (none for a suspended or missing account), or null for a malformed list, which the
-// caller refuses before anything is kept.
+// At publication, in its transaction: local accounts whose avatar or header a cutover conversion changed
+// (PROFILE_UPDATES) get a profile Update, since other servers keep the old image URLs until they refetch the actor. The
+// list is deleted with it. Null for a malformed list, which the caller refuses before anything is kept.
 export function announceConvertedProfiles(db: Db, now: number): number | null {
   const row = db.first<{ value: string }>("SELECT value FROM kopje_state WHERE name = ?", PROFILE_UPDATES);
   if (row === undefined) {
@@ -238,7 +224,6 @@ export function announceConvertedProfiles(db: Db, now: number): number | null {
   return recorded;
 }
 
-// The serialized document before a change, for recordActorUpdate.
 export function actorSnapshot(db: Db, accountId: string): string {
   return JSON.stringify(actorDocument(db, accountId));
 }

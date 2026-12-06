@@ -1,14 +1,13 @@
 import type { Db } from "../db/sql";
 
-// The rows changed so far in the Store's connection (SQLite's total_changes()): every row a statement inserted, updated
-// or deleted, cascades and trigger writes included. A savepoint's rollback does not reduce it (job-attempts.ts
-// isolated), so a budget for a step that may roll back is created inside the step.
+// SQLite's total_changes(): cascades and trigger writes included. A savepoint's rollback does not reduce it
+// (job-attempts.ts isolated), so a budget for a step that may roll back is created inside the step.
 export function totalChanges(db: Db): number {
   return db.first<{ n: number }>("SELECT total_changes() AS n")?.n ?? 0;
 }
 
-// The rows a step may change, counted with totalChanges from the budget's creation, so nothing the step writes
-// escapes the count (RES-6). left() is clamped at zero; a caller that keeps a reserve computes its room from spent().
+// RES-6: the rows a step may change, counted from the budget's creation. left() is clamped at zero; a caller keeping a
+// reserve computes its room from spent().
 export class RowBudget {
   readonly #start: number;
 
