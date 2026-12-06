@@ -61,7 +61,7 @@ export {
 // keyed as the Worker keys its snapshots (federation/snapshot.ts). `kopje-admin maintenance-worker` runs this bundle on
 // Node; test/maintenance-worker.test.ts checks that a real Store serves the same bytes after the import.
 
-// The part of SqlStorage that Db uses, over any synchronous SQLite (the CLI passes node:sqlite).
+// Over any synchronous SQLite (the CLI passes node:sqlite).
 export type SqlRunner = (query: string, params: unknown[]) => Record<string, SqlStorageValue>[];
 
 export type RenderInput = { domain: string; sql: SqlRunner; now?: number };

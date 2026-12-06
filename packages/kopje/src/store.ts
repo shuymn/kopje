@@ -49,10 +49,7 @@ type MarkedInput<Op> = Omit<OperationInput<Op>, "restoredAt">;
 
 // Runs a timed operation in withMarker's two passes: the restore marker is read (`readMarker`) only when the operation
 // reaches a point where K3 changes its answer or its write, a first pass that leaves its transaction with nothing
-// written and so runs no after-commit hook; an unknown marker refuses the call there as transient (503). An upload's
-// reservation and the image path's start (domain/media.ts reserveMedia, startTransforms) and the owner's GET, PUT and
-// DELETE of an upload (domain/media-processing.ts ownerMedia, updateOwnerMedia, mediaUpdateTarget, deleteOwnerMedia)
-// run through it.
+// written and so runs no after-commit hook; an unknown marker refuses the call there as transient (503).
 export function markedRun<I extends { restoredAt: Marker }, O, C extends StoreClock>(
   kernel: StoreKernel,
   callerBuild: string,
@@ -77,7 +74,6 @@ const AV_MAINTENANCE: ReadonlySet<MaintenanceReason> = new Set<MaintenanceReason
 
 type AvMaintenance = { status: "maintenance" };
 
-// `run`, a refusal in AV_MAINTENANCE answered `maintenance`.
 async function avRefusal<T>(run: () => Promise<T>): Promise<T | AvMaintenance> {
   try {
     return await run();
@@ -120,7 +116,7 @@ export class Store extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // The Store's own SQLite, which alone decides the instance's domain (db/sql.ts storeDomainRow; #1815).
+    // The Store's own SQLite alone decides the instance's domain (db/sql.ts storeDomainRow).
     registerStoreSql(ctx.storage.sql);
     const build = buildOf(env);
     this.#kernel = new StoreKernel(ctx, {
@@ -139,8 +135,8 @@ export class Store extends DurableObject<Env> {
     );
   }
 
-  // The streaming API (stream-hub.ts): the upgrade the Worker forwards (mastodon/streaming.ts), and the turns of the
-  // fan-out, which only this object requests of itself.
+  // The upgrade the Worker forwards (mastodon/streaming.ts), and the turns of the fan-out, which only this object
+  // requests of itself.
   override fetch(request: Request): Promise<Response> {
     return this.#streams.fetch(request);
   }
@@ -157,12 +153,11 @@ export class Store extends DurableObject<Env> {
     return this.#streams.closed(ws, 1011);
   }
 
-  // The cron's turn of the streaming API: closes the sockets of expired tokens and prunes the journal.
   streamTick(_callerBuild: string) {
     this.#streams.tick();
   }
 
-  // The streaming tests' drain barrier (stream-hub.ts drained): resolves once the fan-out has caught up.
+  // The streaming tests' drain barrier.
   streamDrained(_callerBuild: string) {
     return this.#streams.drained();
   }
@@ -183,7 +178,7 @@ export class Store extends DurableObject<Env> {
     });
   }
 
-  // ---- operations tooling (platform/store-admin.ts), called from /admin/*
+  // ---- operations tooling (platform/store-admin.ts)
 
   capacity(_callerBuild: string) {
     return this.#admin.capacity();
@@ -265,7 +260,7 @@ export class Store extends DurableObject<Env> {
     return this.#backupTx((sql) => saveBackup(sql, runner, now, leaseMs, state, release, pruneTo));
   }
 
-  // Completes the backup's dump and records the originals it references in one transaction, while its freeze holds.
+  // In one transaction, while its freeze holds.
   async backupFinishDump(
     _callerBuild: string,
     runner: string,
@@ -344,7 +339,7 @@ export class Store extends DurableObject<Env> {
     return this.#admin.config();
   }
 
-  // The cutover's publication mark, rollback journal and reset (store-admin.ts, docs/cutover-runbook.md).
+  // docs/cutover-runbook.md.
   cutoverStatus(callerBuild: string) {
     return this.#admin.cutoverStatus(callerBuild);
   }
@@ -403,14 +398,14 @@ export class Store extends DurableObject<Env> {
     return this.#admin.setConfig(callerBuild, authority, values);
   }
 
-  // Inbound activities: the Worker verifies and prepares, the Store authorizes and applies (domain/inbox.ts),
-  // with its own clock beside the Worker's (StoreReceiveInput).
+  // The Worker verifies and prepares, the Store authorizes and applies, with its own clock beside the Worker's
+  // (StoreReceiveInput).
 
   async receiveActivity(callerBuild: string, input: inbox.ReceiveInput): Promise<inbox.ReceiveAnswer> {
     try {
       return await this.#kernel.execute(callerBuild, inbox.receiveActivity, input);
     } catch (error) {
-      // Rolled back: a retryable refusal changes nothing (domain/remote-actors.ts, RetryLater).
+      // Rolled back: a retryable refusal changes nothing.
       if (error instanceof remoteActors.RetryLater) {
         return inbox.retryResult(error);
       }
@@ -418,8 +413,8 @@ export class Store extends DurableObject<Env> {
     }
   }
 
-  // A round of the held handshakes (domain/handshake-replays.ts): at most HANDSHAKE_REPLAYS_PER_ROUND steps, each in
-  // its own transaction; pending when a hold is still due after them.
+  // At most HANDSHAKE_REPLAYS_PER_ROUND steps, each in its own transaction; pending when a hold is still due after
+  // them.
   async runHandshakeReplays(callerBuild: string, input: OperationInput<typeof handshakeReplayStep>) {
     let delivers = false;
     for (let step = 0; step < HANDSHAKE_REPLAYS_PER_ROUND; step++) {
@@ -432,8 +427,7 @@ export class Store extends DurableObject<Env> {
     return { pending: await this.#kernel.execute(callerBuild, handshakeReplaysDue, input), delivers };
   }
 
-  // A round of the unlock acceptance jobs (domain/unlock-accepts.ts): at most UNLOCK_ACCEPTS_PER_ROUND steps, each in
-  // its own transaction.
+  // At most UNLOCK_ACCEPTS_PER_ROUND steps, each in its own transaction.
   async runUnlockAccepts(callerBuild: string, input: OperationInput<typeof unlockAcceptStep>) {
     let delivers = false;
     for (let step = 0; step < UNLOCK_ACCEPTS_PER_ROUND; step++) {
@@ -446,25 +440,22 @@ export class Store extends DurableObject<Env> {
     return { pending: true, delivers };
   }
 
-  // Remote media (domain/remote-media.ts): maintained, claimed, admitted and recorded by the cron's round
-  // (federation/remote-media.ts), each at the Store's own time, so every safety window (LATE_PUT_MS after a claim)
-  // is measured from a Store-recorded time. The maintenance asks for the restore marker on a set-up Store (#marked).
+  // Each at the Store's own time, so every safety window (LATE_PUT_MS after a claim) is measured from a Store-recorded
+  // time. The maintenance asks for the restore marker on a set-up Store (#marked).
   maintainRemoteMedia(callerBuild: string, input: { cap: number; retentionDays: number }) {
     return this.#marked((restoredAt) =>
       this.#kernel.execute(callerBuild, remoteMedia.maintainRemoteMedia, { ...input, restoredAt }),
     );
   }
 
-  // PITR validation's heads (domain/remote-media.ts recordRemoteMediaValidation): applied only for the batch of the
-  // restore the marker records, read once the walk's restore matches the batch's (markedRun).
+  // Applied only for the batch of the restore the marker records, read once the walk's restore matches the batch's.
   recordRemoteMediaValidation(callerBuild: string, input: MarkedInput<typeof remoteMedia.recordRemoteMediaValidation>) {
     return markedRun(this.#kernel, callerBuild, remoteMedia.recordRemoteMediaValidation, input, () =>
       this.#restoredAt(),
     );
   }
 
-  // Remote video stills (domain/remote-media-stills.ts; their round, jobs/remote-stills.ts), each at the Store's own
-  // time, the restore marker read where a restore changes the answer (markedRun).
+  // Remote video stills, each at the Store's own time, the restore marker read where a restore changes the answer.
   claimRemoteStill(callerBuild: string, input: MarkedInput<typeof remoteStills.claimRemoteStill>) {
     return markedRun(this.#kernel, callerBuild, remoteStills.claimRemoteStill, input, () => this.#restoredAt());
   }
@@ -490,14 +481,12 @@ export class Store extends DurableObject<Env> {
     return { ...output, prefetch: refused === null ? output.prefetch : null, refused };
   }
 
-  // The last good document saved for a federation GET (saveSnapshot): a rescue RPC like health(), for any caller
-  // build and in every Store state.
+  // A rescue RPC like health(), for any caller build and in every Store state.
   rescueSnapshot(_callerBuild: string, key: string) {
     return this.#kernel.readSnapshot(key);
   }
 
-  // GET /api/v1/instance/activity: the JSON body, or null when the API is off, unless the token's owner is suspended
-  // (instance-activity.ts).
+  // null when the API is off, unless the token's owner is suspended (instance-activity.ts).
   instanceActivity(
     callerBuild: string,
     input: { now: number; credential: Credential | null },
@@ -505,11 +494,10 @@ export class Store extends DurableObject<Env> {
     return instanceActivity.answerInstanceActivity(this.#kernel, callerBuild, input);
   }
 
-  // The cron's round (jobs/scheduled.ts): the due scheduled statuses, each published in its own transaction with one
-  // of the object ids the Worker made. One that fails with an error is rolled back, then its attempt is recorded in a
-  // transaction of its own (recordPublishFailure: retried later, dropped after the last attempt), and the round goes
-  // on, so what keeps failing backs off and never holds back the others. A refusal of the first call (maintenance,
-  // readonly) ends the round, and what is due waits for the next.
+  // Each due scheduled status is published in its own transaction with one of the object ids the Worker made. One that
+  // fails with an error is rolled back, then its attempt is recorded in a transaction of its own (recordPublishFailure:
+  // retried later, dropped after the last attempt), and the round goes on, so what keeps failing backs off and never
+  // holds back the others. A refusal of the first call (maintenance, readonly) ends the round.
   async publishScheduled(callerBuild: string, input: { now: number; objectIds: string[] }) {
     const due = await this.#kernel.execute(callerBuild, scheduled.dueScheduled, {
       now: input.now,
@@ -540,28 +528,27 @@ export class Store extends DurableObject<Env> {
     return counts;
   }
 
-  // The media rebuild's lease, at the Store's own time like the rest of the rebuild (store-rpc.ts): taking or renewing
-  // it asks for the restore marker, a release never does (#marked).
+  // At the Store's own time like the rest of the rebuild: taking or renewing it asks for the restore marker, a release
+  // never does.
   mediaRebuildLease(callerBuild: string, input: Omit<OperationInput<typeof mediaRebuild.rebuildLease>, "restoredAt">) {
     return this.#marked((restoredAt) =>
       this.#kernel.execute(callerBuild, mediaRebuild.rebuildLease, { ...input, restoredAt }),
     );
   }
 
-  // An upload's reservation (markedRun), the restore marker read only for a thumbnail reserved for a staging upload
-  // (domain/media.ts reserveMedia's thumbnailFor).
+  // The restore marker is read only for a thumbnail reserved for a staging upload (reserveMedia's thumbnailFor).
   reserveMedia(callerBuild: string, input: MarkedInput<typeof media.reserveMedia>) {
     return markedRun(this.#kernel, callerBuild, media.reserveMedia, input, () => this.#restoredAt());
   }
 
-  // The image path's start (markedRun), the restore marker read only for a candidate.
+  // The restore marker is read only for a candidate.
   startTransforms(callerBuild: string, input: MarkedInput<typeof media.startTransforms>) {
     return markedRun(this.#kernel, callerBuild, media.startTransforms, input, () => this.#restoredAt());
   }
 
-  // The media processor's upload operations (domain/media-processing.ts, S1-S13), each at the Store's own time, the
-  // restore marker read where K3 changes the answer (#marked), so K3 fences every reservation made at or before the last
-  // restore. A write the Store refuses (maintenance, a dump, an import) answers `maintenance` and changes nothing (K1).
+  // The media processor's upload operations (S1-S13), each at the Store's own time, the restore marker read where K3
+  // changes the answer, so K3 fences every reservation made at or before the last restore. A write the Store refuses
+  // (maintenance, a dump, an import) answers `maintenance` and changes nothing (K1).
   takeAvSlot(callerBuild: string, input: MarkedInput<typeof mediaProcessing.takeAvSlot>) {
     return this.#avWrite(callerBuild, mediaProcessing.takeAvSlot, input);
   }
@@ -616,15 +603,14 @@ export class Store extends DurableObject<Env> {
     return avRefusal(() => this.#kernel.execute(callerBuild, mediaProcessing.v1FinalRead, input));
   }
 
-  // S11 as a Store call, as any media processing write: another account's upload is answered before the marker.
+  // S11: another account's upload is answered before the marker.
   deleteAvUpload(callerBuild: string, input: MarkedInput<typeof mediaProcessing.deleteAvUpload>) {
     return this.#avWrite(callerBuild, mediaProcessing.deleteAvUpload, input);
   }
 
-  // The owner's GET, PUT and DELETE /api/v1/media/:id (markedRun): a refusal of the Store's (maintenance, a dump, an
-  // import) is thrown as any operation's. The names are the ones these routes called before #1828, so a Worker of the
-  // other build met during a deploy is refused as version-mismatch (503), not by a missing method; deleteMedia is also
-  // a profile request's discard (mastodon/media.ts).
+  // A refusal of the Store's (maintenance, a dump, an import) is thrown as any operation's. Keep these method names: a
+  // Worker of the other build met during a deploy is then refused as version-mismatch (503), not by a missing method.
+  // deleteMedia is also a profile request's discard (mastodon/media.ts).
   getMedia(callerBuild: string, input: MarkedInput<typeof mediaProcessing.ownerMedia>) {
     return markedRun(this.#kernel, callerBuild, mediaProcessing.ownerMedia, input, () => this.#restoredAt());
   }
@@ -633,7 +619,7 @@ export class Store extends DurableObject<Env> {
     return markedRun(this.#kernel, callerBuild, mediaProcessing.updateOwnerMedia, input, () => this.#restoredAt());
   }
 
-  // What a PUT with a thumbnail judges it against (#1828 PR6): the marker read as the owner's GET reads it.
+  // The marker is read as the owner's GET reads it.
   mediaUpdateTarget(callerBuild: string, input: MarkedInput<typeof mediaProcessing.mediaUpdateTarget>) {
     return markedRun(this.#kernel, callerBuild, mediaProcessing.mediaUpdateTarget, input, () => this.#restoredAt());
   }
@@ -659,19 +645,18 @@ export class Store extends DurableObject<Env> {
     return this.#avWrite(callerBuild, mediaProcessing.incomingSwept, input);
   }
 
-  // The restore marker in its three states (platform/restore-marker.ts), read at most once per call: every reader goes
-  // through here.
+  // Read at most once per call: every reader goes through here.
   #restoredAt(): Promise<Restore> {
     return readRestore(this.env.MEDIA, restoreMarkerKey(this.ctx.id.toString()));
   }
 
-  // Runs an operation in withMarker's two passes: the marker is read only when the operation reaches a point where K3
-  // changes its answer or its write (restoreTime), and an unknown one refuses it there, as transient.
+  // The marker is read only when the operation reaches a point where K3 changes its answer or its write (restoreTime),
+  // and an unknown one refuses it there, as transient.
   #marked<T>(run: (restoredAt: Marker) => Promise<T>): Promise<T> {
     return withMarker(run, () => this.#restoredAt());
   }
 
-  // Runs a media processing operation (#marked), a refusal in AV_MAINTENANCE answered `maintenance` (K1).
+  // K1.
   #avWrite<O>(callerBuild: string, operation: StoreOperation<never, O>, input: unknown): Promise<O | AvMaintenance> {
     return avRefusal(() =>
       this.#marked((restoredAt) =>

@@ -42,9 +42,9 @@ import { ATTACHMENT_MAX, cloneBound, frame, outputNeed, socketCharge, STREAM_OUT
 
 // The streaming API's sockets, in the Store, with WebSocket Hibernation (Mastodon 4.5's streaming server). The Worker
 // (mastodon/streaming.ts) authenticates nothing itself: it forwards the upgrade with the token's sha256 only, and the
-// Store accepts the socket once the token is a user's (domain/streaming.ts). Each
-// socket carries its state in its attachment (Attachment), which survives hibernation; the Store's SQLite holds the
-// registry of subscribed stream keys, the journal of events and the fan-out's position (migration 0026_streaming).
+// Store accepts the socket once the token is a user's (domain/streaming.ts). Each socket carries its state in its
+// attachment (Attachment), which survives hibernation; the Store's SQLite holds the registry of subscribed stream keys,
+// the journal of events and the fan-out's position.
 //
 // Fan-out runs in turns, one at a time. Every turn is an incoming request to the Store's own stub, which restores the
 // CPU allowance (an incoming request resets it; nothing else is documented to): requested after a write commits while
@@ -113,7 +113,6 @@ type Charge = { checks: number; presentations: number; bytes: number; sends: num
 export const TURN_BUDGET: Charge = { checks: 512, presentations: 64, bytes: 4 * 1024 * 1024, sends: 4096 };
 export const UNIT_WORST: Charge = { checks: 35, presentations: 1, bytes: STREAM_LIMITS.payloadBytes, sends: 256 };
 
-// Journal events read per scan of a turn.
 const SCAN = 64;
 
 const TURN_HEADER = "x-kopje-turn";
@@ -199,7 +198,6 @@ export class StreamHub {
     this.#turnRequest = turnRequest;
   }
 
-  // The Store's fetch: the upgrade the Worker forwards, and the turns the Store asks of itself.
   fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/stream/turn") {
@@ -224,7 +222,7 @@ export class StreamHub {
     }
   }
 
-  // The cron's turn: closes the sockets of tokens that expired, and prunes the journal.
+  // Closes the sockets of tokens that expired, and prunes the journal.
   tick(): void {
     this.#request();
   }
@@ -246,7 +244,7 @@ export class StreamHub {
     }
   }
 
-  // Closes every socket, for a Store that can no longer serve them (an import begins, maintenance refuses a turn).
+  // For a Store that can no longer serve them (an import begins, maintenance refuses a turn).
   closeAll(code: number, reason: string): void {
     for (const ws of this.#ctx.getWebSockets()) {
       this.#shut(ws, code, reason);
@@ -689,7 +687,7 @@ export class StreamHub {
     }
   }
 
-  // The open sockets (of a tag) with valid attachments; an invalid one is closed (1011).
+  // An invalid attachment's socket is closed (1011).
   #open(tag?: string): Socket[] {
     return this.#ctx.getWebSockets(tag).flatMap((ws) => {
       if (!this.#isOpen(ws)) {
@@ -728,7 +726,7 @@ export class StreamHub {
     return closed === null ? at : null;
   }
 
-  // A socket's attachment and its close mark, read once; a mark is remembered for the sockets this instance lists.
+  // A mark is remembered for the sockets this instance lists.
   #read(ws: WebSocket): { at: Attachment | null; closed: number | null } {
     const read = readAttachment(ws);
     if (read.closed !== null) {
@@ -844,7 +842,7 @@ export class StreamHub {
     return new Response(null, { status: 204 });
   }
 
-  // One turn. Returns whether work is left for the next.
+  // Returns whether work is left for the next turn.
   async #fanOut(budget: Budget): Promise<boolean> {
     this.#recompute();
     if (!this.#reconciled) {
@@ -977,7 +975,7 @@ export class StreamHub {
     return "next";
   }
 
-  // Writes the pending position, if any. False when another turn moved the position first.
+  // False when another turn moved the position first.
   async #flush(state: Walk): Promise<boolean> {
     if (state.skipTo === null) {
       return true;
@@ -1274,7 +1272,7 @@ function validAttachment(value: object): Attachment | null {
   return valid ? (value as Attachment) : null;
 }
 
-// A list id as a `list` parameter may name one (Kopje's are 18 digits; Mastodon's at most 19).
+// Kopje's are 18 digits; Mastodon's at most 19.
 const LIST_ID = /^\d{1,19}$/;
 
 // Whether `key` is a subscription key: a stream's name (but those that take a parameter), `list:<id>`, or a hashtag
@@ -1291,13 +1289,13 @@ function validKey(key: string): boolean {
   return STREAM_NAMES.includes(key) && !["list", "hashtag", "hashtag:local"].includes(key);
 }
 
-// A message's `stream`: its first element if it is an array (streaming/utils.js firstParam), as a string.
+// streaming/utils.js firstParam.
 function firstParam(value: unknown): string {
   const first: unknown = Array.isArray(value) ? value[0] : value;
   return typeof first === "string" ? first : "";
 }
 
-// A client message: a JSON object, or null (Mastodon ignores what it cannot parse).
+// null: Mastodon ignores what it cannot parse.
 function parseObject(text: string): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text);
@@ -1344,7 +1342,7 @@ function encodedPayload(kind: string, payload: unknown, budget: Budget): { text:
   return { text: JSON.stringify(object ? JSON.stringify(payload) : payload), bytes };
 }
 
-// A socket's attachment write: the one seam a test may make throw (STREAM_FAULTS.failWrite).
+// The one seam a test may make throw (STREAM_FAULTS.failWrite).
 function serialize(ws: WebSocket, at: Attachment): void {
   if (STREAM_FAULTS.failWrite?.(ws) === true) {
     throw new Error("injected attachment write failure");
@@ -1366,7 +1364,7 @@ function exceeds(text: string, limit: number): boolean {
   return text.length > limit || (text.length * 3 > limit && new TextEncoder().encode(text).byteLength > limit);
 }
 
-// Mastodon's answer to a refused upgrade: the status, no body, and the message in X-Error-Message.
+// Mastodon's: the status, no body, and the message in X-Error-Message.
 function refusal(status: number, message: string): Response {
   return new Response(null, { status, headers: { "x-error-message": message } });
 }

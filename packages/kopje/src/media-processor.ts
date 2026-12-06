@@ -1,7 +1,7 @@
-// The media processor (#1828; design: one unit of work per Durable Object and container lifetime). MediaProcessor is a
-// Container Durable Object: the instance template's optional block (deploy/wrangler.jsonc, "Video and audio") binds it
-// as MEDIA_PROCESSOR and builds its image from the kopje package's container/. Without the block the class is exported
-// and never instantiated, and processorClient answers null.
+// The media processor: one unit of work per Durable Object and container lifetime. MediaProcessor is a Container
+// Durable Object: the instance template's optional block (deploy/wrangler.jsonc, "Video and audio") binds it as
+// MEDIA_PROCESSOR and builds its image from the kopje package's container/. Without the block the class is exported and
+// never instantiated, and processorClient answers null.
 //
 // A profile's probe runs on one object per profile and Worker version (p:<version>:<profile>), so at most one container
 // of that profile and version runs by construction. (Across a rollout the previous version's object may still hold
@@ -22,13 +22,14 @@
 // one sets the alarm for now and does nothing else. The object stores nothing but its alarm.
 //
 // probeNormalize is the activation probe of normalize@standard-4 (mastodon/media-activation.ts probeWork) on a copy of
-// the packaged clip. stillNow runs /still on standard-1 for the media rebuild (design 4.16, mastodon/media-rebuild-av.ts)
-// the remote stills' round (jobs/remote-stills.ts) and the still@standard-1 probe: its one input key is read from the
-// media bucket once and streamed as the request body, and the PNG comes back to the caller, which checks it. On a probe
+// the packaged clip. stillNow runs /still on standard-1 for the media rebuild (mastodon/media-rebuild-av.ts), the
+// remote stills' round (jobs/remote-stills.ts) and the still@standard-1 probe: its one input key is read from the media
+// bucket once and streamed as the request body, and the PNG comes back to the caller, which checks it. On a probe
 // object it is the still@standard-1 probe and follows the same single-owner rule as probeNormalize; on a fresh object
-// it is one rebuild still (rb:<nonce>) or one remote still (s:<token>:<attempt>). Both answer only once the container is destroyed, and a still
-// only by its deadline: its destroy ends STILL_CLEANUP_MS before it, the removal of the object's storage and alarm is
-// awaited until it, and one that has not finished by then is left to the alarm, which repeats it until it is done.
+// it is one rebuild still (rb:<nonce>) or one remote still (s:<token>:<attempt>). Both answer only once the container
+// is destroyed, and a still only by its deadline: its destroy ends STILL_CLEANUP_MS before it, the removal of the
+// object's storage and alarm is awaited until it, and one that has not finished by then is left to the alarm, which
+// repeats it until it is done.
 import { DurableObject } from "cloudflare:workers";
 
 import type { MonthlyTransforms } from "./domain/media";
@@ -60,7 +61,6 @@ import {
 import { defaultStore, type StoreStub } from "./platform/store-client";
 import { buildOf } from "./version";
 
-// The port container/server listens on.
 const PORT = 8080;
 // The protocol version the server's /healthz must answer (container/server/main.go normalizeProtocol): 2 is
 // /normalize's one work deadline. An image that answers another, or none (the probe_ms/encode_ms image), does not speak
@@ -102,10 +102,10 @@ async function healthAnswer(
   }
   return version === NORMALIZE_PROTOCOL ? "ready" : "protocol";
 }
-// The first start on a host pulls the image (the experiment's first pulls took 3.2 and 7.9 s); a probe waits longer.
+// The first start on a host pulls the image (measured first pulls took 3.2 and 7.9 s); a probe waits longer.
 const READY_MS = 90_000;
 const READY_POLL_MS = 250;
-// The work deadline the activation probe gives normalize (container/server/main.go).
+// container/server/main.go.
 const PROBE_WORK_MS = 70_000;
 // AV_OUTPUT_LIMIT and STILL_OUTPUT_LIMIT (platform/av-bytes.ts) bound what is read of a response body
 // (container/server/main.go refuses first).
@@ -163,7 +163,7 @@ async function before<T>(
 class ProbeFailure extends Error {
   constructor(
     readonly failure: string,
-    // The container refused the input itself (readStill).
+    // readStill.
     readonly input?: StillInputRefusal,
     // What in the answer shows the image does not speak the protocol.
     readonly evidence?: BuildEvidence,
@@ -222,7 +222,7 @@ async function readStill(response: Response): Promise<Uint8Array> {
   return out;
 }
 
-// The server's stage times (its Kopje-*-Ms headers), each a whole number of milliseconds.
+// The server's Kopje-*-Ms headers, each a whole number of milliseconds.
 function stageTimes(headers: Headers): Record<string, number> {
   const stages: Record<string, number> = {};
   for (const name of ["input", "probe", "encode", "still", "encode-cpu", "estimate"]) {
@@ -235,7 +235,6 @@ function stageTimes(headers: Headers): Record<string, number> {
   return stages;
 }
 
-// The server's error code of a response, when it is one.
 function errorCode(response: Response): string | null {
   const code = response.headers.get("kopje-error");
   return code !== null && /^[a-z_]{1,32}$/.test(code) ? code : null;
@@ -253,8 +252,7 @@ function replyEvidence(status: number, code: string | null): BuildEvidence | nul
   return status === 405 ? "method" : null;
 }
 
-// The Kopje-Error codes the server answers (container/server/main.go, plan.go). Any other value, which R9's container
-// chooses, is logged as its status instead.
+// container/server/main.go, plan.go. Any other value, which R9's container chooses, is logged as its status instead.
 const KNOWN_CODES = new Set<string>([
   ...NORMALIZE_REFUSALS,
   ...NORMALIZE_INPUT_FAILURES,
@@ -274,11 +272,10 @@ function reasonCode(status: number, code: string | null): string {
   return code !== null && KNOWN_CODES.has(code) ? code : String(status);
 }
 
-// The normalize adapter (design 4.2; #1828 PR4 plan, section 3 "PR4-2"): one POST /normalize on a ready container with
-// the job's input as its body and its work deadline, its answer read against the server's contract
-// (container/server/main.go). An input refused, outside the envelope, failed as A5 states or past a stage's cut is the
-// input's outcome; anything else throws TranscoderUnavailable. The output is not read here: `file` streams it, for the
-// caller to read through the verifier within AV_OUTPUT_LIMIT.
+// One POST /normalize on a ready container with the job's input as its body and its work deadline, its answer read
+// against the server's contract (container/server/main.go). An input refused, outside the envelope, failed as A5 states
+// or past a stage's cut is the input's outcome; anything else throws TranscoderUnavailable. The output is not read
+// here: `file` streams it, for the caller to read through the verifier within AV_OUTPUT_LIMIT.
 export async function normalize(port: Fetcher, job: NormalizeJob): Promise<NormalizeResult> {
   let response: Response;
   try {
@@ -529,17 +526,13 @@ async function destroyContainer(container: Container, deps: ProbeDeps, by?: numb
   }
 }
 
-// The parts of a Durable Object's state a unit of work uses.
 export type UnitState = {
   readonly container?: Container | undefined;
-  // The media bucket, which stillNow reads its input from.
   readonly bucket?: Pick<R2Bucket, "get">;
-  // Images, which the activation probe's still goes through.
   readonly images?: ImageCodec;
   readonly storage: Pick<DurableObjectStorage, "setAlarm" | "deleteAll" | "sync">;
 };
 
-// What MediaProcessor does, over the parts of its state it uses.
 export class ProcessorUnit {
   // The deadline of the probe call in flight in this instance, or null. Set at the call's entry, before any await.
   // While a call is in flight, its fallback alarm's time: an alarm that comes sooner sets itself for then.
@@ -560,8 +553,7 @@ export class ProcessorUnit {
     }
   }
 
-  // A still of the object at `key` (the rebuild's still or its still probe), within `ms` of now and at most
-  // STILL_CALL_MS.
+  // The rebuild's still or its still probe, within `ms` of now and at most STILL_CALL_MS.
   async stillNow(key: string, ms: number): Promise<StillOutcome> {
     const bucket = this.state.bucket;
     const owned = await this.#owned<StillOutcome & { destroyed: boolean }>(
@@ -583,12 +575,11 @@ export class ProcessorUnit {
     return outcome;
   }
 
-  // The activation probe of normalize@standard-4 on the copy of the clip at `key` (mastodon/media-activation.ts
-  // probeWork), on this object's one container under the single-owner rule (#owned), every stage ending at its one
-  // deadline (PROBE_MS): one that has not answered by then reaches no verdict, its requests aborted. The container's
-  // stop is this call's alone, after the work settled or was given up, so a late answer of a given-up probe touches no
-  // later probe's container; Images sees the verified still only after the stop is confirmed (probeFinish). A probe
-  // that cannot run here (busy, no container, storage) reaches no verdict.
+  // On this object's one container under the single-owner rule (#owned), every stage ending at PROBE_MS: one that has
+  // not answered by then reaches no verdict, its requests aborted. The container's stop is this call's alone, after the
+  // work settled or was given up, so a late answer of a given-up probe touches no later probe's container; Images sees
+  // the verified still only after the stop is confirmed (probeFinish). A probe that cannot run here (busy, no
+  // container, storage) reaches no verdict.
   async probeNormalize(key: string): Promise<ProbeVerdict & { image: string | null }> {
     const { bucket, images } = this.state;
     const owned = await this.#owned<ProbeVerdict & { image: string | null; destroyed: boolean }>(
@@ -631,13 +622,12 @@ export class ProcessorUnit {
     return verdict;
   }
 
-  // Runs one operation that owns this object's container (design 4.5): refused as busy while another runs here or an
-  // orphan still runs; the alarm set past its bound and confirmed durable before anything starts; then, once the
-  // container is destroyed, its storage and alarm removed, or the alarm brought forward to retry the destroy. The call's
-  // bound is its deadline plus `teardown`, the time its stop's attempt may take after it: the alarm armed before the
-  // start is set for that bound (for a call whose invocation ends before its own stop), and the cleanup is awaited only
-  // until it: one that has not finished by then leaves the alarm, which removes the storage itself (alarm), and the
-  // result goes through `late`.
+  // Refused as busy while another runs here or an orphan still runs; the alarm set past its bound and confirmed durable
+  // before anything starts; then, once the container is destroyed, its storage and alarm removed, or the alarm brought
+  // forward to retry the destroy. The call's bound is its deadline plus `teardown`, the time its stop's attempt may
+  // take after it: the alarm armed before the start is set for that bound (for a call whose invocation ends before its
+  // own stop), and the cleanup is awaited only until it: one that has not finished by then leaves the alarm, which
+  // removes the storage itself, and the result goes through `late`.
   async #owned<R extends { destroyed: boolean }>(
     ms: number,
     run: (deadline: number, container: Container) => Promise<R>,
@@ -743,11 +733,9 @@ export class ProcessorUnit {
   }
 }
 
-// The container of one unit of work as jobs/media-jobs.ts drives it: started on `instance` with Internet access
-// disabled and polled at /healthz until `by` (a 404 there, which the server never answers, is `wrong`: a build without
-// the server, and so is a 405; a complete reply naming a version other than NORMALIZE_PROTOCOL, or none, is
-// `incompatible`), the normalize adapter, and the
-// confirmed stop (destroyContainer).
+// As jobs/media-jobs.ts drives it: started on `instance` with Internet access disabled and polled at /healthz until
+// `by` (a 404 or 405 there is `wrong`: a build without the server; a complete reply naming a version other than
+// NORMALIZE_PROTOCOL, or none, is `incompatible`), the normalize adapter, and the confirmed stop (destroyContainer).
 function containerControl(
   container: Container,
   deps: ProbeDeps,
@@ -779,7 +767,7 @@ function containerControl(
   };
 }
 
-// ---- Uploads (#1828 PR4 plan, section 1.3)
+// ---- Uploads
 //
 // An upload's object, u:<id>:<token>, runs its work in alarm(), which the platform runs one at a time; its record
 // (`upload`: the id, the file token, the teardown_id and when run first stored it, on this object's clock) is the only
@@ -830,7 +818,6 @@ export class UploadUnit {
     private readonly deps: UploadUnitDeps,
   ) {}
 
-  // D0.
   async run(id: string, token: string, teardownId: string): Promise<void> {
     const at = this.deps.now();
     await this.state.storage.transaction(async (txn) => {
@@ -929,7 +916,6 @@ export class UploadUnit {
     }
   }
 
-  // Whether no container runs here: destroyed and confirmed, or none was running.
   async #stop(): Promise<boolean> {
     const container = this.state.container;
     return container === undefined || !container.running || destroyContainer(container, this.deps);
@@ -1021,7 +1007,7 @@ export class MediaProcessor extends DurableObject<Env> {
   }
 }
 
-// The processor through the MEDIA_PROCESSOR binding, or null when the instance has not added the block.
+// null when the instance has not added the block.
 export function processorClient(env: Env, build: string) {
   const namespace = (env as ProcessorEnv).MEDIA_PROCESSOR;
   if (namespace === undefined) {

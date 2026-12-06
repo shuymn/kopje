@@ -1,4 +1,4 @@
-// Held stream output (RES-6, #1610): what a socket is charged for everything the hub hands it, from the send until the
+// Held stream output (RES-6): what a socket is charged for everything the hub hands it, from the send until the
 // socket leaves getWebSockets(), and the caps the charges are held to. No signal of unsent output reaches JavaScript,
 // and only the end of a connection proves its queue drained, so a charge returns only when its socket is no longer
 // listed. The charges model workerd's allocations under the allocator assumption `alloc` (every block rounded up to a
