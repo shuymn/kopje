@@ -223,6 +223,7 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
     .map((row) => row.id);
 }
 
+// SQLite's BINARY order is UTF-8 byte order, which is code point order: prefix + this bounds every name with prefix.
 const PREFIX_END = "\u{10FFFF}";
 
 // Tag.search_for: `matching_name(term).or(reviewed)`.

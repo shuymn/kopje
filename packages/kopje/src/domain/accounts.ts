@@ -118,7 +118,6 @@ export type Account = {
   created_at: string;
   note: string;
   url: string;
-  // '' past ACTOR_URI_LIMIT.
   uri: string;
   avatar: string;
   avatar_static: string;
@@ -233,7 +232,6 @@ export type AccountRow = {
   header_description: string;
   locked: number;
   discoverable: number | null;
-  // NULL for a remote account not stored again since migration 0058.
   indexable: number | null;
   show_featured: number;
   show_media: number;
@@ -254,7 +252,7 @@ export type AccountRow = {
   emojis: string | null;
   emoji_cache: string | null;
   moved_to_account_id: string | null;
-  // #1560
+  // R38 reject_media.
   media_rejected: number;
 };
 
@@ -592,7 +590,7 @@ function presentIdentity(
   profile: () => ProfileText,
 ): Account {
   const suspended = row.available === 0;
-  // #1560
+  // R38 reject_media.
   const withheld = suspended || row.media_rejected === 1;
   const url = accountUrl(row, origin, bounds.href);
   const own = cached.get(row.id);
@@ -860,8 +858,8 @@ export const getAccounts = readOperation<
   }),
 );
 
-// Mastodon's Account.find_remote matches case-insensitively. RES-7. At most one remote row holds an address
-// (accounts_domain_username is UNIQUE).
+// Mastodon's Account.find_remote matches case-insensitively. RES-7. SQLite's lower() folds ASCII only, so a matching
+// stored_username has the caller's bytes and is bounded by them (RES-2).
 function addressRow(
   db: Db,
   username: string,
@@ -1343,6 +1341,7 @@ export function searchAccountIds(db: Db, input: SearchInput, viewerId: string): 
 export const ACCOUNT_PREFIX_LIMIT = 1000;
 export const ACCOUNT_RECENT_LIMIT = 5000;
 
+// SQLite's BINARY order is UTF-8 byte order, which is code point order: prefix + this bounds every string with prefix.
 const PREFIX_END = "\u{10FFFF}";
 
 function findAccountIds(db: Db, input: SearchInput, viewerId: string): string[] {
@@ -1406,7 +1405,6 @@ export type RelationshipResult =
   | { status: "ok"; relationship: Relationship }
   | { status: "not_found" }
   | { status: "forbidden" }
-  // Answered 503.
   | { status: "unavailable" };
 
 // Mastodon's FollowLimitValidator with its default MAX_FOLLOWS_THRESHOLD and MAX_FOLLOWS_RATIO; it counts accepted

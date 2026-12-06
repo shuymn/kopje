@@ -54,13 +54,12 @@ type Attempt = {
   state: string;
   challenge: string;
   returnTo: string;
-  // Absent in older attempts.
   interaction?: string | null;
   startedWith: string | null;
   family: string | null;
   expiresAt: number;
 };
-// accountId: absent in older records; such a family has no known owner and is never reused.
+// A family without accountId has no known owner and is never reused.
 type Family = { current: string | null; ended: boolean; expiresAt: number; accountId?: string };
 
 function familyOf(db: Db, tokenHash: string): string | null {

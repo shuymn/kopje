@@ -20,8 +20,6 @@ import { listedTagName, TAG_NAME_JSON_BYTES } from "./tag-bounds";
 
 // ---- Bounds
 
-// test/bench/annual-report.bench.ts; figures in RES-7.
-
 // Raw: boosts, every visibility and withdrawn rows included.
 export const REPORT_YEAR_STATUSES = 200_000;
 export const REPORT_HASHTAG_USES = 200_000;

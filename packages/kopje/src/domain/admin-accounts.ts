@@ -145,6 +145,7 @@ type Candidate = {
 
 const CANDIDATE_COLUMNS = `a.id, a.domain IS NULL AS local, NOT ${availableJoinedSql("a", "l")} AS unavailable`;
 
+// The least string above every string with `prefix` in SQLite's BINARY order (UTF-8 bytes, so code point order).
 function prefixEnd(prefix: string): string | null {
   const points = [...prefix].map((point) => point.codePointAt(0)!);
   while (points.length > 0) {

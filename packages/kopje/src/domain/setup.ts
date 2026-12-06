@@ -13,7 +13,6 @@ import { webClientId } from "./oauth";
 import { readOperation, writeOperation } from "./operation";
 import { accountSearchText } from "./search-text";
 
-// The domain is fixed first, so its presence marks a set-up instance.
 export const getSetupState = readOperation<void, { complete: boolean }>((db) => ({
   complete: db.first("SELECT 1 AS found FROM instance_settings WHERE name = 'domain'") !== undefined,
 }));
@@ -260,7 +259,7 @@ export const endSetupSession = writeOperation<{ sessionHash: string }, void>((db
   db.run("DELETE FROM kopje_state WHERE name = ?", `${SESSION}${sessionHash}`);
 });
 
-// Step 1. Choosing another domain drops the Access draft made for the old one.
+// Choosing another domain drops the Access draft made for the old one.
 export const confirmSetupDomain = writeOperation<{ sessionHash: string; domain: string; now: number }, "ok" | "denied">(
   (db, { sessionHash, domain, now }) => {
     const session = bootstrapped(db) ? null : liveSession(db, sessionHash, now);
@@ -508,7 +507,6 @@ export const bootstrapInstance = writeOperation<BootstrapInput, BootstrapResult>
   return "ok";
 });
 
-// accounts_local_username refuses a username a local account holds.
 export function insertLocalAccount(db: Db, input: NewLocalAccount): string {
   const id = allocateLocalId(db, input.now);
   const createdAt = new Date(input.now).toISOString();

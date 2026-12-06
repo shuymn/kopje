@@ -52,8 +52,7 @@ export const UPLOAD_BUDGET = { count: 30, windowMs: 30 * 60 * 1000 };
 // A ceiling: Images may bill the preview's RGBA as one with the preview (platform/images.ts).
 export const TRANSFORMS_PER_UPLOAD = 3;
 export const TRANSFORMS_PER_EMOJI = 2;
-// Charged as an image upload's, once, right before the preview (#1828 PR4 plan, decision "The upload still is
-// charged as an image upload is").
+// Charged as an image upload's, once, right before the preview.
 export const TRANSFORMS_PER_POSTER = 2;
 
 // Kept in kopje_state, outside the dumped tables. Charged when they start, to the month they run in; the current and
