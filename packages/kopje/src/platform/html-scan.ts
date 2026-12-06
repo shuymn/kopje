@@ -95,7 +95,7 @@ export const NOSCRIPT_CHARS = 4096;
 // relTokens tokens of at most relTokenChars each.
 export const REL_CHARS = 2048;
 
-// The most UTF-16 code units a scan returns in its strings, from SCAN_LIMITS (test/html-scan.test.ts recomputes it):
+// The most UTF-16 code units a scan returns in its strings, from SCAN_LIMITS (a test recomputes it):
 // relMe 32 × 2,048 + links 64 × (2,048 + 128 + 16 × 64) + metas 128 × (128 + 128 + 2,048) + title 2,048 + lang 64 +
 // jsonLd 4 × 32,768 = 698,432. At most 3 UTF-8 bytes and 6 JSON-escaped bytes per unit.
 export function outputMaxUnits(limits: ScanLimits = SCAN_LIMITS): number {
@@ -414,8 +414,8 @@ export type Scanner = (
 export const scanHtml: Scanner = (input, charset, limits, signal) =>
   scanPaced(input, charset, limits, signal, nextTurn);
 
-// scanHtml with another pause between chunks: for tests that hold a scan mid-way (test/web-page.test.ts), never for
-// a caller, which would lose the turns a deadline needs.
+// scanHtml with another pause between chunks, for tests that hold a scan mid-way; never for a caller, which would lose
+// the turns a deadline needs.
 export function createScanner(pause: ScanPause): Scanner {
   return (input, charset, limits, signal) => scanPaced(input, charset, limits, signal, pause);
 }
@@ -607,8 +607,8 @@ async function scanPaced(
           return;
         }
         const region = svgRegion;
-        // A start tag inside a <title> or <desc> is refused before the element list. Redundant on this runtime (one
-        // there is XHTML, or an <svg> or <math> the region opener refuses), kept as the rule's own statement (A3).
+        // A start tag inside a <title> or <desc> is refused before the element list: redundant on this runtime, kept
+        // as the rule's own statement.
         if (region === null || region.inside !== null || element.namespaceURI !== SVG) {
           latchForeign();
           return;
@@ -938,17 +938,15 @@ const ALTERNATE_CONTEXTS = ["noscript", "select", "template", "table", "svg", "m
 // or REL_CHARS decoded units, or the page's <frameset> bytes.
 type AlternateRefusal = (typeof ALTERNATE_CONTEXTS)[number] | "long-rel" | "frameset";
 
-// The page's alternate link for search resolution (federation/resolve.ts), as Mastodon's
-// FetchResourceService#process_html selects it (v4.7.5): the first <link> in document order whose rel holds the token
-// "alternate" among all its tokens (split on ASCII whitespace, ASCII-lowercased, as NokogiriHandler.link_rel_include
-// downcases them; the rel decoded up to REL_CHARS units) and whose decoded type equals one of `types` exactly (case and
-// whitespace kept). `link` is that match, its href decoded (null when it has none or one past RAW_VALUE_CHARS raw or
-// SCAN_LIMITS.valueChars decoded units, however short it decodes), or null. Only an element in the HTML namespace counts, and the first of duplicate attributes wins, as in an HTML5
-// tree. Where lol-html cannot place a <link> as Nokogiri's HTML5 tree does (scripting off), in presence or in order,
-// nothing is taken and `refused` names why: at or after the first ALTERNATE_CONTEXTS start tag (in any namespace), at
-// or after a <link> whose rel is past RAW_VALUE_CHARS raw or REL_CHARS decoded units, and on a page with <frameset> bytes; so Kopje may resolve nothing
-// where Mastodon resolves, never a different link. A match before any of them is taken. No link-count cap: the
-// caller's 1 MiB body and the rewriter's 3 MiB budget bound the scan, which fails whole as scanHtml does.
+// The page's alternate link for search resolution, as Mastodon's FetchResourceService#process_html selects it: the
+// first HTML <link> in document order whose rel holds the token "alternate" (split on ASCII whitespace,
+// ASCII-lowercased, decoded up to REL_CHARS units) and whose decoded type equals one of `types` exactly. `link` is that
+// match, its href decoded (null when absent or past RAW_VALUE_CHARS raw or SCAN_LIMITS.valueChars decoded units), or
+// null. The first of duplicate attributes wins. Where lol-html cannot place a <link> as Nokogiri's HTML5 tree does,
+// nothing is taken and `refused` names why: at or after the first ALTERNATE_CONTEXTS start tag (in any namespace) or a
+// <link> whose rel is too long, and on a page with <frameset> bytes; so Kopje may resolve nothing where Mastodon
+// resolves, never a different link. No link-count cap: the caller's 1 MiB body and the rewriter's 3 MiB budget bound
+// the scan, which fails whole as scanHtml does.
 export type AlternateScan = { link: { href: string | null } | null; refused: AlternateRefusal | null };
 
 export async function scanAlternate(

@@ -5,28 +5,17 @@ import { DeadlinePassed, inTime } from "./deadline";
 import { type ImageType, isAnimated, MALFORMED, retainedMetadata, sniffImageType, webpSize } from "./image-bytes";
 import { stripImageOutput, walkGif } from "./remote-media-bytes";
 
-// Re-encoding of uploaded images (MEDIA-3). The Images binding is reached only through ImageCodec, a narrow
-// interface, so tests can substitute a codec that keeps EXIF or fails; production uses imagesCodec(env.IMAGES).
-//
-// Cost: info() is free; every encode() is one transformation. An upload asks for three outputs (the full image, the
-// preview and the preview's RGBA, processImage), and a card image for two (its WebP and its RGBA, federation/
-// card-images.ts); an RGBA output is of the same input and transformation as the output it pairs with, which Images may
-// bill as one: format and quality are not part of what makes a transformation unique. Kopje charges each output.
-// The Images free allowance is 5,000 transformations a month; past it the binding refuses (error 9422) and uploads
-// answer 503 until the month turns or the operator enables paid transformations. A 9422 from only the preview's RGBA
-// output (the required outputs made) keeps the upload, answered 200 with a null blurhash.
+// Re-encoding of uploaded images (MEDIA-3) through ImageCodec, so tests can substitute a codec; production uses
+// imagesCodec(env.IMAGES). Every encode() is one Images transformation (info() is free), and Kopje charges each output.
+// Past the free allowance the binding refuses with 9422 and uploads answer 503; a 9422 from only the preview's RGBA
+// output keeps the upload with a null blurhash.
 
 export type ImageInfo = { format: string; width?: number; height?: number };
 
-// `still`: the output keeps one frame of an animated input (Images' anim: false); otherwise a WebP output keeps every
-// frame. A PNG output always keeps one (imagesCodec). `limit`: the output's bytes, read up to it and refused past it
-// before anything inspects them (a card image, CARD_IMAGE_OUTPUT_LIMIT); without it the output is read whole.
-// `guard`: runs each binding call (output() and the output's info()) and each read of the output, started inside it;
-// one that gives up rejects, and a read given up cancels the output stream (readBodyPrefix), so nothing is left reading
-// it. Without it
-// the calls run as they are. `format` 'rgba': raw pixels, read only by encodeRgba. `fit` 'cover': the box is filled and
-// cropped around the centre, a smaller image enlarged (an avatar, processImage); without it the image is fitted within
-// the box and never enlarged (scale-down).
+// EncodeOptions. `still`: one frame of an animated input (Images' anim: false); a PNG output is always one. `limit`:
+// the output is read up to it and refused past it before anything inspects it. `guard`: wraps each binding call and
+// read; a read given up cancels the output stream. `format` 'rgba': raw pixels, read only by encodeRgba. `fit` 'cover':
+// fills the box and crops around the centre, enlarging a smaller image; otherwise scale-down.
 export type CallGuard = <T>(work: () => Promise<T>) => Promise<T>;
 export type EncodeOptions = {
   width?: number;
@@ -55,9 +44,8 @@ export class ImageCodecError extends Error {
   }
 }
 
-// A check of a re-encoded output failed (encodeChecked). Its message is Kopje's own; a codec's message, which the
-// platform writes about the request's bytes, is never passed on as a detail (DATA-5). `unshaped`: the output is of
-// another type than asked or, for a profile image, not of its role's shape (processImage's still fallback).
+// A failed check of a re-encoded output. Its message is Kopje's own, never the codec's, which describes the request's
+// bytes (DATA-5). `unshaped`: of another type, or not of a profile image's role shape.
 class ImageOutputError extends ImageCodecError {
   constructor(
     message: string,
@@ -73,9 +61,8 @@ class ImageOutputError extends ImageCodecError {
 const INPUT_ERRORS = new Set([9412, 9413, 9520]);
 const QUOTA_ERROR = 9422;
 
-// How the input reaches the binding: 'stream', a single-chunk stream over the caller's bytes (no copy), or 'blob', one
-// copy in a Blob. The local binding reads a stream without detaching its chunk (test/card-image-process.test.ts
-// selects the path); 'blob' is the fallback a binding that detached it would need.
+// 'stream' hands the caller's bytes over as a single-chunk stream (no copy); 'blob' copies them, the fallback for a
+// binding that detaches the chunk.
 export type CodecInput = "stream" | "blob";
 
 function stream(bytes: Uint8Array, input: CodecInput): ReadableStream<Uint8Array> {
@@ -92,8 +79,6 @@ function stream(bytes: Uint8Array, input: CodecInput): ReadableStream<Uint8Array
 
 const unguarded: CallGuard = (work) => work();
 
-// The output's bytes: whole, or within `limit` (EncodeOptions), as a view over the read buffer, each read under
-// `guard`; a read given up cancels the output.
 async function outputBytes(
   image: ReadableStream<Uint8Array>,
   limit: number | undefined,
@@ -151,9 +136,8 @@ export function imagesCodec(binding: ImagesBinding, { input = "stream" }: { inpu
         if (width !== undefined && height !== undefined) {
           transformer = transformer.transform({ width, height, fit: fit ?? "scale-down" });
         }
-        // anim is passed both ways: the binding's default (true) is not relied on. Images makes animated output only
-        // as GIF or WebP, and refuses PNG output with anim: true (9401, "Animated output is only supported for GIF or
-        // WebP", measured on the binding), so a PNG output is always a still: an APNG upload serves one frame.
+        // anim is passed both ways rather than relying on the default. Images refuses PNG output with anim: true
+        // (9401), so a PNG output is a still: an APNG serves one frame.
         const result = await guard(() =>
           transformer.output({ format, anim: format === "image/webp" && still !== true }),
         );
@@ -166,28 +150,16 @@ export function imagesCodec(binding: ImagesBinding, { input = "stream" }: { inpu
   };
 }
 
-// Mastodon's byte limit for images: 16 MB (MediaAttachment::IMAGE_LIMIT). Workers accept request bodies up to 100 MiB
-// (104,857,600 bytes) and have 128 MB of memory; one upload holds the body, the file, two outputs and the preview's
-// RGBA (at most PREVIEW_RGBA_LIMIT bytes, its blurhash's fit at most 40,000), so 16 MB stays well inside both. No test
-// models an upload's peak (the card image's is test/cron-memory.test.ts).
+// Mastodon's MediaAttachment::IMAGE_LIMIT. One upload holds the body, the file, two outputs and the preview's RGBA,
+// well within a Worker's 128 MB.
 export const IMAGE_SIZE_LIMIT = 16 * 1024 * 1024;
-// The most pixels a local image may hold, judged from Images' info() before any output and advertised as
-// image_matrix_limit: Mastodon's MAX_MATRIX_LIMIT since v4.2 (app/models/concerns/attachmentable.rb:8, v4.7.5).
-// Mastodon's GIF_MATRIX_LIMIT (921,600) bounds its own ffmpeg conversion and has no counterpart: Images bounds an
-// animation. The Worker decodes no pixel, so the limit sets how long Images works and whether it takes the input, not
-// memory. Cloudflare Images' documented limits (https://developers.cloudflare.com/images/get-started/limits/, read
-// 2026-11-28): a binding input of at most 20 MB (IMAGE_SIZE_LIMIT fits), 100 megapixels for a still image, 12,000
-// pixels an edge except for WebP and AVIF (7680 fits), and animations past 50 megapixels over all frames delivered
-// untransformed. Measured on den-test's Images binding (2026-11-28): 7680×4320 JPEG, PNG, WebP, AVIF and still GIF
-// files of 10.9 to 16 MiB each gave a 3840×2160 full image and a 640×360 preview, info() taking at most 4.1 s (a 16 MiB
-// AVIF), the full output 0.35 to 6.8 s, and the whole upload 2.7 to 13.7 s on the server; a 5760×5760 PNG gave
-// 3840×3840 in 3.6 s.
-// The remote cache and card images keep their own (REMOTE_IMAGE_MATRIX_LIMIT, CARD_IMAGE_MATRIX_LIMIT).
+// Mastodon's MAX_MATRIX_LIMIT (attachmentable.rb), judged from info() before any output and advertised as
+// image_matrix_limit. The Worker decodes no pixel, so it bounds Images' work, within Images' input limits
+// (https://developers.cloudflare.com/images/get-started/limits/).
 export const IMAGE_MATRIX_LIMIT = 33_177_600;
 
-// An avatar or header, as Mastodon's Account::Avatar and Account::Header take one (app/models/concerns/account/
-// avatar.rb:6-7, 25, header.rb:6-7, 26, with vips, config/application.rb:97): less than 8 MB (8,388,608 bytes is
-// refused), JPEG, PNG, GIF or WebP by signature (MEDIA-4).
+// Mastodon's Account::Avatar and Account::Header limit (avatar.rb, header.rb): less than 8 MB, JPEG, PNG, GIF or WebP
+// by signature (MEDIA-4).
 export const PROFILE_IMAGE_LIMIT = 8 * 1024 * 1024;
 const PROFILE_IMAGE_TYPES: readonly ImageType[] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
@@ -209,34 +181,20 @@ export function profileImageAccepted(head: Uint8Array): boolean {
 // style (640x360 pixels).
 export const FULL_EDGE = 3840;
 export const SMALL_EDGE = 640;
-// An avatar's full image, in pixels an edge: Mastodon v4.7.5 crops one to 400x400 around its centre and enlarges a
-// smaller one (Account::Avatar's "400x400#", app/models/concerns/account/avatar.rb:9-16; Vips::Image.thumbnail with
-// crop: :centre and no size: :down, lib/paperclip/vips_lazy_thumbnail.rb:25,100,108-110).
+// Mastodon crops an avatar to 400x400 around its centre and enlarges a smaller one (Account::Avatar's "400x400#").
 export const AVATAR_EDGE = 400;
-// A header's most pixels before it is scaled down: Mastodon v4.7.5's HEADER_MAX_PIXELS, 1500 * 500
-// (app/models/concerns/account/header.rb:9-16), converted only past it (vips_lazy_thumbnail.rb:136-139).
+// Mastodon's HEADER_MAX_PIXELS (1500 * 500): a header is scaled down only past it.
 export const HEADER_PIXELS = 750_000;
 // The longest RGBA output of a preview (fit never upscales past SMALL_EDGE), in bytes: 1,638,400.
 export const PREVIEW_RGBA_LIMIT = 4 * SMALL_EDGE * SMALL_EDGE;
-// The least time an RGBA output of a preview is started with: one binding call and a read of at most
-// PREVIEW_RGBA_LIMIT bytes. With less left before its end, processImage does not ask for it.
+// With less left before its end, processImage does not ask for the preview's RGBA output.
 export const RGBA_MIN_CALL_MS = 2_000;
-// The most an RGBA output of a preview may take, the call and every read of it, from its start: such a call and a raw
-// read of at most PREVIEW_RGBA_LIMIT bytes normally take well under a second, so a stalled one is given up within
-// this, and the RGBA output delays what follows it (an upload's save, a rebuilt row's record) by at most this.
+// The RGBA output's call and reads normally take well under a second; a stalled one is given up within this.
 export const RGBA_CALL_MS = 5_000;
 
-// Only PNG and WebP are produced. The Images binding has no metadata option (its output() takes format, quality and
-// anim: https://developers.cloudflare.com/images/transform-images/bindings/), and Images documents that it discards
-// all metadata for WebP and PNG output but keeps the EXIF copyright tag in JPEG by default ("For all other output
-// formats (e.g. WebP or PNG), all metadata will always be discarded":
-// https://developers.cloudflare.com/images/transform-images/transform-via-url/#metadata). Production Images does not
-// (measured on a staging instance in November 2026): from a PNG it drops an Exif block that holds only the orientation,
-// which it applies, but keeps one with any other field (a macOS screenshot's resolution, user comment and pixel size)
-// and an XMP iTXt chunk, with or without a resize. So encodeChecked strips each output (stripImageOutput) before
-// retainedMetadata, the safety net, checks it. The input goes to Images whole, so Images applies its Exif orientation.
-// Images also converts a PNG's colours to sRGB and writes neither iCCP nor cICP in its PNG output. PNG keeps PNG
-// (lossless, transparency); JPEG, GIF, WebP and AVIF become WebP (it keeps transparency and animation).
+// Only PNG and WebP are produced: PNG stays PNG, the rest become WebP. The binding has no metadata option, and
+// production Images keeps a PNG's Exif block (beyond orientation) and XMP iTXt despite its documentation (measured
+// November 2026), so encodeChecked strips each output and retainedMetadata checks it.
 type OutputType = "image/png" | "image/webp";
 
 const OUTPUT: Record<ImageType, OutputType> = {
@@ -276,20 +234,15 @@ export type ImageFailure =
   | "failed";
 
 // `blurhashStop`: why the preview has no blurhash when the caller should stop asking Images (9422 from the RGBA
-// output), or should give up as for its own deadline (the RGBA output given up or not started at `end`); null
-// otherwise. An upload ignores it; the media rebuild stops on it (mastodon/media-rebuild.ts).
+// output) or give up as for its own deadline; null otherwise.
 export type ProcessResult =
   | { ok: true; image: ProcessedImage; blurhashStop: "quota" | "deadline" | null }
   | { ok: false; reason: ImageFailure; detail?: string };
 
-// `blurhash`: the preview's blurhash is made too, its RGBA output and every read of it given up at `end` (by `now`) or
-// RGBA_CALL_MS after it starts, whichever is first, and not asked for when less than RGBA_MIN_CALL_MS is left. Without
-// it (a custom emoji) nothing more is asked. Its `guard(until)`: the RGBA output's guard giving up at `until` on the
-// caller's clock (an upload's thumbnail, whose waits are the route's); without it, inTime's. `guard`: runs the
-// inspection's info() and every call and read of both encodes (EncodeOptions guard), so an image made by a deadline
-// gives up each Images call at it (an upload's thumbnail, mastodon/media.ts); without it they run as they are. `role`:
-// the image is an avatar or a header, whose full image takes its role's shape (fullEdge, checked by shapeProblem);
-// without it (an attachment, a thumbnail, a custom emoji) the full image only keeps within FULL_EDGE.
+// `blurhash`: the preview's blurhash is made too, its RGBA output given up at `end` or RGBA_CALL_MS after it starts,
+// and not asked for with less than RGBA_MIN_CALL_MS left; `guard(until)` replaces inTime's. `guard`: wraps info() and
+// both encodes, so an image made by a deadline gives up each Images call at it. `role`: an avatar or header, whose
+// full image takes its role's shape (fullEdge, shapeProblem).
 type BlurhashOptions = { end: number; now: () => number; guard?: (until: number) => CallGuard };
 export type ImageRole = "avatar" | "header";
 export type ProcessOptions = { blurhash?: BlurhashOptions; guard?: CallGuard; role?: ImageRole };
@@ -314,8 +267,8 @@ function failure(error: unknown): { ok: false; reason: ImageFailure; detail?: st
   throw error;
 }
 
-// The class of a codec failure, for a caller that classifies it itself (federation/card-images.ts): processImage's
-// reasons, an output check (ImageOutputError) as 'output'. Anything else is thrown again.
+// The class of a codec failure for a caller that classifies it itself: processImage's reasons, an output check as
+// 'output'. Anything else is thrown again.
 export function codecFailure(error: unknown): ImageFailure | "output" {
   if (error instanceof ImageOutputError) {
     return "output";
@@ -366,12 +319,9 @@ async function encodeChecked(
   return { bytes: output, contentType: options.format, animated, width: info.width, height: info.height };
 }
 
-// Images' raw RGBA output of `bytes` under `transform`, the transformation whose WebP output was verified to be of
-// `size` (federation/card-images.ts I14, I15). Measured on the binding: application/octet-stream, row-major, 4 bytes a
-// pixel with straight alpha, no header and no row padding, of the WebP output's width and height for the same input and
-// transformation. A headerless buffer has nothing info() or a signature could check, so `size` is authoritative: the
-// output is read within 4 × width × height bytes (refused before any call unless 1 to `limit`), refused while read past
-// it and at any other length. The result is a view over the read buffer.
+// Images' raw RGBA output of `bytes` under `transform` (measured: row-major, 4 bytes a pixel, straight alpha, no header
+// or padding, the WebP output's size). Nothing in it can be checked, so `size` is authoritative: the output must be
+// exactly 4 × width × height bytes, at most `limit`.
 export async function encodeRgba(
   codec: ImageCodec,
   bytes: Uint8Array,
@@ -395,8 +345,7 @@ export async function encodeRgba(
   };
 }
 
-// The free info() of `bytes`, run under `guard`, its codec errors classified as processImage classifies them: a
-// preflight before any transformation is charged (the custom emoji checks, platform/emoji-image.ts).
+// The free info() of `bytes` under `guard`, its codec errors classified as processImage classifies them.
 export async function inspectImage(
   codec: ImageCodec,
   bytes: Uint8Array,
@@ -413,11 +362,9 @@ export async function inspectImage(
 // which an upload or an image's rebuild keeps as no blurhash, and a video's rebuild retries).
 export type BlurhashStop = "quota" | "deadline" | "failed" | null;
 
-// The blurhash of the preview `small`, from Images' RGBA output of the preview's own input (the full image's bytes) and
-// transformation, read within 4 × w × h of its checked size (encodeRgba), as Mastodon's BlurhashTranscoder hashes the
-// small style (app/models/media_attachment.rb:71-81, 330, lib/paperclip/blurhash_transcoder.rb:6-12, v4.5.11). Any
-// failure of that output keeps the image without one (docs/mastodon-deviations.md, "Media"); a thrown error that is
-// neither a codec error nor a give-up is passed on.
+// The preview's blurhash from Images' RGBA output of the preview's own input and transformation, as Mastodon's
+// BlurhashTranscoder hashes the small style. Any failure keeps the image without one (docs/mastodon-deviations.md,
+// "Media").
 async function previewBlurhash(
   codec: ImageCodec,
   input: Uint8Array,
@@ -501,7 +448,6 @@ export async function processImage(
   if (type === null) {
     return { ok: false, reason: "unsupported" };
   }
-  // The encodes' options carry a guard only when one is given.
   const guard = options.guard === undefined ? {} : { guard: options.guard };
   const inspected = await inspectImage(codec, bytes, options.guard);
   if (!inspected.ok) {
@@ -576,7 +522,7 @@ export async function processImage(
       options.blurhash === undefined || (fellBack && role === "header")
         ? { blurhash: null, stop: null }
         : await previewBlurhash(codec, full.bytes, preview, small, options.blurhash);
-    // An image keeps no blurhash on any other failure of the RGBA output, as before.
+    // An image keeps no blurhash on any other failure of the RGBA output.
     const stop = hashed.stop === "failed" ? null : hashed.stop;
     return { ok: true, image: { original, full, small, blurhash: hashed.blurhash }, blurhashStop: stop };
   } catch (error) {
@@ -606,17 +552,14 @@ function servedStill(small: EncodedImage): boolean {
   return size !== null && size.width === small.width && size.height === small.height;
 }
 
-// The media processor's PNG still re-encoded as a still WebP of `preview` (within SMALL_EDGE): encodeBounded, read
-// within STILL_OUTPUT_LIMIT, every call under `guard`, stripped, no metadata left, one frame, its real dimensions. The
-// upload's preview, the probes and the rebuild all encode it so.
+// The media processor's PNG still re-encoded as a checked still WebP of `preview`, read within STILL_OUTPUT_LIMIT.
 function encodeStill(codec: ImageCodec, png: Uint8Array, preview: Size, guard: CallGuard): Promise<EncodedImage> {
   return encodeBounded(codec, png, { ...preview, format: "image/webp", still: true }, STILL_OUTPUT_LIMIT, guard);
 }
 
-// The preview of a video from the media processor's PNG still (#1828 design 4.10, 4.16), which verifyStill has passed
-// (platform/av-bytes.ts): re-encoded as a still WebP within SMALL_EDGE (encodeStill), and its blurhash from Images' RGBA output of the same input and transformation, given
-// up as an upload's is (`blurhash`, ProcessOptions). A failure of the WebP is classified as processImage classifies
-// it; any failure of the RGBA output only leaves the blurhash null.
+// The preview of a video from the media processor's PNG still (verified by av-bytes.ts verifyStill): a still WebP
+// within SMALL_EDGE and its blurhash, given up as an upload's is. A failure of the WebP is classified as processImage's;
+// one of the RGBA output only leaves the blurhash null.
 export async function stillPreview(
   codec: ImageCodec,
   png: Uint8Array,
@@ -644,8 +587,8 @@ export async function stillPreview(
   }
 }
 
-// The blurhash of a still WebP of `size` that is already served (an adopted `small`, design 4.16), from Images' RGBA
-// output of it untransformed; null when that fails or is given up. 9422 is told apart so the caller can stop.
+// The blurhash of an already served still WebP of `size`, from Images' RGBA output of it untransformed; null when that
+// fails or is given up. 9422 is told apart so the caller can stop.
 export async function stillBlurhash(
   codec: ImageCodec,
   webp: Uint8Array,
@@ -655,12 +598,9 @@ export async function stillBlurhash(
   return previewBlurhash(codec, webp, {}, size, blurhash);
 }
 
-// Whether Images re-encodes the media processor's PNG `png` of `size` into a checked still WebP within SMALL_EDGE (the
-// `still@standard-1` probe's last step, design 4.15): "refused" when the PNG is refused as input (INPUT_ERRORS), which
-// says the container's still is not usable; "bad-output" when Images' own output fails the still's checks; "quota" for
-// 9422 and "retry" for any other failure of the service. Every prober of the profile, the media rebuild's included,
-// takes only "refused" as the build's failure and "bad-output" as no verdict (mastodon/media-activation.ts
-// imagesVerdict).
+// Whether Images re-encodes the media processor's PNG into a checked still WebP (the `still@standard-1` probe's last
+// step): "refused" when Images refuses the PNG as input, so the container's still is not usable; "bad-output" when its
+// output fails the still's checks (no verdict); "quota" for 9422; "retry" for any other service failure.
 export async function stillEncodes(
   codec: ImageCodec,
   png: Uint8Array,
