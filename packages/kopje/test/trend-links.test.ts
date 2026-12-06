@@ -11,15 +11,11 @@ import { appToken } from "./read-helpers";
 import { getJson } from "./status-helpers";
 import { authors, linkCopies, reviewLink, setTrendSetting, storedLink, trendStatuses } from "./trend-helpers";
 
-// GET /api/v1/trends/links and GET /api/v1/admin/trends/links (mastodon/trends.ts trendLinks, domain/trends.ts
-// trendingLinks): Mastodon 4.5's list of allowed trending links, each its qualifying copy's card with its
-// history (R41), the 200-row list bound and offset paging, Accept-Language, and the cache headers.
+// R41.
 
 const DAY = 86_400_000;
 const url = (i: number) => `https://l${String(i).padStart(3, "0")}.example/a`;
 
-// `count` stored links l000… scored from `top` down by 1 (listed), each with a qualifying copy on a public post of
-// three days ago (so history is empty), in `languages` in turn; `allowed` reviews each.
 async function listedLinks(
   store: StoreStub,
   count: number,
@@ -68,10 +64,8 @@ describe("GET /api/v1/trends/links", () => {
     });
     expect(Object.keys(card!).at(-1)).toBe("history");
     expect(card!.history).toHaveLength(7);
-    // The card is the copy's, its url the final URL even where the post linked another.
     await sql(h.store, "UPDATE status_cards SET url = 'https://short.example/x' WHERE status_id = ?", first!);
     expect(urls((await getJson(h, "/api/v1/trends/links")).body)).toEqual([url(0), url(2)]);
-    // A rejection takes effect at once; trendable_by_default lets no link through.
     await reviewLink(h.store, "link", url(0), false);
     await setTrendSetting(h.store, "trendable_by_default", true);
     expect(urls((await getJson(h, "/api/v1/trends/links")).body)).toEqual([url(2)]);
@@ -101,7 +95,6 @@ describe("GET /api/v1/trends/links", () => {
     expect(urls((await getJson(h, "/api/v1/trends/links")).body)).toEqual([links[2]]);
     await reviewLink(h.store, "link", links[1]!, true);
     expect(urls((await getJson(h, "/api/v1/trends/links")).body)).toEqual([links[1], links[2]]);
-    // A listed row without a qualifying copy now is skipped, and read toward the page: next continues after it.
     await sql(h.store, "UPDATE status_cards SET link_type = 0 WHERE status_id = ?", ids[1]!);
     const page = await answer<{ url: string }[]>(h, "/api/v1/trends/links?limit=1");
     expect(page.body).toEqual([]);
@@ -186,7 +179,6 @@ describe("missing_attribution on trend links (Mastodon 4.6)", () => {
     const token = (await login(h, { app, scope, email: "owner@example.com" })).token;
     const alice = (await login(h, { app, scope, email: "alice@example.com" })).token;
     await listedLinks(h.store, 2);
-    // The first link's copy does not credit the owner.
     await sql(h.store, "UPDATE status_cards SET unverified_author_account_id = ? WHERE final_url = ?", owner, url(0));
     const flags = async (path: string, caller?: string) => {
       const { status, body } = await getJson(h, path, caller);
@@ -203,7 +195,6 @@ describe("missing_attribution on trend links (Mastodon 4.6)", () => {
       [url(0), false],
       [url(1), false],
     ]);
-    // An anonymous request and an app token (no user): no key.
     for (const caller of [undefined, await appToken(h)]) {
       const { body } = await getJson(h, "/api/v1/trends/links", caller);
       for (const card of body as Record<string, unknown>[]) {
@@ -239,9 +230,6 @@ describe("railsBlankSql", () => {
 });
 
 describe("the card a link shows (presentation as decoded)", () => {
-  // Bytes of 0x80, as an import may hold: within the column's stored bound (raw bytes, no NUL), each decoded to a
-  // three-byte U+FFFD, past the column's bound (510 bytes for the title and provider name, 1,022 for the
-  // description), so it presents as ''.
   const malformed = (column: string) => `CAST(x'${"80".repeat(column === "description" ? 400 : 180)}' AS TEXT)`;
 
   async function twoCopies(h: ApiHarness) {
@@ -292,7 +280,6 @@ describe("the language a link pages by", () => {
       const h = await apiHarness();
       await setAccess(h.store);
       const [author] = await authors(h.store, 1, 700_000_000_000_000_000n);
-      // A: English, scored higher. B: an older Japanese copy and a newer English one.
       const ids = await trendStatuses(
         h.store,
         [0, 1, 2].map((i) => ({ author: author!, published: NOW - 3 * DAY + i })),
@@ -332,8 +319,6 @@ describe("the language a link pages by", () => {
         [url(1), malformed ? "B ja" : "B en", malformed ? "ja" : "en"],
       ]);
       if (malformed) {
-        // The English copy fetched again before the next round: the admin shows it with its own language, while
-        // the stored row keeps the round's.
         await sql(h.store, "UPDATE status_cards SET title = 'B en' WHERE status_id = ?", ids[2]!);
         const again = await h.store.adminTrendLinks(BUILD, { authority: ACCESS, offset: 0, limit: 20 });
         expect(again.ok && again.links.map((l) => [l.title, l.language])).toEqual([

@@ -30,8 +30,6 @@ import { LOCAL, mastodonActor, RemoteWeb, signedInit } from "./inbox-helpers";
 const DOMAIN = "social.example";
 const NOTE = "https://remote.example/notes/1";
 
-// refuseCavage: the status the remote answers a request without Signature-Input with, as a remote accepting only
-// RFC 9421 would.
 async function setup(contentType = "application/activity+json", refuseCavage?: number) {
   const store = await migratedStore();
   await setDomain(store, DOMAIN);
@@ -130,9 +128,7 @@ describe("signed fetches", () => {
     expect((await ctx.contextLoader(NOTE)).document).toMatchObject({ id: NOTE });
   });
 
-  // A cache entry admitted under an older, looser acceptance policy is never served after the policy is tightened: the
-  // unversioned namespace, v2 (before the key entries of an actor's document were read as Mastodon 4.7 reads them,
-  // ID-1, RES-6).
+  // ID-1, RES-6.
   it.each([
     ["the unversioned namespace", []],
     ["v2", ["v2"]],
@@ -160,8 +156,7 @@ const note = (n: number, origin = REMOTE) => `${origin}/notes/${n}`;
 const storeInstanceKey = (store: StoreStub) =>
   instanceActorKey((call) => call(store), BUILD, LEGACY.kek, fixtureKeyGen);
 
-// DATA-7's rule in its one place (domain/actors.ts fetchSignerOf), through the Store's read: the designated local key
-// while it may sign, else the instance key, null before the instance key's first use. Keys stay wrapped (DATA-1).
+// DATA-1, DATA-7.
 describe("the signer of a fetch (DATA-7)", () => {
   async function store(options: { instanceKey?: boolean } = {}) {
     const s = await migratedStore();
@@ -199,8 +194,7 @@ describe("the signer of a fetch (DATA-7)", () => {
   });
 });
 
-// The loaders' side of a fetch preparation (federation.ts): a ticket answers the next policy check alone, and only for
-// its host (VIS-30); a prepared or offered signer saves the signer read, and is unwrapped on the first fetch (DATA-1).
+// VIS-30, DATA-1.
 describe("fetch preparations in the loaders", () => {
   async function loaders(options: { instanceKey?: boolean } = {}) {
     const store = await migratedStore();
@@ -272,7 +266,6 @@ describe("fetch preparations in the loaders", () => {
     const { store, web, state, create, asked } = await loaders();
     const l = create(null, await store.fetchSigner(BUILD, { by: null }));
     state.ticket = { host: "remote.example", refused: false };
-    // Both start before either reaches the remote, where each waits once past its policy check.
     const held = [web.hold(note(1)), web.hold(note(2))];
     const loads = [l.document(note(1)), l.document(note(2))];
     await Promise.all(held.map((h) => h.reached));
@@ -283,9 +276,6 @@ describe("fetch preparations in the loaders", () => {
     expect(asked()).toEqual(["remote.example"]);
   });
 
-  // The held fetch never answers, so the first loaders' timeout is what ends the first load; it leaves that load room
-  // to reach the remote on a loaded runner. The later load, on loaders sharing the state, keeps the default timeout so
-  // that only the held load can time out.
   it("leaves nothing for a later request when the load that took the ticket times out", async () => {
     const { store, web, state, create, asked } = await loaders();
     const signer = await store.fetchSigner(BUILD, { by: null });
@@ -317,8 +307,6 @@ describe("fetch preparations in the loaders", () => {
     expect([signerOf(note(1)), signerOf(note(2))]).toEqual([ALICE_KEY, ALICE_KEY]);
   });
 
-  // Offered signers here name another account than the loaders' designation only to tell them apart: a need offers
-  // the signer the Store chose for the same designation.
   it("takes a signer offered while none is resolved, and keeps the resolved one after", async () => {
     const { store, calls, create, signerOf } = await loaders();
     const l = create(null);
@@ -338,7 +326,6 @@ describe("fetch preparations in the loaders", () => {
   });
 });
 
-// The key id a request was signed with: an RFC 9421 signature's keyid, else a draft-cavage signature's keyId.
 function keyIdOf(request: Request): string | undefined {
   const input = request.headers.get("signature-input");
   return input === null
@@ -354,7 +341,6 @@ const formOf = (request: Request) =>
 const mastodon47Get = (keyId: string) =>
   new RegExp(`^sig1=\\("@method" "@target-uri"\\);alg="rsa-v1_5-sha256";keyid="${keyId}";created=\\d+$`);
 
-// A local actor's document as a remote verifier reads it: its id, and the key it publishes.
 function publishedKey(keyId: string, pubkey: string): DocumentLoader {
   const owner = keyId.replace(/#.*$/, "");
   return (url) =>
@@ -371,8 +357,6 @@ function publishedKey(keyId: string, pubkey: string): DocumentLoader {
     });
 }
 
-// A remote that refuses draft-cavage, as one accepting only RFC 9421 would: `status` to a signed request without
-// Signature-Input, `fetch` for the rest. Every request is recorded.
 function refusingCavage(fetch: typeof globalThis.fetch, status = 401) {
   const requests: Request[] = [];
   const refusing = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -383,8 +367,7 @@ function refusingCavage(fetch: typeof globalThis.fetch, status = 401) {
   return { fetch: refusing, requests };
 }
 
-// Mastodon 4.7's double knock for signed fetches (NET-4, RES-6): a fetch answered 400 or 401 to its draft-cavage
-// signature is sent once more, signed with RFC 9421 by the same key; the loader's own rules are in test/loader.test.ts.
+// NET-4, RES-6.
 describe("the RFC 9421 retry (NET-4, RES-6)", () => {
   it.each([401, 400])(
     "fetches once more with RFC 9421 by the same key when draft-cavage is answered %i, which Fedify verifies",
@@ -438,8 +421,6 @@ describe("the RFC 9421 retry (NET-4, RES-6)", () => {
     );
   });
 
-  // The loaders of inbound processing: the retry asks the Store's domain policy (a ticket answers only the request
-  // with none before it) and charges the request's budget.
   it("asks the domain policy again before the retry and charges it to the request's budget", async () => {
     const store = await migratedStore();
     await setDomain(store, DOMAIN);
@@ -490,8 +471,6 @@ describe("the RFC 9421 retry (NET-4, RES-6)", () => {
     expect(await send({ ...follow, object: `${LOCAL}/ap/users/alice` })).toBe(202);
     const before = refusing.requests.length;
     web.serve(bob.uri, { ...bob.document, name: "Bob 2" });
-    // Naming its actor by URI, the Update fetches the actor's document whatever its key (one embedding the document
-    // fetches only for its key, test/inbox-actor-update.test.ts).
     const update = { "@context": AS, id: `${bob.uri}#updates/1`, type: "Update", actor: bob.uri, object: bob.uri };
     expect(await send(update)).toBe(202);
     expect(refusing.requests.slice(before).map((r) => [r.url, formOf(r)])).toEqual([

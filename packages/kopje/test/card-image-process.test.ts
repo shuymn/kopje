@@ -20,10 +20,6 @@ import { bytes, pngWithChunk } from "./media-helpers";
 import { exifOrientation } from "./remote-media-fixtures";
 import { decodeFixture, encodeWebp, rgba } from "./webp-fixtures";
 
-// One claim's steps after its fetch (federation/card-images.ts processCardImage, I4-I15), over the local Images
-// binding and over fakes of it.
-
-// Hooks that record the admissions; `starts` answers admission #2 in turn (then 'ok').
 const hooks = (
   overrides: Partial<CardImageHooks> = {},
   starts: ("ok" | "budget" | "lost")[] = [],
@@ -49,7 +45,6 @@ const formats = (binding: { outputs: OutputCall[] }) => binding.outputs.map((cal
 describe("the target size", () => {
   it("keeps an image of at most CARD_IMAGE_PIXELS, and floors a larger one into a square box", () => {
     expect(cardImageTarget({ width: 480, height: 480 })).toBeNull();
-    // A square, whichever way the image turns: Images applies Exif orientation before it resizes.
     expect(cardImageTarget({ width: 1200, height: 500 })).toEqual({ width: 743, height: 743 });
     expect(cardImageTarget({ width: 500, height: 1200 })).toEqual({ width: 743, height: 743 });
     // Mastodon's round would ask for 744 × 310 = 230,640 pixels.
@@ -65,12 +60,10 @@ describe("the target size", () => {
       const target = cardImageTarget({ width: w!, height: h! })!;
       const [long, short] = [Math.max(w!, h!), Math.min(w!, h!)];
       expect(target.width, `${w}x${h}`).toBe(target.height);
-      // Scaled to the square, the image's own pixels: its long edge at the side, its short edge in proportion.
       expect((target.width * target.width * short) / long, `${w}x${h}`).toBeLessThanOrEqual(CARD_IMAGE_PIXELS);
       expect(target.width).toBeLessThanOrEqual(long);
       expect(target.width).toBeGreaterThanOrEqual(1);
     }
-    // The decode bound: the box plus one line of the longer edge Images may round up, for edges up to 31,744.
     expect(CARD_IMAGE_PIXELS + 31_744).toBe(CARD_DECODE_PIXELS);
     expect(CARD_DECODE_PIXELS * 4).toBe(1_048_576);
   });
@@ -80,7 +73,6 @@ describe("processCardImage over the local binding", () => {
   it("asks for 743 × 743 for a 1,200 × 500 image and stores what fits it, reading its input without a copy", async () => {
     const input = await encodeWebp(1200, 500);
     const before = input.byteLength;
-    // The local binding, its transforms recorded.
     const transforms: ImageTransform[] = [];
     const recording = {
       info: (stream: ReadableStream<Uint8Array>) => env.IMAGES.info(stream),
@@ -101,7 +93,6 @@ describe("processCardImage over the local binding", () => {
     const h = hooks();
     const local = localRgba(recording);
     const result = await processCardImage(imagesCodec(local.binding), box, h);
-    // Both outputs: the same original bytes and transformation, one charge right before each.
     expect(transforms).toEqual([
       { width: 743, height: 743, fit: "scale-down" },
       { width: 743, height: 743, fit: "scale-down" },
@@ -117,20 +108,16 @@ describe("processCardImage over the local binding", () => {
     if (result.kind !== "encoded") {
       throw new Error(`not encoded: ${JSON.stringify(result)}`);
     }
-    // The local binding fits 743 × 310 in the box; Images may round the short edge up by one (CARD_DECODE_PIXELS).
     expect(result.width).toBeLessThanOrEqual(743);
     expect(result.height).toBeLessThanOrEqual(310);
     expect(result.width * result.height).toBeLessThanOrEqual(CARD_DECODE_PIXELS);
     expect(webpSize(result.bytes)).toEqual({ width: result.width, height: result.height });
     expect(result.bytes.byteLength).toBeLessThanOrEqual(CARD_IMAGE_OUTPUT_LIMIT);
     expect(result).toMatchObject({ stop: false });
-    // The blurhash is of the stored image's own pixels at its header's size.
     expect(result.blurhash).toBe(imageBlurhash(await decodeFixture(result.bytes)));
     expect(result.blurhash).toHaveLength(36);
     expect(storedBlurhash(result.blurhash)).toBe(result.blurhash);
     expect(box.bytes).toBeNull();
-    // The stream path: the binding read the caller's bytes without detaching them, three times (info and the two
-    // outputs).
     expect(input.byteLength).toBe(before);
   });
 
@@ -152,7 +139,6 @@ describe("processCardImage over the local binding", () => {
   });
 
   it("stores an Exif-rotated image at its full card size, turned", async () => {
-    // 1,200 x 500, turned 90 degrees clockwise for display (Orientation 6): 500 x 1,200 as shown.
     const wide = await imagesCodec(env.IMAGES).encode(await encodeWebp(1200, 500), { format: "image/png" });
     const rotated = pngWithChunk(wide, "eXIf", exifOrientation(6).subarray(6));
     const result = await processCardImage(imagesCodec(localRgba().binding), { bytes: rotated }, hooks());
@@ -229,7 +215,6 @@ describe("the transitions of processCardImage", () => {
       });
       expect(h.calls).toEqual(["admit"]);
     }
-    // At the limits: CARD_IMAGE_MATRIX_LIMIT pixels, and a GIF of CARD_GIF_MATRIX_LIMIT.
     expect([CARD_IMAGE_MATRIX_LIMIT, CARD_GIF_MATRIX_LIMIT]).toEqual([4096 * 4096, 960 * 960]);
     for (const [body, info] of [
       [input, { format: "image/webp", width: 4096, height: 4096 }],
@@ -253,7 +238,6 @@ describe("the transitions of processCardImage", () => {
       reason: "quota",
       stop: true,
     });
-    // The output's info() is an Images call too.
     const output = await encodeWebp(64, 48);
     expect(await run(imagesCodec(fakeBinding({ info: WEBP, output, outputInfoFail: 9422 })), input)).toEqual({
       kind: "unattempted",
@@ -305,7 +289,6 @@ describe("the transitions of processCardImage", () => {
         return transformer;
       },
     } as unknown as ImagesBinding;
-    // The deadline passes once the output's stream has ended: the read that ends it is given up.
     const h = hooks({ guard: (work) => (done ? Promise.reject(new DeadlinePassed()) : work()) });
     expect(await run(imagesCodec(binding), input, h)).toEqual({ kind: "unattempted", reason: "deadline", stop: true });
     expect(infos).toBe(1);
@@ -389,8 +372,6 @@ describe("the transitions of processCardImage", () => {
   });
 
   it("the RGBA output is of the same input and transformation as the WebP, read at its header size", async () => {
-    // A 1,200 × 500 source asks for 743 × 309; the binding answers a 200 × 100 WebP, whose header size the RGBA is
-    // read at and the blurhash fitted from, not the target's.
     const input = await encodeWebp(64, 48);
     const output = await encodeWebp(200, 100);
     const info = { format: "image/webp", width: 1200, height: 500 };
@@ -408,7 +389,6 @@ describe("the transitions of processCardImage", () => {
     expect(binding.outputs[1]!.input).toEqual(input);
     expect(binding.outputs[0]!.input).toEqual(input);
     expect(box.bytes).toBeNull();
-    // Shorter or longer than 4 × 200 × 100 bytes: the image is kept without a blurhash.
     for (const length of [80_000 - 4, 80_000 + 4]) {
       const padded = new Uint8Array(length);
       padded.set(new Uint8Array(pixels.buffer).subarray(0, Math.min(length, 80_000)));
@@ -475,7 +455,6 @@ describe("the transitions of processCardImage", () => {
     expect(pulled).toBeLessThanOrEqual(length + 2 * chunk);
     await expect(read(new Uint8Array(length + 1))).rejects.toThrow("output is past its byte limit");
     await expect(read(new Uint8Array(length - 1))).rejects.toThrow("rgba output is not of the image size");
-    // Exactly 4 × w × h: a view over the one read buffer of 4 × w × h + 1 bytes.
     const exact = await read(new Uint8Array(length).fill(7));
     expect(exact.data.byteLength).toBe(length);
     expect(exact.data.buffer.byteLength).toBe(length + 1);
@@ -508,7 +487,6 @@ describe("the transitions of processCardImage", () => {
   });
 
   it("computes the blurhash from the raw RGBA pixels as Images answers them", async () => {
-    // 4 × 2: the left half opaque red, the right half opaque blue, row-major with no header or padding.
     const raw = new Uint8Array(4 * 2 * 4);
     for (let at = 0; at < raw.length; at += 4) {
       raw.set((at / 4) % 4 < 2 ? [255, 0, 0, 255] : [0, 0, 255, 255], at);
@@ -525,8 +503,6 @@ describe("the transitions of processCardImage", () => {
   it("a guard that gives up on the RGBA output or its read is unattempted and stops the round", async () => {
     const input = await encodeWebp(64, 48);
     const output = await encodeWebp(64, 48);
-    // Gives up on the first guarded call after admission #2's second answer (the RGBA output()), or on the one after
-    // it (the RGBA output's first read).
     for (const skip of [0, 1]) {
       const binding = fakeBinding({ info: WEBP, output, rgba: new Uint8Array(64 * 48 * 4) });
       let starts = 0;
@@ -536,7 +512,6 @@ describe("the transitions of processCardImage", () => {
           starts++;
           return Promise.resolve("ok");
         },
-        // As within() gives up: the work started is left to settle on its own.
         guard: (work) => {
           if (starts === 2 && after++ === skip) {
             work().catch(() => {});
@@ -567,7 +542,6 @@ describe("the blurhash (Mastodon BlurhashTranscoder)", () => {
     const hash = imageBlurhash({ data: rgba(743, 309), width: 743, height: 309 });
     expect(hash).toHaveLength(36);
     expect(storedBlurhash(hash)).toBe(hash);
-    // A small image is not resampled.
     const small = { data: rgba(10, 10), width: 10, height: 10 };
     expect(fitRgba(small)).toBe(small);
   });

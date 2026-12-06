@@ -47,11 +47,7 @@ import { quoteAccept, quoting } from "./quote-helpers";
 import { rowsRead, watchedCursor } from "./read-helpers";
 import { seedReceipts } from "./status-helpers";
 
-// RES-6, VIS-1, VIS-3, ID-7: a local status's DELETE (statuses.ts deleteStatus) records its Delete over a snapshot,
-// hides the status and removes what it alone shows, each within a bound, then its job (inbox.ts deleteStatusBatch)
-// stages the Delete's targets while what they are read from stays, withdraws its local boosts and deletes the rest in
-// batches of at most PURGE_BATCH rows. Nobody sees the status from the DELETE on, and no producer records content
-// about it after its Delete.
+// RES-6, VIS-1, VIS-3, ID-7.
 
 const PRESENT = { origin: "https://kopje.test" };
 const ENCODER = new TextEncoder();
@@ -59,11 +55,8 @@ const ENCODER = new TextEncoder();
 const count = async (store: StoreStub, query: string, ...params: SqlStorageValue[]) =>
   (await sql<{ n: number }>(store, `SELECT count(*) AS n FROM (${query})`, ...params))[0]!.n;
 
-// The bytes JSON writes for the string `value`, without its quotes.
 const escaped = (value: string) => ENCODER.encode(JSON.stringify(value)).length - 2;
 
-// A URI of exactly `limit` JSON-escaped UTF-8 bytes, `prefix` then NUL characters (six escaped bytes each, one raw) and
-// astral ones (four bytes either way), then ASCII: its raw bytes and code units within `limit` too.
 function boundedUri(prefix: string, limit: number): string {
   let uri = prefix;
   for (let i = 0; i < 64 && escaped(`${uri}\u0000`) <= limit; i++) {
@@ -82,8 +75,6 @@ async function credential(t: Setup, as: "alice" | "dave" = "alice") {
   return { tokenHash: await sha256Hex(t.tokens[as]), scope: "write:statuses" as const, now: NOW };
 }
 
-// alice's DELETE of `id` as a Store operation in its own transaction: its answer, the rows it wrote (total_changes())
-// and its time.
 async function deleted(
   t: Setup,
   id: string,
@@ -111,9 +102,6 @@ async function deleted(
   });
 }
 
-// The Delete's envelope as stored, at its maxima: its status's uri three times (the activity id, the Tombstone and its
-// atomUri), its author's actor id twice (actor, and the followers collection in cc) and MAX_DELETE_NAMED actor ids in
-// cc, each at its bound in JSON-escaped UTF-8 bytes (identity-bounds.ts), and the status's id twice (18 bytes each).
 const ENVELOPE_BYTES =
   ENCODER.encode(
     JSON.stringify(
@@ -130,20 +118,7 @@ const ENVELOPE_BYTES =
   3 * STATUS_URI_LIMIT +
   (2 + MAX_DELETE_NAMED) * ACTOR_URI_LIMIT;
 
-// The rows a DELETE of an original writes at most (RES-6), at every input's maximum: the streaming capture (an event,
-// a tombstone and 256 viewers), DELETE_SUPERSEDES earlier activities superseded (an update and a delete each, and the
-// end of the staging of one still staging, which only an import holds: outbound_activities_staging_ended), the
-// intent, the hide and the account's last status (its trigger), the card, trend row, review, author's pin and poll
-// (its end and the revision that end writes, polls_revision of migration 0100_poll_refresh), its own quote (the quote,
-// its withdrawn copy written by the hide's trigger, migration 0091_live_local_quotes, its target's count, Kopje's
-// revocation and its streaming journal row, stream_quote_state), MAX_STATUS_TAGS hashtags, MAX_STATUS_MEDIA media, the
-// two counts and the job.
-// The signed Delete of a public or unlisted status as stored (activities.ts signedDeleteEnvelope), at its maxima, over
-// a skeleton whose status uri and actor id are the short canonical U and A: its status's uri three times (the activity
-// id, the Tombstone and its atomUri), its author's actor id three times (actor, the signature's creator and the
-// followers collection in the addressing's cc), MAX_DELETE_NAMED actor ids in the addressing's cc, and a signatureValue
-// of SIGNATURE_VALUE_MAX characters; a canonical id's JSON-escaped bytes are its raw ones (URL serializing
-// percent-encodes the rest). The activity alone is what a forwarder's FORWARD_BODY_MAX judges.
+// RES-6: the rows a DELETE of an original writes at most.
 const U = "https://u.test/";
 const A = "https://a.test/";
 const SIGNED_SKELETON = (() => {
@@ -179,7 +154,6 @@ const SIGNED_ENVELOPE_BYTES = (signatureValue: number) =>
   MAX_DELETE_NAMED * ACTOR_URI_LIMIT +
   signatureValue;
 
-// A canonical URL of exactly `limit` bytes: `prefix`, then ASCII letters.
 function canonicalUri(prefix: string, limit: number): string {
   const uri = prefix + "a".repeat(limit - prefix.length);
   expect(new URL(uri).href).toBe(uri);
@@ -193,9 +167,6 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
   it("stores its envelope within its derived bound, the identities at their bound at the worst escaping", async () => {
     const t = await setup();
     const status = await localStatus(t, { status: "bounded", poll: { options: ["a", "b"], expires_in: 600 } });
-    // alice's actor id, the status's uri and MAX_DELETE_NAMED mentioned accounts' actor ids at their bound, with NUL
-    // and astral characters, as an import may store them; more mentions than it names, silent ones among them. Such
-    // an actor id is not canonical, so the Delete is unsigned (activities.ts deleteSigning).
     await sql(
       t.store,
       "UPDATE accounts SET uri = ? WHERE id = ?",
@@ -228,9 +199,7 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
       `SELECT length(CAST(body AS BLOB)) AS bytes, json_array_length(body, '$.activity.cc') AS cc
 			FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Delete'`,
     );
-    // Every identity at its bound and MAX_DELETE_NAMED of them named: the derived figure, exactly.
     expect(body).toEqual({ bytes: ENVELOPE_BYTES, cc: 1 + MAX_DELETE_NAMED });
-    // The mentions past MAX_DELETE_NAMED, and the silent ones, each get a copy of their own when it is staged.
     await settle(t.store);
     const personal = await sql<{ addressee: string }>(
       t.store,
@@ -243,9 +212,6 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
   it("stores a signed Delete within its derived bound, sent within FORWARD_BODY_MAX to the inboxes its unsigned form reaches", async () => {
     const t = await setup();
     const status = await localStatus(t, { status: "bounded", poll: { options: ["a", "b"], expires_in: 600 } });
-    // At their caps: alice's actor id (ACTOR_URI_LIMIT) and the status's uri (STATUS_URI_LIMIT), canonical so that the
-    // Delete is signed; MAX_DELETE_NAMED named mentions whose actor ids are at ACTOR_URI_LIMIT at the worst escaping,
-    // 10 more not named, 10 silent; a poll; the fixture key's signature (RSA-4096, 684 characters).
     const actorUri = canonicalUri("https://kopje.test/", ACTOR_URI_LIMIT);
     await sql(t.store, "UPDATE accounts SET uri = ? WHERE id = ?", actorUri, ALICE);
     const uri = canonicalUri("https://kopje.test/ap/o/", STATUS_URI_LIMIT);
@@ -272,7 +238,6 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
       status.id,
     );
     expect(silent).toHaveLength(10);
-    // The targets of the unsigned Delete, as audienceTargets finds them over the same snapshot.
     const named = mentioned.slice(0, MAX_DELETE_NAMED);
     const unsigned = await runInDurableObject(t.store, (_instance, state) => {
       const db = new Db(state.storage.sql);
@@ -290,7 +255,6 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
 				json_extract(body, '$.immutable') AS immutable
 			FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Delete'`,
     );
-    // The derived figures, exactly, at the fixture's signature; and their maxima within FORWARD_BODY_MAX.
     expect(body).toEqual({
       bytes: SIGNED_ENVELOPE_BYTES(684),
       activity: SIGNED_ACTIVITY_BYTES(684),
@@ -298,7 +262,6 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
       immutable: 1,
     });
     expect(SIGNED_ACTIVITY_BYTES(SIGNATURE_VALUE_MAX)).toBeLessThanOrEqual(FORWARD_BODY_MAX);
-    // It names no recipient: no mention's actor id, a silent one or not.
     const [stored] = await sql<{ activity: string }>(
       t.store,
       "SELECT json_extract(body, '$.activity') AS activity FROM outbound_activities WHERE retracts = 1",
@@ -337,8 +300,6 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
       short!,
     );
     expect((await deleted(t, mentioning.id)).answer).toBe("ok");
-    // The status is public: its signed Delete names Public alone, and its copies are placed by the addressing it
-    // records.
     const [named] = await sql<{ cc: string; to: string }>(
       t.store,
       `SELECT json_extract(body, '$.addressing.cc') AS cc, json_extract(body, '$.activity.to') AS "to"
@@ -351,8 +312,7 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
     expect(await retractionInboxes(t.store, mentioning.uri, "Delete")).toEqual(
       new Set(["https://m1.example/users/u/inbox", "https://m2.example/inbox"]),
     );
-    // An imported status whose uri is past STATUS_URI_LIMIT records no Delete (VIS-3, an accepted limit): it is
-    // hidden and removed all the same.
+    // An imported status whose uri is past STATUS_URI_LIMIT records no Delete (VIS-3, an accepted limit).
     const imported = await localStatus(t, { status: "imported" });
     await sql(
       t.store,
@@ -370,13 +330,6 @@ describe("the Delete of a local status (VIS-3, RES-6)", () => {
   });
 });
 
-// The worst converted local status at once: every child past its native bound (mentions, hashtags with more featured
-// hashtags than the writer allows, media, edits, pins, filters), favourites with their tracked Like ids, notifications
-// of many senders with one holding all MAX_PUSH_BACKLOG pushes, remote boosts and a local boost, receipts staged over
-// more than one call, a voter in no other part of its audience, replies, near-exhausting authorized quotes of it, an
-// accepted quote of its own, conversations, a trend row, a review and a card, earlier activities about it past
-// DELETE_SUPERSEDES with delivered, leased, exposed and given-up rows, and every streaming subscription. `retractions`
-// of it still staging (an import's).
 async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
   const bob = await mastodonActor(t.web, "bob");
   await followed(t, bob, DAVE);
@@ -404,8 +357,6 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
 		SELECT ?, id, CASE WHEN id > '600000000000000220' THEN 1 ELSE 0 END FROM accounts WHERE id GLOB '6*'`,
     id,
   );
-  // 150 hashtags, more than MAX_STATUS_TAGS; alice features 12 of them (more than MAX_FEATURED_TAGS), 6 past the first
-  // hundred by name, and t000 and t149 are also on her other status.
   await sql(
     t.store,
     `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 149)
@@ -420,7 +371,6 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
 		WHERE i < 6 OR i >= 144`,
     ALICE,
   );
-  // Eight local uploads, four shown and four an edit dropped; 120 edits.
   await sql(
     t.store,
     `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 7)
@@ -435,7 +385,6 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
 		INSERT INTO status_edits (status_id, content, created_at) SELECT ?, 'v' || i, '2026-10-12T00:00:00.000Z' FROM n`,
     id,
   );
-  // alice's pin and dave's (an import's), 60 filters of dave's naming it.
   await sql(t.store, "INSERT INTO status_pins (account_id, status_id) VALUES (?1, ?3), (?2, ?3)", ALICE, DAVE, id);
   await sql(
     t.store,
@@ -448,7 +397,6 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
     `INSERT INTO filter_statuses (id, filter_id, status_id) SELECT printf('3%017d', rowid), id, ? FROM filters`,
     id,
   );
-  // 30 favourites, four tracked Like ids each; 300 notifications from as many senders, and one holding every push.
   await sql(
     t.store,
     "INSERT INTO favourites (account_id, status_id) SELECT id, ? FROM accounts WHERE id GLOB '6*' AND id <= '600000000000000030'",
@@ -488,7 +436,6 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
     NOW,
     NOW,
   );
-  // 40 remote boosts; dave's boost, which his remote follower received; five remote replies.
   const boosters = await remoteAccountsAt(t.store, "4", "b", 40);
   await sql(
     t.store,
@@ -515,10 +462,8 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
     id,
     status.uri,
   );
-  // A voter in no other part of its audience.
   await remoteAccountsAt(t.store, "1", "v", 1);
   await sql(t.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, '100000000000000001', 0)", id);
-  // 400 accepted quotes of it with Kopje's authorization, by as many remote authors; its own accepted quote of dave's.
   const quoters = await remoteAccountsAt(t.store, "3", "q", 400);
   await sql(
     t.store,
@@ -544,7 +489,6 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
     daves.id,
     DAVE,
   );
-  // Ten conversations of dave's holding it; its trend row, review and card.
   await sql(
     t.store,
     `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9)
@@ -571,9 +515,7 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
 		VALUES (?, 'https://link.example/', 0, 1, 'a link', 0)`,
     id,
   );
-  // The retractions still staging, recorded before the Updates: the request supersedes them.
   await seedStagingRetractions(t.store, retractions, ALICE, status.uri, "Delete");
-  // DELETE_SUPERSEDES + 1 earlier Updates about it, each with a row in another state (and exposed).
   await sql(
     t.store,
     `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -594,9 +536,7 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
 		FROM outbound_activities WHERE object_uri = ? AND json_extract(body, '$.activity.type') = 'Update'`,
     status.uri,
   );
-  // Receipts past what one staging call writes (a chunk per row), so its staging spans calls.
   await seedReceipts(t.store, id, ALICE, PURGE_BATCH * TARGET_CHUNK_SIZE + 1);
-  // Every streaming subscription.
   await sql(
     t.store,
     `INSERT INTO stream_subscriptions (account_id, stream_key, sockets)
@@ -610,9 +550,6 @@ async function worst(t: Setup, retractions = DELETE_SUPERSEDES - 1) {
 
 describe("a local status deleted at every bound at once (RES-6)", () => {
   it("writes exactly REQUEST_ROWS with every term at its maximum", async () => {
-    // worst's status with DELETE_SUPERSEDES retractions still staging and its Create superseded already, so the
-    // request supersedes three rows each (SUPERSEDE_ROWS), and 256 viewers to capture: alice and dave, and 254 accounts
-    // on `public` that may see it (a tombstone with them).
     const t = await setup();
     const w = await worst(t, DELETE_SUPERSEDES);
     await sql(
@@ -642,7 +579,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
   it("writes the request within its derived rows, each batch within PURGE_BATCH, and reaches every receiver", async () => {
     const t = await setup();
     const w = await worst(t);
-    // The inboxes earlier activities about it went or may go to, in every state, its Create's among them.
     const earlier = await sql<{ inbox: string }>(
       t.store,
       `SELECT DISTINCT d.inbox_url AS inbox FROM outbound_activities o JOIN deliveries d ON d.activity_id = o.id
@@ -654,7 +590,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
     expect(answer).toBe("ok");
     expect(wrote).toBeLessThanOrEqual(REQUEST_ROWS);
     console.info({ event: "local-delete.request", wrote, bound: REQUEST_ROWS, ms: Math.round(ms) });
-    // The hide and what it alone showed: at once.
     expect(await sql(t.store, "SELECT withdrawn, visibility, content FROM statuses WHERE id = ?", w.id)).toEqual([
       { withdrawn: 1, visibility: "direct", content: "" },
     ]);
@@ -666,8 +601,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
       { quotes_count: 0 },
     ]);
     expect(await count(t.store, "SELECT 1 FROM media_attachments WHERE status_id IS NULL")).toBe(MAX_STATUS_MEDIA);
-    // Its DELETE superseded its Create and the retractions still staging (each staging ended, its intent dropped),
-    // DELETE_SUPERSEDES in all; the DELETE_SUPERSEDES + 1 Updates are left to its job.
     expect(
       await count(
         t.store,
@@ -687,8 +620,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
         "SELECT 1 FROM outbound_activities WHERE id IN (SELECT activity_id FROM retraction_stagings)",
       ),
     ).toBe(0);
-    // Those rows of the request: the Create's update (it keeps rows), and each retraction's update, staging end and
-    // drop.
     expect(1 + 3 * (DELETE_SUPERSEDES - 1)).toBeLessThanOrEqual(SUPERSEDE_ROWS);
     const [job] = await sql<{ bound: string }>(
       t.store,
@@ -697,7 +628,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
     );
     expect(job!.bound).toBe(new Date(NOW + DETACHED_GRACE_MS).toISOString());
 
-    // The job: each batch within PURGE_BATCH, its Delete staged over more than one call.
     let staging = 0;
     const taken = await batches(t.store, w.id, async () => {
       const [intent] = await sql<{ staged: string | null }>(
@@ -714,10 +644,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
     expect(await count(t.store, "SELECT 1 FROM statuses WHERE id = ? OR reblog_of_id = ?", w.id, w.id)).toBe(0);
     expect(await count(t.store, "SELECT 1 FROM inbound_jobs WHERE kind = 'delete' AND done_at IS NULL")).toBe(0);
 
-    // Its Delete reaches every receiver, as durable identities: the followers, the receipts, the earlier activities'
-    // rows in every state, the mentions (the named at their shared inbox, the rest with a copy of their own), the
-    // remote boosters, the quoters and the parent's author (each named nowhere, so each with a copy of its own) and the
-    // voter (at its shared inbox, as a follower).
     const targets = await retractionInboxes(t.store, w.status.uri, "Delete");
     const expected = new Set([
       ...Array.from({ length: 5 }, (_, i) => `https://f${i + 1}.example/inbox`),
@@ -733,8 +659,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
     ]);
     expect([...expected].filter((inbox) => !targets.has(inbox))).toEqual([]);
     expect([...targets].filter((inbox) => !expected.has(inbox))).toEqual([]);
-    // One Undo of dave's boost; the media its DELETE did not show, given the job's bound; the featured hashtags counted
-    // again; every earlier activity superseded; Kopje's 400 authorizations of quotes of it retired with its own.
     expect(
       await count(
         t.store,
@@ -777,7 +701,6 @@ describe("a local status deleted at every bound at once (RES-6)", () => {
   }, 300_000);
 });
 
-// An API request as `as`, with a JSON body.
 async function api(t: Setup, method: string, path: string, body?: unknown, as: "alice" | "dave" = "alice") {
   const init = body === undefined ? { method } : json(body, { method });
   const response = await t.request(path, bearer(t.tokens[as], init));
@@ -789,8 +712,6 @@ async function api(t: Setup, method: string, path: string, body?: unknown, as: "
 }
 
 describe("who the Delete reaches (VIS-3)", () => {
-  // A delivered Update leaves no receipt and the row goes, and a removed poll's voters are not read: only the
-  // receipt its delivery records once the status is withdrawn keeps that inbox a target of the Delete, staged later.
   it("reaches an inbox an Update alone was delivered to before the Delete was staged, and one a Create was", async () => {
     const t = await setup();
     await remoteAccountsAt(t.store, "1", "v", 1);
@@ -807,7 +728,6 @@ describe("who the Delete reaches (VIS-3)", () => {
       "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, '100000000000000001', 0)",
       status.id,
     );
-    // The poll's Update goes to its voter alone; the Create to the follower, who then leaves.
     await sql(
       t.store,
       "UPDATE polls SET update_due_at = ? WHERE status_id = ?",
@@ -823,7 +743,6 @@ describe("who the Delete reaches (VIS-3)", () => {
       "https://v1.example/inbox",
     ]);
     await sql(t.store, "DELETE FROM follows WHERE account_id = ?", follower!);
-    // The poll goes before the delete (an edit's removal), so its voters are none.
     await sql(t.store, "UPDATE polls SET removed = 1, generation = generation + 1 WHERE status_id = ?", status.id);
     expect((await deleted(t, status.id)).answer).toBe("ok");
     for (const delivery of claim.deliveries) {
@@ -838,7 +757,6 @@ describe("who the Delete reaches (VIS-3)", () => {
       );
       expect(done.status).toBe("delivered");
     }
-    // The voter's row is gone, and with it every other evidence of what it holds.
     expect(await count(t.store, "SELECT 1 FROM deliveries WHERE inbox_url = 'https://v1.example/inbox'")).toBe(0);
     await settle(t.store);
     expect(await retractionInboxes(t.store, status.uri, "Delete")).toEqual(
@@ -846,7 +764,6 @@ describe("who the Delete reaches (VIS-3)", () => {
     );
   });
 
-  // A private status's followers are in its audience, but only a public or unlisted one reaches beyond them.
   it("reaches a parent's remote author only from a public or unlisted reply", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -868,7 +785,6 @@ describe("who the Delete reaches (VIS-3)", () => {
 });
 
 describe("writes refused once the status is withdrawn (ID-7, VIS-28)", () => {
-  // A pending quote of alice's ends with her status's hide, and its quoted author's late Accept applies nothing.
   it("ignores a late Accept of a deleted status's pending quote, and records no Update after its Delete", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -891,12 +807,10 @@ describe("writes refused once the status is withdrawn (ID-7, VIS-28)", () => {
     const updates = () =>
       count(t.store, "SELECT 1 FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Update'");
     const before = await updates();
-    // The Accept reaches the inbox while the status is still stored (withdrawn): it changes nothing.
     expect(await sql(t.store, "SELECT withdrawn FROM statuses WHERE id = ?", gone.id)).toEqual([{ withdrawn: 1 }]);
     const stamp = `${bob.uri}/quote_authorizations/gone`;
     expect(await t.post(bob, quoteAccept(bob, gone.uri, stamp))).toBe(202);
     expect(await updates()).toBe(before);
-    // The same Accept of the live quote applies, and records its Update.
     expect(await t.post(bob, quoteAccept(bob, live.uri, `${bob.uri}/quote_authorizations/live`))).toBe(202);
     expect(await updates()).toBe(before + 1);
     expect(await states()).toEqual([
@@ -913,7 +827,6 @@ describe("writes refused once the status is withdrawn (ID-7, VIS-28)", () => {
     const pollOf = async (id: string) =>
       (await sql<{ id: string }>(t.store, "SELECT status_id AS id FROM polls WHERE status_id = ?", id))[0]!.id;
     expect((await deleted(t, gone.id)).answer).toBe("ok");
-    // The row is there, withdrawn: each refusal below is the rule's, not a missing status's.
     expect(await sql(t.store, "SELECT withdrawn FROM statuses WHERE id = ?", gone.id)).toEqual([{ withdrawn: 1 }]);
     const answers = async (id: string) => ({
       show: (await api(t, "GET", `/api/v1/statuses/${id}`, undefined, "dave")).status,
@@ -956,7 +869,6 @@ describe("writes refused once the status is withdrawn (ID-7, VIS-28)", () => {
     expect(await writes()).toEqual(before);
     const second = await deleted(t, gone.id);
     expect([second.answer, second.wrote]).toEqual(["not_found", 0]);
-    // The same requests about the live status pass.
     expect(Object.values(await answers(live.id)).every((status) => status === 200)).toBe(true);
   });
 
@@ -981,7 +893,6 @@ describe("writes refused once the status is withdrawn (ID-7, VIS-28)", () => {
     expect(await sql(t.store, "SELECT replies_count, quotes_count FROM statuses WHERE id = ?", gone.id)).toEqual([
       { replies_count: 0, quotes_count: 0 },
     ]);
-    // A remote poll whose status's removal has begun, which dave voted in, ends with no notification.
     const polls: Record<string, string> = {};
     for (const name of ["withdrawn", "live"]) {
       const note = mastodonNote(bob);
@@ -1055,7 +966,6 @@ describe("reads while the removal runs (VIS-1, RES-7)", () => {
     const credential = { tokenHash: await sha256Hex(t.tokens.alice), scope: "read", now: NOW } as const;
     const read = () => rowsRead(t, homeTimeline, { credential, page: { limit: 20 }, present: PRESENT });
     const few = await read();
-    // 1,000 of alice's statuses deleted after those, their jobs not run yet: newer than the kept ones.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
@@ -1066,7 +976,6 @@ describe("reads while the removal runs (VIS-1, RES-7)", () => {
     const many = await read();
     const page = await api(t, "GET", "/api/v1/timelines/home?limit=20");
     console.info({ event: "local-delete.own-home", few, many, shown: (page.body as unknown as unknown[]).length });
-    // The window reads its own candidates and stops: the page is empty and links on past them.
     expect(page.body).toEqual([]);
     expect(page.link).toContain("max_id=");
     expect(many).toBeLessThan(few + 400);
@@ -1091,7 +1000,6 @@ describe("the job’s rounds (RES-5, RES-6)", () => {
     await batch(t.store, status.id);
     const left = await count(t.store, "SELECT 1 FROM status_edits");
     expect(left).toBeLessThan(1200);
-    // The next batch fails midway (its edits run from where the last one stopped): nothing of it stays.
     await sql(
       t.store,
       `CREATE TRIGGER fail_midway BEFORE DELETE ON status_edits WHEN OLD.content = 'v800'
@@ -1103,14 +1011,12 @@ describe("the job’s rounds (RES-5, RES-6)", () => {
         runInboundJobs.run(state.storage.sql, { now: NOW }, (fn) => state.storage.transactionSync(fn)),
       ),
     );
-    // The round commits, and nothing of the failed batch stays: its attempt is recorded, the job backs off.
     expect(failed).toMatchObject({ pending: false });
     expect(await count(t.store, "SELECT 1 FROM status_edits")).toBe(left);
     expect(
       await sql(t.store, "SELECT attempts, due_at FROM inbound_jobs WHERE kind = 'delete' AND key = ?", status.id),
     ).toEqual([{ attempts: 1, due_at: NOW + JOB_RETRY_DELAYS_MS[0]! }]);
     await sql(t.store, "DROP TRIGGER fail_midway");
-    // At its due time the rounds resume from what the last batch committed.
     for (let round = 0; round < 20; round++) {
       const at = NOW + JOB_RETRY_DELAYS_MS[0]!;
       if (!(await t.store.runInboundJobs(BUILD, { now: at })).pending) {
@@ -1148,7 +1054,6 @@ describe("the job’s rounds (RES-5, RES-6)", () => {
           present: PRESENT,
         }),
       );
-      // One left past DELETE_SUPERSEDES, which its job supersedes.
       expect(await count(t.store, "SELECT 1 FROM outbound_activities WHERE superseded = 0 AND retracts = 0")).toBe(1);
       await settle(t.store);
       expect(await count(t.store, "SELECT 1 FROM outbound_activities WHERE superseded = 0 AND retracts = 0")).toBe(0);
@@ -1166,8 +1071,6 @@ describe("the job’s rounds (RES-5, RES-6)", () => {
       ALICE,
     );
     const status = await localStatus(t, { status: "to many" });
-    // One step expanded at posting, one more by a claim whose completion is lost (its row stays leased until its lease
-    // ends), and targets of the Create still unexpanded when the Delete is recorded and staged.
     const lost = await runInDurableObject(t.store, (_instance, state) =>
       claimDeliveries.run(state.storage.sql, { now: NOW, leaseToken: "lost", limit: 1 }),
     );
@@ -1181,7 +1084,6 @@ describe("the job’s rounds (RES-5, RES-6)", () => {
 				WHERE json_extract(o.body, '$.activity.type') = 'Create'`,
       ),
     ).toBeGreaterThan(0);
-    // The delivery rounds' order, as sent: each claim, its rows confirmed, each delivered; the lost lease ends first.
     const sent = new Map<string, string[]>();
     for (let round = 0, now = NOW + 120_000; round < 200; round++) {
       const claim = await t.store.claimDeliveries(BUILD, { now, leaseToken: `round-${round}` });
@@ -1208,8 +1110,6 @@ describe("the job’s rounds (RES-5, RES-6)", () => {
 });
 
 describe("reads bounded by the inputs at their worst (RES-6, RES-7)", () => {
-  // The DELETE takes its first MAX_STATUS_TAGS hashtags by name off the index whatever their flag: an imported status
-  // with thousands of non-public hashtags before its public ones, or none public at all, costs it that window only.
   it("reads a window of MAX_STATUS_TAGS hashtags in the request, past a long non-public prefix", async () => {
     const reads: Record<string, number> = {};
     for (const [name, hidden, shown] of [
@@ -1240,19 +1140,11 @@ describe("reads bounded by the inputs at their worst (RES-6, RES-7)", () => {
       expect(await count(t.store, "SELECT 1 FROM status_tags")).toBe(0);
     }
     console.info({ event: "local-delete.tag-window", ...reads });
-    // Past the windows (its MAX_STATUS_TAGS, the answer's MAX_PRESENTED_TAGS), a longer prefix costs nothing.
     expect(reads["5,000 non-public"]).toBeLessThanOrEqual(reads["200 non-public"]! + 10);
     expect(reads["5,000 non-public, then public"]).toBeLessThanOrEqual(reads["200 non-public"]! + 10);
   }, 120_000);
 
-  // The request and every batch of the job read what the status holds, not what the Store holds: grown after ANALYZE
-  // by 20,000 statuses of another account (so neither the featured hashtag's recount nor the local booster's
-  // statuses_count, which read their account's statuses as posting does, is grown: accepted costs, docs/threat-model.md
-  // RES-6) with their own hashtags, mentions, alice's receipts and earlier activities about them, a DELETE
-  // and its job read at most 20 rows more each (a coarse regression threshold: a walk of the grown rows costs
-  // thousands). The status populates each branch measured: a mention, receipts, a hashtag its author features, a local
-  // and a remote boost, shown and dropped media, its own accepted quote and an accepted quote of it, its author's pin
-  // and another's, a card, a trend row and its review; the measured batches finish its removal.
+  // RES-6.
   it("reads no more in the request and its job after the Store grew past its statistics", async () => {
     const read = async (t: Setup, digit: string) => {
       const [bob, booster, quoter] = await remoteAccountsAt(t.store, digit, `m${digit}x`, 3);
@@ -1387,9 +1279,6 @@ describe("reads bounded by the inputs at their worst (RES-6, RES-7)", () => {
 });
 
 describe("the staging of the Delete before the cleanup (VIS-3)", () => {
-  // The first batch removes 499 pins of the status by imported accounts, which leaves it one row: too few for a chunk
-  // and the staging's update, so staging writes nothing, and the batch stops there; the cleanup after it would delete
-  // the receipt of the inbox X, and X would never get the Delete.
   it("stages the Delete before the receipts go, whatever the first batch left", async () => {
     const t = await setup();
     const status = await localStatus(t, { status: "pinned by many" });
@@ -1416,8 +1305,6 @@ describe("the staging of the Delete before the cleanup (VIS-3)", () => {
 });
 
 describe("a local Delete staged in part, dumped and restored (RES-5, OPS)", () => {
-  // The job's marker (the withdrawn row), its row with the media bound, the intent's staging position, its chunks and
-  // the receipts left round-trip a dump; the restored Store finishes the job with the targets of an uninterrupted run.
   it("finishes in the restored Store with the same targets", async () => {
     const run = async () => {
       const t = await setup();
@@ -1432,7 +1319,6 @@ describe("a local Delete staged in part, dumped and restored (RES-5, OPS)", () =
     const expected = await retractionInboxes(whole.t.store, whole.status.uri, "Delete");
 
     const { t, status } = await run();
-    // Batches until the Delete is staged in part.
     for (let n = 0; ; n++) {
       expect(n).toBeLessThan(20);
       await batch(t.store, status.id);

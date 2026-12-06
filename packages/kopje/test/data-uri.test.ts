@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { base64DataUriPayload, decodeRubyBase64 } from "../src/platform/data-uri";
 import { toHex } from "../src/platform/hex";
 
-// Paperclip's data URI pattern and Ruby's Base64.decode64 (src/platform/data-uri.ts). Every expected value was printed
-// by Ruby 2.6.10 (`ruby -rbase64`): the pattern's match group 2 and `Base64.decode64(payload).unpack1("H*")`. The
-// decoding's time over a value at the request's text bound: test/param-shapes.test.ts.
-
 describe("base64DataUriPayload", () => {
   it.each([
     ["data:image/png;base64,aGk=", "aGk="],
@@ -49,7 +45,6 @@ describe("decodeRubyBase64", () => {
     ["aG k\n=\t", "6869"],
     ["aG\u000bk", "6869"],
     ["aG\u0000k", "6869"],
-    // Both UTF-8 bytes of the NBSP are skipped, so the group goes on to `x`.
     ["aGk x", "686931"],
     ["aGkx\u{1F600}YQ", "68693161"],
     ["aGk==", "6869"],

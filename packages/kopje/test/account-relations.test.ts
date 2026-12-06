@@ -27,8 +27,7 @@ import {
   type User,
 } from "./status-helpers";
 
-// The account endpoints of Mastodon 4.5 that complete /api/v1/accounts: private notes, endorsements, removing a
-// follower, accounts by id, identity proofs and registration (closed), through the API.
+// The account endpoints of Mastodon 4.5 that complete /api/v1/accounts.
 
 const NOW_ISO = new Date(NOW).toISOString();
 
@@ -44,7 +43,6 @@ async function relationshipsOf(h: ApiHarness, user: User, id: string): Promise<R
   return body[0]!;
 }
 
-// An app token (no user) with the write scope.
 async function writeAppToken(h: ApiHarness): Promise<string> {
   const app = await registerApp(h, { scopes: "read write" });
   const response = await h.request(
@@ -72,13 +70,10 @@ describe("private notes", () => {
     const set = await relationship(h, alice, `/api/v1/accounts/${bob.id}/note`, { comment: " met at the park\n" });
     expect(set).toMatchObject({ status: 200, body: { id: bob.id, note: " met at the park\n", endorsed: false } });
     expect((await relationshipsOf(h, alice, bob.id)).note).toBe(" met at the park\n");
-    // Nobody else is shown it.
     expect((await relationshipsOf(h, carol, bob.id)).note).toBe("");
     expect((await relationshipsOf(h, bob, alice.id)).note).toBe("");
-    // The follow answer, any Relationship, carries it.
     expect((await relationship(h, alice, `/api/v1/accounts/${bob.id}/follow`)).body.note).toBe(" met at the park\n");
 
-    // The same note is not written again; a new one replaces it.
     const stamp = () =>
       sql<{ updated_at: string }>(h.store, "SELECT updated_at FROM account_notes WHERE target_account_id = ?", bob.id);
     await sql(h.store, "UPDATE account_notes SET updated_at = '2000-01-01T00:00:00.000Z'");
@@ -87,7 +82,6 @@ describe("private notes", () => {
     await relationship(h, alice, `/api/v1/accounts/${bob.id}/note`, { comment: "neighbour" });
     expect((await relationshipsOf(h, alice, bob.id)).note).toBe("neighbour");
 
-    // A blank comment, or none, deletes it.
     for (const body of [{ comment: " \n\t" }, {}, { comment: "" }]) {
       await relationship(h, alice, `/api/v1/accounts/${bob.id}/note`, { comment: "again" });
       expect((await relationship(h, alice, `/api/v1/accounts/${bob.id}/note`, body)).body.note).toBe("");
@@ -109,19 +103,17 @@ describe("private notes", () => {
       body: { error: `Validation failed: Comment is too long (maximum is ${MAX_NOTE_COMMENT} characters)` },
     });
     expect((await relationshipsOf(h, alice, bob.id)).note).toBe(longest);
-    // An unknown account is not found before the comment is judged.
     expect(
       await relationship(h, alice, "/api/v1/accounts/999999999999999999/note", { comment: `${longest}a` }),
     ).toEqual({ status: 404, body: { error: "Record not found" } });
-    // A token without write:accounts, or without a user, is refused.
     const read = await h.request(`/api/v1/accounts/${bob.id}/note`, bearer(await scopedToken(h, "read"), json({})));
     expect(read.status).toBe(403);
     const app = await h.request(`/api/v1/accounts/${bob.id}/note`, bearer(await writeAppToken(h), json({})));
     expect(app.status).toBe(422);
   });
 
-  // account_notes' CHECK counts as SQLite's length() does, up to the first U+0000, so the writer refuses a comment that
-  // starts with one before the write; Mastodon answers 500 to any U+0000 (docs/mastodon-deviations.md).
+  // SQLite's length() stops at the first U+0000, so the writer refuses a leading one; Mastodon answers 500 to any
+  // U+0000 (docs/mastodon-deviations.md).
   it("refuses a comment that starts with a NUL with 422, and keeps one with a NUL after its start as sent", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -148,7 +140,6 @@ describe("endorsements", () => {
     const refused = { status: 422, body: { error: `Validation failed: ${NOT_FOLLOWING}` } };
     expect(await relationship(h, alice, `/api/v1/accounts/${bob.id}/endorse`)).toEqual(refused);
     expect(await relationship(h, alice, `/api/v1/accounts/${alice.id}/endorse`)).toEqual(refused);
-    // A pending request is not a follow.
     await sql(h.store, "UPDATE accounts SET locked = 1 WHERE id = ?", carol.id);
     await follow(h, alice, carol.id);
     expect(await relationship(h, alice, `/api/v1/accounts/${carol.id}/pin`)).toEqual(refused);
@@ -158,7 +149,6 @@ describe("endorsements", () => {
       status: 200,
       body: { id: bob.id, following: true, endorsed: true },
     });
-    // Again, or by the other name, changes nothing.
     expect((await relationship(h, alice, `/api/v1/accounts/${bob.id}/pin`)).body.endorsed).toBe(true);
     expect(await pins(h)).toEqual([{ account_id: alice.id, target_account_id: bob.id }]);
     expect((await relationshipsOf(h, alice, bob.id)).endorsed).toBe(true);
@@ -170,7 +160,6 @@ describe("endorsements", () => {
     expect(await pins(h)).toEqual([]);
     await relationship(h, alice, `/api/v1/accounts/${bob.id}/endorse`);
     expect((await relationship(h, alice, `/api/v1/accounts/${bob.id}/unpin`)).body.endorsed).toBe(false);
-    // Unendorsing an account not endorsed answers its relationship.
     expect((await relationship(h, alice, `/api/v1/accounts/${carol.id}/unpin`)).status).toBe(200);
     for (const path of ["endorse", "unendorse", "pin", "unpin"]) {
       expect(await relationship(h, alice, `/api/v1/accounts/999999999999999999/${path}`)).toEqual({
@@ -201,7 +190,6 @@ describe("endorsements", () => {
     const newestFirst = [remote, ...others].toSorted().toReversed();
     expect(await ids(h, `/api/v1/accounts/${alice.id}/endorsements`)).toEqual(newestFirst);
 
-    // Pages of 2, by the endorsed account's id; the Link header continues them.
     const first = await h.request(`/api/v1/accounts/${alice.id}/endorsements?limit=2`);
     expect((await first.json<{ id: string }[]>()).map((a) => a.id)).toEqual(newestFirst.slice(0, 2));
     const link = first.headers.get("link") ?? "";
@@ -217,7 +205,6 @@ describe("endorsements", () => {
       newestFirst.slice(0, 2),
     );
 
-    // A suspended account, and a remote one being deleted, are left out (without_suspended).
     await sql(
       h.store,
       "UPDATE local_accounts SET suspended_at = '2026-01-01T00:00:00.000Z' WHERE account_id = ?",
@@ -226,16 +213,12 @@ describe("endorsements", () => {
     await sql(h.store, "UPDATE accounts SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?", remote);
     const shown = newestFirst.filter((id) => id !== others[0] && id !== remote);
     expect(await ids(h, `/api/v1/accounts/${alice.id}/endorsements`)).toEqual(shown);
-    // The same to a user, an app token (anonymous) and the owner's own list.
     const bob = await seedAccount(h.store, { username: "bob" });
     expect(await ids(h, `/api/v1/accounts/${alice.id}/endorsements`, await appToken(h))).toEqual(shown);
     expect(await ids(h, "/api/v1/endorsements", alice.token)).toEqual(shown);
-    // An account that endorses nothing lists nothing; an unknown one is not found.
     expect(await ids(h, `/api/v1/accounts/${bob}/endorsements`)).toEqual([]);
     expect((await getJson(h, "/api/v1/accounts/999999999999999999/endorsements")).status).toBe(404);
-    // A stale token is refused, as an optional token that is sent must be valid.
     expect((await getJson(h, `/api/v1/accounts/${alice.id}/endorsements`, "stale")).status).toBe(401);
-    // An unavailable account's endorsements are not listed, even to itself.
     await sql(
       h.store,
       "UPDATE local_accounts SET suspended_at = '2026-01-01T00:00:00.000Z' WHERE account_id = ?",
@@ -259,12 +242,10 @@ describe("endorsements", () => {
     expect((await all.json<{ id: string }[]>()).map((a) => a.id)).toEqual(others.toReversed());
     const page = await h.request("/api/v1/endorsements?limit=1", bearer(alice.token));
     expect(page.headers.get("link")).toContain(`max_id=${others[2]}`);
-    // limit as Rails' params hold it, the last value: unlimited when that is "0".
     const lastZero = await h.request("/api/v1/endorsements?limit=1&limit=0", bearer(alice.token));
     expect([lastZero.headers.get("link"), (await lastZero.json<unknown[]>()).length]).toEqual([null, 3]);
     const lastOne = await h.request("/api/v1/endorsements?limit=0&limit=1", bearer(alice.token));
     expect((await lastOne.json<unknown[]>()).length).toBe(1);
-    // read:accounts, with a user.
     expect((await h.request("/api/v1/endorsements")).status).toBe(401);
     expect((await h.request("/api/v1/endorsements", bearer(await scopedToken(h, "write")))).status).toBe(403);
     expect((await h.request("/api/v1/endorsements", bearer(await appToken(h)))).status).toBe(422);
@@ -290,8 +271,6 @@ describe("endorsements", () => {
     await follow(h, bob, alice.id);
     await relationship(h, bob, `/api/v1/accounts/${alice.id}/endorse`);
 
-    // An unfollow, the viewer's block, the other side's block, a removal from the other side's followers, a domain
-    // block's cleanup.
     await relationship(h, alice, `/api/v1/accounts/${bob.id}/unfollow`);
     await relationship(h, alice, `/api/v1/accounts/${carol.id}/block`);
     await relationship(h, dave, `/api/v1/accounts/${alice.id}/block`);
@@ -301,7 +280,6 @@ describe("endorsements", () => {
 
     await follow(h, alice, bob.id);
     expect((await relationshipsOf(h, alice, bob.id)).endorsed).toBe(false);
-    // Bob's endorsement of alice goes when alice removes him from her followers.
     await relationship(h, alice, `/api/v1/accounts/${bob.id}/remove_from_followers`);
     expect(await pins(h)).toEqual([]);
   });
@@ -333,7 +311,6 @@ describe("removing a follower", () => {
     await follow(h, carol, alice.id);
     const pending = await relationship(h, alice, `/api/v1/accounts/${carol.id}/remove_from_followers`);
     expect(pending.body).toMatchObject({ followed_by: false, requested_by: true });
-    // Nobody else's follow, and nothing for oneself or an account that does not follow.
     await follow(h, carol, bob.id);
     expect((await relationship(h, alice, `/api/v1/accounts/${alice.id}/remove_from_followers`)).status).toBe(200);
     expect((await relationship(h, bob, `/api/v1/accounts/${alice.id}/remove_from_followers`)).status).toBe(200);
@@ -345,7 +322,6 @@ describe("removing a follower", () => {
       status: 404,
       body: { error: "Record not found" },
     });
-    // write:follows.
     const read = await h.request(
       `/api/v1/accounts/${carol.id}/remove_from_followers`,
       bearer(await scopedToken(h, "read write:accounts"), json({})),
@@ -377,7 +353,6 @@ describe("removing a follower", () => {
         { followers: false, accounts: [far] },
       ],
     ]);
-    // The Reject withdraws the follow: it is a retraction, which also reaches what was delivered about it.
     expect(await sql(h.store, "SELECT retracts FROM outbound_activities")).toEqual([{ retracts: 1 }]);
     expect(await sql(h.store, "SELECT followers_count FROM accounts WHERE id = ?", alice.id)).toEqual([
       { followers_count: 0 },
@@ -405,7 +380,6 @@ describe("accounts by id", () => {
     const one = async (id: string) => (await getJson(h, `/api/v1/accounts/${id}`)).body;
     expect(body).toEqual([await one(far), await one(alice.id), await one(bob.id)]);
     expect(body[2]).toMatchObject({ id: bob.id, suspended: true });
-    // A stale token is not read, as for one account.
     expect((await getJson(h, `/api/v1/accounts?id[]=${far}`, "stale")).body).toEqual([await one(far)]);
     expect(await getJson(h, "/api/v1/accounts")).toEqual({ status: 200, body: [] });
   });
@@ -456,8 +430,6 @@ describe("identity proofs and registration", () => {
       return { status: response.status, body: await response.json() };
     };
     expect((await register()).status).toBe(401);
-    // doorkeeper_authorize! :write, :'write:accounts' first, then require_client_credentials!, then
-    // check_enabled_registrations.
     expect(await register(await scopedToken(h, "read"))).toEqual({
       status: 403,
       body: { error: "This action is outside the authorized scopes" },
@@ -520,8 +492,6 @@ describe("account batches with stale statistics (RES-7)", () => {
     }
   }, 60_000);
 
-  // The accounts' keys have MAX_BLOCK_LABELS labels, the longest a walk reads, or 40, which it reads from their last
-  // MAX_BLOCK_LABELS (audience.ts ruledSql): the same rows.
   it(`judges ${MAX_RELATIONSHIP_IDS} requested accounts' availability by key seeks, under 100 suspend blocks`, async () => {
     const eight = await relationshipReads(MAX_BLOCK_LABELS);
     const forty = await relationshipReads(40);
@@ -529,20 +499,16 @@ describe("account batches with stale statistics (RES-7)", () => {
   }, 240_000);
 });
 
-// The relationships of MAX_RELATIONSHIP_IDS accounts at their caps, with keys of `depth` labels: the rows read.
 async function relationshipReads(depth: number): Promise<number> {
   const h = await community(["alice"]);
   const { alice } = h.users;
   const tokenHash = await sha256Hex(alice.token);
   const LOCALS = 10;
   const REMOTES = MAX_RELATIONSHIP_IDS - LOCALS;
-  // `depth` labels; the actor id on another such host.
   const prefix = numberedLabels(depth);
   const deep = (i: number, name: string) => `${prefix}.${name}${i}.example`;
   const remote = (i: number) => String(400000000000000000n + BigInt(i));
   const requested: string[] = [];
-  // Left out: domain-covered by either key (0-2, 3), instance-suspended (10-12), being deleted (13-15), and
-  // suspended local accounts (the first three).
   const unavailable = new Set<string>();
   const settle = async () => {
     for (let i = 0; i < LOCALS; i++) {
@@ -637,10 +603,6 @@ async function relationshipReads(depth: number): Promise<number> {
     expect(detail).toMatch(/^SEARCH pr USING .*\(domain=\?\)( LEFT-JOIN)?$/);
   }
   expect(rows).toBe(before.plans[0]!.rows);
-  // Per requested account, each probe reading at most one row: its accounts row and its local_accounts row (2);
-  // domain coverage, for each of its two keys, the walk's and the match's seek of each suffix of 2 to 8 labels
-  // (2 x 7 x 2 = 28); and the relationship's edges: fo, fb, p, n, m, both blocks and the account row and two
-  // domain_blocks seeks of domain_blocking (10). Then the statement's one seek of the suspend blocks' index.
   expect(rows).toBeLessThanOrEqual(MAX_RELATIONSHIP_IDS * (2 + 2 * (MAX_BLOCK_LABELS - 1) * 2 + 10) + 1);
   return rows;
 }

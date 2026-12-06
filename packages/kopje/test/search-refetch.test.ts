@@ -18,12 +18,7 @@ import {
 } from "./inbox-status-helpers";
 import { quoting } from "./quote-helpers";
 
-// A search with resolve=true of a remote status Kopje already stores (docs/threat-model.md ID-7, VIS-30): the fetched
-// document is applied as its author's Update (storeFetchedStatus in src/domain/remote-statuses.ts), as Mastodon
-// 4.7.5's ResolveURLService hands it to FetchRemoteStatusService, which turns a stored status's Create into an Update
-// (fetch_remote_status_service.rb:48), under the Update's version rules; a 404 keeps and answers the stored status, a
-// 410 keeps it and answers nothing (resolve_url_service.rb:38-61). /authorize_interaction shares the path:
-// test/interaction.test.ts.
+// ID-7, VIS-30.
 
 const at = (minutes: number) => new Date(Date.parse("2026-10-11T12:00:00Z") + minutes * 60_000).toISOString();
 
@@ -48,7 +43,6 @@ const poll = (cats: number) => ({
   oneOf: choices(cats),
 });
 
-// bob's `note`, served and stored by alice's search; bob has no local follower, so no Update reaches this instance.
 async function stored(extra: Record<string, unknown> = {}) {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -82,7 +76,6 @@ describe("search of a stored status applies the served document as an Update", (
     expect(history.body.map((version) => version.content)).toEqual([note.content, "<p>edited</p>"]);
   });
 
-  // #1655: the poll is marked fetched at the Store's time, as by a delivered Update (polls.ts markPollFetched).
   it("refreshes a never-edited poll's counts from a document that names no version; edited_at stays null", async () => {
     const { t, note, id } = await stored(poll(0));
     expect(await sql(t.store, "SELECT fetched_at FROM polls")).toEqual([{ fetched_at: null }]);
@@ -105,8 +98,8 @@ describe("search of a stored status applies the served document as an Update", (
     expect(await row(t, id)).toMatchObject({ content: "<p>newer</p>", edited_at: at(90), edits: 2 });
   });
 
-  // ID-7: a peer serves its cached copy from before an edit (Mastodon's render cache keeps a status's body 3 minutes,
-  // cache_concern.rb:31-32): the edit Kopje received, with the counts and policy it carried, stays.
+  // ID-7: a peer serves its cached copy from before an edit (Mastodon's render cache keeps a status 3 minutes,
+  // cache_concern.rb:31-32).
   it("keeps an edit, its counts and its policy against a cached copy from before the edit", async () => {
     const { t, bob, note, id } = await stored(poll(0));
     const policy = { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } };
@@ -115,7 +108,6 @@ describe("search of a stored status applies the served document as an Update", (
     const edited = await row(t, id);
     expect(edited).toMatchObject({ content: "<p>edited</p>", edited_at: at(60), votes: 1, edits: 2 });
     expect(edited!.quote_policy).not.toBe(0);
-    // The server still serves the first render: no `updated`, no votes, no policy.
     expect((await search(t, note.id)).body.statuses).toMatchObject([{ id, content: "<p>edited</p>" }]);
     expect(await row(t, id)).toEqual(edited);
   });
@@ -134,9 +126,7 @@ describe("search of a stored status applies the served document as an Update", (
     ]);
   });
 
-  // ID-3, ID-6: only a status stored under the document's own id is updated, as Mastodon's Status.exists?(uri:)
-  // (fetch_remote_status_service.rb:48); a document naming a stored status by atomUri only is a Create, which finds
-  // that status and keeps it (Create#find_existing_status).
+  // ID-3, ID-6.
   it("updates nothing, and stores nothing new, for a document naming a stored status only by atomUri", async () => {
     const { t, bob, note, id } = await stored({ published: new Date(NOW - 60_000).toISOString() });
     const other = serve(t, {
@@ -173,8 +163,8 @@ describe("search of a stored status applies the served document as an Update", (
     expect(await row(t, id)).toMatchObject({ content: "<p>edited</p>", edited_at: at(60) });
   });
 
-  // D8: a 404 or a 410 removes nothing on search. Mastodon's process_url_from_db answers the stored status only after a
-  // 401, 403 or 404 (resolve_url_service.rb:44), so a 410 answers nothing.
+  // A 404 or a 410 removes nothing on search: Mastodon's process_url_from_db answers the stored status only after a
+  // 401, 403 or 404 (resolve_url_service.rb:44).
   it.each([
     { name: "keeps and answers a stored status whose fetch answers 404", status: 404, answered: true },
     { name: "answers nothing for a stored status whose fetch answers 410, and keeps it", status: 410, answered: false },
@@ -190,10 +180,7 @@ describe("search of a stored status applies the served document as an Update", (
   });
 });
 
-// ID-2, ID-7: a document is taken only from its own id, as Mastodon's FetchResourceService#process_response
-// (fetch_resource_service.rb:54-59 in v4.7.5): when the URL searched, or the URL that answered after redirects, is not
-// the document's id, the id is fetched again, terminal (no redirect, a 200 whose id is that URL), and only that document
-// is used. Another URL of the same origin (the loader refuses another origin's id) cannot speak for a stored status.
+// ID-2, ID-7.
 describe("search takes a status document only from its id", () => {
   const forged = (note: Note): Note => ({
     ...note,
@@ -224,7 +211,6 @@ describe("search takes a status document only from its id", () => {
     expect(t.web.fetched).toContain(note.id);
   });
 
-  // The URL that answered is part of the check: the id searched, redirected to another URL serving that id.
   it("updates nothing from a document its id redirects to", async () => {
     const { t, note, id } = await stored();
     const before = await row(t, id);
@@ -272,7 +258,6 @@ describe("search takes a status document only from its id", () => {
 });
 
 describe("search of a stored status arrives as a root for its quote", () => {
-  // bob's status quoting carol's, stored by search, its quote's work spent (no budget, nothing due).
   async function spent(extra: Record<string, unknown> = {}) {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -292,9 +277,6 @@ describe("search of a stored status arrives as a root for its quote", () => {
       id,
     );
 
-  // updateRemoteStatus stops before its quote step for each: the quote is promoted all the same, as a stored status
-  // found again was before (storeRemoteStatus's known branch). The edited status was stored with `updated` (edited_at
-  // set), and its server serves it without.
   const withoutUpdated = ({ updated: _, ...note }: Note): Note => note;
   it.each([
     ["an older version", { updated: at(60) }, (note: Note) => ({ ...note, updated: at(30) })],

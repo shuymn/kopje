@@ -9,8 +9,7 @@ import { sql } from "./api-helpers";
 import { migratedStore } from "./helpers";
 import { AT, author, HOUR, trendStatus, trendStatuses } from "./trend-helpers";
 
-// R41 (Trends::Statuses#eligible?): which statuses may trend, judged by trendableStatusSql alone (allowance and scores
-// are the round's, test/trends-round.test.ts).
+// R41 (Mastodon's Trends::Statuses#eligible?).
 
 const trendable = readOperation<{ now: number }, string[]>((db, { now }) =>
   db
@@ -85,9 +84,7 @@ describe("trend eligibility (R41)", () => {
       { author: a, published: t, seq: 12, publishedAt: "2026-10-20T11:00:00.000+00:00" },
       { author: a, published: t, seq: 13, publishedAt: "2026-10-20T24:00:00.000Z" },
     ]);
-    // A whitespace-only warning is no warning once ASCII-trimmed: seq 3 trends.
     expect(await eligible(store)).toEqual([ok, idOf(t, 3), localOk].toSorted());
-    // Exactly now is published; a millisecond later is not.
     await trendStatus(store, { author: a, published: t, seq: 20, publishedAt: new Date(AT).toISOString() });
     expect(await eligible(store)).toContain(idOf(t, 20));
     expect(await eligible(store, AT - 1)).not.toContain(idOf(t, 20));

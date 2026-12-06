@@ -6,31 +6,8 @@ import type { ApiHarness } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
 
-// The most rounds a condition walk (walkedWindow, src/domain/windows.ts) runs for a page, over limits 1 to 40 and 1 to
-// 5 streams: derived by test/condition-walk.test.ts (a limit of 1 on one stream: 40, 40, 80, 160, 320, 640, 720).
 export const CONDITION_WALK_ROUNDS = 7;
 
-// Worlds for the reads with request conditions (account statuses' only_media, tagged and exclude_replies; a hashtag
-// timeline's local, remote, only_media, all and none). Two sections, each with `older` matches below `rejected` rows
-// and `newer` matches above them, every row public and within every viewer's audience:
-//   - the account's statuses (author `account`, local): a match is an original with one shown attachment and the
-//     hashtags rare and common, not a reply. A rejected row is, by `accountKind`:
-//       plain: an original reply to PARTNER without media, tagged common: every condition rejects it alone;
-//       boost: a boost of a public original of PARTNER's (each original its own), with one shown attachment and the
-//         hashtag common: audienceSql reads its original, and tagged=rare rejects it;
-//       reply: an original reply to PARTNER with one shown attachment and the hashtags rare and common: only
-//         exclude_replies rejects it;
-//       untagged: an original with one shown attachment and the hashtag common: only tagged=rare rejects it;
-//       bare: an original with the hashtags rare and common, without media: only only_media rejects it.
-//     Which probes a rejection runs depends on the order the plan tests the conditions in (the reply check, a
-//     column test, comes first): the last three each reject by one condition, so one of them takes the costliest path.
-//   - the hashtag cats, with the names TAG_ANY and TAG_ALL and x on every row: a match is an original with one shown
-//     attachment, alternately by `local` and REMOTE. A rejected row is, by `tagKind`:
-//       remote: REMOTE's, without media, with the hashtag y: local, only_media, all=[x] (it lacks x) and none=[y]
-//         reject it;
-//       local: `local`'s, otherwise as remote: remote=true rejects it;
-//       a TagRejection: `local`'s, with media, x and every all name, rejected by one condition of the capped query
-//         (local=true, only_media, all=TAG_ALL, none=TAG_NONE) alone.
 export const REMOTE = "700000000000000003";
 export const PARTNER = "700000000000000004";
 export const TAG_ANY = ["n1", "n2", "n3", "n4"];
@@ -42,16 +19,12 @@ export const ACCOUNT_NEWER = 400000000000000000n;
 export const TAG_OLDER = 500000000000000000n;
 export const TAG_REJECTED = 600000000000000000n;
 export const TAG_NEWER = 700000000000000000n;
-// PARTNER's originals that `boost` rows boost.
 const BOOSTED = 800000000000000000n;
 const MEDIA = 900000000000000000n;
 
 export type AccountKind = "plain" | "boost" | "reply" | "untagged" | "bare";
 export type TagKind = "remote" | "local" | TagRejection;
-// A rejected row that passes every condition of the capped query but one: it lacks the all name `missing`, holds the
-// none name `holds`, has no media, or is REMOTE's.
 export type TagRejection = { missing?: string; holds?: string; media?: false; remote?: true };
-// The four none names of the capped hashtag query.
 export const TAG_NONE = ["z1", "z2", "z3", "y"];
 
 export type ConditionWorld = {
@@ -67,7 +40,6 @@ export type ConditionWorld = {
 export const statusIds = (base: bigint, count: number) =>
   Array.from({ length: count }, (_, i) => String(base + BigInt(count - 1 - i)));
 
-// Seeds the world into `store`, whose `account` and `local` accounts exist; adds REMOTE and PARTNER.
 export async function seedConditionWorld(store: StoreStub, w: ConditionWorld): Promise<void> {
   const older = w.older ?? 30;
   const newer = w.newer ?? 0;
@@ -88,9 +60,6 @@ export async function seedConditionWorld(store: StoreStub, w: ConditionWorld): P
       );
     }
     let media = MEDIA;
-    // `count` statuses from `base`: by `author` (or, with `alternate`, every other one by it), a reply to PARTNER or
-    // a boost of PARTNER's original from BOOSTED + the same offset, with one shown attachment when `withMedia`, and
-    // public rows of `tags`.
     const statuses = (
       base: bigint,
       count: number,
@@ -193,7 +162,6 @@ export async function seedConditionWorld(store: StoreStub, w: ConditionWorld): P
   });
 }
 
-// The matches of the hashtag section, newest first: all of them, or those by the local or the remote author.
 export function tagMatches(older: number, newer: number, by: "all" | "local" | "remote"): string[] {
   const keep = (base: bigint, count: number) =>
     statusIds(base, count).filter((id) => {
@@ -207,11 +175,7 @@ export function accountMatches(older: number, newer: number): string[] {
   return [...statusIds(ACCOUNT_NEWER, newer), ...statusIds(ACCOUNT_OLDER, older)];
 }
 
-// The growth of a stale-statistics witness (RES-7), with ids above every other status: GROWTH of each kind of row the
-// conditions reject, `account`'s public replies to another account without media and with the hashtag dogs, and other
-// accounts' public posts with the hashtag `tag` (remote ones, which a local timeline rejects); 100 unrelated local and
-// 100 remote accounts; other accounts' media posts; and public rows of other names, after `tag` (a walk down to the
-// end of a name reads the entry just past it).
+// The growth of a stale-statistics witness (RES-7).
 export const GROWTH = 2_100;
 const GROWN_ACCOUNT = 960000000000000000n;
 const GROWN_STATUS = 970000000000000000n;
@@ -230,7 +194,6 @@ export async function growConditionWorld(store: StoreStub, account: string, tag:
 			FROM n`,
       String(GROWN_ACCOUNT),
     );
-    // ?1 the first id, ?2 the author (NULL: the grown accounts in turn), ?3 a reply's partner, ?4 the time.
     const statuses = (first: bigint, author: string | null, partner: string | null) =>
       sql.exec(
         `${n(GROWTH)} INSERT INTO statuses (id, uri, account_id, visibility, content, published_at, in_reply_to_uri,
@@ -283,13 +246,10 @@ export const WALKED_TABLES = [
   "status_tags",
   "media_attachments",
 ];
-// A walk's round statements, its condition statements, and the rule's over its candidates.
 export const WALK_STATEMENTS =
   /INDEXED BY (?:statuses_account(?:_originals)?|status_tags_public)\b|FROM json_each\(\?\d\) c\s+CROSS JOIN (?:main\.)?statuses s\b/;
 
-// The stale-statistics witness of a read with request conditions (RES-7): the plans and rows of its walk's statements
-// on a small world ANALYZEd before growConditionWorld grows it. The caller asserts that no statement scans a walked
-// table, that a round seeks `index`, and that the page below the fixed cursor reads the same rows before and after.
+// The stale-statistics witness of a read with request conditions (RES-7).
 export async function staleWalk(
   h: Pick<ApiHarness, "store">,
   grow: { account: string; tag: string },

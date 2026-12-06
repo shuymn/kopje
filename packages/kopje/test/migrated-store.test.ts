@@ -4,9 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { StoreStub } from "../src/platform/store-client";
 import { freshStore, MIGRATION_NAMES, migratedStore, testKernel, upgradeAll } from "./helpers";
 
-// migratedStore() replays a template Store's schema and rows instead of applying the migrations (test/helpers.ts):
-// the Store it gives is the one the upgrade leaves.
-
 // Every schema object, SQLite's own included, and the rows of every table, workerd's own (_cf_*) left out. When each
 // file was applied is left out of the bookkeeping.
 async function contents(store: StoreStub) {

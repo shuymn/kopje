@@ -20,8 +20,6 @@ export function misskeySystemActor(web: RemoteWeb): Promise<TestActor> {
 
 let sequence = 0;
 
-// ActivityPub::FlagSerializer: the id from TagManager#generate_uri_for (root/payloads/<uuid>), the reported account's
-// uri first and then its statuses' (object), and the comment (content).
 export function mastodonFlag(actor: TestActor, objects: readonly string[], comment: string, id?: string) {
   return {
     "@context": AS,
@@ -33,8 +31,6 @@ export function mastodonFlag(actor: TestActor, objects: readonly string[], comme
   };
 }
 
-// ApRendererService#renderFlag with addContext: the reported account's uri alone as the object (a string), the
-// comment as plain text, and the id `${url}/<uuid>`.
 export function misskeyFlag(actor: TestActor, target: string, comment: string) {
   return {
     "@context": [AS, "https://w3id.org/security/v1"],

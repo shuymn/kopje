@@ -15,25 +15,18 @@ import { act, community, getJson, type User } from "./status-helpers";
 
 type Tag = { name: string; history: { day: string; uses: string; accounts: string }[] };
 
-// The bounds of a listed Tag (RES-3) and of the history reads of the lists (RES-7): the per-tag maximum derived from
-// the name bounds a list presents (tagNameSql and listedTagName) and the history at LISTED_HISTORY_ROWS, with
-// imported-row witnesses through GET /api/v1/followed_tags; and the rows a whole authenticated page reads, flat once
-// each hashtag holds more public uses than the cap, with the plan of the production SQL under stale statistics.
+// RES-3, RES-7.
 
 const ORIGIN = "https://kopje.test";
 const PRESENT = { origin: ORIGIN };
 const C = "\u0001";
 const DIGITS = (n: number) => "9".repeat(n);
 const HOUR = 3_600_000;
-// The request time: noon of NOW's day, so every use below is today.
 const AT = NOW + 12 * HOUR;
-// followed_tags pages at most 200 (FollowedTagsController::TAGS_LIMIT), v2 search 40, suggestions 10.
 const FOLLOWED_PAGE = 200;
 const SEARCH_PAGE = 40;
 const SUGGESTIONS = 10;
 
-// A listed Tag at its widest: a name escaping to TAG_NAME_JSON_BYTES (MAX_TAG_LENGTH control characters), a url of a
-// TAG_NAME_BYTES name every byte of which percent-encodes, a 19-digit id, and seven days of LISTED_HISTORY_ROWS.
 const LISTED_TAG_MAX = jsonBytes({
   id: DIGITS(19),
   name: C.repeat(MAX_TAG_LENGTH),
@@ -47,8 +40,6 @@ const LISTED_TAG_MAX = jsonBytes({
   featuring: false,
 });
 
-// A v2 search hashtag at its widest: search shows a stored name as decoded (tag-bounds.ts searchedTagKey), so a key of
-// TAG_NAME_BYTES malformed bytes is at most that many U+FFFD (three bytes each, nine percent-encoded in the url).
 const SEARCH_TAG_MAX = jsonBytes({
   id: DIGITS(19),
   name: "\uFFFD".repeat(TAG_NAME_BYTES),
@@ -64,7 +55,6 @@ const SEARCH_TAG_MAX = jsonBytes({
 
 describe("the listed Tag maximum (RES-3)", () => {
   it("derives the maximum from the name bounds and the cap, a full page within an answer", () => {
-    // A code point escapes to six bytes at most (\u0001), and a name has MAX_TAG_LENGTH of them.
     expect(jsonBytes(C.repeat(MAX_TAG_LENGTH)) - 2).toBe(TAG_NAME_JSON_BYTES);
     expect(LISTED_TAG_MAX).toBe(5070);
     expect(LISTED_TAG_MAX).toBeLessThanOrEqual(0.85 * ANSWER_BYTES);
@@ -124,7 +114,6 @@ describe("the listed Tag maximum (RES-3)", () => {
       for (let i = 0; i < FOLLOWED_PAGE - 4; i++) {
         insert(i % 2 === 0 ? wide(i) : escaping(i));
       }
-      // The newest follow's hashtag has more public uses today than the cap.
       const base = BigInt(NOW + HOUR) << 16n;
       s.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -143,14 +132,12 @@ describe("the listed Tag maximum (RES-3)", () => {
     const response = await h.request("/api/v1/followed_tags?limit=200", bearer(alice.token));
     expect(response.status).toBe(200);
     const body = await response.json<{ name: string; history: { uses: string }[] }[]>();
-    // The page read the 200 follows; the four imported past the bounds are left out, the 196 maximal ones shown.
     expect(body).toHaveLength(FOLLOWED_PAGE - 4);
     expect(body[0]?.history[0]?.uses).toBe(String(LISTED_HISTORY_ROWS));
     const unit = Math.max(...body.map(jsonBytes));
     console.log(JSON.stringify({ event: "listed-tag-fill", unit, page: jsonBytes(body), max: LISTED_TAG_MAX }));
     expect(unit).toBeLessThanOrEqual(LISTED_TAG_MAX);
     expect(jsonBytes(body)).toBeLessThanOrEqual(FOLLOWED_PAGE * (LISTED_TAG_MAX + 1) + 1);
-    // The page read toward its limit by its rows, so it links the next one, which is empty.
     const next = /<([^>]+)>; rel="next"/.exec(response.headers.get("link") ?? "")?.[1];
     expect(next).toBeDefined();
     const rest = await h.request(new URL(next!).pathname + new URL(next!).search, bearer(alice.token));
@@ -160,9 +147,6 @@ describe("the listed Tag maximum (RES-3)", () => {
   }, 60_000);
 });
 
-// An adversarial world for the history reads: 100 suspend blocks; 10,000 remote accounts on eight-label domains, each
-// actor id on another eight-label host (so an author's coverage walks both); the first 100 are the authors. `mixed`:
-// a quarter of them on a blocked domain and a quarter suspended; `available`: all available, the dearest per use.
 async function adversarial(h: Pick<ApiHarness, "store">, authors: "mixed" | "available") {
   await runInDurableObject(h.store, (_instance, state) => {
     const s = state.storage.sql;
@@ -187,8 +171,6 @@ async function adversarial(h: Pick<ApiHarness, "store">, authors: "mixed" | "ava
   });
 }
 
-// `per` public uses today of each of `names`, interleaved (status i carries names[i % names.length]), by the
-// adversarial authors or by `author`, a millisecond apart from `from`, received as published.
 async function tagUses(
   h: Pick<ApiHarness, "store">,
   names: readonly string[],
@@ -223,8 +205,6 @@ async function tagUses(
 const names = (prefix: string, n: number) =>
   Array.from({ length: n }, (_, i) => `${prefix}${String(i).padStart(3, "0")}`);
 
-// Each presented hashtag's today: every one counts LISTED_HISTORY_ROWS uses by `accounts` authors (the fixture's
-// newest uses of each are all today, by available authors), and the other six days none.
 function expectCapped(tags: readonly Tag[], accounts: number) {
   for (const tag of tags) {
     expect(tag.history.map((day) => [Number(day.uses), Number(day.accounts)])).toEqual([
@@ -268,9 +248,6 @@ describe("the history reads of the lists (RES-7)", () => {
     }
   }, 120_000);
 
-  // C9, a reduced fixture of the followed list's read at its history cap: with every author's domain and actor host 32
-  // labels longer (40 for the eight-label ones), under the same active suspend blocks, it reads the same rows; the
-  // full-size maxima stay at eight labels.
   it("reads the same rows per use when the authors' keys have 40 labels", async () => {
     const h = await community(["alice"]);
     await adversarial(h, "mixed");
@@ -305,7 +282,6 @@ describe("the history reads of the lists (RES-7)", () => {
         throw new Error(result.status);
       }
       expect(result.value.items.map((tag) => tag.name)).toEqual([...followed].toReversed());
-      // Status i carries followed[i % 200] and is by author i % 100: one author per hashtag.
       expectCapped(result.value.items, 1);
       return rowsRead(h, followedTags, input);
     };
@@ -314,7 +290,6 @@ describe("the history reads of the lists (RES-7)", () => {
     console.log(JSON.stringify({ event: "followed-tags-cost", few, many }));
     expect(many).toBe(few);
     expect(many).toBeLessThanOrEqual(90_000);
-    // More than MAX_FOLLOWED_TAGS, which bounds the follow operation only.
     expect(FOLLOWED_PAGE).toBeGreaterThan(MAX_FOLLOWED_TAGS);
   }, 300_000);
 
@@ -324,10 +299,6 @@ describe("the history reads of the lists (RES-7)", () => {
       const { alice } = h.users;
       await adversarial(h, "available");
       const found = names("tag", SEARCH_PAGE);
-      // Every discovery source full and none sharing a candidate (HASHTAG_LIBRARY_LIMIT, 500, of each of the
-      // viewer's four sources, and the newest HASHTAG_PUBLIC_WINDOW, 2,000, public originals): 520 of the viewer's own
-      // statuses, the oldest; then 1,560 others' that the viewer boosts, favourites and bookmarks, 520 each; then the
-      // newest, interleaved so the public window holds every hashtag.
       await tagUses(h, found, 13, { from: NOW + HOUR / 2, prefix: "https://kopje.test/ap/o/own", author: alice.id });
       await tagUses(h, found, 39, { from: NOW + (3 * HOUR) / 4, prefix: "https://p.example/" });
       await tagUses(h, found, per, { from: NOW + HOUR, prefix: "https://w.example/" });
@@ -347,7 +318,6 @@ describe("the history reads of the lists (RES-7)", () => {
       ] as const) {
         await sql(h.store, `INSERT INTO ${table} (account_id, status_id) SELECT ?1, id FROM (${pool(part)})`, alice.id);
       }
-      // The candidates the windows take, as search.ts takes them: 4,000, the most there can be.
       const candidates = await sql<{ n: number }>(
         h.store,
         `SELECT count(*) AS n FROM (
@@ -384,11 +354,9 @@ describe("the history reads of the lists (RES-7)", () => {
         throw new Error(result.status);
       }
       expect(result.value.hashtags.map((tag) => tag.name)).toEqual(found);
-      // Status i carries found[i % 40] and is by author i % 100: five authors over any 20 of a hashtag's uses.
       expectCapped(result.value.hashtags, 5);
       return rowsRead(h, search, input);
     };
-    // 50 each fills the public window exactly; 500 each holds ten times it.
     const few = await read(50);
     const many = await read(500);
     console.log(JSON.stringify({ event: "hashtag-search-cost", few, many }));
@@ -401,7 +369,6 @@ describe("the history reads of the lists (RES-7)", () => {
       const h = await community(["alice"]);
       await adversarial(h, "available");
       const suggested = names("tag", SUGGESTIONS);
-      // The viewer's newest 1,000 statuses (Tag::RECENT_STATUS_LIMIT), 100 for each hashtag; then others' uses.
       await tagUses(h, suggested, 100, {
         from: NOW + HOUR,
         prefix: "https://kopje.test/ap/o/own",
@@ -416,7 +383,6 @@ describe("the history reads of the lists (RES-7)", () => {
         throw new Error(result.status);
       }
       expect(result.value.map((tag) => tag.name)).toEqual(suggested);
-      // Status i of the others' carries suggested[i % 10] and is by author i % 100: ten authors over any 20.
       expectCapped(result.value, 10);
       return rowsRead(h, featuredTagSuggestions, input);
     };
@@ -437,7 +403,6 @@ describe("the history reads of the lists (RES-7)", () => {
     const { before, after } = await staleStatistics(h, {
       capture: () => run(),
       grow: async () => {
-        // The hashtag past the cap, older uses of it and newer statuses without it.
         await adversarial(h, "available");
         await tagUses(h, ["tag000"], 2000, { from: NOW + 2 * HOUR, prefix: "https://w.example/" });
         await tagUses(h, ["tag000"], 5000, { from: NOW - 30 * 24 * HOUR, prefix: "https://o.example/" });

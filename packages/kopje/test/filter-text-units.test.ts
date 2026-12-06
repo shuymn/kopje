@@ -34,10 +34,8 @@ import { ADMIN_AUD, ADMIN_EMAIL, importViaRpc, setAccess } from "./ops-helpers";
 import { longestString, observedSql, type SqlRow } from "./read-helpers";
 import { community, post, remoteAccount, type User } from "./status-helpers";
 
-// statuses.filter_text_units (migration 0079_filter_text_units) and the filter text level read from it: each writer
-// stores the presenter's own measure (storedSearchableText), an unmeasured row's level reads filterTextBoundSql, an
-// upper bound of the same length (property P), and the charge keeps an answer within MAX_FILTER_REQUEST_TEXT whatever
-// the figures say (RES-2, RES-3, VIS-18).
+// statuses.filter_text_units (migration 0079_filter_text_units) and the filter text level read from it (RES-2, RES-3,
+// VIS-18).
 
 const NOW_ISO = new Date(NOW).toISOString();
 const PUBLIC = "https://www.w3.org/ns/activitystreams#Public";
@@ -53,7 +51,6 @@ function storedUnits(sql: SqlStorage, id: string): unknown {
   return sql.exec("SELECT filter_text_units AS u FROM statuses WHERE id = ?", id).one().u;
 }
 
-// The figure the presenter's own function gives for the stored row, as the column must hold it.
 function presenterUnits(db: Db, id: string): number | null {
   const text = storedSearchableText(db, id, NOW_ISO);
   return text === null ? null : Math.min(text.length, MAX_FILTER_TEXT);
@@ -74,8 +71,6 @@ function options(viewer: string): PresentOptions {
   return { origin: ORIGIN, viewer: { accountId: viewer, now: NOW_ISO } };
 }
 
-// Unattached processed media of `account`, as an import may hold it (a description past what the upload API takes,
-// up to 0048's stored bound): what a local post or edit attaches by id and keeps the description of.
 async function importedMedia(store: StoreStub, account: string, descriptions: readonly string[]): Promise<string[]> {
   const ids = descriptions.map(() => nextMediaId());
   for (const [i, id] of ids.entries()) {
@@ -218,7 +213,6 @@ describe("a hide clears the measure in its own write", () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     const carol = await remoteAccount(h.store, "carol");
-    // Every write of a status row, counted by a trigger of this test: statuses_filter_text_stale's would add one.
     await sql(h.store, "CREATE TABLE status_writes (id TEXT NOT NULL)");
     await sql(
       h.store,
@@ -246,15 +240,12 @@ describe("a hide clears the measure in its own write", () => {
   });
 });
 
-// ---- The bound (property P)
-
 let sequence = 0;
 const nextStatusId = () => `5${String(++sequence).padStart(17, "0")}`;
 const nextMediaId = () => `6${String(++sequence).padStart(17, "0")}`;
 
 const ENCODER = new TextEncoder();
 
-// A stored text value: bytes bound as TEXT (CAST of a BLOB keeps them as they are, well-formed or not).
 type Bytes = Uint8Array;
 
 const HTML_PIECES = [
@@ -298,8 +289,6 @@ const wellFormedText = fc
   .array(fc.oneof(fc.constantFrom(...HTML_PIECES), fc.string({ unit: "binary", maxLength: 6 })), { maxLength: 24 })
   .map((pieces) => ENCODER.encode(pieces.join("")));
 
-// Malformed UTF-8: a lead byte with continuation runs (C0 80 80 ...), truncated sequences, stray continuation and
-// invalid bytes, each among well-formed text.
 const malformedRun = fc.oneof(
   fc.integer({ min: 0, max: 40 }).map((n) => Uint8Array.from([0xc0, ...Array.from({ length: n }, () => 0x80)])),
   fc.constantFrom(
@@ -328,7 +317,6 @@ const storedText = fc.oneof(
   fc.array(fc.oneof(wellFormedText, malformedRun), { maxLength: 6 }).map(concat),
 );
 
-// A poll choice as raw JSON (well-formed, a string): raw characters, multibyte ones among them, and JSON escapes.
 const JSON_PIECES = [
   "a",
   " ",
@@ -368,8 +356,6 @@ const fixture: fc.Arbitrary<Fixture> = fc.record({
 
 const buffer = (bytes: Bytes) => bytes.slice().buffer;
 
-// Writes `f` as a status of `author` (local or remote), with its poll and shown media; the text columns hold the bytes
-// as TEXT. Returns its id.
 function writeFixture(
   sql: SqlStorage,
   author: string,
@@ -446,8 +432,6 @@ describe("the bound of an unmeasured status (property P)", () => {
         }),
         { numRuns: 400 },
       );
-      // A warning of 0xFF and 1,048,575 continuation bytes, one character to spoilerSql's cut: the measure takes the
-      // warning the presenter reads (STATUS_COLUMN_MAP, cut to SPOILER_READ_BYTES), and the bound is at least it.
       const warning = new Uint8Array(1_048_576).fill(0x80);
       warning[0] = 0xff;
       for (const author of [local, remote]) {
@@ -474,9 +458,6 @@ describe("the bound of an unmeasured status (property P)", () => {
 
   it("is MAX_FILTER_TEXT for an odd input, whose measure is NULL with no JavaScript run on it", async () => {
     const { h, local, remote } = await authors();
-    // After affinity: a BLOB in a text column (a number there is stored as its text), and a poll choice that is not
-    // a JSON string. A media description is no odd input: a BLOB is not a fixed point of mediaDescriptionSql, so
-    // the stored bound refuses the write.
     const oddPoll = fc.constantFrom("1e20", "true", "false", "null", "[1]", '["a"]', '{"toString":null}', "{}", "-0");
     const odd = fc.oneof(
       fc.record({ column: fc.constantFrom("spoiler", "content", "source", "media"), poll: fc.constant(null) }),
@@ -522,18 +503,15 @@ describe("the bound of an unmeasured status (property P)", () => {
     const { h, local, remote } = await authors();
     await inStore(h.store, (db, sql) => {
       const empty = { spoiler: "", content: "", source: "", poll: null, media: [] };
-      // (a) A choice the presenter shows as 21 digits from 7 bytes of JSON: past the byte bound unless odd.
       for (const poll of ["[1e20]", '[{"toString":null}]']) {
         const id = writeFixture(sql, local, { ...empty, poll }, false);
         expect(boundOf(sql, id), poll).toBe(MAX_FILTER_TEXT);
         measureFilterText(db, id, NOW_ISO);
         expect(storedUnits(sql, id), poll).toBeNull();
       }
-      // (b) 1,000 astral characters: 2,000 code units in 4,000 bytes, so a bound in characters would fall short.
       const astral = writeFixture(sql, local, { ...empty, spoiler: "\u{1f600}".repeat(1000) }, false);
       expect(storedSearchableText(db, astral, NOW_ISO)!.length).toBe(2_004);
       expect(boundOf(sql, astral)).toBe(4_004);
-      // (c) A remote status whose content is a 1-byte BLOB: the presenter would throw on it.
       const binary = writeFixture(
         sql,
         remote,
@@ -553,12 +531,9 @@ describe("the bound at the poll choice cut", () => {
     const { h, local } = await authors();
     await inStore(h.store, (db, sql) => {
       const empty = { spoiler: "", content: "", source: "", media: [] };
-      // The choice as the presenter shows it: between the separators of an empty text and of no media.
       const choice = (id: string) => storedSearchableText(db, id, NOW_ISO)!.slice(4, -2);
       const cases: [string, string, number][] = [
-        // Raw astral text: 1,500 code points, 3,000 units in 6,000 bytes; cut to 1,000 code points.
         ["long", JSON.stringify(["\u{1f600}".repeat(1_500)]), 2_000],
-        // JSON escapes: 12 bytes per astral character, 6 per NUL and per BMP character.
         ["escaped astral", `["${"\\ud83d\\ude00".repeat(1_500)}"]`, 2_000],
         // SQLite's substr stops at a NUL (cutSql), so a choice of 1,500 decoded NULs is cut to nothing.
         ["escaped NUL", `["${"\\u0000".repeat(1_500)}"]`, 0],
@@ -585,10 +560,6 @@ describe("the bound at the poll choice cut", () => {
   });
 });
 
-// ---- The level and the charge
-
-// Statuses of `author` with the given spoiler and source (content ''), measured through measureFilterText unless
-// `measured` is false, in order.
 function writeLocal(db: Db, sql: SqlStorage, author: string, sources: readonly string[], measured = true): string[] {
   return sources.map((source) => {
     const id = writeFixture(sql, author, { spoiler: "", content: "", source, poll: null, media: [] }, false);
@@ -667,7 +638,6 @@ describe("the filter text level", () => {
         bob.id,
         Array.from({ length: 39 }, () => long),
       );
-      // Three statuses stored with 0 (an imported undercount) whose text is 10,002 units.
       const under = writeLocal(
         db,
         sql,
@@ -681,7 +651,6 @@ describe("the filter text level", () => {
       const visible = [...exact, ...under] as VisibleStatusId[];
       const shared = presentation(db, visible, options(alice.id));
       expect(shared.level).toBe(Infinity);
-      // Chunks of 39 and 3: the first chunk is charged before the second is read.
       const stream = statusStream(db, shared, visible, 39);
       const first = Array.from({ length: 39 }, () => stream.next().value);
       expect(shared.matched.units).toBe(390_000);
@@ -707,12 +676,10 @@ describe("the filter text level", () => {
     await inStore(h.store, (db) => {
       const length = (id: string) => storedSearchableText(db, id, NOW_ISO)!.length;
       const shared = presentation(db, [x, a, c] as VisibleStatusId[], options(alice.id));
-      // The first chunk [x, a] prepares a and its quoted q; only x is read from it.
       const stream = statusStream(db, shared, [x, a] as VisibleStatusId[], 2);
       expect(stream.next().value?.id).toBe(x);
       expect(shared.quoted.has(q)).toBe(false);
       expect(shared.cuts.get(`quoted:${q}`)).toBe(length(q));
-      // c, through another chunk, prepares q again.
       const [shown] = presentStatusesWithin(db, shared, [c] as VisibleStatusId[], ANSWER_BYTES, true).items;
       expect(shared.quoted.has(q)).toBe(true);
       expect(shown?.quote).toMatchObject({ quoted_status: { id: q } });
@@ -725,8 +692,6 @@ describe("the filter text level", () => {
     const { alice, bob } = h.users;
     const carol = await remoteAccount(h.store, "carol");
     await filterFor(h, alice, "needle", false);
-    // 30 originals of 10,000 units with a needle at increasing depths, 10 boosts of them and 10 statuses quoting them
-    // (some quoted twice): up to 60 targets, past what the allowance holds whole.
     const world = await inStore(h.store, (db, sql) => {
       const originals = writeLocal(
         db,
@@ -769,7 +734,6 @@ describe("the filter text level", () => {
             const visible = candidates as VisibleStatusId[];
             const shared = presentation(db, visible, opts);
             const chunked = presentStatusesWithin(db, shared, visible, Infinity, true, chunk).items;
-            // A re-admission pass presents a prefix again under the same presentation.
             const prefix = visible.slice(0, (again % visible.length) + 1);
             const repeated = presentStatusesWithin(db, shared, prefix, Infinity, true, chunk).items;
             const keys = new Set(filterTextTargets(db, visible, opts).map((target) => target.key));
@@ -793,14 +757,11 @@ describe("the filter text level", () => {
   }, 300_000);
 });
 
-// ---- Reads of the level pass
-
 describe("the level pass reads figures, never text (RES-3)", () => {
   it("reads no text of 100 targets at the stored content bound, measured or not", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     await filterFor(h, alice, "needle");
-    // The largest content and source 0048 keeps as raw ASCII: 131,072 JSON bytes less the quotes.
     const big = "x".repeat(131_070);
     for (const measured of [false, true]) {
       await inStore(h.store, (db, real) => {
@@ -847,8 +808,6 @@ describe("the level pass reads figures, never text (RES-3)", () => {
         NOW_ISO,
       );
     });
-    // 100 unmeasured targets, each with every input at its cap: a poll of 100 choices (the schema's most) and 4
-    // shown media (MAX_STATUS_MEDIA), with 4 unshown ones after them.
     const targets = await inStore(h.store, (_db, real) =>
       Array.from({ length: 100 }, () => {
         const choices = `[${Array.from({ length: 100 }, (_, i) => `"c${i}"`).join(",")}]`;
@@ -885,11 +844,6 @@ describe("the level pass reads figures, never text (RES-3)", () => {
         expect(rows).toHaveLength(100);
         return { rows, read: cursor.rowsRead };
       };
-      // Per unmeasured target with every input at its cap, 128 rows as workerd counts them: its json_each row and
-      // status; the odd-input check's poll row with its 100 choices (json_each rows, the only parse of them); the
-      // bound's poll row again, for its byte length alone; and twice (the check, then the bound) its 4 shown media
-      // through media_attachments_status (status_id, shown) and by key. Unshown media are not walked. A measured
-      // target reads its json_each row and status only.
       const unmeasured = read();
       expect(unmeasured.rows.map((row) => row.units)).toEqual(targets.map((id) => boundOf(real, id)));
       expect(unmeasured.read).toBeLessThanOrEqual(100 * 128);
@@ -901,8 +855,6 @@ describe("the level pass reads figures, never text (RES-3)", () => {
     });
   }, 120_000);
 });
-
-// ---- Converted rows
 
 describe("a cutover-converted status", () => {
   it("is unmeasured, and its level reads a bound at least its searchable text", async () => {
@@ -940,12 +892,8 @@ describe("a cutover-converted status", () => {
   });
 });
 
-// ---- W: the measure at each writer's reachable maxima
-
 type Components = { spoiler: string; text: string; poll: string[] | null; media: string[] };
 
-// The segments searchableText joins, from the stored rows: the spoiler text, the text (a local status's source, a
-// remote one's HTML as text), the poll's choices as the presenter reads them (pollOptionsSql), the shown descriptions.
 function components(db: Db, id: string): Components {
   const row = db.first<{ spoiler: string; content: string; source: string | null; remote: number }>(
     `SELECT s.spoiler_text AS spoiler, s.content, s.source_text AS source, a.domain IS NOT NULL AS remote
@@ -970,7 +918,6 @@ function components(db: Db, id: string): Components {
   };
 }
 
-// `written`: the figure the writer itself stored, read before anything measured the row again.
 function expectWitness(db: Db, sql: SqlStorage, id: string, sizes: Record<string, number>, written: unknown) {
   const c = components(db, id);
   const pollUnits = c.poll === null ? 0 : 2 + c.poll.reduce((sum, t) => sum + t.length, 0) + 2 * (c.poll.length - 1);
@@ -997,27 +944,18 @@ async function elapsed(run: () => Promise<unknown>): Promise<number> {
   return Date.now() - start;
 }
 
-// The measure alone, again over the stored row: what the operation spends on it.
 async function measureMs(store: StoreStub, id: string): Promise<number> {
   return elapsed(() => inStore(store, (db) => measureFilterText(db, id, NOW_ISO)));
 }
 
-// Text and content warning at MAX_RAW_LENGTH together (10,000 code units), in 500 grapheme clusters as the counted
-// length allows: astral and entity-spelled bases with combining marks.
 const LOCAL_SPOILER = `a${"́".repeat(19)}`.repeat(100);
 const LOCAL_TEXT = `\u{1f600}${"́".repeat(18)}&${"́".repeat(19)}<${"́".repeat(19)}`.repeat(133) + `&${"́".repeat(19)}`;
-// Four choices of 50 grapheme clusters each, 81,500 code units and 162,950 UTF-8 bytes each, together within the
-// 655,360 bytes of polls.options; the presenter reads each cut at 1,000.
 const LOCAL_CHOICES = ["a", "b", "c", "d"].map((base) => `${base}${"́".repeat(1_629)}`.repeat(50));
-// Descriptions at 0048's stored bound (10,000 code points), astral: 20,000 code units and 40,000 bytes each.
 const DESCRIPTION_MAX = "\u{1f600}".repeat(10_000);
-// Raw remote HTML at REMOTE_HTML_RAW_LIMIT, dense in line breaks, paragraph ends and entities.
 const REMOTE_HTML = `<p>${"a&amp;b<br><br>&lt;&#39;</p><p>".repeat(1_700)}</p>`.slice(0, 50_000);
 const REMOTE_SPOILER = "w".repeat(10_000);
 const REMOTE_CHOICES = Array.from({ length: 100 }, (_, i) => `${String(i).padStart(3, "0")}${"é".repeat(997)}`);
 
-// The measure at these maxima took 2 to 10 ms locally (operations 14 to 38 ms) at a load average of about 10; the
-// ceiling leaves room for a busy runner and still fails on a measure that grows with more than its stored inputs.
 const CEILING_MS = 1_000;
 
 describe("W: the measure at each writer’s reachable maxima", () => {
@@ -1026,7 +964,6 @@ describe("W: the measure at each writer’s reachable maxima", () => {
     const { alice } = h.users;
     expect(LOCAL_SPOILER.length + LOCAL_TEXT.length).toBe(10_000);
     const timings: Record<string, { op: number; measure: number }> = {};
-    // The figure each writer stored, read before the timing pass measures the row again.
     const written = new Map<string, unknown>();
     const postAt = async (name: string, body: Record<string, unknown>) => {
       let id = "";
@@ -1128,7 +1065,6 @@ describe("W: the measure at each writer’s reachable maxima", () => {
         attachment: attachments(Array.from({ length: 4 }, () => DESCRIPTION_MAX)),
         ...extra,
       });
-    // Raw HTML at REMOTE_HTML_RAW_LIMIT, as the sender wrote it.
     expect(REMOTE_HTML.length).toBe(50_000);
     const timings: Record<string, { op: number; measure: number }> = {};
     const written = new Map<string, unknown>();
@@ -1172,7 +1108,6 @@ describe("W: the measure at each writer’s reachable maxima", () => {
           written.get(id),
         );
         expect(total).toBe(10_000 + 2 + c.text.length + 2 + 100_000 + 198 + 2 + 80_000 + 6);
-        // sanitize-html's text of the line breaks, paragraphs and entities: about 7 units per 31 bytes of HTML.
         expect(c.text.length).toBeGreaterThan(10_000);
       }
     });

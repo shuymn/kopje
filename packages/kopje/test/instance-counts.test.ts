@@ -10,18 +10,12 @@ import { BUILD, migratedStore } from "./helpers";
 import { ACCESS, beginImport, dumpViaRpc, importViaRpc, resetImport, setAccess } from "./ops-helpers";
 import { observedSql, remoteAccounts, rowsRead } from "./read-helpers";
 
-// The instance's peer domain count (#1502): /api/v1/instance reads the count the cron keeps in one kopje_state row
-// while it is fresh (DOMAIN_COUNT_FRESH_MS), and counts it itself, without keeping it, otherwise; /api/v2/instance
-// presents no domain count and reads none. The statements' plans against main's are in
-// test/other-request-rewrites.test.ts.
-
 const present = { origin: "https://kopje.test" };
 const MINUTE_MS = 60_000;
 
 const MAIN_COUNT = "SELECT COUNT(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL";
 const kept = (store: StoreStub) =>
   sql<{ value: string }>(store, "SELECT value FROM kopje_state WHERE name = 'domain_count'");
-// The kept count, its refresh time checked to be the Store's own clock (Date.now in the test pool), not the caller's.
 const keptCount = async (store: StoreStub, before: number): Promise<number | null> => {
   const [row] = await kept(store);
   if (row === undefined) return null;
@@ -30,7 +24,6 @@ const keptCount = async (store: StoreStub, before: number): Promise<number | nul
   expect(at).toBeLessThanOrEqual(Date.now());
   return n;
 };
-// Sets the kept count's refresh time to `ago` ms before the Store's clock: the time passed since the refresh.
 const age = (store: StoreStub, ago: number) =>
   sql(
     store,
@@ -41,7 +34,6 @@ const mainCount = async (h: Pick<ApiHarness, "store">) => (await sql<{ n: number
 const domainCount = async (h: ApiHarness) =>
   (await (await h.request("/api/v1/instance")).json<{ stats: { domain_count: number } }>()).stats.domain_count;
 
-// The cron, its callers' clock NOW, which the refresh does not use.
 const cron = (h: ApiHarness, maintenance = "off") =>
   handleScheduled({ ...h.env, MAINTENANCE: maintenance } as unknown as Env, {
     build: () => BUILD,
@@ -58,7 +50,6 @@ const newDomain = (h: Pick<ApiHarness, "store">, i: number) =>
     `n${i}.example`,
   );
 
-// `count` more remote accounts on `domains` domains of their own.
 const more = (h: Pick<ApiHarness, "store">, count: number, domains: number) =>
   sql(
     h.store,
@@ -82,7 +73,6 @@ describe("the kept peer domain count", () => {
     const h = await world();
     expect(await kept(h.store)).toEqual([]);
     expect(await domainCount(h)).toBe(3);
-    // A read writes nothing: the request did not keep what it counted.
     expect(await kept(h.store)).toEqual([]);
     const before = Date.now();
     await cron(h);
@@ -105,7 +95,6 @@ describe("the kept peer domain count", () => {
     const h = await world();
     await cron(h);
     await newDomain(h, 1);
-    // Within the window (a margin for the time the request takes): the kept count.
     await age(h.store, DOMAIN_COUNT_FRESH_MS - 30_000);
     expect(await domainCount(h)).toBe(3);
     await age(h.store, DOMAIN_COUNT_FRESH_MS + 1);
@@ -131,7 +120,6 @@ describe("the kept peer domain count", () => {
     if (!started.ok) throw new Error(started.message);
     const [before] = await kept(h.store);
     await cron(h);
-    // The refresh was refused: the row is as it was; past the window, the request counts.
     expect(await kept(h.store)).toEqual([before]);
     await age(h.store, 11 * MINUTE_MS);
     expect(await domainCount(h)).toBe(4);
@@ -166,7 +154,6 @@ describe("the kept peer domain count", () => {
     expect(text).not.toContain("domain_count");
     const target = await migratedStore();
     await setAccess(target);
-    // A count kept before the import (another Store's accounts' or an empty Store's).
     await sql(
       target,
       "INSERT INTO kopje_state (name, value) VALUES ('domain_count', ?)",
@@ -174,7 +161,6 @@ describe("the kept peer domain count", () => {
     );
     const { id } = await importViaRpc(target, text);
     expect(await kept(target)).toEqual([]);
-    // Kept again while the import is unpublished, then the reset ends: cleared.
     await target.refreshDomainCount(BUILD);
     expect(await keptCount(target, 0)).toBe(1);
     for (;;) {
@@ -197,7 +183,6 @@ describe("the kept peer domain count", () => {
     await importViaRpc(target, text);
     await target.refreshDomainCount(BUILD);
     expect(await keptCount(target, 0)).toBe(0);
-    // The empty Store's branch: done at once, with no reset record.
     expect(await target.cutoverReset(BUILD, ACCESS)).toMatchObject({ ok: true, id: null, done: true });
     expect(await kept(target)).toEqual([]);
   }, 60_000);
@@ -209,7 +194,6 @@ describe("the kept peer domain count", () => {
     const target = await migratedStore();
     await setAccess(target);
     const id = await beginImport(target, text);
-    // No refresh runs while an import is in progress; a row there (one written around the gate) still goes.
     expect(await target.refreshDomainCount(BUILD).catch((error: unknown) => String(error))).toMatch(/import/);
     await sql(
       target,
@@ -220,7 +204,6 @@ describe("the kept peer domain count", () => {
     expect(await kept(target)).toEqual([]);
   }, 60_000);
 
-  // Each value made at the Store's current time, so only its shape can make it ignored; the well-formed one is served.
   it.each([
     ["a number", () => 7],
     ["a decimal text", () => "7"],

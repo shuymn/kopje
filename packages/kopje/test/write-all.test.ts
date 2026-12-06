@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { writeAll } from "../cli/lib/write-all.js";
 
-// A file handle whose write() accepts at most `limit` bytes per call, as a short write would.
 function shortHandle(limit: number) {
   const written: number[] = [];
   return {

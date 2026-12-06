@@ -20,9 +20,7 @@ import { claimWith, fence, mediaWorld, type MediaWorld, record, storedOutcome } 
 import { act, unsuspend, world, type World } from "./remote-suspension-helpers";
 import { post, remoteAccount } from "./status-helpers";
 
-// DATA-6: INTEGER ids, fences, epochs and generations past 2^53 stay exact on every Store path that carries them
-// (issue 1290). Each case seeds ids around 2^53 by SQL, so a value read as a JavaScript number names its neighbour:
-// 2^53 + 1 reads as 2^53, and 2^53 + 3 as 2^53 + 4.
+// DATA-6: INTEGER ids, fences, epochs and generations past 2^53 stay exact on every Store path that carries them.
 
 const AT = new Date(NOW).toISOString();
 const big = (offset: number) => String(9007199254740992n + BigInt(offset));
@@ -36,7 +34,6 @@ function inStore<T>(store: StoreStub, step: (db: Db) => T): Promise<T> {
 }
 
 describe("the report fence past 2^53 (VIS-29)", () => {
-  // The moderation log's newest row at `id`: the next admin write is logged as `id` + 1.
   const logAt = (w: World, id: string) =>
     sql(
       w.h.store,
@@ -68,8 +65,6 @@ describe("the report fence past 2^53 (VIS-29)", () => {
 			UNION ALL SELECT CAST(action_bound AS TEXT) FROM remote_moderation_jobs WHERE kind = 'account'`,
     );
 
-  // The suspension's fence is 2^53 + 3, which reads as 2^53 + 4: the id the reopen after it is logged as, so a rounded
-  // fence resolves the reopened report again.
   it.each(["local", "remote"] as const)(
     "leaves open a %s account's report that the next action reopened (logAction)",
     async (kind) => {
@@ -91,7 +86,6 @@ describe("the report fence past 2^53 (VIS-29)", () => {
     },
   );
 
-  // Without an admin, the fence is the newest log row (actionBound): 2^53 + 3 again.
   it.each(["local", "remote"] as const)(
     "leaves open a %s account's report that the next action reopened (actionBound)",
     async (kind) => {
@@ -134,7 +128,6 @@ describe("credential epochs past 2^53", () => {
   it("suspends from 2^53 beside a tokens job of 2^53, and the restoration keeps the new epoch", async () => {
     const w = await world();
     await epochAt(w, w.alice.id, TWO_53);
-    // The tokens job of the suspension that set 2^53, still running: 2^53 + 1 read as 2^53 collides with its key.
     await sql(
       w.h.store,
       "INSERT INTO moderation_jobs (kind, account_id, generation, phase) VALUES ('tokens', ?, CAST(? AS INTEGER), 'tokens')",
@@ -174,7 +167,6 @@ describe("credential epochs past 2^53", () => {
     );
     expect(await inStore(w.h.store, (db) => moderationRound(db, NOW))).toMatchObject({ fresh: true });
     expect(await generations(w)).toEqual([]);
-    // The guarded branch: a round of the current generation keeps its job, which moves on.
     await sql(
       w.h.store,
       `INSERT INTO moderation_jobs (kind, account_id, generation, follow_bound, phase)
@@ -194,7 +186,6 @@ describe("credential epochs past 2^53", () => {
         "SELECT suspended_at, CAST(credential_epoch AS TEXT) AS epoch FROM local_accounts WHERE account_id = ?",
         w.alice.id,
       );
-    // The guarded branch: from the largest epoch but one, the suspension moves to the largest.
     await epochAt(w, w.alice.id, "9223372036854775806");
     expect((await act(w, w.alice.id, { type: "suspend" })).status).toBe(200);
     expect(await generations(w)).toEqual([
@@ -240,7 +231,6 @@ describe("credential epochs past 2^53", () => {
 });
 
 describe("push subscription ids past 2^53", () => {
-  // Push subscriptions of `owner` at 2^53 + 1 and of `other` at 2^53, which the first reads as.
   async function subscriptions(w: World, owner: string, other: string) {
     for (const [token, id] of [
       [owner, big(1)],
@@ -313,7 +303,6 @@ describe("notification and conversation ids past 2^53", () => {
       w.dan.id,
     );
     const status = await post(w.h, w.bob, { status: "@alice hi", visibility: "direct" });
-    // bob's conversation is made at 2^53 + 1, which reads as dan's.
     expect(
       await sql(
         w.h.store,
@@ -362,7 +351,6 @@ describe("instance domain block ids past 2^53", () => {
 			VALUES (9223372036854775807, 'max.example', 'noop', ?1, ?1)`,
       AT,
     );
-    // The guarded branch: the largest id itself is found.
     expect((await w.h.request(`${BLOCKS}/${INT64_MAX}`, bearer(w.admin))).status).toBe(200);
     const past = `${BLOCKS}/9223372036854775808`;
     expect((await w.h.request(past, bearer(w.admin))).status).toBe(404);
@@ -408,7 +396,6 @@ describe("notification and request ids past the INTEGER range", () => {
     expect((await w.h.request(past, bearer(w.alice.token))).status).toBe(404);
     expect((await w.h.request(`${past}/dismiss`, bearer(w.alice.token, { method: "POST" }))).status).toBe(404);
     expect(await sql(w.h.store, "SELECT CAST(id AS TEXT) AS id FROM notifications")).toEqual([{ id: INT64_MAX }]);
-    // The guarded branch: the largest id itself is found.
     expect((await w.h.request(`/api/v1/notifications/${INT64_MAX}`, bearer(w.alice.token))).status).toBe(200);
   });
 
@@ -429,7 +416,6 @@ describe("notification and request ids past the INTEGER range", () => {
     expect(await sql(w.h.store, "SELECT CAST(id AS TEXT) AS id FROM notification_requests")).toEqual([
       { id: INT64_MAX },
     ]);
-    // The guarded branch: the largest id itself is found.
     expect((await w.h.request(`${requests}/${INT64_MAX}`, bearer(w.alice.token))).status).toBe(200);
   });
 });
@@ -460,7 +446,6 @@ describe("pages ordered by INTEGER id across a change of digit count", () => {
     );
     await post(w.h, w.bob, { status: "@alice one" });
     await post(w.h, w.bob, { status: "@alice two" });
-    // The two pushes at 9 and 10, due at the same time.
     await sql(w.h.store, "UPDATE push_deliveries SET id = id + 8, next_attempt_at = ?", NOW);
     const claim = await w.h.store.claimPushes(BUILD, { now: NOW, leaseToken: "a" });
     expect(claim.pushes.map((push) => push.id)).toEqual(["9", "10"]);
@@ -482,7 +467,6 @@ describe("conversation ids and stream sequences", () => {
     expect(await sql(w.h.store, "SELECT CAST(id AS TEXT) AS id, unread FROM conversations")).toEqual([
       { id: INT64_MAX, unread: 1 },
     ]);
-    // The guarded branch: the largest id itself is found.
     const read = `/api/v1/conversations/${INT64_MAX}/read`;
     expect((await w.h.request(read, bearer(w.alice.token, { method: "POST" }))).status).toBe(200);
     expect(await sql(w.h.store, "SELECT unread FROM conversations")).toEqual([{ unread: 0 }]);
@@ -507,7 +491,6 @@ describe("conversation ids and stream sequences", () => {
       );
     const direct = (status: string) =>
       w.h.request("/api/v1/statuses", bearer(w.bob.token, json({ status, visibility: "direct" })));
-    // The guarded branch: from the largest sequence but one, the write takes the largest.
     await mark("9223372036854775806");
     expect((await direct("@alice one")).status).toBe(200);
     expect(await state()).toEqual([{ mark: INT64_MAX, seqs: `["${INT64_MAX}"]` }]);
@@ -539,20 +522,17 @@ describe("remote media slot ids past 2^53", () => {
       "SELECT CAST(id AS TEXT) AS id, url, token FROM remote_media ORDER BY remote_media.id",
     );
 
-  // Two slots at 2^53 and 2^53 + 1 (remote_media.id has no stored bound): the second read as a number names the first.
   it("resets and retires each slot by its own id", async () => {
     const w = await mediaWorld();
     const first = await w.remote();
     const second = await w.remote();
     await sql(w.t.store, "UPDATE remote_media SET id = id + 9007199254740991");
     expect((await slots(w)).map((s) => s.id)).toEqual([TWO_53, big(1)]);
-    // A new avatar resets the second account's slot only.
     await w.change(second.id, { avatar: "https://files.example/a/new.png", header: null });
     expect(await slots(w)).toEqual([
       { id: TWO_53, url: first.avatar, token: null },
       { id: big(1), url: "https://files.example/a/new.png", token: null },
     ]);
-    // No avatar retires it, and only it.
     await w.change(second.id, { avatar: null, header: null });
     expect(await slots(w)).toEqual([{ id: TWO_53, url: first.avatar, token: null }]);
     await w.exact();
@@ -603,7 +583,6 @@ describe("poll generations past 2^53", () => {
       pollId,
     );
 
-  // A vote of generation 2^53 is past for a poll at 2^53 + 1, which read as a number is 2^53.
   it("takes a vote beside one of the generation before", async () => {
     const w = await world();
     const pollId = await poll(w, big(1));
@@ -613,7 +592,6 @@ describe("poll generations past 2^53", () => {
     expect(await votes(w, pollId)).toEqual([{ generation: TWO_53 }, { generation: big(1) }]);
   });
 
-  // The poll at 2^53 + 3 reads as 2^53 + 4 as a number: its own votes would be swept too.
   it("sweeps the votes of the generation before and keeps the current ones", async () => {
     const w = await world();
     const pollId = await poll(w, big(3));
@@ -630,8 +608,6 @@ describe("poll generations past 2^53", () => {
     const pollId = await poll(w, "9223372036854775806");
     const generation = () =>
       sql(w.h.store, "SELECT CAST(generation AS TEXT) AS generation FROM polls WHERE status_id = ?", pollId);
-    // Each edit changes the choices, which resets the poll. The guarded branch: from the largest generation but one,
-    // the reset takes the largest.
     const choices = (options: string[]) => ({
       options,
       expiresIn: 3600,
@@ -662,8 +638,6 @@ describe("remote collection generations past 2^53", () => {
     );
   };
 
-  // A request at 2^53 + 1 not read through 2^53: read as numbers, both are 2^53 and the request is dropped. The column
-  // admits any INTEGER (migration 0025) and is dumped, so a negative generation is read through as well.
   it.each([
     [big(1), TWO_53],
     ["-1", "-2"],
@@ -692,7 +666,6 @@ describe("remote collection generations past 2^53", () => {
       counts: { statuses: null, following: null, followers: null },
       collections: null,
     });
-    // Read through: nothing is left, so the sync is gone.
     expect(await sql(w.h.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
   });
 
@@ -700,7 +673,6 @@ describe("remote collection generations past 2^53", () => {
     const w = await world();
     const carol = await remoteAccount(w.h.store, "carol", "r.example");
     const generation = () => sql(w.h.store, "SELECT CAST(generation AS TEXT) AS generation FROM collection_syncs");
-    // The guarded branch: from the largest generation but one, the request takes the largest.
     await syncAt(w, carol, "9223372036854775806", "0");
     await inStore(w.h.store, (db) => requestCollectionSync(db, carol, NOW));
     expect(await generation()).toEqual([{ generation: INT64_MAX }]);
@@ -712,7 +684,6 @@ describe("remote collection generations past 2^53", () => {
 });
 
 describe("account invitation rowids past 2^53", () => {
-  // Carol's invitation at 2^53, Bob's at 2^53 + 1, which read as a number is Carol's.
   it("removes the invitation it names", async () => {
     const store = await accessAdminStore();
     const invite = (rowid: string, username: string) =>

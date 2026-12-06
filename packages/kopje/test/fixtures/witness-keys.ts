@@ -1,7 +1,4 @@
-// Fixed public keys for the actor-reading witness (test/remote-actor-view.test.ts, RES-2), generated once with WebCrypto
-// so that the bytes served are the same in every run: RSA-2048 and RSA-4096 PEMs, an Ed25519 and an RSA-4096 Multikey,
-// an RSA-11776 key as a PEM and as a Multikey (2,033 digits, near KEY_MULTIBASE_CHARS), and two materials that fail
-// late: an EC P-256 SPKI (parsed, then refused for its algorithm) and random bytes (refused by the DER parser).
+// RES-2.
 
 export const RSA_2048_PEM =
   "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoFd7Ztxw87rSdwu1ZRc5\npho6bm+r7HTdwNSKBzquaJrN/NObj32MwnO5Rj1KoUNv/tVfOgk3Qj2OG6ETB0E9\nCJEkm35nml0Q2y5dv+Rgv81wVVY6lKtTumxJko9PSPPKZ05HNev9SuKD22h/XR4w\n4Manr110utofrCVfiOQcyuEPw2Khh2DXSHGYFmzsrQDjcMYJpSxnPiFmoq75fz17\nOYkZdGfuHlXsynpvBM10GvEld0xAfeWEwf86QjBrPaYoCb8EB6tIm3WVF9b1rWtK\ntzNGGP2H1D4af0tNfTDsk7YtuARouMkIHqM49xLBV/OvIcW/OmS+Xe73g7aQNtAn\noQIDAQAB\n-----END PUBLIC KEY-----\n";

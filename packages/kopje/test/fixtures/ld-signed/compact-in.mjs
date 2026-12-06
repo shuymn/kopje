@@ -1,10 +1,5 @@
-// The input of compact.rb and effects.rb: `compact-in.mjs <stage> [--signer <actor>] <file>...`, the entries of each
-// file named (capture.rb's, fedify.mjs's or forms.mjs's output, each a JSON array of { name, sender?, received }), in
-// order, each given its signer (the one named, or else the actor its body names, as a sender's own delivery), with
-// Fedify's preloaded copy of each context URL a body names (`contexts`), the URLs of ABSENT a body names (`absent`,
-// read as a fetch that fails), the stage, and expected-errors.json (`expected`), which carried-contexts.rb and
-// expectations.rb read, so that the reading runs with no network. A body naming a context URL that is neither is an
-// error. Run as compact.rb and effects.rb say.
+// The input of compact.rb and effects.rb: `compact-in.mjs <stage> [--signer <actor>] <file>...`, carrying every context
+// a body names so that the reading runs with no network. Run as compact.rb and effects.rb say.
 
 import { preloadedContexts } from "@fedify/fedify";
 

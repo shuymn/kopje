@@ -15,23 +15,11 @@ import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 import { accountId, listId, runs, statusId, type World, worldArb, writeWorld } from "./policy-world";
 
-// R33's oracle for the `user` stream's statuses (docs/visibility.md): on
-// generated worlds (test/policy-world.ts), for every local viewer and every status, the streaming unit (streamUnit,
-// with its narrowed reads) agrees with the references it stands for, read in full by the REST reads:
-//   - `update` on `user`: home positioned at the status (the read with max_id just above it and limit 1);
-//   - `status.update` on `user`: home positioned at it, or, with a notification scope, the mention reference (the
-//     viewer's notifications of type mention, listed in full, hold one of the status);
-//   - `status.update` on `user:notification`: the mention reference alone;
-//   - `update` and `status.update` on each `public*` stream and on `hashtag` and `hashtag:local` (#cats): the public or
-//     the hashtag's timeline positioned at the status, less a status that mentions (not silently) an account the
-//     viewer blocks or mutes (the streams' per-connection filter, read here from the world's own rows).
-// Then the window cases: what positioned membership means for home's followed-hashtag windows, which a page read from
-// the top cuts at streamWindow candidates (the documented difference).
+// R33.
 
 const CASES = 40;
 const PRESENT = { origin: "https://kopje.test" };
 
-// The tokens of each local account: every scope, statuses only, notifications only.
 const SCOPES = { read: "read", statuses: "read:statuses", notifications: "read:notifications" } as const;
 type Grant = keyof typeof SCOPES;
 type Needs = { statuses: boolean; notifications: boolean };
@@ -41,8 +29,6 @@ const NOTIFICATIONS: Needs = { statuses: false, notifications: true };
 const BOTH: Needs = { statuses: true, notifications: true };
 const GRANTED: Record<Grant, Needs> = { read: BOTH, statuses: STATUSES, notifications: NOTIFICATIONS };
 
-// A world; for each mention of a local account in an original, whether its notification was filtered; and the seed
-// of the units' shapes.
 type Case = { world: World; filtered: boolean[]; shapes: number };
 
 const caseArb: fc.Arbitrary<Case> = fc.record({
@@ -51,8 +37,6 @@ const caseArb: fc.Arbitrary<Case> = fc.record({
   shapes: fc.nat(),
 });
 
-// The tokens a unit is made for: each grant alone twice as often as each pair or all three, since a wider unit
-// satisfies a gate (a notification scope, a list, a feed) that one token alone must not need.
 const TOKEN_SETS: readonly (readonly Grant[])[] = [
   ["read"],
   ["read"],
@@ -66,7 +50,6 @@ const TOKEN_SETS: readonly (readonly Grant[])[] = [
   ["read", "statuses", "notifications"],
 ];
 
-// 32 bits mixed from the values (murmur3's finalizer on each).
 function mix(...values: number[]): number {
   let h = 0x9e3779b9;
   for (const value of values) {
@@ -78,11 +61,9 @@ function mix(...values: number[]): number {
   return h >>> 0;
 }
 
-// The items whose bit is set in mask, or all of them for an empty mask.
 const pick = <T>(items: readonly T[], mask: number): T[] =>
   mask === 0 ? [...items] : items.filter((_, i) => ((mask >>> i) & 1) === 1);
 
-// The `public*` streams with their timelines, and the hashtag streams of the world's hashtag.
 const PUBLIC_FEEDS = [
   ["public", { local: false, remote: false, onlyMedia: false }],
   ["public:local", { local: true, remote: false, onlyMedia: false }],
@@ -95,11 +76,8 @@ const HASHTAG_FEEDS = [
   ["hashtag:cats", false],
   ["hashtag:local:cats", true],
 ] as const;
-// The feed keys as the hub names them in a unit: sorted (src/stream-hub.ts #units).
 const FEED_KEYS: string[] = [...PUBLIC_FEEDS.map(([key]) => key), ...HASHTAG_FEEDS.map(([key]) => key)].toSorted();
 
-// Each feed key with the broader feed that holds whatever it holds: media within its feed, local or remote within
-// public, the local hashtag within the hashtag.
 const BROADER: Record<string, string> = {
   "public:media": "public",
   "public:local:media": "public:local",
@@ -109,7 +87,6 @@ const BROADER: Record<string, string> = {
   "hashtag:local:cats": "hashtag:cats",
 };
 
-// Values compared by their structure: object keys in any order, arrays in theirs.
 const canonical = (value: unknown) =>
   JSON.stringify(value, (_key, v: unknown) =>
     v !== null && typeof v === "object" && !Array.isArray(v)
@@ -117,9 +94,6 @@ const canonical = (value: unknown) =>
       : v,
   );
 
-// The one-token units the coverage requires: sent with no list or feed named (bare), naming the lists, or naming the
-// feeds; and naming one list or feed key whose reference leaves out a status a near reference holds (home, the broader
-// feed), sent nothing on it.
 const SINGLETONS = [
   "status by statuses alone: bare",
   "status by statuses alone: lists",
@@ -138,7 +112,6 @@ function writeCase(sql: SqlStorage, { world, filtered }: Case): void {
   sql.exec("DELETE FROM oauth_tokens");
   sql.exec("DELETE FROM media_attachments");
   writeWorld(sql, world);
-  // Media: an attachment shown on every third original, and one not shown (an edit removed it) on the next.
   world.statuses.forEach((status, s) => {
     if (status.reblogOf === null && s % 3 !== 2) {
       sql.exec(
@@ -150,7 +123,6 @@ function writeCase(sql: SqlStorage, { world, filtered }: Case): void {
       );
     }
   });
-  // Arrived as published: inside the real-time window.
   sql.exec("UPDATE statuses SET created_at = published_at");
   world.accounts.forEach((account, x) => {
     if (account.local) {
@@ -164,8 +136,6 @@ function writeCase(sql: SqlStorage, { world, filtered }: Case): void {
       }
     }
   });
-  // The mention notifications notify would have written: each local account an original mentions (not silently),
-  // from its author, some filtered by the recipient's policy.
   let n = 0;
   world.statuses.forEach((status, s) => {
     if (status.reblogOf !== null) {
@@ -195,7 +165,6 @@ function ok<T>(result: unknown, what: string): T {
   return authorized.value as T;
 }
 
-// What the shown rows covered, over every case, so the property cannot pass by showing nothing.
 const shown = new Set<string>();
 
 function check(sql: SqlStorage, c: Case): string[] {
@@ -209,7 +178,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       return;
     }
     const credential = { tokenHash: tokenOf(viewer, "read"), scope: "read", now } as const;
-    // The mention reference, read in full: the statuses of the viewer's listed mention notifications.
     const mentioned = new Set<string>();
     for (let page: PageQuery = { limit: 40 }; ;) {
       const listed = ok<Page<Notification>>(
@@ -237,7 +205,6 @@ function check(sql: SqlStorage, c: Case): string[] {
     world.statuses.forEach((_, s) => {
       const id = statusId(s);
       const at = { limit: 1, maxId: String(BigInt(id) + 1n) };
-      // Every list of the world, the viewer's or another owner's, by its read positioned at the status.
       const lists = world.lists.map((_list, l) => listId(l));
       const listed = lists.filter(
         (list) =>
@@ -247,7 +214,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       const positioned =
         ok<Page<Status>>(run(homeTimeline, { credential, page: at, present: PRESENT }), "home").items[0]?.id === id;
       const mention = mentioned.has(id);
-      // The feeds: each timeline positioned at the status, less the per-connection filter.
       const filteredOut =
         sql
           .exec(
@@ -289,8 +255,6 @@ function check(sql: SqlStorage, c: Case): string[] {
         }),
       ];
       const fedKeys = new Set<string>(feeds.flatMap(([key, found]) => (found && !filteredOut ? [key] : [])));
-      // A unit carries each stream once, with what it needs (the hub sends a socket the first target it finds), and
-      // grants each of its tokens its scopes; each token is then sent the streams its references hold.
       const checkUnit = (kind: string, grants: readonly Grant[], unitLists: string[], unitFeeds: string[]) => {
         const made = run<{ streams: { stream: string; needs: Needs }[]; grants: Record<string, Needs> }>(streamUnit, {
           kind,
@@ -308,7 +272,6 @@ function check(sql: SqlStorage, c: Case): string[] {
             `${where}: grants ${JSON.stringify(made.grants)}, the tokens ${JSON.stringify(expectedGrants)}`,
           );
         }
-        // The edit's mention reference counts when a token of the unit holds a notification scope.
         const mentionRead = kind === "edit" && mention && grants.some((grant) => GRANTED[grant].notifications);
         const scoped = [
           ...unitLists.filter((list) => listed.includes(list)).map((list) => `list:${list}`),
@@ -335,7 +298,6 @@ function check(sql: SqlStorage, c: Case): string[] {
           notifications: kind === "edit" && mention ? ["user:notification"] : [],
         };
         for (const grant of grants) {
-          // The hub's per-socket choice (src/stream-hub.ts #unit): each target, if granted.
           const granted = made.grants[tokenOf(viewer, grant)];
           const sent = made.streams
             .filter(
@@ -354,8 +316,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       };
       const allLists = lists.toSorted();
       for (const [k, kind] of (["status", "edit"] as const).entries()) {
-        // One unit of a shape drawn from the case: a non-empty set of the viewer's tokens, any of the world's lists (the
-        // viewer's or another owner's) and any of the feeds, sorted as the hub names them.
         const bits = mix(c.shapes, viewer, s, k);
         const more = mix(bits);
         checkUnit(
@@ -364,8 +324,6 @@ function check(sql: SqlStorage, c: Case): string[] {
           (more & 1) === 0 ? [] : pick(allLists, (more >>> 1) & 0xf),
           ((more >>> 5) & 1) === 0 ? [] : pick(FEED_KEYS, (more >>> 6) & 0xff),
         );
-        // And, where a reference holds the status, the one-token units that must deliver it alone: no wider unit's
-        // notification scope, list or feed may be what lets it through.
         if (positioned) {
           checkUnit(kind, ["statuses"], [], []);
           shown.add(`${kind} by statuses alone: bare`);
@@ -382,8 +340,6 @@ function check(sql: SqlStorage, c: Case): string[] {
           checkUnit(kind, ["notifications"], [], []);
           shown.add("edit by notifications alone: bare");
         }
-        // And one list or feed key alone where its reference leaves out what a near reference holds: a unit naming
-        // only it may not fall back on the near one.
         if (positioned) {
           for (const list of allLists.filter((list) => !listed.includes(list))) {
             checkUnit(kind, ["statuses"], [list], []);
@@ -451,18 +407,12 @@ describe("R33: the streamed statuses agree with their references (user, lists, p
   }, 240_000);
 });
 
-// Home's followed-hashtag windows (timelines.ts homeWindow, windows.ts streamWindow): a page from the top inspects 40
-// of a hashtag's public statuses from its cursor (for a page of 20), so a status behind 40 or more newer ones the
-// viewer's home hides is left out of it; positioned at the status, it heads its window and is sent, as max_id paging
-// shows it.
 describe("R33: positioned membership and the followed-hashtag windows", () => {
   const VIEWER = "100000000000000001";
   const AUTHOR = "100000000000000002";
   const HIDDEN = "100000000000000003";
   const TOKEN = "stream-window";
 
-  // The viewer follows #cats and nobody; the author's public #cats status S is below `hidden` newer #cats statuses of
-  // an account the viewer blocks.
   async function world(hidden: number, follows = true): Promise<{ store: StoreStub; s: string }> {
     const store = await migratedStore();
     const s = "300000000000000000";
@@ -578,10 +528,6 @@ describe("R33: positioned membership and the followed-hashtag windows", () => {
   });
 });
 
-// The conversation oracle: `conversation` on `direct` for (V, C) is sent exactly when C is in V's relation,
-// with V's presentation of it: compared against V's whole conversation list read in one page, never against a status
-// position. The world's direct originals join the conversations of their local author and mentioned local accounts,
-// as storing them and notifying the mentions does.
 describe("R33: the streamed conversation agrees with the conversation relation", () => {
   let store: StoreStub;
   beforeAll(async () => {

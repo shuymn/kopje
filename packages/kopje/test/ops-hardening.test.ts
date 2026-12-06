@@ -43,7 +43,6 @@ describe("Access authority is re-checked where the Store writes", () => {
   it("refuses a write from an admin who was revoked after the Worker authenticated the request", async () => {
     const store = await configured();
     const revokedAdmin = { ...ACCESS, email: ADMIN_EMAIL };
-    // Another admin replaces the admin email while the first request is still in flight.
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec("UPDATE instance_settings SET value = 'next@kopje.test' WHERE name = 'admin_email'");
     });
@@ -76,7 +75,6 @@ describe("session credentials", () => {
       } finally {
         spy.mockRestore();
       }
-      // Only the digest is kept.
       const record = state.storage.sql
         .exec<{ value: string }>("SELECT value FROM kopje_state WHERE name = 'import'")
         .one();
@@ -101,7 +99,6 @@ describe("the idle clock of a token import", () => {
       }
       const stale = (ms: number) => at(ms).importReset(BUILD, TOKEN, id, true);
 
-      // A retried chunk 14 minutes later counts as activity.
       expect(await at(T0 + 14 * MINUTE).importChunk(BUILD, session, id, 1, chunks[0]!)).toMatchObject({
         duplicate: true,
       });
@@ -112,7 +109,6 @@ describe("the idle clock of a token import", () => {
       expect(await at(T0 + 34 * MINUTE).importFinish(BUILD, session, id, trailer)).toMatchObject({ ok: true });
       expect(await stale(T0 + 36 * MINUTE)).toMatchObject({ ok: false, code: "import-not-idle" });
 
-      // A bounded verify step that does not finish also counts.
       expect(await at(T0 + 48 * MINUTE).importVerify(BUILD, session, id, 1024)).toMatchObject({ done: false });
       expect(await stale(T0 + 50 * MINUTE)).toMatchObject({ ok: false, code: "import-not-idle" });
     });
@@ -160,14 +156,12 @@ describe("reset", () => {
         state.storage.sql.exec<{ value: string }>("SELECT value FROM kopje_state WHERE name = 'import'").one().value,
       ) as { bootstrap: { name: string; value: string }[] };
       before = record.bootstrap.map((r) => `${r.name}=${r.value}`);
-      // One small step, then the object goes away (a deploy or an eviction).
       expect(await admin(state, { resetBatchRows: 5 }).importReset(BUILD, ACCESS, id, false, 1)).toMatchObject({
         ok: true,
         done: false,
       });
     });
     await runInDurableObject(store, async (_instance, state) => {
-      // A new kernel and admin: the reset state and the configuration come from storage.
       const fresh = admin(state, { resetBatchRows: 5 });
       expect(await fresh.importProgress(ACCESS, id)).toMatchObject({ progress: { state: "resetting" } });
       expect(await fresh.config()).toEqual({
@@ -201,7 +195,6 @@ describe("reset", () => {
       }
     };
     expect(await reset(first.progress.id)).toMatchObject({ ok: true, done: true });
-    // The response was lost: the same request again is answered from the receipt.
     expect(await reset(first.progress.id)).toMatchObject({ ok: true, done: true });
 
     const second = await store.importBegin(BUILD, ACCESS, header);
@@ -226,7 +219,6 @@ describe("configuration during an import", () => {
     for (const [i, chunk] of (await importChunks(text, 1 << 20)).entries()) {
       await store.importChunk(BUILD, ACCESS, begun.progress.id, i + 1, chunk);
     }
-    // The dump's domain row is in the table now, but the configuration is still the target's.
     expect(await store.config(BUILD)).toEqual(saved);
   });
 });

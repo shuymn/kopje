@@ -22,8 +22,7 @@ import { LEGACY, LEGACY_EMPTY_KEK, seedLocalAccount } from "./federation-helpers
 import { BUILD, migratedStore } from "./helpers";
 import { ACCESS, memoryIO, setAccess } from "./ops-helpers";
 
-// kopje-admin keys rewrap (app/key-rewrap.ts): the local keys move from USER_KEK_PREVIOUS to USER_KEK, the same key
-// pairs under a new wrapping (DATA-14), checked before they are written and written only over what was read.
+// kopje-admin keys rewrap (app/key-rewrap.ts; DATA-14).
 
 const DOMAIN = "kopje.test";
 const NEW_KEK = "a new KEK, long and random enough for a test";
@@ -53,7 +52,6 @@ async function seedInstanceKey(store: StoreStub, key = LEGACY_EMPTY_KEK): Promis
   });
 }
 
-// The stored keys by owner (null: the instance actor), read straight from the tables.
 async function storedKeys(store: StoreStub): Promise<Map<string | null, StoredKey>> {
   return runInDurableObject(store, (_instance, state) => {
     const keys = new Map<string | null, StoredKey>();
@@ -128,7 +126,6 @@ describe("the Store side of the rewrap", () => {
       expect(await store.rewrapKey(BUILD, { authority: ACCESS, account, read, wrapped })).toEqual({
         status: "written",
       });
-      // What was read is gone now: the same write again is refused.
       expect(await store.rewrapKey(BUILD, { authority: ACCESS, account, read, wrapped })).toEqual({
         status: "changed",
       });
@@ -161,7 +158,6 @@ describe("kopje-admin keys rewrap", () => {
       expect(await checkKey(NEW_KEK, key)).toBe("ok");
       expect(await checkKey("", key)).toBe("unwrap-failed");
       salts.add(bytesToBase64(key.salt));
-      // The same private key: a signature made before still verifies, and a new one made with it too.
       const publicKey = await importPublicKeyPem(key.pubkey);
       expect(await crypto.subtle.verify(RSA_ALGORITHM, publicKey, signature, PROBE)).toBe(true);
       const fresh = await crypto.subtle.sign(
@@ -171,7 +167,6 @@ describe("kopje-admin keys rewrap", () => {
       );
       expect(new Uint8Array(fresh)).toEqual(new Uint8Array(signature));
     }
-    // A fresh salt for each key.
     expect(salts.size).toBe(3);
     expect(salts.has(bytesToBase64(LEGACY_EMPTY_KEK.salt))).toBe(false);
   });
@@ -219,7 +214,6 @@ describe("kopje-admin keys rewrap", () => {
       [{}, "kek-empty"],
       [{ USER_KEK: "" }, "kek-empty"],
       [{ USER_KEK: NEW_KEK, USER_KEK_PREVIOUS: NEW_KEK }, "kek-unchanged"],
-      // Not equal strings, but they wrap alike (wrapsAlike).
       [{ USER_KEK: "\u0000" }, "kek-empty"],
       [{ USER_KEK: `${NEW_KEK}\u0000`, USER_KEK_PREVIOUS: NEW_KEK }, "kek-unchanged"],
     ] as const) {
@@ -250,7 +244,6 @@ describe("kopje-admin keys rewrap", () => {
     const store = await migratedStore();
     await setAccess(store);
     await seedUsers(store, 1);
-    // The Store answers the page as read, then the key changes before the write.
     const racing = {
       rewrapKeys: async (build: string, input: { after: string | null }) => {
         const page = await store.rewrapKeys(build, input);

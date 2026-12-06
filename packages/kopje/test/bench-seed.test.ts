@@ -8,11 +8,6 @@ import snapshots from "./fixtures/bench-seed-snapshot.json";
 import { freshStore, testKernel, upgradeAll } from "./helpers";
 import { alarmRecorder } from "./upgrade-observe";
 
-// The migration bench's seed (test/bench/seed.ts) at scale 0.001 leaves what the bench's inline seed left before it was
-// moved there: the same summary and, table by table, the same rows (test/bench/seed-digest.ts), from a Store migrated
-// to 0088 (whose pending files take the seed's pins and held uploads) and from one migrated to the files of
-// kopje-v0.9.0 (through 0125).
-
 for (const from of ["0089_pin_cap", "0126_directory_unmoved"] as const) {
   it(`seeds the snapshot's rows into a Store before ${from}`, async () => {
     const at = MIGRATIONS.findIndex((m) => m.name === from);
@@ -37,7 +32,6 @@ for (const from of ["0089_pin_cap", "0126_directory_unmoved"] as const) {
       return { seeded, tables, tags: [...new Set(plan.statements.map((s) => s.table))] };
     });
     expect({ seeded: snapshot.seeded, tables: snapshot.tables }).toEqual(snapshots[from]);
-    // A statement's tag names a table of the snapshot (the work table bench_tag_names is dropped by the seed itself).
     expect(snapshot.tags.filter((t) => !(t in snapshot.tables))).toEqual(["bench_tag_names"]);
   });
 }

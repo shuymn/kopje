@@ -22,9 +22,7 @@ import { deliveryDeps } from "./quote-helpers";
 import { appToken, rowsRead } from "./read-helpers";
 import { community, remoteAccount, type User } from "./status-helpers";
 
-// The OAuth admin's admin.report notifications (Mastodon 4.5.11's ReportService#notify_staff!,
-// REST::NotificationSerializer, REST::NotificationGroupSerializer and REST::ReportSerializer; R34, R37, VIS-29) and the
-// /admin/reports/:id redirect that clients open from one.
+// R34, R37, VIS-29.
 
 const SCOPES = "read write follow push";
 const ENDPOINT = "https://push.example/send/admin";
@@ -42,8 +40,6 @@ type GroupedBody = {
   notification_groups: (Record<string, unknown> & { group_key: string; type: string; report?: ReportBody })[];
 };
 
-// The owner (the OAuth admin, admin_email = ADMIN_EMAIL, as the Access settings name it), alice and bob (local
-// reporters), carol and dave on remote.example.
 async function world() {
   const h = await community(["owner", "alice", "bob"], SCOPES, {}, { VAPID_JWK: VAPID.env });
   await sql(h.store, "UPDATE local_accounts SET email = ? WHERE account_id = ?", ADMIN_EMAIL, h.users.owner.id);
@@ -78,13 +74,11 @@ async function get<T>(h: ApiHarness, path: string, token: string | null): Promis
   return { status: response.status, body: await response.json<T>() };
 }
 
-// The admin.report notifications `user` is shown by GET /api/v1/notifications, as (reporter, report) pairs.
 async function reportsShown(h: ApiHarness, user: User): Promise<[string, string][]> {
   const { body } = await get<NotificationBody[]>(h, "/api/v1/notifications", user.token);
   return body.filter((n) => n.type === "admin.report").map((n) => [n.account.id, n.report!.id]);
 }
 
-// A SqlStorage over `real` that counts the rows each statement reads, whether its rows or its rowsWritten are taken.
 function countingSql(real: SqlStorage): { sql: SqlStorage; read: () => number } {
   let read = 0;
   const sql = {
@@ -150,7 +144,6 @@ describe("admin.report: who is notified (ReportService#notify_staff!)", () => {
       rule_ids: null,
       target_account: { id: carol, acct: "carol@remote.example" },
     });
-    // The single notification reads the same.
     expect((await get(h, `/api/v1/notifications/${notification!.id}`, owner.token)).body).toEqual(notification);
   });
 
@@ -160,17 +153,14 @@ describe("admin.report: who is notified (ReportService#notify_staff!)", () => {
     const first = await report(h, alice, carol);
     const second = await report(h, bob, carol);
     expect(await reportsShown(h, owner)).toEqual([[alice.id, first]]);
-    // The first resolved, the second is still unresolved: a third is not the first either.
     await resolve(h, admin, first);
     await report(h, bob, carol);
     expect(await stored(h.store)).toHaveLength(1);
-    // Every report of carol resolved: the next is the first unresolved again. dave's own first notifies too.
     await resolve(h, admin, second);
     const third = (await sql<{ id: number }>(h.store, "SELECT max(id) AS id FROM reports"))[0]!.id;
     await resolve(h, admin, String(third));
     const fourth = await report(h, bob, carol);
     const ofDave = await report(h, alice, dave);
-    // Each report keeps its own notification, also two of the same reporter.
     expect(await reportsShown(h, owner)).toEqual([
       [alice.id, ofDave],
       [bob.id, fourth],
@@ -243,10 +233,8 @@ describe("admin.report: who sees it (R37)", () => {
     const shown = { v1: 1, v2: 1, one: 200, group: 200, unread: 1, unreadGroups: 1, alice: 0 };
     const hidden = { v1: 0, v2: 0, one: 404, group: 404, unread: 0, unreadGroups: 0, alice: 0 };
     expect(await reads()).toEqual(shown);
-    // alice becomes the admin: the owner's notification is no longer shown, and alice is never shown the owner's.
     await setSetting(h.store, "admin_email", "alice@example.com");
     expect(await reads()).toEqual(hidden);
-    // No admin at all (the match suspended) hides it too.
     await setSetting(h.store, "admin_email", ADMIN_EMAIL);
     await sql(
       h.store,
@@ -261,7 +249,6 @@ describe("admin.report: who sees it (R37)", () => {
     });
     await sql(h.store, "UPDATE local_accounts SET suspended_at = NULL WHERE account_id = ?", owner.id);
     expect(await reads()).toEqual(shown);
-    // A stream's notification event presents it as the list does.
     await runInDurableObject(h.store, (_instance, state) => {
       const db = new Db(state.storage.sql);
       const viewer = { accountId: owner.id, now: new Date(NOW).toISOString() };
@@ -275,7 +262,6 @@ describe("admin.report: who sees it (R37)", () => {
   it("filters it by types[] and exclude_types[], in v1, v2 and the unread counts", async () => {
     const { h, owner, alice, bob, carol } = await world();
     await report(h, alice, carol);
-    // bob follows the owner: a follow notification besides it.
     expect((await h.request(`/api/v1/accounts/${owner.id}/follow`, bearer(bob.token, { method: "POST" }))).status).toBe(
       200,
     );
@@ -296,7 +282,6 @@ describe("admin.report: who sees it (R37)", () => {
     expect(await count("v1", "types[]=admin.report")).toBe(1);
     expect(await count("v1", "exclude_types[]=admin.report")).toBe(1);
     expect(await count("v2", "exclude_types[]=admin.report&exclude_types[]=follow")).toBe(0);
-    // Never filtered by the notification policy (Notification::PROPERTIES: not filterable), whatever it says.
     expect(
       (
         await h.request(
@@ -337,7 +322,6 @@ describe("admin.report: who sees it (R37)", () => {
       report: notification!.report,
     });
     expect(group!.report).toMatchObject({ id, target_account: { id: carol } });
-    // grouped_types[] cannot group it: it is not groupable.
     const grouped = (await get<GroupedBody>(h, "/api/v2/notifications?grouped_types[]=admin.report", owner.token)).body;
     expect(grouped.notification_groups.map((g) => g.group_key)).toEqual([`ungrouped-${notification!.id}`]);
     const one = (await get<GroupedBody>(h, `/api/v2/notifications/ungrouped-${notification!.id}`, owner.token)).body;
@@ -354,7 +338,6 @@ describe("admin.report: who sees it (R37)", () => {
   });
 });
 
-// A Web Push subscription of `user`'s token with `alerts`.
 async function subscribe(h: ApiHarness, user: User, alerts: Record<string, boolean>): Promise<Client> {
   const client = await newClient();
   const response = await h.request(
@@ -417,14 +400,12 @@ describe("admin.report: push", () => {
     ]);
     const pushed = await sent(h, client);
     expect(pushed.map((push) => push.notification_type)).toEqual(["admin.report", "admin.report"]);
-    // Resolving one leaves both notifications; a later report of carol is not the first, of dave neither.
     await resolve(h, admin, ofCarol);
     await report(h, alice, dave);
     expect(await reportsShown(h, owner)).toEqual([
       [alice.id, ofDave],
       [alice.id, ofCarol],
     ]);
-    // A report's notification goes with it alone: carol's purge leaves dave's.
     const uri = (await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", carol))[0]!.uri;
     await runInDurableObject(h.store, (_instance, state) => {
       const db = new Db(state.storage.sql);
@@ -476,7 +457,6 @@ describe("admin.report: removal", () => {
     expect(await sql(h.store, "SELECT count(*) AS n FROM reports WHERE target_account_id = ?", carol)).toEqual([
       { n: 0 },
     ]);
-    // carol's report's notification is gone, with its push; dave's stays.
     expect(await stored(h.store)).toEqual([expect.objectContaining({ from_account_id: bob.id })]);
     expect(await reportsShown(h, owner)).toHaveLength(1);
     expect(await sql(h.store, "SELECT count(*) AS n FROM push_deliveries")).toEqual([{ n: 1 }]);
@@ -487,7 +467,6 @@ describe("admin.report: the purge of reports, bounded (RES-6, RES-7)", () => {
   const uriOf = async (store: StoreStub, id: string) =>
     (await sql<{ uri: string }>(store, "SELECT uri FROM accounts WHERE id = ?", id))[0]!.uri;
 
-  // One purge batch of `uri`, with the rows it wrote (total_changes) and read (each statement's rowsRead).
   const batch = (store: StoreStub, uri: string) =>
     runInDurableObject(store, (_instance, state) => {
       const real = state.storage.sql;
@@ -569,8 +548,6 @@ describe("admin.report: the purge of reports, bounded (RES-6, RES-7)", () => {
 });
 
 describe("admin.report: a remote reporter's purge, child-first and whole-batch bounded (RES-6)", () => {
-  // alice is the OAuth admin; bob, a remote reporter on mastodon.example, filed a report of dave by a Flag and is then
-  // deleted (an inbound DeleteActor writes the purge job and its first batch).
   async function reporterWorld() {
     const t = await setup();
     await setSetting(t.store, "admin_email", "alice@mail.example");
@@ -578,8 +555,6 @@ describe("admin.report: a remote reporter's purge, child-first and whole-batch b
     const flag = mastodonFlag(bob, ["https://kopje.test/ap/users/dave"], "spam", `${bob.uri}#flags/1`);
     expect(await t.post(bob, flag)).toBe(202);
     const id = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", bob.uri))[0]!.id;
-    // No delete may cascade: a notification's delete aborts while a push names it, a report's while a notification
-    // does (test-only guards on this Store).
     await sql(
       t.store,
       `CREATE TRIGGER test_no_push_cascade BEFORE DELETE ON notifications
@@ -595,7 +570,6 @@ describe("admin.report: a remote reporter's purge, child-first and whole-batch b
     return { t, bob, id };
   }
 
-  // `count` pushes of each notification `where` selects, to that many subscriptions of alice's.
   async function pushes(store: StoreStub, where: string, count: number): Promise<void> {
     await sql(
       store,
@@ -623,14 +597,10 @@ describe("admin.report: a remote reporter's purge, child-first and whole-batch b
     );
   }
 
-  // The rows of the tables a purge deletes from, summed: what the batch removed, cascades included, whatever
-  // counted them.
   const TABLES = ["reports", "notifications", "push_deliveries", "statuses", "status_mentions", "accounts", "follows"];
   const rowsOf = (db: Db) =>
     TABLES.reduce((sum, table) => sum + db.first<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)!.n, 0);
 
-  // Deletes bob (the DeleteActor's batch), then runs the job's batches to its end: each batch's writes
-  // (total_changes(), its job's completion included) and the rows it removed, which no cascade adds to.
   async function purge(t: Setup, bob: TestActor) {
     const batches: { wrote: number; removed: number; read: number }[] = [];
     const first = await runInDurableObject(t.store, async (instance, state) => {
@@ -648,7 +618,6 @@ describe("admin.report: a remote reporter's purge, child-first and whole-batch b
       return { result, wrote: changes() - before, removed: rows - rowsOf(db) };
     });
     expect(first.result).toMatchObject({ applied: true, reason: "actor-deleted" });
-    // The DeleteActor's own two rows (the job and the account's deleted_at) come before the batch's budget.
     expect(first.wrote).toBeLessThanOrEqual(PURGE_BATCH + 2);
     batches.push({ wrote: first.wrote - 2, removed: first.removed, read: 0 });
     for (let i = 0; i < 100 && first.result.jobsPending; i++) {
@@ -710,7 +679,6 @@ describe("admin.report: a remote reporter's purge, child-first and whole-batch b
 			SELECT ?1, 'admin.report', account_id, id FROM reports WHERE uri GLOB '*#flags/seed-*' AND id % 2 = 0`,
       ALICE,
     );
-    // It is also reported (by alice), with that report's notification: the account is reporter and target.
     await sql(
       t.store,
       "INSERT INTO reports (account_id, target_account_id, uri, created_at) VALUES (?, ?, 'https://kopje.test/r/of-bob', 'x')",
@@ -798,11 +766,9 @@ describe("admin.report: interleavings with resolution", () => {
     const { h, owner, alice, bob, carol } = await world();
     const admin = await adminToken(h);
     const first = await report(h, alice, carol);
-    // Reported before the resolution commits: the first is still unresolved.
     await report(h, bob, carol);
     await resolve(h, admin, first);
     expect(await reportsShown(h, owner)).toEqual([[alice.id, first]]);
-    // Reported after every resolution committed: the first unresolved again.
     const [second] = await unresolved(h.store);
     await resolve(h, admin, second!);
     const third = await report(h, bob, carol);
@@ -815,8 +781,6 @@ describe("admin.report: interleavings with resolution", () => {
   it("pauses a suspension's resolution part-way, between two job calls, while another report arrives", async () => {
     const { h, owner, alice, bob } = await world();
     const admin = await adminToken(h);
-    // bob is the reported account here: a local one, which the admin can suspend. The first report notifies; then
-    // enough reports that one call of the jobs (MODERATION_ROUNDS rounds of REPORT_ROUND) cannot resolve them all.
     const first = await report(h, alice, bob.id);
     const frozen = 1 + MODERATION_ROUNDS * REPORT_ROUND;
     await sql(
@@ -832,25 +796,20 @@ describe("admin.report: interleavings with resolution", () => {
     expect(await reportsShown(h, owner)).toEqual([[alice.id, first]]);
     h.now.mockReturnValue(NOW + 1000);
     expect((await suspend(h, admin, bob.id)).status).toBe(200);
-    // One real call of the jobs: it resolves part of the frozen reports, the first among them, and leaves the rest.
     expect((await runStoreJobs(h.store, BUILD, { now: NOW + 1000 })).pending).toBe(true);
     const left = (await unresolved(h.store)).length;
     expect(left).toBeGreaterThan(0);
     expect(left).toBeLessThan(frozen);
     expect(await unresolved(h.store)).not.toContain(first);
-    // The next call waits at a gate: the job has more rounds to run, but none runs until the gate opens.
     const gate = deferred();
     const next = (async () => {
       await gate.promise;
       return runStoreJobs(h.store, BUILD, { now: NOW + 2000 });
     })();
-    // Meanwhile bob is unsuspended and reported again: reports frozen at the suspension are still unresolved, so the
-    // new one is not the first unresolved report of bob, and notifies no one.
     h.now.mockReturnValue(NOW + 2000);
     expect((await unsuspend(h, admin, bob.id)).status).toBe(200);
     const later = await report(h, alice, bob.id);
     expect(await reportsShown(h, owner)).toEqual([[alice.id, first]]);
-    // Released: the held call finds bob unsuspended and ends the job; the runner drains.
     gate.resolve();
     await next;
     await runJobs(h.store);
@@ -867,7 +826,6 @@ describe("admin.report: interleavings with resolution", () => {
     await report(h, alice, bob.id);
     h.now.mockReturnValue(NOW + 1000);
     expect((await suspend(h, admin, bob.id)).status).toBe(200);
-    // Released before the unsuspension: the job resolves the frozen report.
     await runJobs(h.store);
     expect(await unresolved(h.store)).toEqual([]);
     h.now.mockReturnValue(NOW + 2000);
@@ -879,8 +837,6 @@ describe("admin.report: interleavings with resolution", () => {
 });
 
 describe("admin.report: bounds (RES-7)", () => {
-  // A report reads the same rows whatever the reported account's other reports: `resolved` resolved ones and `open`
-  // unresolved ones of other accounts, plus `siblings` unresolved ones of the same account.
   async function reported(resolved: number, open: number, siblings: number) {
     const { h, alice, carol, dave } = await world();
     const seed = async (target: string, count: number, at: string | null) =>
@@ -934,7 +890,6 @@ describe("admin.report: bounds (RES-7)", () => {
 });
 
 describe("GET /admin/reports/:id (where clients open an admin.report)", () => {
-  // The Store stub with its report read held at a gate, after the /admin middleware has authenticated the request.
   function gatedStore(store: StoreStub) {
     const reached = deferred();
     const gate = deferred();
@@ -950,7 +905,6 @@ describe("GET /admin/reports/:id (where clients open an admin.report)", () => {
         if (typeof name !== "string" || name === "then") {
           return undefined;
         }
-        // Every other call goes to the Store as it is (an RPC stub's methods are called on the stub itself).
         const methods = target as unknown as Record<string, (...a: unknown[]) => unknown>;
         return (...args: unknown[]) => methods[name]!(...args);
       },
@@ -991,7 +945,6 @@ describe("GET /admin/reports/:id (where clients open an admin.report)", () => {
     for (const id of ["999999", "abc", `${remote}x`]) {
       expect((await as(adminClaims(), `/admin/reports/${id}`)).status).toBe(404);
     }
-    // Anyone but the Access admin is refused before the report is read, whether or not it exists.
     for (const id of [remote, "999999"]) {
       expect((await as({ email: "alice@example.com", sub: "user-2" }, `/admin/reports/${id}`)).status).toBe(403);
       expect((await request(`/admin/reports/${id}`)).status).toBe(401);

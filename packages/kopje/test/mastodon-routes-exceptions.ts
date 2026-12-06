@@ -1,8 +1,7 @@
 import { accepted, type Exception, open } from "./mastodon-conformance.js";
 
-// The routes Mastodon serves and Kopje does not route (test/mastodon-access.test.ts, "routes every route of Mastodon,
-// or lists why not"), keyed by 'METHOD /path' in the fixture's spelling. Each is a gap tracked by an issue (open) or a
-// decided deviation of docs/mastodon-deviations.md (accepted).
+// The routes Mastodon serves and Kopje does not, keyed by 'METHOD /path': each an open issue or an accepted deviation
+// (docs/mastodon-deviations.md).
 
 export const UNROUTED: Record<string, Exception> = {
   ...open(

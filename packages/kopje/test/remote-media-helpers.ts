@@ -23,10 +23,6 @@ import { MASTODON } from "./inbox-helpers";
 import { setup } from "./inbox-status-helpers";
 import { bytes } from "./media-helpers";
 
-// A federation harness for the cache of remote media (domain/remote-media.ts, federation/remote-media.ts): remote
-// accounts seeded with profile image URLs, the files those URLs serve, the Store's operations run in one transaction,
-// and the round over the real media bucket.
-
 type Route = (request: Request) => Response | Promise<Response>;
 
 export const PNG = bytes(PNG_PLAIN);
@@ -70,7 +66,6 @@ let accounts = 0;
 let statuses = 0;
 
 export async function mediaWorld() {
-  // The Store's remote media calls take the Store's own time (Date.now), so the round's tests run on it too.
   const clock = { now: Date.now() };
   const t = await setup(clock);
   const routes: Record<string, Route> = {};
@@ -106,7 +101,6 @@ export async function mediaWorld() {
     serve: (url: string, body: Uint8Array | Route, headers: Record<string, string> = {}) => {
       routes[url] = typeof body === "function" ? body : () => new Response(body, { headers });
     },
-    // A remote account of `domain` with these profile image URLs, its slots enqueued as its storing branch does.
     remote: async (urls: { avatar?: string | null; header?: string | null } = {}, domain = "files.example") => {
       const n = ++accounts;
       const id = `6${String(n).padStart(17, "0")}`;
@@ -125,8 +119,6 @@ export async function mediaWorld() {
       await db((d) => syncProfileFiles(d, id, { avatar, header }, clock.now));
       return { id, avatar, header };
     },
-    // A remote status of the account `account` with one attachment of `type` at `url` (its preview `preview`, none
-    // by default), its slots synced as writeMedia does.
     attach: async (
       account: string,
       url: string,
@@ -160,7 +152,6 @@ export async function mediaWorld() {
       await db((d) => syncAttachmentFiles(d, media, clock.now));
       return { status, media };
     },
-    // Changes the account's profile image URLs, as a refresh stores them, and syncs its slots.
     change: async (id: string, urls: { avatar: string | null; header: string | null }) => {
       await sql(
         t.store,
@@ -182,7 +173,6 @@ export async function mediaWorld() {
       )[0]!,
     round: (extra: Partial<RemoteMediaDeps> = {}, env: Record<string, unknown> = {}) =>
       remoteMediaRound({ ...t.env, ...env }, deps(extra)),
-    // The usage row equals the ledger's sums and the pending slots, exactly.
     exact: async () => {
       const [sums] = await sql<{ bytes: number; doomed: number; pending: number }>(
         t.store,
@@ -198,16 +188,12 @@ export async function mediaWorld() {
 
 export type MediaWorld = Awaited<ReturnType<typeof mediaWorld>>;
 
-// A maintenance call at the world's time, the cache capped at 4 GiB.
 export const maintain = (w: MediaWorld, retentionDays = 14) =>
   w.op(maintainRemoteMedia, { now: w.clock.now, restoredAt: null, cap: 4 * 1024 * 1024 * 1024, retentionDays });
 
-// A claim at the world's time of at most `n` slots, each given a fresh token of the suite's own `token`, the cache
-// capped at `cap`.
 export const claimWith = (w: MediaWorld, token: () => string, n = LANE0_CLAIMS, cap = 4 * 1024 * 1024 * 1024) =>
   w.op(claimRemoteMedia, { now: w.clock.now, tokens: Array.from({ length: n }, token), cap });
 
-// The fence a claim holds.
 export const fence = (c: RemoteMediaClaim) => ({
   slot: c.slot,
   claim: c.claim,
@@ -215,7 +201,6 @@ export const fence = (c: RemoteMediaClaim) => ({
   token: c.token,
 });
 
-// A stored image of `bytes`, fetched through `hosts`.
 export const storedOutcome = (
   bytes = 100,
   hosts = ["files.example"],
@@ -229,11 +214,9 @@ export const storedOutcome = (
   category: "image",
 });
 
-// The claim's outcome recorded at the world's time.
 export const record = (w: MediaWorld, c: RemoteMediaClaim, outcome: RemoteMediaOutcome) =>
   w.op(recordRemoteMedia, { ...fence(c), outcome, now: w.clock.now });
 
-// The backfill done for this release (as after its last pass), so only the writers enqueue.
 export const backfillDone = (w: MediaWorld) =>
   sql(
     w.t.store,
@@ -241,14 +224,12 @@ export const backfillDone = (w: MediaWorld) =>
 		VALUES ('remote_media_backfill', '{"v":3,"phase":"statuses","cursor":"","partial":null,"done":true}')`,
   );
 
-// Polls `until` every 10 ms (a call given up settles in a later task).
 export async function settle(until: () => boolean): Promise<void> {
   while (!until()) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
 
-// A bucket over the real one whose calls by method may be intercepted, each hook given the real call.
 export function bucketWith(hooks: {
   delete?: (keys: string[], real: () => Promise<void>) => Promise<void>;
   head?: (key: string, real: () => Promise<R2Object | null>) => Promise<R2Object | null>;
@@ -276,7 +257,6 @@ export function bucketWith(hooks: {
   });
 }
 
-// A Mastodon-shaped Emoji tag, its image under MASTODON.
 export const emojiTag = (name: string) => ({
   id: `${MASTODON}/emojis/${name}`,
   type: "Emoji",
@@ -285,15 +265,11 @@ export const emojiTag = (name: string) => ({
   icon: { type: "Image", mediaType: "image/png", url: `${MASTODON}/emoji/${name}.png` },
 });
 
-// A stored emoji snapshot of `urls`, named e0, e1, …
 export const snapshot = (...urls: string[]) => JSON.stringify(urls.map((url, i) => [`e${i}`, url]));
 
-// The emoji of `value` noted for `domain`, as a writer notes them (remote-media.ts noteEmojiSnapshot).
 export const noteEmoji = (w: MediaWorld, value: string | null, domain: string | null) =>
   w.db((d) => noteEmojiSnapshot(d, value, domain, w.clock.now));
 
-// An audit pass started with every token of the ledger behind its cursor, its sums the ledger's now: a charge change
-// after it is the accumulator's (chargeObject) to keep, which the pass's end checks.
 export async function auditBehind(w: MediaWorld): Promise<void> {
   const [sums] = await sql<{ bytes: number; doomed: number }>(
     w.t.store,

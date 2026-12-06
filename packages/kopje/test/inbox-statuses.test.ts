@@ -69,11 +69,8 @@ import { byText } from "./sort";
 import { block, domainBlock, mute } from "./status-helpers";
 import { blurhashOf } from "./stored-bounds-fixtures";
 
-// Inbound statuses, favourites and boosts, end to end through the app: signed activities from synthetic Mastodon- and
-// Misskey-shaped servers, the Store's rows, and what local users see through the API. Test names cite the invariants
-// (docs/threat-model.md); the threat model's inbound negative cases owned here are unauthorized Update and Delete,
-// duplicate and reordered Delete and Create, Announce of private and unlisted objects, and fetches of private and
-// unlisted objects.
+// Inbound statuses, favourites and boosts end to end through the app, from synthetic Mastodon- and Misskey-shaped
+// servers.
 
 describe("Create (Mastodon and Misskey)", () => {
   it("stores a public Note of a followed account as Mastodon does, and shows it in the follower’s home", async () => {
@@ -130,7 +127,6 @@ describe("Create (Mastodon and Misskey)", () => {
       in_reply_to_id: parentRow.id,
       in_reply_to_account_id: bobId,
     });
-    // The raw object is kept whole.
     expect(JSON.parse(row.raw)).toEqual(note);
     expect((await statusRow(t.store, parent.id))?.replies_count).toBe(1);
     expect(await sql(t.store, "SELECT name FROM status_tags WHERE status_id = ?", row.id)).toEqual([{ name: "cats" }]);
@@ -169,13 +165,12 @@ describe("Create (Mastodon and Misskey)", () => {
       },
     ]);
     expect(await notifications(t.store)).toEqual([{ account_id: ALICE, type: "mention" }]);
-    // Unknown mentions and parents are never fetched on the inbox path.
     expect(t.web.fetched.filter((url) => url.includes("/statuses/"))).toEqual([]);
 
     const home = await t.api<{ uri: string; media_attachments: Record<string, unknown>[] }[]>("/api/v1/timelines/home");
     expect(home.body.map((s) => s.uri)).toEqual([note.id, parent.id]);
-    // Regression witness: a remote attachment shows its remote URLs and the blurhash it was sent with, as Mastodon's
-    // REST::MediaAttachmentSerializer; text_url is null (MD-6).
+    // A remote attachment shows its remote URLs and blurhash as Mastodon's REST::MediaAttachmentSerializer does;
+    // text_url is null (MD-6).
     expect(home.body[0]?.media_attachments).toMatchObject([
       {
         url: `${MASTODON}/system/media/1.png`,
@@ -188,7 +183,6 @@ describe("Create (Mastodon and Misskey)", () => {
       },
       {
         url: `${MASTODON}/system/media/2.mp4`,
-        // A video without an icon: the plain poster, never the video itself (presentedPreview).
         preview_url: "https://kopje.test/assets/video-poster.png",
         remote_url: `${MASTODON}/system/media/2.mp4`,
         preview_remote_url: null,
@@ -223,7 +217,6 @@ describe("Create (Mastodon and Misskey)", () => {
       await sql(t.store, "SELECT type, url, preview_url FROM media_attachments WHERE status_id = ?", row.id),
     ).toEqual([{ type: "unknown", url: "https://ok.example/page", preview_url: null }]);
     const shown = await t.api<{ url: string }>(`/api/v1/statuses/${row.id}`);
-    // The API falls back to the uri for a status without a usable url.
     expect(shown.body.url).toBe(note.id);
   });
 
@@ -262,7 +255,6 @@ describe("Create (Mastodon and Misskey)", () => {
     expect(await sql(t.store, "SELECT count(*) AS n FROM media_attachments WHERE status_id = ?", row.id)).toEqual([
       { n: 0 },
     ]);
-    // Neither media nor a link: the content's anchor is the card's.
     expect(await sql(t.store, "SELECT url FROM status_cards WHERE status_id = ?", row.id)).toEqual([
       { url: "https://a.example/" },
     ]);
@@ -290,8 +282,6 @@ describe("Create (Mastodon and Misskey)", () => {
     expect(await statuses(t.store)).toHaveLength(1);
   });
 
-  // StatusParser#text, #spoiler_text and #title read the plain value only when it is present? (railsBlank: U+0085 is
-  // blank, U+FEFF is not), else the language map's first value.
   it("reads blank content as absent", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -314,12 +304,10 @@ describe("Create (Mastodon and Misskey)", () => {
       content: "",
       spoiler_text: "",
     });
-    // U+FEFF is not blank: the plain value is read.
     expect(await stored({ content: "\ufeff", contentMap: { en: "<p>map</p>" } })).toEqual({
       content: "\ufeff",
       spoiler_text: "",
     });
-    // A converted object's blank name is no heading.
     const article = mastodonNote(bob, { type: "Article", name: "  ", content: "<p>body</p>", url: `${MASTODON}/a/2` });
     expect(await t.post(bob, create(bob, article))).toBe(202);
     expect((await statusRow(t.store, article.id))!.content).toBe(
@@ -333,7 +321,6 @@ describe("Create (Mastodon and Misskey)", () => {
     const started = performance.now();
     const parsed = parseRemoteStatus({ id: `${MASTODON}/notes/blank`, type: "Note", attributedTo: MASTODON, content });
     expect(performance.now() - started).toBeLessThan(1000);
-    // Not blank: the plain value is read (the sanitizer then keeps its leading part).
     expect(parsed?.content).not.toBe("");
   });
 
@@ -355,7 +342,6 @@ describe("Create (Mastodon and Misskey)", () => {
     ).toEqual([
       { mfm: "にゃーん $[x2 big]", quote: `${MISSKEY}/notes/9quoted`, quote_url: `${MISSKEY}/notes/9quoted` },
     ]);
-    // A legacy quote (no `quote` property): stored pending, never shown, its verification left to a job round.
     expect(t.web.fetched).not.toContain(`${MISSKEY}/notes/9quoted`);
     expect(
       await sql(t.store, "SELECT quoted_uri, state, legacy, verify_after FROM quotes WHERE status_id = ?", row.id),
@@ -388,7 +374,6 @@ describe("Create (Mastodon and Misskey)", () => {
   it("a bot's mention and follow follow for_bots", async () => {
     const t = await setup();
     const robo = await mastodonActor(t.web, "robo", { extra: { type: "Service" } });
-    // Public, addressing alice in cc: neither a private nor a limited mention.
     const note = () =>
       mastodonNote(robo, {
         cc: [`${robo.uri}/followers`, ALICE_URI],
@@ -412,7 +397,6 @@ describe("Create (Mastodon and Misskey)", () => {
     expect(await sql(t.store, "SELECT actor_type FROM accounts WHERE uri = ?", robo.uri)).toEqual([
       { actor_type: "Service" },
     ]);
-    // Accepted by default.
     expect(await rows()).toEqual([{ type: "mention", filtered: 0 }]);
     await setBots("filter");
     await t.post(robo, create(robo, note()));
@@ -444,14 +428,12 @@ describe("Create (Mastodon and Misskey)", () => {
     await t.post(bob, create(bob, direct));
     expect((await statusRow(t.store, direct.id))?.visibility).toBe("direct");
     expect(await notifications(t.store)).toEqual([{ account_id: ALICE, type: "mention" }]);
-    // Tagging a local account it does not address relates it no more (Create#related_to_local_activity?).
     const stray = mastodonNote(bob, {
       to: [`${OTHER}/users/x`],
       cc: [],
       tag: [{ type: "Mention", href: ALICE_URI, name: "@alice" }],
     });
     await t.post(bob, create(bob, stray));
-    // A public post of an account nobody here follows, addressed to nobody here, is not stored either.
     await t.post(bob, create(bob, mastodonNote(bob)));
     expect((await statuses(t.store)).map((s) => s.uri)).toEqual([direct.id]);
     expect(await notifications(t.store)).toEqual([{ account_id: ALICE, type: "mention" }]);
@@ -482,7 +464,6 @@ describe("Create (Mastodon and Misskey)", () => {
     await sql(t.store, "UPDATE follows SET notify = 1 WHERE account_id = ? AND target_account_id = ?", ALICE, bobId);
     await t.post(bob, create(bob, mastodonNote(bob)));
     expect(await notifications(t.store)).toEqual([{ account_id: ALICE, type: "status" }]);
-    // A reply to a status never stored has no known partner: no post notification, as home leaves it out.
     const orphan = mastodonNote(bob, { inReplyTo: `${OTHER}/notes/unknown` });
     await t.post(bob, create(bob, orphan));
     expect(await statusRow(t.store, orphan.id)).toMatchObject({ in_reply_to_id: null, in_reply_to_account_id: null });
@@ -510,7 +491,6 @@ describe("Create (Mastodon and Misskey)", () => {
       expect(await t.post(erin, create(erin, note))).toBe(202);
       expect(await statusRow(t.store, note.id)).toBeUndefined();
     }
-    // The same reply, public, is stored: the rule reached the parent.
     const publicReply = mastodonNote(erin, { inReplyTo: local.uri });
     expect(await t.post(erin, create(erin, publicReply))).toBe(202);
     expect(await statusRow(t.store, publicReply.id)).toMatchObject({ in_reply_to_id: local.id, visibility: "public" });
@@ -582,7 +562,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     const note = mastodonNote(bob);
     await t.post(bob, create(bob, note));
     const row = (await statusRow(t.store, note.id))!;
-    // alice boosts it, so she hears of the edit.
     await t.request(`/api/v1/statuses/${row.id}/reblog`, {
       method: "POST",
       headers: { authorization: `Bearer ${t.tokens.alice}` },
@@ -692,8 +671,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     ]);
     expect(await shown()).toEqual([undefined, { x: 0, y: 0 }]);
 
-    // An Update without a focalPoint keeps the focus each attachment shows (ProcessStatusUpdateService sets
-    // `focus = nil`, which changes nothing).
     await t.post(bob, update(bob, { ...note, attachment: [image(1), image(2)] }, "2026-10-11T13:00:00Z"));
     expect(await stored()).toEqual([
       { focus_x: 0, focus_y: 0, focus_given: 0 },
@@ -701,7 +678,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     ]);
     expect(await shown()).toEqual([undefined, { x: 0, y: 0 }]);
 
-    // One with a focalPoint sets it, on an attachment that showed none too.
     await t.post(
       bob,
       update(bob, { ...note, attachment: [image(1, [0, 0]), image(2, [0.5, -0.25])] }, "2026-10-11T14:00:00Z"),
@@ -715,7 +691,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
       { x: 0.5, y: -0.25 },
     ]);
 
-    // An Update without a focalPoint after a point that is not 0,0 keeps that point too.
     await t.post(bob, update(bob, { ...note, attachment: [image(1), image(2)] }, "2026-10-11T15:00:00Z"));
     expect(await stored()).toEqual([
       { focus_x: 0, focus_y: 0, focus_given: 1 },
@@ -742,7 +717,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
       { focus_x: 0.5, focus_y: -0.25, focus_given: 1 },
     ]);
 
-    // One that casts, to 0,0 here, replaces it.
     await t.post(bob, update(bob, { ...note, attachment: [image(1), image(2, ["a", "b"])] }, "2026-10-11T17:00:00Z"));
     expect(await stored()).toEqual([
       { focus_x: 0, focus_y: 0, focus_given: 1 },
@@ -754,10 +728,8 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     ]);
   });
 
-  // MediaAttachment#focus= (Mastodon 4.7.5) ignores a blank focalPoint, and casts an array's or a comma-split string's
-  // elements with Ruby's to_f, unclamped; Kopje clamps each to -1..1 and reads what to_f cannot cast as none
-  // (docs/mastodon-deviations.md, "Media"). `focus`: what Kopje reads, null for none. RAW_1E400 marks the array
-  // [1e400, 0.5], spliced into the JSON text since JSON.stringify writes no number past the double range.
+  // MediaAttachment#focus= (Mastodon 4.7.5) ignores a blank focalPoint and casts entries with Ruby's to_f, unclamped;
+  // Kopje clamps each to -1..1 and reads what to_f cannot cast as none.
   const RAW_1E400 = "raw 1e400";
   it.each<{ focalPoint: unknown; focus: { x: number; y: number } | null }>(
     [
@@ -778,7 +750,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
       // Past the double range, as a string or a number: Mastodon stores Infinity, written as null.
       { focalPoint: ["1e400", 0], focus: { x: 0, y: 0 } },
       { focalPoint: RAW_1E400, focus: { x: 0, y: 0.5 } },
-      // parseFloat stops at the underscore, where Ruby's to_f reads 0.15.
       { focalPoint: ["0.1_5", 0], focus: { x: 0.1, y: 0 } },
       // Entries past the second are not read; Mastodon casts them too, and fails on one it cannot cast.
       { focalPoint: [0, 0, true], focus: { x: 0, y: 0 } },
@@ -842,7 +813,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
       shown: [focus ?? undefined],
     });
 
-    // An Update replaces the stored focus with what it reads, and keeps it when it reads none.
     const updated = mastodonNote(bob, { attachment: [image(2, [-0.75, 0.25])] });
     expect(await t.post(bob, create(bob, updated))).toBe(202);
     const edit = update(
@@ -910,7 +880,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     expect(await t.post(bob, create(bob, note))).toBe(202);
     const row = (await statusRow(t.store, note.id))!;
     const status = await t.api<{ media_attachments: { meta: unknown }[] }>(`/api/v1/statuses/${row.id}`);
-    // MediaAttachment#focus= writes the focus into whatever meta the file has, none here.
     expect(status.body.media_attachments.map((m) => m.meta)).toEqual([null, { focus: { x: 0.25, y: 0.5 } }]);
   });
 
@@ -918,7 +887,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
-    // Each Document with the meta stored for it, by SQL: REST could hide a stored field.
     const cases: { document: Record<string, unknown>; type: string; meta: unknown }[] = [
       { document: { mediaType: "video/mp4", width: 640 }, type: "video", meta: { original: { width: 640 } } },
       { document: { mediaType: "video/mp4", height: 480 }, type: "video", meta: { original: { height: 480 } } },
@@ -932,7 +900,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
         type: "image",
         meta: { original: { width: 640, height: 480, duration: 8 } },
       },
-      // No mediaType: an unknown file (mediaType), its duration kept.
       { document: { mediaType: null, duration: "PT8.0S" }, type: "unknown", meta: { original: { duration: 8 } } },
       {
         document: { mediaType: "video/mp4", width: 1920, height: 1080, duration: "PT29.964S" },
@@ -945,7 +912,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
         type: "audio",
         meta: { original: { duration: 86400 } },
       },
-      // An unreadable fact is none, and the readable ones stay.
       {
         document: { mediaType: "video/mp4", width: 640, height: 0 },
         type: "video",
@@ -1029,7 +995,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     const expected = (meta: unknown) => ({ media: [{ meta, ...focus }], edits: 0 });
     expect(await state()).toEqual(expected({ original: { width: 1920, height: 1080, duration: 8 } }));
 
-    // Each newer version declares the facts anew, without a focalPoint, which keeps the focus.
     const edit = (facts: Record<string, unknown>, updated: string) =>
       update(bob, { ...note, attachment: [video(facts)] }, updated);
     expect(await t.post(bob, edit({ width: 1920, height: 1080, duration: "PT10.0S" }, "2026-10-11T13:00:00Z"))).toBe(
@@ -1043,7 +1008,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     expect(await t.post(bob, edit({}, "2026-10-11T15:00:00Z"))).toBe(202);
     expect(await state()).toEqual(expected(null));
 
-    // The same version again (its own activity id), and an older one: the media stay as they are.
     const same = edit({ width: 1920, height: 1080, duration: "PT5.0S" }, "2026-10-11T15:00:00Z");
     expect(await t.post(bob, { ...same, id: `${same.id}-again` })).toBe(202);
     expect(await state()).toEqual(expected(null));
@@ -1067,7 +1031,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     const note = mastodonNote(bob, { attachment: [image(1, facts), image(2, facts)] });
     expect(await t.post(bob, create(bob, note))).toBe(202);
     const row = (await statusRow(t.store, note.id))!;
-    // As only a dump import makes one: the first row holds a file token.
     await sql(
       t.store,
       "UPDATE media_attachments SET file_token = ? WHERE status_id = ? AND position = 0",
@@ -1092,8 +1055,6 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
       { original: { ...edges, duration: 8 } },
     ]);
 
-    // A newer version without the duration: the tokenless row drops it, and the tokened one, which the Update neither
-    // matches nor removes, still shows none.
     const edit = update(
       bob,
       { ...note, attachment: [image(1, { width: 640, height: 480 }), image(2, { width: 640, height: 480 })] },
@@ -1155,14 +1116,12 @@ describe("a mention a remote Create tags but does not address (the limited accou
     });
     expect(response.status).toBe(200);
   };
-  // dave follows bob, which relates bob's public statuses to this instance; alice does not.
   async function world() {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await followed(t, bob, DAVE);
     return { t, bob, bobId };
   }
-  // The runs of the policy statement (notify's, notificationPolicySql) among the statements of `fn`.
   const policyRuns = (t: Setup, fn: (db: Db) => unknown) =>
     runInDurableObject(t.store, (_instance, state) => {
       let runs = 0;
@@ -1203,7 +1162,6 @@ describe("a mention a remote Create tags but does not address (the limited accou
     await setPolicy(t, "alice", { for_limited_accounts: "accept" });
     await t.post(bob, create(bob, tagging(bob)));
     expect(await mentions(t)).toEqual([{ account_id: ALICE, filtered: 0 }]);
-    // Following the author lets it through whatever the choice, as every condition of that group.
     await sql(
       t.store,
       "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')",
@@ -1231,7 +1189,6 @@ describe("a mention a remote Create tags but does not address (the limited accou
   });
 
   it("is limited for the tagged account, not for the owner of the inbox it came to", async () => {
-    // No follower here: the delivery to dave's inbox relates the status.
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const note = tagging(bob, {
@@ -1274,7 +1231,6 @@ describe("a mention a remote Create tags but does not address (the limited accou
         row.id,
       ),
     ).toEqual([{ account_id: ALICE }, { account_id: "900000000000000001" }]);
-    // alice's notification alone, its policy read once: no policy read for the remote account.
     expect([runs, await mentions(t)]).toEqual([1, [{ account_id: ALICE, filtered: 1 }]]);
   });
 
@@ -1284,7 +1240,6 @@ describe("a mention a remote Create tags but does not address (the limited accou
     const bobId = await followed(t, bob);
     const note = mastodonNote(bob);
     await t.post(bob, create(bob, note));
-    // The edit tags dave, who does not follow bob, and leaves him out of to and cc.
     const tagged = {
       ...note,
       content: '<p>now <a href="https://kopje.test/@dave" class="u-url mention">@dave</a></p>',
@@ -1296,10 +1251,8 @@ describe("a mention a remote Create tags but does not address (the limited accou
       updateRemoteStatus(db, author, parseRemoteStatus({ ...tagged, updated })!, ctx);
     expect(await policyRuns(t, edit("2026-10-11T13:00:00Z"))).toBe(1);
     expect(await mentions(t)).toEqual([{ account_id: DAVE, filtered: 0 }]);
-    // A later version with the same text is not significant: no update fan-out, so no notify and no policy read.
     expect(await policyRuns(t, edit("2026-10-11T14:00:00Z"))).toBe(0);
     expect(await mentions(t)).toEqual([{ account_id: DAVE, filtered: 0 }]);
-    // The later edit was taken (its version recorded).
     expect(await sql(t.store, "SELECT remote_version FROM statuses WHERE uri = ?", note.id)).toEqual([
       { remote_version: "2026-10-11T14:00:00.000Z" },
     ]);
@@ -1334,7 +1287,6 @@ describe("hashtags a hashtag timeline lists (status_tags.public)", () => {
         .toSorted((a, b) => (a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : a.name < b.name ? -1 : 1));
     expect(await rows()).toEqual(expected(["cats"]));
 
-    // An Update rewrites the hashtags; the status keeps its visibility, so its hashtags keep the mark.
     for (const note of [open, unlisted, followers]) {
       const edited = { ...note, tag: [tag("cats"), tag("dogs")] };
       expect(await t.post(bob, update(bob, edited, "2026-10-11T13:00:00Z"))).toBe(202);
@@ -1350,8 +1302,6 @@ describe("mentions home's mentions stream reads (status_mentions.requires_mentio
     await followed(t, bob);
     const neko = await misskeyActor(t.web, "9abcdefghi", "neko");
     const mention = (uri: string, name: string) => ({ type: "Mention", href: uri, name });
-    // Remote Creates: public with a mention, direct to alice, followers-only addressing dave, and a Misskey specified
-    // note (limited) to alice, delivered again to dave's personal inbox (a silent recipient added).
     const open = mastodonNote(bob, { cc: [`${bob.uri}/followers`, ALICE_URI], tag: [mention(ALICE_URI, "@alice")] });
     const direct = mastodonNote(bob, { to: [ALICE_URI], cc: [], tag: [mention(ALICE_URI, "@alice")] });
     const followers = mastodonNote(bob, { to: [`${bob.uri}/followers`], cc: [DAVE_URI] });
@@ -1361,13 +1311,10 @@ describe("mentions home's mentions stream reads (status_mentions.requires_mentio
     const specified = misskeyNote(neko, { to: [ALICE_URI], cc: [], _misskey_quote: undefined, quoteUrl: undefined });
     expect(await t.post(neko, create(neko, specified, MISSKEY_CONTEXT))).toBe(202);
     expect(await t.post(neko, create(neko, specified, MISSKEY_CONTEXT), { path: "/ap/users/dave/inbox" })).toBe(202);
-    // A remote Update that mentions dave as well.
     const edited = { ...open, tag: [mention(ALICE_URI, "@alice"), mention(DAVE_URI, "@dave")] };
     expect(await t.post(bob, update(bob, edited, "2026-10-11T13:00:00Z"))).toBe(202);
-    // A boost addressed to alice.
     const local = await localStatus(t, { status: "public post", visibility: "public" }, "dave");
     expect(await t.post(bob, announce(bob, local.uri, { to: [`${bob.uri}/followers`], cc: [ALICE_URI] }))).toBe(202);
-    // Local posts: public and direct, each mentioning dave.
     await localStatus(t, { status: "@dave hello", visibility: "public" });
     await localStatus(t, { status: "@dave psst", visibility: "direct" });
 
@@ -1376,7 +1323,6 @@ describe("mentions home's mentions stream reads (status_mentions.requires_mentio
       `SELECT s.visibility, m.requires_mention, m.author_id IS s.account_id AS by_author
 			FROM status_mentions m JOIN statuses s ON s.id = m.status_id ORDER BY s.visibility, m.requires_mention`,
     );
-    // Every kind of write was made, and each row is marked exactly when its status needs a mention to be seen.
     expect(new Set(rows.map((row) => row.visibility))).toEqual(new Set(["public", "private", "direct", "limited"]));
     expect(
       rows.filter(
@@ -1384,7 +1330,6 @@ describe("mentions home's mentions stream reads (status_mentions.requires_mentio
       ),
     ).toEqual([]);
     expect(rows.filter((row) => row.requires_mention === 1)).toHaveLength(4);
-    // Each names its status's author.
     expect(rows.filter((row) => row.by_author !== 1)).toEqual([]);
   });
 });
@@ -1448,7 +1393,6 @@ describe("Delete of a status (ID-6, RES-6)", () => {
     expect(hidden).toMatchObject({ visibility: "direct", content: "" });
     expect((await t.api(`/api/v1/statuses/${row.id}`)).status).toBe(404);
     expect(t.queue.pending.map((m) => m.body)).toContainEqual({ kind: "inbound-jobs" });
-    // Its hashtags leave the tag reads with it, the ones a later batch removes included.
     const marks = await sql<{ public: number; n: number }>(
       t.store,
       "SELECT public, count(*) AS n FROM status_tags WHERE status_id = ? GROUP BY public",
@@ -1470,8 +1414,6 @@ describe("Delete of a status (ID-6, RES-6)", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
-    // Each with more hashtags than a batch has rows left once the boosts it removes are counted; the one read sorts
-    // last, so a batch's removal of hashtags reaches it last.
     const tags = [...Array.from({ length: 19 }, (_, i) => `t${i}`), "zebra"].map((name) => ({
       type: "Hashtag",
       name: `#${name}`,
@@ -1480,7 +1422,6 @@ describe("Delete of a status (ID-6, RES-6)", () => {
     for (const note of notes) {
       await t.post(bob, create(bob, note));
     }
-    // Each with more boosts than a batch removes, so every deletion is still pending after its Delete.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
@@ -1619,7 +1560,6 @@ describe("Like and reactions (Mastodon and Misskey)", () => {
     const carol = await mastodonActor(t.web, "carol", { key: 2 });
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 3 });
     const local = await localStatus(t, { status: "not for them", visibility: "unlisted" });
-    // Bob's first activity stores his account, for alice to block.
     await t.post(bob, like(bob, `${LOCAL}/ap/o/unknown`));
     await block(t.store, ALICE, (await accountId(t.store, bob.uri))!);
     await domainBlock(t.store, ALICE, new URL(carol.uri).host);
@@ -1628,7 +1568,6 @@ describe("Like and reactions (Mastodon and Misskey)", () => {
     }
     expect(await sql(t.store, "SELECT * FROM favourites")).toEqual([]);
     expect((await statusRow(t.store, local.uri))?.favourites_count).toBe(0);
-    // An actor on another domain still may.
     expect(await t.post(erin, like(erin, local.uri))).toBe(202);
     const erinId = (await accountId(t.store, erin.uri))!;
     expect(await sql(t.store, "SELECT account_id FROM favourites")).toEqual([{ account_id: erinId }]);
@@ -1645,7 +1584,6 @@ describe("Announce (VIS-6, NET-4)", () => {
     expect(await t.post(bob, boost)).toBe(202);
     expect(await t.post(bob, boost)).toBe(202);
     const bobId = (await accountId(t.store, bob.uri))!;
-    // The boost's id comes from its published time, which is before the local status's.
     expect(await statuses(t.store)).toEqual([
       { uri: boost.id, visibility: "public", reblog_of_id: local.id },
       { uri: local.uri, visibility: "public", reblog_of_id: null },
@@ -1679,7 +1617,6 @@ describe("Announce (VIS-6, NET-4)", () => {
     t.web.signers.length = 0;
     const boost = announce(bob, original.id);
     expect(await t.post(bob, boost)).toBe(202);
-    // erin's handle is confirmed by WebFinger, unsigned (federation/resolve.ts confirmHandle).
     expect(t.web.fetched).toEqual([original.id, erin.uri, webfingerUrl("erin", "other.example")]);
     expect(t.web.signers).toEqual([`${LOCAL}/actor#main-key`, `${LOCAL}/actor#main-key`, "unsigned"]);
     const originalRow = (await statusRow(t.store, original.id))!;
@@ -1689,7 +1626,6 @@ describe("Announce (VIS-6, NET-4)", () => {
     ]);
     const home = await t.api<{ reblog: { uri: string } | null }[]>("/api/v1/timelines/home");
     expect(home.body.map((s) => s.reblog?.uri)).toEqual([original.id]);
-    // A boost of a local follower's personal inbox is fetched with that follower's key.
     const other = mastodonNote(erin);
     t.web.serve(other.id, { "@context": AS, ...other });
     t.web.signers.length = 0;
@@ -1709,11 +1645,9 @@ describe("Announce (VIS-6, NET-4)", () => {
     for (const object of [privateNote.id, directNote.id, `${OTHER}/statuses/gone`]) {
       expect(await t.post(bob, announce(bob, object))).toBe(202);
     }
-    // An embedded copy of someone else's object is not trusted: it is fetched like any other.
     await t.post(bob, announce(bob, privateNote.id, { object: { ...privateNote, to: [PUBLIC] } }));
     expect(await statuses(t.store)).toEqual([]);
 
-    // Stored private and limited statuses of others are not boosted either.
     const stored = mastodonNote(erin, { to: [`${erin.uri}/followers`], cc: [] });
     const erinId = await followed(t, erin);
     await t.post(erin, create(erin, stored));
@@ -1756,7 +1690,6 @@ describe("Announce (VIS-6, NET-4)", () => {
     const carol = await mastodonActor(t.web, "carol", { key: 2 });
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 3 });
     const local = await localStatus(t, { status: "not for them", visibility: "public" });
-    // Bob's first activity stores his account, for alice to block.
     await t.post(bob, like(bob, `${LOCAL}/ap/o/unknown`));
     await block(t.store, ALICE, (await accountId(t.store, bob.uri))!);
     await domainBlock(t.store, ALICE, new URL(carol.uri).host);
@@ -1765,7 +1698,6 @@ describe("Announce (VIS-6, NET-4)", () => {
     }
     expect((await statuses(t.store)).map((s) => s.uri)).toEqual([local.uri]);
     expect((await statusRow(t.store, local.uri))?.reblogs_count).toBe(0);
-    // An actor on another domain still may.
     const boost = announce(erin, local.uri);
     expect(await t.post(erin, boost)).toBe(202);
     expect((await statuses(t.store)).map((s) => s.uri)).toEqual([boost.id, local.uri]);
@@ -1792,15 +1724,11 @@ describe("search with resolve=true (NET-4, VIS-1)", () => {
     expect(found.body.statuses).toMatchObject([
       { uri: note.id, content: "<p>found </p>", account: { acct: "bob@mastodon.example" } },
     ]);
-    // Every fetch is the instance actor's but the unsigned WebFinger confirming bob's handle.
     expect(new Set(t.web.signers)).toEqual(new Set([`${LOCAL}/actor#main-key`, "unsigned"]));
     expect(t.web.fetched.filter((_, i) => t.web.signers[i] === "unsigned")).toEqual([
       webfingerUrl("bob", "mastodon.example"),
     ]);
-    // Stored, and outside the public timelines' rules as any fetched status; not notified, since it mentions no local
-    // account (and was published more than the real-time window before it arrived).
     expect(await notifications(t.store)).toEqual([]);
-    // A second search answers from the Store's row.
     const again = await t.api<{ statuses: { id: string }[] }>(
       `/api/v2/search?resolve=true&q=${encodeURIComponent(note.id)}`,
     );
@@ -1854,7 +1782,6 @@ describe("search with resolve=true (NET-4, VIS-1)", () => {
         .statuses;
     expect(await found()).toHaveLength(1);
     const bobId = (await accountId(t.store, bob.uri))!;
-    // An explicit lookup, like GET /api/v1/statuses/:id: the viewer's own mute or block does not hide it.
     await mute(t.store, ALICE, bobId);
     await block(t.store, ALICE, bobId);
     expect(await found()).toHaveLength(1);
@@ -1932,7 +1859,6 @@ describe("account search with resolve=true (NET-4, VIS-1)", () => {
       new Set(["true unsigned", `false ${LOCAL}/actor#main-key`]),
     );
     expect(await sql(t.store, "SELECT count(*) AS n FROM accounts WHERE uri = ?", bob.uri)).toEqual([{ n: 1 }]);
-    // Stored: the search without resolve finds it.
     t.web.fetched.length = 0;
     expect(await accts(t, "/api/v1/accounts/search?q=bob%40mastodon.example")).toEqual(["bob@mastodon.example"]);
     expect(t.web.fetched).toEqual([]);
@@ -1951,9 +1877,7 @@ describe("account search with resolve=true (NET-4, VIS-1)", () => {
     }
     // Mastodon's v1 search resolves addresses only (username_complete?).
     expect(await accts(t, `/api/v1/accounts/search?resolve=true&q=${encodeURIComponent(bob.uri)}`)).toEqual([]);
-    // The instance's own domain: the local account, found without a fetch.
     expect(await accts(t, "/api/v1/accounts/search?resolve=true&q=carol%40kopje.test")).toEqual(["carol"]);
-    // No exact match past offset 0; nothing at all past MAX_SEARCH_OFFSET or with limit_param 0.
     for (const params of ["offset=1", "offset=10001", "limit=0", "limit=none"]) {
       expect(await accts(t, `/api/v1/accounts/search?resolve=true&${params}&q=${bobQ}`)).toEqual([]);
     }
@@ -1971,8 +1895,6 @@ describe("account search with resolve=true (NET-4, VIS-1)", () => {
       return endpoint.accounts(response.body).map((a) => a.acct);
     };
 
-    // alias@alias.example answers with bob's actor, whose stored search text does not hold the alias; two local
-    // accounts' display names do, and they rank by their followers.
     async function handoff() {
       const t = await setup();
       const bob = await mastodonActor(t.web, "bob");
@@ -1990,7 +1912,6 @@ describe("account search with resolve=true (NET-4, VIS-1)", () => {
       expect(await search(t, `resolve=true&q=${q}`)).toEqual(["bob@mastodon.example", "fan1", "fan2"]);
       expect(await search(t, `resolve=true&limit=2&q=${q}`)).toEqual(["bob@mastodon.example", "fan1"]);
       expect(await search(t, `resolve=true&limit=1&q=${q}`)).toEqual(["bob@mastodon.example"]);
-      // No exact match past offset 0: the search's own results.
       expect(await search(t, `resolve=true&offset=1&q=${q}`)).toEqual(["fan2"]);
     });
 
@@ -2047,7 +1968,6 @@ describe("account search with resolve=true (NET-4, VIS-1)", () => {
         new Date(NOW + 60_000).toISOString(),
         ALICE,
       );
-      // Maintenance begins once the resolution has passed its gate, so only its storing is refused.
       const held = t.web.hold(bob.uri);
       const response = t.api(endpoint.path(`resolve=true&q=${q}`));
       await held.reached;
@@ -2084,7 +2004,6 @@ describe("account search with resolve=true (NET-4, VIS-1)", () => {
     const bob = await mastodonActor(t.web, "bob");
     serveWebFinger(t.web, "acct:bob@mastodon.example", "acct:bob@mastodon.example", bob.uri);
     await seedAccount(t.store, { username: "bob", domain: "mastodon.example" });
-    // Cold: the key would be created on first use; the resolution gate refuses before that.
     await sql(t.store, "DELETE FROM instance_settings WHERE name = 'instance_actor_key'");
     await t.store.setMaintenance(BUILD, true);
     expect(await accts(t, "/api/v1/accounts/search?resolve=true&q=bob%40mastodon.example")).toEqual([
@@ -2123,7 +2042,6 @@ describe("bounds (RES-2, RES-4)", () => {
   const png = (i: number) => ({ type: "Document", mediaType: "image/png", url: `${MASTODON}/m/${i}.png` });
   const fourMedia = (bob: TestActor) =>
     mastodonNote(bob, { published: "2026-10-11T23:00:00Z", attachment: [0, 1, 2, 3].map(png) });
-  // The parsed `object` with a 5th attachment after its 4.
   const withFifth = (object: Record<string, unknown>) => {
     const input = parseRemoteStatus(object)!;
     expect(input.media).toHaveLength(MAX_STATUS_MEDIA);
@@ -2163,12 +2081,10 @@ describe("bounds (RES-2, RES-4)", () => {
       sql(t.store, "SELECT id, position, url FROM media_attachments WHERE status_id = ? ORDER BY position", row.id);
     const before = await media();
     expect(before).toHaveLength(MAX_STATUS_MEDIA);
-    // A newer version, the same text and the same 4 attachments, then a 5th.
     const input = withFifth({ ...object, updated: "2026-10-11T23:30:00Z" });
     const outcome = await runInDurableObject(t.store, (_instance, state) =>
       updateRemoteStatus(new Db(state.storage.sql), author, input, CTX),
     );
-    // The Update was taken (its version recorded), and changed nothing an edit records.
     expect(outcome).toMatchObject({ statusId: row.id });
     expect(await sql(t.store, "SELECT remote_version, edited_at FROM statuses WHERE id = ?", row.id)).toEqual([
       { remote_version: "2026-10-11T23:30:00.000Z", edited_at: null },
@@ -2193,7 +2109,6 @@ describe("bounds (RES-2, RES-4)", () => {
     expect(Date.now() - started).toBeLessThan(5000);
     expect(await statuses(t.store)).toEqual([]);
 
-    // A fetched actor document past the bounds is never handed to JSON-LD.
     const heavy = await mastodonActor(t.web, "heavy", {
       origin: OTHER,
       key: 3,
@@ -2228,8 +2143,6 @@ describe("profile fields of remote accounts (HTML-1, HTML-3)", () => {
     ]);
   });
 
-  // Account::Field#sanitize strips each name and value as Ruby's String#strip does (NUL, tab, LF, VT, FF, CR and space)
-  // before it is cut, scanned for emoji and shown.
   it("strips remote field names and values as Ruby", async () => {
     const t = await setup();
     const far = {
@@ -2244,7 +2157,6 @@ describe("profile fields of remote accounts (HTML-1, HTML-3)", () => {
         attachment: [
           { type: "PropertyValue", name: "\t Site \n", value: ' <a href="https://example.com/">example.com</a>\n' },
           { type: "PropertyValue", name: "\u00a0Wide\u3000", value: "\u00a0v\u3000" },
-          // 137 code points, which the projection keeps; 259 code units, cut at 255 unless stripped first.
           { type: "PropertyValue", name: `${" ".repeat(10)}${"😀".repeat(122)}:far:`, value: "\u000b\fv\r" },
         ],
         tag: [far],
@@ -2259,7 +2171,6 @@ describe("profile fields of remote accounts (HTML-1, HTML-3)", () => {
       ["\u00a0Wide\u3000", "\u00a0v\u3000"],
       [`${"😀".repeat(122)}:far:`, "v"],
     ]);
-    // The emoji snapshot scans the same text: :far: is whole only in the stripped name.
     expect(shown.body.emojis.map((emoji) => emoji.shortcode)).toEqual(["far"]);
   });
 });
@@ -2289,7 +2200,6 @@ describe("lang in remote HTML (HTML-1)", () => {
     const row = (await statusRow(t.store, note.id))!;
     expect(row.content).toBe(STORED);
     expect((await t.api<{ content: string }>(`/api/v1/statuses/${row.id}`)).body.content).toBe(STORED);
-    // A converted Article's HTML keeps it too.
     const article = mastodonNote(bob, {
       type: "Article",
       name: "T",
@@ -2303,9 +2213,6 @@ describe("lang in remote HTML (HTML-1)", () => {
     expect(shown.body.fields).toEqual([{ name: "Site", value: '<span lang="de">wert</span>', verified_at: null }]);
   });
 
-  // D13 of the design: a status stored before lang was kept holds the earlier sanitizer's output, which is today's
-  // output of its source without lang. Its next explicit Update counts as significant once, and never again for the
-  // same source. Mastodon compares two renderings under one config and has no such step.
   it("counts one edit for a status stored before lang was kept, and no more", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2324,7 +2231,6 @@ describe("lang in remote HTML (HTML-1)", () => {
       );
     await attach();
     expect(await card()).toEqual([{ url: "https://cards.example/page", fetched_at: 7 }]);
-    // alice boosts it, so she hears of an edit.
     await t.request(`/api/v1/statuses/${row.id}/reblog`, {
       method: "POST",
       headers: { authorization: `Bearer ${t.tokens.alice}` },
@@ -2355,7 +2261,6 @@ describe("lang in remote HTML (HTML-1)", () => {
       edited_at: "2026-10-11T13:00:00.000Z",
     });
     expect(await versions()).toEqual([{ content: withoutLang(STORED) }, { content: STORED }]);
-    // notify replaces an update notification by a newer id, so the same id shows that the booster was not notified.
     expect(await updates()).toEqual(notified);
     expect(await card()).toEqual([{ url: "https://cards.example/page", fetched_at: 7 }]);
   });
@@ -2389,7 +2294,6 @@ describe("remote attachment descriptions", () => {
     const long = "\u{1F600}".repeat(MAX_MEDIA_DESCRIPTION_LENGTH + 1);
     const notes = [
       mastodonNote(bob, { attachment: [...described, image(4, { summary: " a", name: "n" })] }),
-      // Ruby's strip keeps a leading NBSP (U+00A0), which JavaScript's trim() would remove.
       mastodonNote(bob, { attachment: [image(5, { summary: long }), image(6, { summary: "\u00a0a", name: "n" })] }),
     ];
     for (const note of notes) {
@@ -2403,13 +2307,10 @@ describe("remote attachment descriptions", () => {
       { description: "a" },
     ]);
     const [cut, nbsp] = await descriptions(t, second!);
-    // Cut in code points: an astral character counts once.
     expect([...cut!.description]).toHaveLength(MAX_MEDIA_DESCRIPTION_LENGTH);
     expect(nbsp).toEqual({ description: "\u00a0a" });
   });
 
-  // A status's content, content warning and a converted title keep StatusParser's reading: the property when it is a
-  // non-empty string, else the map's first value.
   it("leaves the reading of content and the content warning as it was", () => {
     const input = parseRemoteStatus({
       id: `${MASTODON}/users/bob/statuses/lang`,
@@ -2422,8 +2323,6 @@ describe("remote attachment descriptions", () => {
     expect([input.content, input.spoilerText]).toEqual(["", ""]);
   });
 
-  // D13 of the design: a status stored before these readings holds "" for each description above. Its next explicit
-  // Update counts as significant once, and never again for the same attachments.
   it("counts one edit for media stored before @value was read, and no more", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2481,7 +2380,6 @@ describe("remote attachment descriptions", () => {
       [null, null, null],
       ["alt", "n", "n"],
     ]);
-    // notify replaces an update notification by a newer id, so the same id shows that the booster was not notified.
     expect(await updates()).toEqual(notified);
     expect(await card()).toEqual([{ fetched_at: 7 }]);
   });
@@ -2584,7 +2482,6 @@ describe("inbound addressing with stale statistics (RES-7)", () => {
         actorUri: bob.uri,
         actor: null,
         actorRevision: null,
-        // Remote accounts first and newest first, the local ones last.
         activity: {
           type: "Announce",
           id: boost,
@@ -2614,8 +2511,8 @@ describe("inbound addressing with stale statistics (RES-7)", () => {
   }, 60_000);
 });
 
-// MediaAttachment remote_url, preview_remote_url and blurhash of remote media (Mastodon's MediaAttachmentParser and
-// REST::MediaAttachmentSerializer; stored bound: stored-bounds.ts storedBlurhash, migration 0065_media_blurhash).
+// Remote media's remote_url, preview_remote_url and blurhash (Mastodon's MediaAttachmentParser and
+// REST::MediaAttachmentSerializer).
 describe("remote media URLs and blurhash", () => {
   type Shown = { url: string; remote_url: string | null; preview_remote_url: string | null; blurhash: string | null };
   const attachment = (n: number, extra: Record<string, unknown> = {}) => ({
@@ -2631,8 +2528,6 @@ describe("remote media URLs and blurhash", () => {
       statusId,
     );
 
-  // Regression witness: each value Mastodon's supported_blurhash? refuses, or Kopje's whole-string check does, is
-  // stored as none while the status and its attachment are kept; the 6- and 54-character extremes are kept.
   it("stores a blurhash only when it passes the stored bound, and keeps the status either way", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2675,9 +2570,8 @@ describe("remote media URLs and blurhash", () => {
     expect(shown.map((m) => m.blurhash).toSorted(byText)).toEqual(kept.toSorted());
   });
 
-  // Regression witness for the blurhash; preservation for the edit rule. Mastodon reassigns the blurhash (none
-  // included) on every accepted explicit Update, and records an edit for a changed url, icon or description only
-  // (MediaAttachmentParser#significantly_changes?).
+  // Mastodon reassigns the blurhash (none included) on every accepted explicit Update, and records an edit only for a
+  // changed url, icon or description.
   it("rewrites the blurhash on each Update without an edit, and records one for a changed icon", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2701,7 +2595,6 @@ describe("remote media URLs and blurhash", () => {
     await t.post(bob, changed(5, { blurhash: first }));
     expect(await mediaRows(t, row.id)).toEqual([{ url: attachment(1).url, preview_url: null, blurhash: first }]);
     expect(await edits()).toBe(2);
-    // The earlier version shows the attachment as it was then: its icon, and no blurhash.
     const history = await t.api<{ media_attachments: Shown[] }[]>(`/api/v1/statuses/${row.id}/history`);
     expect(history.body.map((v) => v.media_attachments)).toMatchObject([
       [{ url: attachment(1).url, remote_url: attachment(1).url, preview_remote_url: icon, blurhash: null }],

@@ -1,16 +1,3 @@
-// AC8 of #1468's plan audit: each row of the issue, as the baseline of test/plan-audit-entries.ts sees it, by the
-// functions the suites recorded it at (`sites`: a function, or the declaration enclosing an anonymous one; `scans`:
-// a pattern of its scans, for a row of a fragment composed into many readers or a function several rows share).
-// - observed: the suites run it, and its scans are listed under these identities;
-// - outside: the suites run it, but its cost is a walk the plan shows as a search (a prefix or a range), or no
-//   whole-table read under singleton statistics; it keeps or still needs a witness that grows under the same key;
-//   ids, when given, list its other scans;
-// - unobserved: no suite runs it; its sweep adds the test that does;
-// - fixed: its sweep pinned it, and the suites' audit without its entries is the witness: no pending or write entry of
-//   any group is first recorded at its functions, whatever it scans.
-// Group 0 is no row of the issue: a removed pin the audit does not see, and the witness that does. A row marked "found
-// by the audit" is a statement of a group's functions the issue does not list, fixed in that group's sweep.
-
 export type Row1468 = { group: number; statement: string; sites: readonly string[]; scans?: string } & (
   | { status: "fixed" }
   | { status: "observed"; ids: readonly string[] }

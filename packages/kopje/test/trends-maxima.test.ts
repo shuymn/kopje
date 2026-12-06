@@ -37,9 +37,8 @@ import { ACCESS, accessAdminStore } from "./ops-helpers";
 import { explainPlan, plannedRun, rowsRead } from "./read-helpers";
 import { AT, authors, DAY, linkCopies, reviewLink, setTrendSetting, storedLink, trendStatuses } from "./trend-helpers";
 
-// RES-3: the presented maxima of the trends shapes, derived from the stored and read bounds at worst JSON escaping
-// (a control character escapes to six bytes); the fills below are witnesses, never the bound. RES-7: the rows the
-// hashtag list reads, flat as a trending hashtag's statuses grow.
+// RES-3, RES-7: the presented maxima of the trends shapes, derived from the bounds; the fills are witnesses, never the
+// bound.
 
 const ORIGIN = "https://kopje.test";
 const VIEWER = "100000000000000001";
@@ -47,16 +46,13 @@ const C = "\u0001";
 const ESCAPED = 6;
 const DIGITS = (n: number) => "9".repeat(n);
 
-// A history day at its widest: a day's epoch seconds and TREND_HISTORY_ROWS uses and accounts at most.
 const HISTORY = Array.from({ length: 7 }, () => ({
   day: DIGITS(10),
   uses: String(TREND_HISTORY_ROWS),
   accounts: String(TREND_HISTORY_ROWS),
 }));
-// A name of TREND_TAG_NAME_BYTES (no ASCII a name may hold escapes; a byte percent-encodes to three in the url).
 const NAME = "x".repeat(TREND_TAG_NAME_BYTES);
 const URL_OF_NAME = `${ORIGIN}/tags/${"%XX".repeat(TREND_TAG_NAME_BYTES)}`;
-// The widest JSON number a score is (a double's shortest form).
 const SCORE = -1.2345678901234568e-300;
 
 const TAG_MAX = jsonBytes({
@@ -88,7 +84,6 @@ const ADMIN_STATUS_MAX = jsonBytes({
   excerpt: C.repeat(EXCERPT_UNITS),
 });
 
-// `n` distinct names of TREND_TAG_NAME_LENGTH four-byte characters, TREND_TAG_NAME_BYTES each.
 const names = (n: number) =>
   Array.from(
     { length: n },
@@ -147,8 +142,6 @@ describe("trends maxima (RES-3)", () => {
     expect(jsonBytes(page.value.items)).toBeLessThanOrEqual(TREND_TAGS_MAX_LIMIT * (TAG_MAX + 1) + 1);
   });
 
-  // 40 imported trend rows whose parents pass every presented bound: a 1 MiB language, a long domain of control
-  // characters, an odd published_at, a url of STATUS_URL_LIMIT control characters and content of control characters.
   it("presents 40 imported admin rows with oversized parents within the maximum, through the Store", async () => {
     const store = await accessAdminStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -202,9 +195,7 @@ describe("trends maxima (RES-3)", () => {
   }, 60_000);
 });
 
-// The hashtag list's reads (RES-7): 20 listed hashtags, each with `per` public statuses in the 7 days, half of them by
-// authors that are suspended or on a blocked domain, on an instance with a suspend block (so each author's coverage
-// walks its 8-label domain).
+// RES-7.
 async function tagListStore(per: number) {
   const store = await migratedStore();
   await sql(store, "ANALYZE");
@@ -212,8 +203,6 @@ async function tagListStore(per: number) {
   await runInDurableObject(store, (_instance, state) => {
     const s = state.storage.sql;
     const at = "2026-10-01T00:00:00.000Z";
-    // 100 suspend blocks; 10,000 accounts on their own eight-label domains, each actor id on another eight-label
-    // host; of the 100 authors, a quarter on a blocked domain and a quarter suspended.
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99)
 			INSERT INTO instance_domain_blocks (domain, severity, created_at, updated_at)
@@ -230,7 +219,6 @@ async function tagListStore(per: number) {
 				CASE WHEN i < 100 AND i % 4 = 3 THEN ?1 END, CASE WHEN i < 100 AND i % 4 = 3 THEN 'account' END FROM n`,
       at,
     );
-    // Each review table at 10,000.
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
 			INSERT INTO tag_trend_reviews (name, trendable, reviewed_at)
@@ -283,7 +271,6 @@ describe("the hashtag list’s reads (RES-7)", () => {
     const read = async (per: number) => {
       const store = await tagListStore(per);
       const h = { store };
-      // A signed-in viewer, so the page also reads the authentication and the relationships.
       await seedLocalAccount(store, "kopje.test", { id: VIEWER, username: "viewer", key: LEGACY_EMPTY_KEK });
       await sql(
         store,
@@ -300,8 +287,6 @@ describe("the hashtag list’s reads (RES-7)", () => {
       if (page.status !== "ok") {
         throw new Error(page.status);
       }
-      // Every hashtag, each counting the available authors' share of its newest TREND_HISTORY_ROWS entries
-      // (yesterday's): half of them, by half of the 100 authors.
       expect(page.value.items.map((tag) => [tag.name, tag.following, tag.history[1]])).toEqual(
         Array.from({ length: 20 }, (_, t) => [
           `tag${t}`,
@@ -310,7 +295,6 @@ describe("the hashtag list’s reads (RES-7)", () => {
         ]),
       );
       const rows = await rowsRead(h, trendingTags, input);
-      // The production statements, explained as they run.
       const plans = await runInDurableObject(store, (_instance, state) => {
         const real = state.storage.sql;
         const seen: string[] = [];
@@ -341,9 +325,6 @@ describe("the hashtag list’s reads (RES-7)", () => {
 });
 
 describe("the trend lists with longer keys (C9)", () => {
-  // Reduced fixtures of the two lists' reads (at their history caps, none past them): with every account's domain and
-  // actor host 32 labels longer (40 for the eight-label ones), under the same active suspend blocks, each list reads
-  // the same rows and answers the same page; the full-size maxima stay at eight labels.
   it("reads the same rows when the authors' keys have 40 labels", async () => {
     const tagsInput = { credential: null, offset: 0, limit: 20, now: AT, present: { origin: ORIGIN } };
     const linksInput = { credential: null, offset: 0, limit: 20, language: "en", now: AT, present: { origin: ORIGIN } };
@@ -416,19 +397,12 @@ describe("the status list’s plan", () => {
   });
 });
 
-// A link's history day at its widest: a day's epoch seconds and 400 uses and accounts at most (LINK_HISTORY_ORIGINALS
-// + LINK_HISTORY_BOOSTS contributions).
 const LINK_HISTORY = Array.from({ length: 7 }, () => ({
   day: DIGITS(10),
   uses: String(LINK_HISTORY_ORIGINALS + LINK_HISTORY_BOOSTS),
   accounts: String(LINK_HISTORY_ORIGINALS + LINK_HISTORY_BOOSTS),
 }));
-// A TrendsLink: the widest card (status-presenter.ts CARD_JSON_MAX, derived by test/link-cards.test.ts) with its
-// history: one comma, `"history":` and the array.
 const TREND_LINK_MAX = CARD_JSON_MAX + jsonBytes({ history: LINK_HISTORY }) - 1;
-// An admin link: a URL of CARD_URL_LIMIT bytes (printable ASCII, none of them escaped: the stored rule refuses " and
-// \\), the title and provider name at their JSON bounds, a domain of LINK_DOMAIN_BYTES, mn-Mong, the widest score, a
-// review time and its publisher's, and the history.
 const PUBLISHER = { domain: "a".repeat(LINK_DOMAIN_BYTES), trendable: false, reviewed_at: DIGITS(24) };
 const ADMIN_LINK_MAX =
   jsonBytes({
@@ -474,7 +448,6 @@ describe("link trends maxima (RES-3)", () => {
       store,
       Array.from({ length: TREND_LINKS_MAX_LIMIT }, (_, i) => ({ author: a!, published: AT - 3 * DAY + i })),
     );
-    // Each text at its JSON bound with control characters (six JSON bytes each).
     const text = (bytes: number) => C.repeat(Math.floor((bytes - 2) / ESCAPED));
     await linkCopies(
       store,
@@ -517,17 +490,10 @@ describe("link trends maxima (RES-3)", () => {
   }, 60_000);
 });
 
-// The link list's ceiling: its measured reads (772,980 for a page of 20 with every account available, below) and some
-// margin (docs/threat-model.md RES-7 quotes it).
+// The link list's ceiling: its measured reads and some margin (docs/threat-model.md RES-7 quotes it).
 const LINK_LIST_CEILING = 800_000;
 
-// The link list's reads (RES-7): a full trend table of 250 listed links on 127-label hosts, the 50 scored highest
-// rejected and the other 200 allowed, each by a review of its host's two-label suffix (so every allowance the list
-// judges walks 126 suffixes, among 10,000 publisher reviews); the 20 the page shows each with `per` public copies on
-// posts of the 7 days, every post with `boosts` public boosts; authors and boosters on their own eight-label domains
-// with actor ids on other eight-label hosts, under 100 active suspend blocks that cover none of them (so each
-// availability walks both keys), all available or (`deleted`) half of them deleted; statistics taken before the
-// data grew.
+// RES-7.
 async function linkListStore(per: number, boosts: number, deleted: boolean) {
   const store = await migratedStore();
   await sql(store, "ANALYZE");
@@ -558,7 +524,6 @@ async function linkListStore(per: number, boosts: number, deleted: boolean) {
       "INSERT INTO link_provider_reviews (domain, trendable, reviewed_at) VALUES ('a.a', 1, ?1), ('b.b', 0, ?1)",
       at,
     );
-    // The 230 listed links the page does not show: 50 rejected above every allowed one, 180 allowed below them.
     const rejected = Array.from({ length: 127 }, () => "b").join(".");
     for (let l = 0; l < 230; l++) {
       const [h, score] = l < 50 ? [rejected, 2000 - l] : [host, 50 - (l - 50) / 1000];
@@ -580,7 +545,6 @@ async function linkListStore(per: number, boosts: number, deleted: boolean) {
         100 - l,
         new Date(AT).toISOString(),
       );
-      // `per` posts of the link, one a minute from 3 days ago, by authors in turn.
       s.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 				INSERT INTO statuses (id, uri, account_id, visibility, content, language, published_at)
@@ -644,20 +608,14 @@ describe("the link list’s reads (RES-7)", () => {
       const uses = page.value.items.map((item) => item.history.reduce((sum, d) => sum + Number(d.uses), 0));
       return { rows, plans, items: page.value.items.length, uses };
     };
-    // At the caps (200 posts, 20 boosts each) and past them (201 posts, 21 boosts each), with every account
-    // available (each availability walking both keys to the end) and with half of them deleted: the reads do not
-    // grow past the caps, and the ceiling holds the most of the variants.
     const variants = [];
     for (const deleted of [false, true]) {
       const few = await read(LINK_HISTORY_ORIGINALS, LINK_HISTORY_BOOSTS_PER_STATUS, deleted);
       const many = await read(LINK_HISTORY_ORIGINALS + 1, LINK_HISTORY_BOOSTS_PER_STATUS + 1, deleted);
       console.log(JSON.stringify({ event: "trends-links-cost", deleted, few: few.rows, many: many.rows }));
       expect(many.items).toBe(20);
-      // All available: the 200 posts and the 200 merged boosts. Half deleted: half of the posts, and of the boosts
-      // (of the newest 10 posts) those of available posts by available boosters, a quarter.
       expect(many.uses).toEqual(Array.from({ length: 20 }, () => (deleted ? 150 : 400)));
       expect(few.uses).toEqual(many.uses);
-      // Past the caps the reads do not grow (the outer boost walk reads one entry more or less per post).
       expect(Math.abs(many.rows - few.rows)).toBeLessThanOrEqual(LINK_HISTORY_ORIGINALS);
       variants.push(few, many);
     }

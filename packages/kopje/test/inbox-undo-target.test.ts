@@ -19,12 +19,7 @@ import { longestString, observedSql } from "./read-helpers";
 import { act, receive, uriOf, world } from "./remote-suspension-helpers";
 import { post, remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 
-// #1773, ID-6: an Undo ends what its undone activity names as Mastodon's Undo does (undo.rb): a Follow or a Block named
-// by its type, the sender's edge to the local account its object names, whatever id the edge carries; a Like named
-// by its type, only the sender's favourite of the status its object names; an undone activity without a type, what
-// its id names; and nothing, with nothing recorded, where the object is no single IRI of such an account or status or
-// the type is no single name Kopje undoes. ID-7: a live retraction of the undone id still keeps it from the current
-// generation, and the answers of both generations go (NET-2).
+// ID-6, ID-7, NET-2.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const PUBLIC = `${AS}#Public`;
@@ -33,7 +28,6 @@ const LATER = NOW + 24 * 60 * 60 * 1000;
 
 type Json = Record<string, unknown>;
 
-// alice and dan (local); r and c (remote.example), and s, alice's follower there, which r's lane is shared with.
 async function setup(options: { locked?: boolean } = {}) {
   const w = await world();
   const store = w.h.store;
@@ -63,7 +57,6 @@ const followId = () => `${REMOTE}/follows/${++sequence}`;
 const blockId = () => `${REMOTE}/blocks/${++sequence}`;
 const likeId = () => `${REMOTE}/likes/${++sequence}`;
 
-// The body as the inbox reads it (parseActivity: refOf, the shapes this issue is about), then the Store's receive.
 async function deliver(store: StoreStub, actorUri: string, body: Json, now = NOW): Promise<ReceiveResult> {
   const read = await parseActivity(new TextEncoder().encode(JSON.stringify(body)));
   if (!read.ok) {
@@ -72,12 +65,10 @@ async function deliver(store: StoreStub, actorUri: string, body: Json, now = NOW
   return storeReceive(store, actorUri, read.activity as InboundActivity, now);
 }
 
-// actorUri's Undo of `undone`, embedded as given.
 function undoBody(actorUri: string, undone: unknown): Json {
   return { "@context": AS, id: `${actorUri}#undo-${++sequence}`, type: "Undo", actor: actorUri, object: undone };
 }
 
-// An undone activity of `type` with the id `id` naming `object`; `object` undefined leaves the member out.
 function undone(actorUri: string, id: string, type: unknown, object?: unknown): Json {
   return { id, type, actor: actorUri, ...(object === undefined ? {} : { object }) };
 }
@@ -105,13 +96,11 @@ async function api(t: T, path: string) {
 
 let lease = 0;
 
-// A public post of alice's.
 async function alicePost(t: T, text: string): Promise<{ id: string; uri: string }> {
   const status = await post(t.w.h, t.w.alice, { status: text, visibility: "public" });
   return { id: status.id, uri: status.uri as string };
 }
 
-// A claim took alice's lane head to remote.example and it failed, so every row behind it waits queued.
 async function outage(t: T): Promise<void> {
   await post(t.w.h, t.w.alice, { status: "head" });
   const { sent } = await claimAndSettle(t.store, {
@@ -122,7 +111,6 @@ async function outage(t: T): Promise<void> {
   expect(sent.map(({ body }) => (JSON.parse(body) as { type: string }).type)).toEqual(["Create"]);
 }
 
-// Fills r's retractions to one place short of the cap (fillers of its origin, expiring at LATER).
 const oneSlotLeft = (t: T) =>
   sql(
     t.store,
@@ -134,7 +122,6 @@ const oneSlotLeft = (t: T) =>
     LATER,
   );
 
-// The answers delivered once everything due by LATER goes, in lane order, each as [type, the Follow id it names].
 async function answersSent(t: T): Promise<[string, string | null][]> {
   const sent = await drainDeliveries(
     t.store,
@@ -148,7 +135,6 @@ async function answersSent(t: T): Promise<[string, string | null][]> {
   return sent.filter(([type]) => type === "Accept" || type === "Reject");
 }
 
-// The actor's recorded retractions, the cap's fillers left out, sorted.
 const retractions = async (t: T, actorUri = t.rUri) =>
   (
     await sql<{ target_uri: string }>(
@@ -160,8 +146,6 @@ const retractions = async (t: T, actorUri = t.rUri) =>
     .map((row) => row.target_uri)
     .toSorted();
 
-// Everything an Undo may change: the edges both ways, favourites, boosts and the counts they keep, retractions and
-// their expiry, answers and their rows and chunks, held Rejects and notifications.
 async function snapshot(store: StoreStub) {
   const tables = [
     "SELECT account_id, target_account_id, state, uri FROM follows",
@@ -197,7 +181,6 @@ const blocks = (t: T, from = t.r) =>
     t.w.alice.id,
   );
 
-// The objects a typed Undo of a Follow or a Block names that are no single IRI of a local account.
 const NOT_A_LOCAL_ACCOUNT: [string, (t: T) => unknown][] = [
   ["an array of alice", (t) => [t.aliceUri]],
   ["null", () => null],
@@ -250,8 +233,7 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     expect(await retractions(t)).toEqual([id]);
   });
 
-  // F5, B5: the edge from the sender to alice ends whatever its id, and both ids are recorded, so neither activity
-  // applies again (ID-7).
+  // ID-7: the edge from the sender to alice ends whatever its id, and both ids are recorded.
   it("a typed Undo under another id ends the sender's follow or block of alice and records both ids", async () => {
     const t = await setup();
     const { id: f1 } = await followFrom(t);
@@ -274,11 +256,7 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     expect(await blocks(t)).toEqual([]);
   });
 
-  // F6: a typed Undo ends a follow stored without an id (a cutover's) by its pair. Its owner's answer names no Follow:
-  // the Accept of that edge goes with it, unexpanded, queued or leased; a Reject of a request the owner refused, whose
-  // edge is gone, stays (F6r, an accepted risk). B4: a block stored without an id ends too.
   describe("an edge stored without an id", () => {
-    // r's pending request of alice, imported without a Follow id; its edge id.
     async function importedRequest(t: T): Promise<string> {
       await sql(
         t.store,
@@ -337,8 +315,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       expect(await answersSent(t)).toEqual([]);
     });
 
-    // 199 followers on lanes of their own and s: alice's Create has two chunks; the Accept recorded after it waits
-    // unexpanded, as the Create's second chunk uses up the expansion budget.
     it("authorized, its Accept unexpanded: the chunk goes, and no later expansion sends it", async () => {
       const t = await setup({ locked: true });
       await sql(
@@ -418,16 +394,11 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     });
   });
 
-  // AC5 on what an import stores (engineering.md, "Imported TEXT"): the ended edge's uri may be malformed UTF-8 or of
-  // any length, so the Store classifies it only within ACTIVITY_ID_LIMIT bytes and copies its retraction from the row,
-  // byte for byte; and a Reject the import held beside the follow (its triggers do not run then,
-  // test/import-triggers.test.ts) goes with it.
   describe("an edge an import stored", () => {
     const EDGES: ["Follow" | "Block", "follows" | "blocks"][] = [
       ["Follow", "follows"],
       ["Block", "blocks"],
     ];
-    // r's edge to alice in `table`, its uri the SQL expression `uri`.
     const imported = (t: T, table: "follows" | "blocks", uri: string) =>
       sql(
         t.store,
@@ -460,7 +431,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       expect(recorded.map((row) => row.hex).toSorted()).toEqual([stored!.hex, hexOf(other)].toSorted());
     });
 
-    // A uri of over 256 KiB: the Undo ends the edge, records only its own id, and reads no value of the uri's size.
     it.each(EDGES)("ends an edge whose uri is far past the bound, reading none of it: a %s", async (type, table) => {
       const t = await setup();
       const long = `'${REMOTE}/edges/' || replace(hex(zeroblob(150000)), '0', 'a')`;
@@ -489,7 +459,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       expect(await retractions(t)).toEqual([other]);
     });
 
-    // An edge uri of `bytes` bytes, of r's origin through its userinfo, or a Misskey pair id by its path.
     const userinfo = (bytes: number) => {
       const [head, tail] = ["https://user:", "@remote.example/edges/1"];
       return `${head}${"a".repeat(bytes - head.length - tail.length)}${tail}`;
@@ -498,9 +467,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       const head = `${REMOTE}/follows/r/alice?`;
       return `${head}${"a".repeat(bytes - head.length)}`;
     };
-    // The edge's uri is classified whole within ACTIVITY_ID_LIMIT bytes: of r's origin it is recorded, so it applies no
-    // more; a pair id is not. Past the bound nothing is recorded for it, and the Undo needs only its own id's place
-    // under the cap (docs/threat-model.md, accepted risks); a replay under it is ignored at ingestion (#1781).
     it.each([
       ["Follow", "of r's origin by its userinfo", ACTIVITY_ID_LIMIT, true, "follows", userinfo],
       ["Block", "of r's origin by its userinfo", ACTIVITY_ID_LIMIT, true, "blocks", userinfo],
@@ -529,9 +495,7 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       );
     });
 
-    // The bound is on the stored bytes, not on characters: an edge uri (an SQL expression) of r's origin, `bytes` bytes
-    // long, filled with two-byte or four-byte characters, or ending in malformed bytes (0x80, which SQLite's length()
-    // does not count as a character), is recorded at ACTIVITY_ID_LIMIT bytes, as its stored bytes, and not past it.
+    // SQLite's length() does not count a trailing 0x80 as a character: the bound is on stored bytes.
     const PREFIX = `${REMOTE}/edges/`;
     const filled = (unit: string, unitBytes: number) => (bytes: number) => {
       const count = Math.floor((bytes - PREFIX.length) / unitBytes);
@@ -573,8 +537,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       expect(await retractions(t)).toHaveLength(recorded ? 2 : 1);
     });
 
-    // r's accepted follow F1 and the pair's hold naming it, which only an import leaves together: a typed Undo under
-    // another id ends the follow, and the hold with it, so no replay sends a Reject of F1.
     it("cancels the hold naming the ended edge", async () => {
       const t = await setup();
       const { id: f1, result } = await followFrom(t);
@@ -607,8 +569,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     expect(await answersSent(t)).toEqual([]);
   });
 
-  // F7e: the retraction is live while expires_at > now (isRetracted); at expires_at the Undo ends the follow by the
-  // pair.
   it.each([
     [-1, "retracted"],
     [0, "undone"],
@@ -628,8 +588,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     expect(await follows(t)).toHaveLength(reason === "undone" ? 0 : 1);
   });
 
-  // AC5: the answers of both generations go: the Reject naming the undone id (its retraction expired) and the Accept of
-  // the ended edge.
   it("cancels the answers naming the undone id and those of the ended edge", async () => {
     const t = await setup({ locked: true });
     await outage(t);
@@ -677,8 +635,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     expect(await snapshot(t.store)).toEqual(before);
   });
 
-  // The Undo is judged before any retraction is read or answer cancelled: one naming no local account leaves the
-  // Reject of its id (whose retraction is live) queued.
   it("judges the target before the retraction: a Reject of the undone id stays", async () => {
     const t = await setup({ locked: true });
     await outage(t);
@@ -688,8 +644,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     expect(await answersSent(t)).toEqual([["Reject", f1]]);
   });
 
-  // AC3: a type given that is no single name, or a name Kopje does not undo, ends and records nothing, also where the
-  // id names a favourite's tracked Like or a boost.
   it.each([
     ["an array of types", ["Block", "Ignore"]],
     ["an array of one type", ["Block"]],
@@ -728,7 +682,6 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
     expect(await snapshot(t.store)).toEqual(before);
   });
 
-  // AC4: an undone activity given without a type (none, or null) is sought by its id.
   it("an undone activity without a type ends what its id names", async () => {
     const t = await setup();
     const b1 = await blockFrom(t);
@@ -774,8 +727,6 @@ describe("ID-6: a typed Undo of a Like ends only the favourite of the status its
     expect(await snapshot(t.store)).toEqual(before);
   });
 
-  // The favourite by its tracked id (favourite_likes) or its retained one (favourites.uri, kept from before
-  // migration 0052_favourite_likes).
   it.each(["tracked", "retained"] as const)(
     "under its %s id, naming another status: the favourite stays; recorded only for a local post",
     async (kind) => {
@@ -799,7 +750,6 @@ describe("ID-6: a typed Undo of a Like ends only the favourite of the status its
       expect(await undo(t, like, "Like", other.uri)).toMatchObject({ applied: true, reason: "retraction-recorded" });
       expect(await favourites(t)).toEqual(before);
       expect(await retractions(t)).toEqual([like]);
-      // A URN, an unknown local IRI, a remote status the sender has no favourite of: nothing.
       for (const object of ["urn:x:status", `${LOCAL}/ap/o/unknown`, remote]) {
         const unrecorded = likeId();
         await sql(t.store, "UPDATE favourites SET uri = ? WHERE account_id = ? AND uri IS NOT NULL", unrecorded, t.r);
@@ -811,7 +761,6 @@ describe("ID-6: a typed Undo of a Like ends only the favourite of the status its
         expect(await favourites(t)).toHaveLength(1);
         expect(await retractions(t)).toEqual([like]);
       }
-      // Naming the liked status, it ends the favourite.
       const last = (
         await sql<{ uri: string }>(
           t.store,
@@ -824,7 +773,6 @@ describe("ID-6: a typed Undo of a Like ends only the favourite of the status its
     },
   );
 
-  // AC2L (d): a migrated favourite of a remote status, id-less or tracked, ends as on main (a listed difference).
   it("ends a migrated favourite of a remote status it names", async () => {
     const t = await setup();
     const { remote } = await liked(t);
@@ -834,7 +782,6 @@ describe("ID-6: a typed Undo of a Like ends only the favourite of the status its
     expect(await undo(t, legacy, "Like", remote)).toMatchObject({ applied: true, reason: "undone" });
     expect(await favourites(t)).toEqual([]);
     expect(await retractions(t)).toEqual([legacy]);
-    // One whose Like id is tracked, named by its own id and status.
     await sql(t.store, "INSERT INTO favourites (account_id, status_id) VALUES (?, ?)", t.r, statusId);
     const tracked = likeId();
     await sql(
@@ -849,7 +796,6 @@ describe("ID-6: a typed Undo of a Like ends only the favourite of the status its
     expect(await favourites(t)).toEqual([]);
   });
 
-  // L1, L5, L7, N1: as before.
   it("ends a favourite under its own id, keeps one under another, reads EmojiReact as a Like, ends a boost", async () => {
     const t = await setup();
     const { status } = await liked(t);
@@ -891,7 +837,6 @@ describe("ID-6: a typed Undo of a Like ends only the favourite of the status its
   });
 });
 
-// AC6: an Undo that overtook what it undoes records its id, and that activity is refused when it arrives.
 describe("ID-7: a typed Undo with nothing to end records its id", () => {
   it("of a Follow and of a Like", async () => {
     const t = await setup();
@@ -908,7 +853,6 @@ describe("ID-7: a typed Undo with nothing to end records its id", () => {
   });
 });
 
-// F10, B6: the pair's first element is the verified sender. c, of r's origin, ends nothing of r's.
 describe("ID-6: another actor's Undo ends nothing of the pair it names", () => {
   it("of a Follow: r's follows, alice's follow of r and their answers and notifications stay", async () => {
     const t = await setup();
@@ -929,7 +873,6 @@ describe("ID-6: another actor's Undo ends nothing of the pair it names", () => {
       reason: "retraction-recorded",
     });
     const after = await snapshot(t.store);
-    // All but the retractions (the snapshot's seventh table), which gain c's.
     expect(after.toSpliced(6, 1)).toEqual(before.toSpliced(6, 1));
     expect(await retractions(t)).toEqual([]);
     expect(await retractions(t, t.cUri)).toEqual([c1]);
@@ -968,8 +911,6 @@ describe("ID-6: another actor's Undo ends nothing of the pair it names", () => {
   });
 });
 
-// AC8: an Accept or a Reject reads an embedded object whose type is an array as before (by id, by the pair, or as a
-// quote answer by its id).
 describe("an Accept or a Reject of an object typed by an array", () => {
   async function ourFollow(t: T, uri: string | null) {
     await sql(
@@ -991,8 +932,6 @@ describe("an Accept or a Reject of an object typed by an array", () => {
       object,
       ...extra,
     });
-  // alice's pending quote of r's status, as an API post records it with its QuoteRequest; the quote's status id and
-  // the QuoteRequest's id.
   async function pendingQuote(t: T): Promise<{ id: string; request: string }> {
     const theirs = `${REMOTE}/notes/${++sequence}`;
     const quoted = await seedStatus(t.store, { accountId: t.r, visibility: "public", uri: theirs });
@@ -1059,8 +998,6 @@ describe("an Accept or a Reject of an object typed by an array", () => {
   });
 });
 
-// The inbox's own paths: a signed POST, an LD-signed body read as Mastodon's compaction or as received, and a request
-// spooled during maintenance and replayed. Each reason is the Store's answer to the request.
 describe("an Undo through the inbox", () => {
   const ALICE = "111111111111111111";
   const ALICE_URI = `${LOCAL}/ap/users/alice`;

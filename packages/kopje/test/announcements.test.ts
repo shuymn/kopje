@@ -6,9 +6,7 @@ import { seedEmojiRow } from "./local-emoji-helpers";
 import { appToken, appTokenWith, scopedToken } from "./read-helpers";
 import { getJson, remoteAccount } from "./status-helpers";
 
-// Announcements as clients see them (Api::V1::AnnouncementsController, Announcements::ReactionsController,
-// REST::AnnouncementSerializer): the list of published ones with the viewer's read and reactions, dismissals and
-// reactions, under the access Mastodon gives each route (AUTH-2); R40, MD-4.
+// Announcements as clients see them (Api::V1::AnnouncementsController; AUTH-2, R40, MD-4).
 
 type Listed = {
   id: string;
@@ -155,7 +153,6 @@ describe("GET /api/v1/announcements", () => {
 });
 
 describe("announcement hashtags", () => {
-  // The status text parser (status-text.ts): a hashtag starts at the text's start or after whitespace, # or ＃.
   it("finds hashtags as a post does", async () => {
     const h = await announcementHarness(["alice"]);
     await h.admin.create({ text: "(#paren) x\u00A0#spaced ＃wide" });
@@ -202,7 +199,6 @@ describe("the routes of one announcement", () => {
     const h = await announcementHarness(["alice"]);
     const { id } = await h.admin.create();
     for (const [method, path, scope] of routes(id)) {
-      // The DELETE removes the PUT's reaction.
       expect(await send(h, method, path, await scopedToken(h, scope)), `${method} ${path}`).toEqual({
         status: 200,
         body: {},
@@ -248,14 +244,12 @@ describe("reactions", () => {
       status: 422,
       body: { error: "Duplicate record" },
     });
-    // Unqualified and qualified forms are different names, each stored as sent.
     expect(await send(h, "PUT", reactionPath(id, "❤️"), h.users.alice.token)).toEqual({ status: 200, body: {} });
     expect(await send(h, "DELETE", reactionPath(id, "❤"), h.users.alice.token)).toEqual({
       status: 404,
       body: { error: "Record not found" },
     });
     expect(await send(h, "DELETE", reactionPath(id, "👍"), h.users.alice.token)).toEqual({ status: 200, body: {} });
-    // 👍's first reaction left with Alice's, so ❤'s is now the earliest.
     expect(await shown(h.users.alice.token)).toEqual([
       { name: "❤", count: 1, me: false },
       { name: "👍", count: 1, me: false },
@@ -279,14 +273,12 @@ describe("reactions", () => {
     for (const name of ["1⃣", "2⃣", "3⃣", "4⃣", "5⃣", "6⃣", "7⃣", "8⃣"]) {
       expect(await put(name), name).toEqual({ status: 200, body: {} });
     }
-    // At eight names: a new one is refused, with the emoji error first when both apply; an existing one is added.
     expect(await put("👍")).toEqual(invalid("Limit of different reactions reached"));
     expect(await put("a")).toEqual(invalid("Name is not a recognized emoji, Limit of different reactions reached"));
     expect(await put(" ")).toEqual(blank);
     expect(await put("\u0085")).toEqual(blank);
     expect(await put("1⃣", h.users.bob.token)).toEqual({ status: 200, body: {} });
     expect(await put("1⃣", h.users.bob.token)).toEqual({ status: 422, body: { error: "Duplicate record" } });
-    // An unpublished announcement is 404 before any of this.
     await h.admin.unpublish(id);
     expect(await put(" ")).toEqual({ status: 404, body: { error: "Record not found" } });
   });
@@ -305,7 +297,6 @@ describe("reactions", () => {
       invalid("Name is not a recognized emoji"),
     );
     expect(await send(h, "PUT", reactionPath(id, "blob"), h.users.alice.token)).toEqual({ status: 200, body: {} });
-    // The emoji is replaced: disabled, and another of the shortcode enabled. Bob's reaction names the new one.
     await sql(h.store, "UPDATE custom_emojis SET disabled = 1 WHERE id = '300000000000000001'");
     const second = await seedEmojiRow(h.store, {
       id: "300000000000000003",
@@ -327,8 +318,6 @@ describe("reactions", () => {
     const h = await announcementHarness(["alice", "bob"]);
     const { id } = await h.admin.create();
     const emoji = await seedEmojiRow(h.store, { id: "300000000000000001", shortcode: "blob", owner: h.users.alice.id });
-    // Ids 9 and 10 order numerically (as text, '10' sorts first); 2^53 + 1 is not a JavaScript number (it would
-    // read as 2^53, which names no row).
     await sql(
       h.store,
       `INSERT INTO announcement_reactions (id, announcement_id, account_id, name, custom_emoji_id) VALUES
@@ -344,7 +333,6 @@ describe("reactions", () => {
       { name: "❤", count: 1, me: true },
       { name: "blob", count: 1, me: false, url, static_url: url },
     ]);
-    // Its removal reads no id back.
     expect(await send(h, "DELETE", reactionPath(id, "blob"), h.users.bob.token)).toEqual({ status: 200, body: {} });
     expect(
       await sql(

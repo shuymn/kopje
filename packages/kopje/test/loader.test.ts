@@ -23,8 +23,6 @@ import { deferred } from "./helpers";
 const ACTOR = "https://remote.example/users/bob";
 const AP = { "content-type": "application/activity+json" };
 
-// A fetch over a route table; it records every request, a route may set the response's final URL, and it is given the
-// request (to answer by its signature's form).
 function fakeFetch(routes: Record<string, (request: Request) => Response | Promise<Response>>) {
   const requests: Request[] = [];
   const fetch = ((input: RequestInfo | URL) => {
@@ -183,8 +181,6 @@ describe("safe document loader", () => {
     expect(pulled).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT / chunk.byteLength + 2);
   });
 
-  // DocumentCaps: a caller's tighter caps refuse with CappedFetchError (permanent, and told apart from the loader's own
-  // refusals), judged against the effective cap: a body the request's bytes cut short is the budget's, not the cap's.
   it("refuses a body past a caller’s documentBytes before parsing, declared or streamed, apart from the budget", async () => {
     const cap = 1000;
     const body = (bytes: number) => `{"id":"${ACTOR}","pad":"${"x".repeat(bytes - ACTOR.length - 18)}"}`;
@@ -196,7 +192,6 @@ describe("safe document loader", () => {
     const refused = await loader(declared, { documentBytes: cap })(ACTOR).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(CappedFetchError);
     expect(isTransientLoadError(refused)).toBe(false);
-    // A stream with no declared length is cut once it passes the cap; what was read is never parsed.
     const chunk = new TextEncoder().encode("[");
     const { fetch: streamed } = fakeFetch({
       [ACTOR]: () =>
@@ -216,7 +211,6 @@ describe("safe document loader", () => {
     const { fetch: short } = fakeFetch({ [ACTOR]: () => new Response(body(cap), { headers: AP }) });
     const exhausted = await loader(short, { documentBytes: cap, budget })(ACTOR).catch((error: unknown) => error);
     expect(exhausted).toBeInstanceOf(BudgetExceededError);
-    // Without caps, a body past 1 MiB stays the loader's own refusal.
     const big = body(DOCUMENT_BODY_LIMIT + 1);
     const { fetch: large } = fakeFetch({ [ACTOR]: () => new Response(big, { headers: AP }) });
     const own = await loader(large)(ACTOR).catch((error: unknown) => error);
@@ -240,7 +234,6 @@ describe("safe document loader", () => {
     const twice = fakeFetch(routes);
     const capped = await loader(twice.fetch, { maxRedirects: 1, budget })(ACTOR).catch((error: unknown) => error);
     expect(capped).toBeInstanceOf(CappedFetchError);
-    // The second hop's answer is read (it redirects again) and nothing more is asked for: two fetches.
     expect(twice.requests.map((r) => r.url)).toEqual([ACTOR, hop(1)]);
     expect(budget.fetches).toBe(4);
 
@@ -272,8 +265,8 @@ describe("safe document loader", () => {
     expect(error).toMatchObject({ message: expect.stringContaining("HTTP 410"), response: { status: 410 } });
   });
 
-  // #1687: a document, a WebFinger answer or a JSON-LD context is taken only from a 200, as Mastodon 4.7.5 takes each
-  // (loader.ts readDocument); another 2xx carrying a valid body is a failed fetch of its status, not transient.
+  // A document, a WebFinger answer or a JSON-LD context is taken only from a 200, as Mastodon 4.7.5 takes each
+  // (loader.ts readDocument).
   it.each([201, 203, 206])("takes no document, WebFinger answer or context from a %i", async (code) => {
     const kinds = [
       {
@@ -300,7 +293,6 @@ describe("safe document loader", () => {
         checkHost: () => Promise.resolve(),
         userAgent: "Kopje/test",
       });
-      // The same answer at 200 is taken: the body is one the loader reads.
       expect((await load(deps(answering(200)))(ACTOR)).document, load.name).toEqual(body);
       const error = await load(deps(answering(code)))(ACTOR).catch((e: unknown) => e);
       expect(error, load.name).toMatchObject({
@@ -311,8 +303,6 @@ describe("safe document loader", () => {
     }
   });
 
-  // The resolve loader's first request hands a non-200 to readDocument, which refuses it with its status, so search
-  // resolution records it as the last answer (answeredStatus).
   it("the resolve loader takes no document from a 203 at a first request", async () => {
     const note = { "@context": "https://www.w3.org/ns/activitystreams", id: ACTOR, type: "Note" };
     const answering = (status: number) =>
@@ -364,8 +354,8 @@ describe("safe document loader", () => {
     expect(await loader(fetch)(ACTOR)).toEqual({ contextUrl: context, document: { id: ACTOR }, documentUrl: ACTOR });
   });
 
-  // GHSA-jhrq-qvrm-qr36: a JSON file uploaded to a remote origin (a media attachment, say) must not pass for an actor or
-  // object of that origin. Mastodon's rule (JsonLdHelper#valid_activitypub_content_type?), with the header parsed.
+  // GHSA-jhrq-qvrm-qr36: an uploaded JSON file must not pass for an actor or object of its origin (Mastodon's
+  // JsonLdHelper#valid_activitypub_content_type?).
   it.each([
     "application/activity+json",
     "Application/Activity+JSON; charset=utf-8",
@@ -465,8 +455,7 @@ function refusingCavage(status: number, then: () => Response | Promise<Response>
 const signed = (fetch: typeof globalThis.fetch, extra: Partial<LoaderDeps> = {}, signing: Signing = SIGNING) =>
   createSafeLoader({ fetch, checkHost: () => Promise.resolve(), userAgent: "Kopje/test", ...extra }, signing);
 
-// Mastodon 4.7's double knock (request.rb Request#perform) in the loader (NET-1, RES-6): a signed request answered 400
-// or 401 is sent once more with the retry's signature, after the same checks and within the same budget and timeout.
+// NET-1, RES-6.
 describe("the RFC 9421 retry (NET-1, RES-6)", () => {
   it.each([400, 401])("sends a signed request answered %i once more with the retry's signature", async (status) => {
     const document = () => Response.json({ id: ACTOR }, { headers: AP });

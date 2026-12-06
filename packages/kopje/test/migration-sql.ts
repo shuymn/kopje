@@ -1,12 +1,7 @@
 import { type SqlToken, tokenizeSql } from "../src/platform/readonly-sql";
 
-// Lints of migration SQL (test/migration-lint.test.ts), over the tokens of src/platform/readonly-sql.ts, so comments,
-// strings and quoted identifiers never hide a keyword or pass for one. Their threat assumption: Migration in
-// src/platform/store-kernel.ts.
-
 const isWord = (token: SqlToken | undefined, text: string): boolean => token?.kind === "word" && token.text === text;
 
-// Every migration: no PRAGMA statement and no DEFERRABLE clause.
 export function forbiddenProblem(sql: string): string | null {
   const tokens = tokenizeSql(sql);
   if (typeof tokens === "string") {
@@ -28,14 +23,9 @@ function startsTrigger(tokens: SqlToken[]): boolean {
   );
 }
 
-// The top-level statements, split at each ';'. In a CREATE [TEMP] TRIGGER statement, its one BEGIN opens the body,
-// each CASE opens an expression, and END closes the innermost; the body's END must end the statement. Elsewhere BEGIN
-// is refused, so a word that SQLite reads as an identifier (`AS begin`) cannot open a block, and a statement splits at
-// every ';': each CASE opens an expression, END closes the innermost and is refused when none is open, and a ';' inside
-// one is refused. SQLite reserves CASE (never an identifier), so the count opens a CASE wherever SQLite does and closes
-// one wherever SQLite does (and at an identifier named end besides): it never holds more open than SQLite, and every
-// ';' it splits at either ends SQLite's statement too or is a syntax error there. Refused too: unquoted non-ASCII and a
-// word the tokenizer split (longer than its 256 characters), since SQLite reads either as part of one identifier.
+// Split at each ';', with BEGIN, CASE and END depth inside a CREATE TRIGGER. SQLite reserves CASE, so the count never
+// holds more open than SQLite does; unquoted non-ASCII and over-long words are refused, since SQLite reads either as
+// part of one identifier.
 function statements(sql: string, tokens: SqlToken[]): Statement[] | string {
   const out: Statement[] = [];
   let current: SqlToken[] = [];
@@ -118,34 +108,13 @@ const DML = new Set(["INSERT", "UPDATE", "DELETE", "REPLACE", "SELECT", "WITH"])
 const isPunct = (token: SqlToken | undefined, text: string): boolean => token?.kind === "punct" && token.text === text;
 const isString = (token: SqlToken | undefined): boolean => token?.kind === "other" && token.text === "'";
 
-// The work tables a declared file creates and drops, and the indexes of other tables it drops (each of which it
-// creates again): what the dynamic checks of test/migration-lint.test.ts compare against the schema before and after
-// the file. Only for a file unchangedProblem accepts.
 export type DeclaredObjects = { workTables: string[]; droppedIndexes: string[] };
 
-// A file declared foreignKeys: 'unchanged', judged before it runs. It is written in a narrow dialect, in every
-// statement (DDL, triggers, DML and the table a write names): every name a plain unquoted ASCII word, never
-// schema-qualified (main.) or quoted (a quoted string is a value, never a name), and no IF [NOT] EXISTS or TEMP
-// anywhere. It may hold only statements that cannot change a reference or a key of the schema it leaves:
-//   ALTER TABLE <name> ADD [COLUMN] ... with no REFERENCES and no generated column (GENERATED, or AS followed by '(');
-//   CREATE TRIGGER (its body's writes are checked as they run) and DROP TRIGGER (a trigger holds no key or
-//   reference); CREATE INDEX that is not UNIQUE;
-//   DML (INSERT, UPDATE, DELETE, REPLACE, SELECT, WITH), checked statement by statement (foreign keys are immediate,
-//   and no migration may defer them);
-//   a work table: CREATE TABLE <name> with no REFERENCES, which the file drops (DROP TABLE <name>) before it ends; any
-//   index on it, UNIQUE included, and DROP INDEX of one;
-//   DROP INDEX of another table's index when the file creates an index of that name again after it.
-// What only the schema can tell is checked by running the file (test/migration-lint.test.ts): that no reference names
-// a work table before it, that none is left after it, and that every index the Store had before it is there after it
-// with the same definition (so a dropped index was created again as it was, and was not UNIQUE).
-// Anything else (CREATE VIEW, CREATE UNIQUE INDEX on a table the file did not create, DROP of anything else, RENAME,
-// DROP COLUMN, ...) is refused, and so is a trigger named BEGIN, CASE or END.
 export function unchangedProblem(sql: string): string | null {
   const objects = declaredObjects(sql);
   return typeof objects === "string" ? objects : null;
 }
 
-// The objects of a declared file (DeclaredObjects), or why unchangedProblem refuses it.
 export function declaredObjects(sql: string): DeclaredObjects | string {
   const tokens = tokenizeSql(sql);
   if (typeof tokens === "string") {
@@ -179,7 +148,6 @@ export function declaredObjects(sql: string): DeclaredObjects | string {
   const droppedIndexes: string[] = [];
   for (const [at, { tokens: s, trigger }] of split.entries()) {
     const word = (i: number) => (s[i]?.kind === "word" ? s[i].text : null);
-    // A plain name at position i: a word not followed by '.'.
     const name = (i: number) => (isPunct(s[i + 1], ".") ? null : word(i));
     if (trigger) {
       if (word(1) !== "TRIGGER") {
@@ -248,7 +216,6 @@ export function declaredObjects(sql: string): DeclaredObjects | string {
     } else if (!DML.has(word(0) ?? "")) {
       return `${word(0) ?? s[0]?.text ?? ""} is not allowed`;
     } else {
-      // The table a write names: after INTO, UPDATE (and its OR clause) and DELETE FROM, a plain word.
       const target = s.findIndex(
         (t, i) => isWord(t, "INTO") || (isWord(t, "UPDATE") && !isWord(s[i - 1], "OR")) || isWord(t, "DELETE"),
       );

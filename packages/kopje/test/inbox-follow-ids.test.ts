@@ -15,14 +15,11 @@ import { accountId, ALICE, ALICE_URI, AS, followed, setup } from "./inbox-status
 import { storeReceive } from "./inbox-store-helpers";
 import { block } from "./status-helpers";
 
-// #1781: an inbound Follow or Block whose id is past ACTIVITY_ID_LIMIT (4,096 JSON-escaped UTF-8 bytes) is ignored,
-// by parseActivity (unsupported, so receiveActivity is never called) and by the follow and block handlers
-// (id-past-bound) before anything is read (ID-7, RES-2; docs/mastodon-deviations.md, "Inbound Follow and Block ids").
+// ID-7, RES-2.
 
 const FILLS = ["\u0000", "\u0001", '"', "\u{1F600}"];
 const TYPES = ["Follow", "Block"] as const;
 
-// An id of the actor's origin whose JSON-escaped UTF-8 bytes are exactly `bytes`, filled with `fill`.
 function idOfBytes(origin: string, bytes: number, fill: string): string {
   const prefix = `${origin}/payloads/`;
   const unit = new TextEncoder().encode(JSON.stringify(fill)).length - 2;
@@ -40,8 +37,6 @@ const activityOf = (actor: TestActor, type: "Follow" | "Block", id: string) => (
   object: ALICE_URI,
 });
 
-// Every row of every table, to show that a request wrote nothing. The instance actor's key is left out: it is created
-// once, by the first signed fetch (the sender's key, ensureInstanceActorKey), whatever the activity.
 function everyRow(store: StoreStub): Promise<string> {
   return runInDurableObject(store, (_instance, state) =>
     tableNames(state.storage.sql)
@@ -60,7 +55,6 @@ function everyRow(store: StoreStub): Promise<string> {
   );
 }
 
-// What a refused Follow or Block must leave as it was.
 async function relationships(store: StoreStub) {
   return {
     follows: await sql(store, "SELECT * FROM follows ORDER BY id"),
@@ -74,8 +68,6 @@ async function relationships(store: StoreStub) {
 const hexOf = (text: string) => toHex(new TextEncoder().encode(text)).toUpperCase();
 
 describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
-  // T1 (a): through the Worker, from an actor Kopje has not stored: 4,097 bytes changes nothing in the Store, the
-  // actor included; 4,096 bytes applies, stored byte for byte.
   it.each(TYPES.flatMap((type) => FILLS.map((fill) => [type, fill] as const)))(
     "a %s through the inbox, filled with %j: 4,097 bytes writes nothing, 4,096 applies",
     async (type, fill) => {
@@ -95,7 +87,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
     },
   );
 
-  // T1 (b): the Store's receive, called directly for a stored actor: id-past-bound, nothing written.
   it.each(TYPES.flatMap((type) => FILLS.map((fill) => [type, fill] as const)))(
     "a %s received by the Store directly, filled with %j: id-past-bound at 4,097 bytes",
     async (type, fill) => {
@@ -117,8 +108,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
     },
   );
 
-  // The handlers check the bound before any read: to an account Kopje does not hold, the answer is id-past-bound,
-  // not unknown-target.
   it.each(TYPES)("a %s past the bound to an unknown account: id-past-bound before any read", async (type) => {
     const t = await setup();
     const actor = await mastodonActor(t.web, "bob");
@@ -129,7 +118,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
       applied: false,
       reason: "id-past-bound",
     });
-    // The guarded branch: within the bound, the same activity reaches the target's read.
     const at = idOfBytes(MASTODON, ACTIVITY_ID_LIMIT, "a");
     expect(await storeReceive(t.store, actor.uri, { type, id: at, object: nobody })).toMatchObject({
       applied: false,
@@ -137,8 +125,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
     });
   });
 
-  // T1 (c): a Follow from a sender the target blocks is refused with a Reject and its id recorded, but not past the
-  // bound: no Reject and no retraction.
   it("a Follow past the bound from a sender the target blocks: no Reject, no retraction", async () => {
     const t = await setup();
     const actor = await mastodonActor(t.web, "bob");
@@ -152,7 +138,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
       reason: "id-past-bound",
     });
     expect(await relationships(t.store)).toEqual(before);
-    // The guarded branch: within the bound, the same Follow is refused with a Reject.
     const at = idOfBytes(MASTODON, ACTIVITY_ID_LIMIT, "a");
     expect(await storeReceive(t.store, actor.uri, { type: "Follow", id: at, object: ALICE_URI })).toMatchObject({
       applied: true,
@@ -160,8 +145,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
     });
   });
 
-  // T1 (d): key verification still applies, so a stale stored key whose actor answers 410 starts the actor's
-  // deletion, as for any activity the inbox does not apply.
   it("a Follow past the bound under a stale stored key whose actor answers 410 starts the actor's deletion", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -176,8 +159,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
     expect(await sql(t.store, "SELECT 1 FROM follows WHERE uri = ?", past)).toEqual([]);
   });
 
-  // T1 (e): spooled during maintenance and replayed by the queue consumer, from an actor Kopje has not stored: the
-  // Store's receive is never called and the actor stays unknown.
   it.each(TYPES)("a %s past the bound spooled and replayed: receiveActivity is never called", async (type) => {
     const t = await setup();
     const counting = countingStore(t.store);
@@ -200,7 +181,6 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
     expect(maintenance.queue.pending).toEqual([]);
     expect(counting.calls).not.toContain("receiveActivity");
     expect(await accountId(t.store, cold.uri)).toBeUndefined();
-    // The guarded path: within the bound, the same replay calls the Store's receive, which applies it.
     const at = idOfBytes(MASTODON, ACTIVITY_ID_LIMIT, "a");
     await maintenance.request("/inbox", await signedInit(cold, "/inbox", activityOf(cold, type, at)));
     await maintenance.queue.deliver((batch) =>

@@ -51,8 +51,7 @@ import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
 import { storeWith } from "./setup-helpers";
 import { twoFrameWebp } from "./webp-fixtures";
 
-// kopje-admin media-rebuild (mastodon/media-rebuild.ts): served files made again from the originals of restored or moved
-// media, MEDIA-2/MEDIA-3, and its narrow exemption from the operator gate (OPS-8).
+// kopje-admin media-rebuild (mastodon/media-rebuild.ts; MEDIA-2, MEDIA-3, OPS-8).
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -75,7 +74,6 @@ function mediaId(): string {
 
 type Row = { id: string; token: string };
 
-// The Store's readonly maintenance, begun long enough ago for a rebuild to write.
 async function settledMaintenance(store: StoreStub): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     state.storage.sql.exec(
@@ -104,7 +102,6 @@ async function setup(
   return { ...h, store, codec };
 }
 
-// A complete local media row, as a restore or `convert --images` leaves it: URLs, type and a meta that may be wrong.
 async function addRow(
   store: StoreStub,
   options: {
@@ -172,7 +169,6 @@ async function files(row: Row): Promise<boolean[]> {
   return Promise.all(["full", "small"].map(async (v) => (await env.MEDIA.head(`files/${row.token}/${v}`)) !== null));
 }
 
-// A custom emoji's row (migration 0055_local_custom_emojis), as addRow makes it, with `meta` when given.
 async function emojiRow(store: StoreStub, options: Parameters<typeof addRow>[1] & { meta?: string } = {}) {
   const row = await addRow(store, options);
   await runInDurableObject(store, (_instance, state) => {
@@ -188,7 +184,6 @@ async function emojiRow(store: StoreStub, options: Parameters<typeof addRow>[1] 
   return row;
 }
 
-// `count` more local accounts, in id order after ACCOUNT.
 async function localAccounts(store: StoreStub, count: number): Promise<string[]> {
   const ids = Array.from({ length: count }, (_, i) => String(110_000_000_000_000_002n + BigInt(i)));
   for (const id of ids) {
@@ -203,7 +198,6 @@ async function localAccounts(store: StoreStub, count: number): Promise<string[]>
   return ids;
 }
 
-// Names rows as an account's avatar or header, as an import leaves them.
 async function nameImages(store: StoreStub, account: string, images: { avatar?: Row; header?: Row }) {
   for (const [kind, row] of Object.entries(images)) {
     await sql(
@@ -215,7 +209,6 @@ async function nameImages(store: StoreStub, account: string, images: { avatar?: 
   }
 }
 
-// Every account's stored statics, in id order.
 async function statics(store: StoreStub) {
   return sql<{ id: string; avatar_static_url: string | null; header_static_url: string | null }>(
     store,
@@ -237,7 +230,6 @@ async function setBlurhash(store: StoreStub, id: string, blurhash: string): Prom
   await sql(store, "UPDATE media_attachments SET blurhash = ? WHERE id = ?", blurhash, id);
 }
 
-// A blurhash as an earlier upload stored it (4 × 4, 36 characters).
 const SEEDED = "U5D]o8-;9F00_3t7IUM{00RjoM-;00Rj%MWB";
 
 const leaseRow = (store: StoreStub) =>
@@ -271,13 +263,11 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
       original: { width: 3840, height: 960 },
       small: { width: 640, height: 160 },
     });
-    // The served file is re-encoded (no metadata) and meta has its real, rotated, dimensions.
     const served = await h.request(`/media/${rotated.token}/full.webp`);
     expect(served.headers.get("content-type")).toBe("image/webp");
     const info = await h.codec.real.info(new Uint8Array(await served.arrayBuffer()));
     expect(await meta(h.store, rotated.id)).toMatchObject({ original: { width: info.width, height: info.height } });
     expect((await h.request(`/media/${wide.token}/small.png`)).status).toBe(200);
-    // Charged as uploads are: three transformations each.
     expect(await transforms(h.store)).toBe(6);
   });
 
@@ -297,7 +287,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     await nameImages(h.store, second, { header: animatedHeader });
     await nameImages(h.store, third, { avatar: both, header: both });
     await nameImages(h.store, fourth, { avatar: stillAvatar });
-    // Old statics of a still row both images name, and of a still row only the avatar names: each is cleared.
     await sql(
       h.store,
       `UPDATE accounts SET avatar_static_url = 'https://kopje.test/media/old/small.webp',
@@ -347,7 +336,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
       expect(response.status).toBe(200);
       expect((await response.json<Step>()).counts).toMatchObject({ built: 1 });
       expect(await files(row)).toEqual([true, true]);
-      // Built with no role (the animation's own 8×6), and its account's static left as it was.
       expect(await meta(h.store, row.id)).toMatchObject({ original: { width: 8, height: 6 }, animated: true });
       expect((await statics(h.store))[0]?.avatar_static_url).toBeNull();
     },
@@ -356,7 +344,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
   it("writes both statics of an animated row both images name, each as the URL an upload of its token is given", async () => {
     const h = await setup({ codec: shapedFramesCodec() });
     const [second, third, fourth] = (await localAccounts(h.store, 3)) as [string, string, string];
-    // Owners whose URIs a conversion kept in other spellings of an origin: the default port, and an IDN host.
     await sql(h.store, "UPDATE accounts SET uri = 'https://kopje.test:443/ap/users/b' WHERE id = ?", third);
     await sql(h.store, "UPDATE accounts SET uri = 'https://bücher.example/ap/users/c' WHERE id = ?", fourth);
     const animated = (account?: string) =>
@@ -365,7 +352,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     const elsewhere = await animated(second);
     const port = await animated(third);
     const idn = await animated(fourth);
-    // A stored preview URL that is not the row's own is never published: the static is the still just written.
     await sql(
       h.store,
       "UPDATE media_attachments SET preview_url = 'https://other.test/old.webp' WHERE id = ?",
@@ -411,7 +397,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     const response = await h.post(adminClaims(), "/admin/media/rebuild");
     errors.mockRestore();
     expect(response.status).toBe(500);
-    // The row's sizes were recorded before the writes, its static is not.
     expect(await meta(h.store, row.id)).toMatchObject({ animated: true });
     expect(await files(row)).toEqual([true, false]);
     expect(await statics(h.store)).toEqual([
@@ -425,7 +410,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     const avatar = await addRow(h.store, { original: bytes(WIDE_PNG) });
     const header = await addRow(h.store, { original: bytes(WIDE_PNG), account: second });
     const both = await addRow(h.store, { original: bytes(WIDE_PNG), account: third });
-    // The account's own row only: another account's avatar naming it gives it no role.
     const foreign = await addRow(h.store, { original: bytes(WIDE_PNG) });
     await nameImages(h.store, ACCOUNT, { avatar });
     await nameImages(h.store, second, { header, avatar: foreign });
@@ -471,7 +455,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     expect(await meta(h.store, header.id)).toMatchObject({ original: { width: 1225 } });
     expect(await blurhashOf(h.store, header.id)).toBe(SEEDED);
     expect(await blurhashOf(h.store, avatar.id)).toMatch(/^U.{35}$/);
-    // Stills: each account shows its image as its static.
     expect(await statics(h.store)).toEqual([
       { id: ACCOUNT, avatar_static_url: null, header_static_url: null },
       { id: second, avatar_static_url: null, header_static_url: null },
@@ -488,7 +471,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
       );
     const { before, after } = await staleStatistics(h, {
       capture: plan,
-      // The accounts grow past what the statistics saw.
       grow: () =>
         sql(
           h.store,
@@ -507,10 +489,8 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     const h = await setup();
     const existing = await addRow(h.store, { files: true });
     const missing = await addRow(h.store);
-    // An avatar and a header stored before profile images were shaped keep their files and URLs.
     const header = await addRow(h.store, { files: true });
     await nameImages(h.store, ACCOUNT, { avatar: existing, header });
-    // An emoji's files, untagged as an emoji upload leaves them, whose recorded preview is not its file's (#1835).
     const emoji = await emojiRow(h.store, {
       files: true,
       meta: '{"original":{"width":1,"height":1},"small":{"width":9,"height":9}}',
@@ -523,7 +503,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     const { infoCalls, encodeCalls } = { infoCalls: h.codec.infoCalls, encodeCalls: h.codec.encodeCalls.length };
     const second = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
     expect(second.counts).toMatchObject({ built: 0, "skipped-existing": 4 });
-    // As before #1835: the emoji's one info() (existingEmoji), no encode, charge or record.
     expect(h.codec.infoCalls - infoCalls).toBe(1);
     expect(h.codec.encodeCalls.length).toBe(encodeCalls);
     expect(await transforms(h.store)).toBe(charged);
@@ -558,8 +537,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     expect(await files(unfinished)).toEqual([false, false]);
   });
 
-  // G6-4 (#1828 PR6 T13): after an import into a bucket holding only originals, a video's current thumbnail is an image
-  // row like any other, and its files are remade; a replaced one (url '') is not, and its URLs stay gone.
   it("remakes a current thumbnail's files, not a replaced one's, and a second run changes nothing", async () => {
     const h = await setup();
     const parent = mediaId();
@@ -596,7 +573,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
   it("reports a missing original and a type mismatch, and builds the rest", async () => {
     const h = await setup();
     const missing = await addRow(h.store, { original: null });
-    // The row says WebP, but a PNG original is served as PNG: its URLs would be wrong, so it is not rebuilt.
     const mismatch = await addRow(h.store, { contentType: "image/webp", original: bytes(PNG_PLAIN) });
     const good = await addRow(h.store);
     const step = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
@@ -609,7 +585,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     expect(await files(mismatch)).toEqual([false, false]);
     expect(await meta(h.store, mismatch.id)).toMatchObject({ original: { width: 1, height: 1 } });
     expect(await files(good)).toEqual([true, true]);
-    // Only the good row was charged.
     expect(await transforms(h.store)).toBe(3);
   });
 
@@ -649,7 +624,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     }
   });
 
-  // A direct call on its own clock, with the setup's codec; `bucket` and `store` stand in for the real ones.
   const budgetCall =
     (h: Awaited<ReturnType<typeof setup>>, now: () => number, deps: { bucket?: R2Bucket; store?: StoreStub } = {}) =>
     (after: string | null) =>
@@ -666,7 +640,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
         { after, dryRun: false },
       );
 
-  // The media bucket, `onHead` run before each head, `onGet` before each get and `onPut` after each put lands.
   const hookedMedia = (hooks: {
     onHead?: (key: string) => void;
     onGet?: (key: string) => void;
@@ -696,7 +669,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
       rows.push(await addRow(h.store));
     }
     let clock = NOW;
-    // Each build takes 70 seconds of the call's clock, counted once its last file is written.
     const puts = new Map<string, number>();
     const bucket = hookedMedia({
       onPut: (key) => {
@@ -708,8 +680,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     });
     const call = budgetCall(h, () => clock, { bucket });
     expect(REBUILD_CALL_BUDGET_MS).toBe(120_000);
-    // 70 seconds after the first row the budget is not spent; 140 seconds after the second it is. Each call's budget
-    // starts again, a resumed one's too: the second call also stops after two rows, and a third builds the last.
     const first = await call(null);
     expect(first).toMatchObject({ ok: true, done: false, stopped: null, next: rows[1]?.id, counts: { built: 2 } });
     expect(await files(rows[2]!)).toEqual([false, false]);
@@ -728,7 +698,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     const h = await setup();
     const rows = [await addRow(h.store), await addRow(h.store)];
     let clock = NOW;
-    // The listing answers 130 seconds into the call, past REBUILD_CALL_BUDGET_MS.
     const store = new Proxy(h.store, {
       get: (target, property, receiver) =>
         property === "mediaRebuildCandidates"
@@ -750,7 +719,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     const failed = await addRow(h.store);
     const second = await addRow(h.store);
     let clock = NOW;
-    // The first row's info() answers past REBUILD_CALL_BUDGET_MS, and as no image: a failed attempt, which is handled.
     vi.spyOn(h.codec, "info").mockImplementationOnce(() => {
       clock += REBUILD_CALL_BUDGET_MS + 10_000;
       return Promise.resolve({ format: "image/svg+xml" });
@@ -772,7 +740,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     }
     const valid = await addRow(h.store);
     let clock = NOW;
-    // Each original read takes 110 seconds; the three refused ones fail their signature before any build attempt.
     const bucket = hookedMedia({
       onGet: (key) => {
         if (key.startsWith("originals/")) {
@@ -781,11 +748,9 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
       },
     });
     const call = budgetCall(h, () => clock, { bucket });
-    // The second refusal ends at 220 seconds: the third row is not looked at.
     const first = await call(null);
     expect(first).toMatchObject({ done: false, stopped: null, next: refused[1]!.id, counts: { failed: 2, built: 0 } });
     expect(h.codec.calls).toBe(0);
-    // The next call refuses the third at 110 seconds and builds the valid row.
     const next = await call(first.ok ? first.next : null);
     expect(next).toMatchObject({ done: true, next: valid.id, counts: { failed: 1, built: 1 } });
     expect(await files(valid)).toEqual([true, true]);
@@ -797,7 +762,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     let clock = NOW;
     const heads: string[] = [];
     const renewals: string[] = [];
-    // The lease and info() calls made by the time the first row's last file is written.
     let atCutoff = -1;
     let infoAtCutoff = -1;
     const bucket = hookedMedia({
@@ -824,7 +788,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     expect(heads.filter((key) => key.includes(rows[1]!.token))).toEqual([]);
     expect(infoAtCutoff).toBeGreaterThan(0);
     expect(h.codec.infoCalls).toBe(infoAtCutoff);
-    // After the first row's last write, only the release: the second row's turn renews nothing.
     expect(atCutoff).toBeGreaterThan(0);
     expect(renewals.slice(atCutoff)).toEqual(["release"]);
   });
@@ -873,7 +836,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     });
     const built = await addRow(h.store);
     const step = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
-    // The row between them was reached and built.
     expect(step.counts).toMatchObject({ built: 1, "skipped-existing": 1 });
     expect(await files(built)).toEqual([true, true]);
     expect(await blurhashOf(h.store, existing.id)).toBe(SEEDED);
@@ -894,7 +856,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     expect(await files(second)).toEqual([false, false]);
     expect(codec.outputs.map((call) => call.options.format)).toEqual(["image/png", "image/png", "rgba"]);
     expect(await transforms(h.store)).toBe(3);
-    // The next call starts at the second row.
     codec.failRgba = null;
     const next = await (await h.post(adminClaims(), "/admin/media/rebuild", { after: step.next })).json<Step>();
     expect(next).toMatchObject({ stopped: null, done: true, counts: { built: 1 } });
@@ -914,8 +875,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
       codec.encode = async (input: Uint8Array, options: EncodeOptions) => {
         const output = await encode(input, options);
         if (options.still === true) {
-          // Once the preview is made, just past RGBA_MIN_CALL_MS is left of the row's deadline (the renewed lease
-          // less its margin).
           clock = NOW + REBUILD_LEASE_MS - 60_000 - RGBA_MIN_CALL_MS - 300;
         }
         return output;
@@ -950,7 +909,6 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     await addRow(h.store, { original: null });
     const step = await (await h.post(adminClaims(), "/admin/media/rebuild", { dryRun: true })).json<Step>();
     expect(step.counts).toMatchObject({ "would-build": 1, built: 0, "original-missing": 1 });
-    // The image-only answer: no video or audio row, no `fallback`.
     expect(Object.keys(step.counts).toSorted()).toEqual([
       "built",
       "failed",
@@ -1046,7 +1004,6 @@ describe("media rebuild authorization", () => {
     } finally {
       await env.MEDIA.delete(key);
     }
-    // The released lease is free at once for another holder.
     expect(await h.store.mediaRebuildLease(BUILD, { authority: admin, holder: "next" })).toMatchObject({
       status: "ok",
     });
@@ -1114,7 +1071,6 @@ describe("media rebuild authorization", () => {
     });
     expect(await charge(admin)).toEqual({ status: "ok" });
     expect(await transforms(h.store)).toBe(3);
-    // Only the lease's holder writes.
     expect(await h.store.chargeMediaRebuild(BUILD, { authority: admin, holder: "other", id: "1", limit: 100 })).toEqual(
       {
         status: "lease-lost",
@@ -1123,11 +1079,8 @@ describe("media rebuild authorization", () => {
   });
 });
 
-// A second blurhash, 4 × 3 components (28 characters).
 const OTHER_HASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
-// A row as addRow makes it, then given `meta` (raw text), `type`, `storedType` (its content_type, null for none) and
-// `blurhash`.
 async function shapedRow(
   store: StoreStub,
   shape: { meta?: string | null; type?: string; storedType?: string | null; blurhash?: string } & Parameters<
@@ -1185,13 +1138,11 @@ describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
     expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "h" })).toMatchObject({
       status: "ok",
     });
-    // A null hash keeps the stored one.
     expect(await record(h, row)).toEqual({ status: "ok" });
     expect(await storedRow(h.store, row.id)).toEqual({
       meta: '{"original":{"width":3840,"height":960},"small":{"width":640,"height":160},"animated":true,"x":"y"}',
       blurhash: SEEDED,
     });
-    // A hash the Store would not keep is none (storedBlurhash), so the trigger of 0065 is never reached.
     expect(await record(h, row, { small: { width: 320, height: 80 }, blurhash: "not a blurhash" })).toEqual({
       status: "ok",
     });
@@ -1199,7 +1150,6 @@ describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
     expect(await record(h, row, { blurhash: OTHER_HASH })).toEqual({ status: "ok" });
     expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: OTHER_HASH });
     expect(await meta(h.store, row.id)).toMatchObject({ small: { width: 640, height: 160 } });
-    // Another holder, and another identity, change nothing.
     expect(await record(h, row, { holder: "other", blurhash: SEEDED })).toEqual({ status: "lease-lost" });
     expect(await record(h, row, { blurhash: SEEDED }, { kind: "import-token" })).toMatchObject({ status: "denied" });
     expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: OTHER_HASH });
@@ -1234,7 +1184,6 @@ describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
     const video = await shapedRow(h.store, { type: "video", storedType: "video/mp4" });
     const audio = await shapedRow(h.store, { type: "audio", storedType: "audio/mpeg" });
     const doomed = await shapedRow(h.store, { gcAt: new Date(Date.now() - 1000).toISOString() });
-    // Past MEDIA_META_BYTES once meta.small's edges have their further digits.
     const filler = (extra: number) =>
       `{"small":{"width":1,"height":1},"x":"${"a".repeat(MEDIA_META_BYTES - 43 + extra)}"}`;
     expect(new TextEncoder().encode(filler(0)).length).toBe(MEDIA_META_BYTES - 4);
@@ -1262,7 +1211,6 @@ describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
     // The guarded branch: the same meta one byte shorter takes it.
     expect(await record(h, fits)).toEqual({ status: "ok" });
     expect(new TextEncoder().encode((await storedRow(h.store, fits.id)).meta!).length).toBe(MEDIA_META_BYTES);
-    // A NULL meta takes meta.small alone.
     const none = await shapedRow(h.store, { meta: null });
     expect(await record(h, none)).toEqual({ status: "ok" });
     expect(await storedRow(h.store, none.id)).toMatchObject({ meta: '{"small":{"width":640,"height":160}}' });
@@ -1290,13 +1238,11 @@ describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
     const h = await setup();
     const shapes: [string | null, { width: number; height: number } | null][] = [
       ['{"original":{"width":9,"height":9},"small":{"width":640,"height":160}}', { width: 640, height: 160 }],
-      // Imported, not JSON integers (REST omits them).
       ['{"small":{"width":true,"height":1}}', null],
       ['{"small":{"width":1.0,"height":1}}', null],
       ['{"small":{"width":"1","height":1}}', null],
       // Read as the first member by SQLite and as the last by JSON.parse.
       ['{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}', null],
-      // The same with the first name escaped, which json_each decodes as JSON.parse does.
       [String.raw`{"sm\u0061ll":{"width":1,"height":1},"small":{"width":9,"height":9}}`, null],
       ['{"small":{"width":1,"width":9,"height":1}}', null],
       ['{"small":{"width":1}}', null],
@@ -1314,7 +1260,6 @@ describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
   });
 });
 
-// kopje-admin through the admin app, as the service token.
 async function cli(h: Awaited<ReturnType<typeof setup>>, argv: string[]) {
   const out: string[] = [];
   const err: string[] = [];
@@ -1393,7 +1338,6 @@ describe("media rebuild: races, bounds and real conversions", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // The media bucket as the rebuild sees it: the first served file's write waits until the test releases it.
     const bucket = {
       head: (key: string) => env.MEDIA.head(key),
       get: (key: string, options?: R2GetOptions) => env.MEDIA.get(key, options),
@@ -1411,7 +1355,6 @@ describe("media rebuild: races, bounds and real conversions", () => {
     const row = await addRow(h.store);
     const running = h.post(adminClaims(), "/admin/media/rebuild");
     await reachedPut;
-    // Nothing deletes media while the rebuild holds its lease: the sweep is refused.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec(
         "UPDATE media_attachments SET gc_at = ? WHERE id = ?",
@@ -1420,7 +1363,6 @@ describe("media rebuild: races, bounds and real conversions", () => {
       );
     });
     expect(await atStoreTime(NOW + 1000, () => sweepMedia(env, { build: () => BUILD, store: () => h.store }))).toBe(0);
-    // Defence in depth: should the row go anyway (here by hand), the files the rebuild writes are deleted again.
     await env.MEDIA.delete([`files/${row.token}/full`, `files/${row.token}/small`]);
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec("DELETE FROM media_attachments WHERE id = ?", row.id);
@@ -1502,12 +1444,10 @@ describe("media rebuild: races, bounds and real conversions", () => {
         expect(served.headers.get("content-type")).toBe("image/png");
       }
     }
-    // Still unpublished: the rebuild was the only write let through.
     expect((await store.cutoverStatus(BUILD)).unpublished).toBe(true);
   });
 });
 
-// The attachment as REST presents the stored row (domain/status-presenter.ts presentMedia).
 async function presented(store: StoreStub, id: string) {
   const [row] = await sql<MediaRow>(
     store,
@@ -1519,22 +1459,17 @@ async function presented(store: StoreStub, id: string) {
   return presentMedia(row!);
 }
 
-// ---- #1835: a rebuilt image's `small` carries its facts, and the rebuild reconciles the row's preview with them.
-
 type Size2 = { width: number; height: number };
 
-// The row's preview facts as stored.
 async function previewFacts(store: StoreStub, id: string) {
   const stored = (await meta(store, id)) as { small?: Size2 } | null;
   return { small: stored?.small ?? null, blurhash: await blurhashOf(store, id) };
 }
 
-// The metadata of a row's served `small`.
 async function tagOf(row: Row): Promise<Record<string, string> | undefined> {
   return (await env.MEDIA.head(`files/${row.token}/small`))?.customMetadata;
 }
 
-// Raw RGBA of `pixels` pixels `width` wide: a gradient across (`horizontal`) or down, so its blurhash is the codec's own.
 function gradient(pixels: number, width: number, direction: "horizontal" | "vertical"): Uint8Array {
   const height = pixels / width;
   const out = new Uint8Array(pixels * 4);
@@ -1548,9 +1483,6 @@ function gradient(pixels: number, width: number, direction: "horizontal" | "vert
   return out;
 }
 
-// A TestCodec whose preview RGBA is a fixed gradient, so each codec's preview has its own blurhash. `halve`: the encodes
-// it names are asked at half the box: "full" (codecA: its full is distinct from another codec's), "preview" (codecB: the
-// preview and its RGBA at 320×80, so the RGBA is the preview's size).
 function raceCodec(direction: "horizontal" | "vertical", halve: "full" | "preview" | null): TestCodec {
   const codec = new TestCodec();
   const encode = codec.encode.bind(codec);
@@ -1571,8 +1503,6 @@ function raceCodec(direction: "horizontal" | "vertical", halve: "full" | "previe
 type Gate = { reached: PromiseWithResolvers<void>; open: PromiseWithResolvers<void> };
 const gateOf = (): Gate => ({ reached: deferred(), open: deferred() });
 
-// The media bucket, each put of a variant `holds` names held at its gate (reached, then waiting for open), and every put
-// and delete that landed recorded in `writes` as "<who> <variant>".
 function gatedBucket(who: string, writes: string[], holds: Partial<Record<"full" | "small", Gate>> = {}): R2Bucket {
   return {
     head: (key: string) => env.MEDIA.head(key),
@@ -1595,16 +1525,13 @@ function gatedBucket(who: string, writes: string[], holds: Partial<Record<"full"
   } as unknown as R2Bucket;
 }
 
-// One call through /admin/media/rebuild as the Access admin.
 const rebuild = async (h: Awaited<ReturnType<typeof setup>>, body: unknown = {}) =>
   await (await h.post(adminClaims(), "/admin/media/rebuild", body)).json<Step>();
 
-// How many of the Store calls countingStore recorded are `name`.
 const callsOf = (calls: string[], name: string) => calls.filter((called) => called === name).length;
 
 describe("media rebuild: overlapping calls on an image row (#1835)", () => {
   const admin = () => ({ ...ACCESS, teamDomain: team.teamDomain });
-  // A direct call as `holder`, by default with the setup's codec, the media bucket and the Store.
   const call = (
     h: Awaited<ReturnType<typeof setup>>,
     holder: string,
@@ -1641,9 +1568,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     return { step, writes, calls: counted.calls, images: codec.calls, charged: (await transforms(h.store)) - charged };
   }
 
-  // A (codecA, holder "A") rebuilds `row` until its put of `hold` is pending; A's lease then ends (its `until` in the
-  // past, its generation kept), and the test waits until one of A's heartbeats answers `lost`. `rowA`: the row as A
-  // recorded it.
   async function startA(
     h: Awaited<ReturnType<typeof setup>>,
     row: Row,
@@ -1658,7 +1582,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       bucket: gatedBucket("A", writes, { [hold]: gate }),
       store: counted.stub,
     });
-    // A's put is pending, or A ended without reaching it (which fails the test with its answer).
     const ended = await Promise.race([gate.reached.promise.then(() => null), running]);
     expect(ended).toBeNull();
     const rowA = await previewFacts(h.store, row.id);
@@ -1666,7 +1589,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       h.store,
       "UPDATE kopje_state SET value = json_set(value, '$.until', 1) WHERE name = 'media_rebuild_lease'",
     );
-    // A lease call that had not answered by now, answering `lost`.
     const settled = new Set(counted.records.filter((record) => record.settled));
     await vi.waitFor(() =>
       expect(
@@ -1682,7 +1604,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     return { running, gate, rowA };
   }
 
-  // B (holder "B") through the production call, with its own gates.
   const runB = (
     h: Awaited<ReturnType<typeof setup>>,
     codecB: TestCodec,
@@ -1690,8 +1611,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     holds: Partial<Record<"full" | "small", Gate>> = {},
   ) => call(h, "B", { images: codecB, bucket: gatedBucket("B", writes, holds) });
 
-  // The preconditions every schedule rests on: A's and B's recorded facts differ (the edges unless `sameEdges`) and
-  // each has a measured hash, so no assertion passes vacuously.
   function distinct(rowA: Awaited<ReturnType<typeof previewFacts>>, rowB: typeof rowA, sameEdges = false) {
     expect(rowA.blurhash).toMatch(/^.{6,}$/);
     expect(rowB.blurhash).toMatch(/^.{6,}$/);
@@ -1718,7 +1637,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     const emojis = await setup();
     const emoji = await emojiRow(emojis.store, { original: await pngOf(32, 32) });
     const cases: [Awaited<ReturnType<typeof setup>>, Row, Record<string, string>][] = [
-      // The plain row's blurhash is read once it is built.
       [plain, row, { width: "640", height: "160", blurhash: "" }],
       [failed, seeded, { width: "640", height: "160", blurhash: "" }],
       [quotaed, stopped, { width: "640", height: "160", blurhash: "" }],
@@ -1732,7 +1650,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
         expect(expected.blurhash).toMatch(/^U.{35}$/);
       }
       expect(await tagOf(built)).toEqual(expected);
-      // The row describes the same preview.
       expect(await meta(h.store, built.id)).toMatchObject({
         small: { width: Number(expected.width), height: Number(expected.height) },
       });
@@ -1742,17 +1659,13 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       expect(next.counts).toMatchObject({ built: 0, "skipped-existing": 1 });
       expect(h.codec.calls - calls).toBe(built === emoji ? 1 : 0);
     }
-    // The row kept its hash after the failed RGBA output; the preview's metadata claims none.
     expect(await blurhashOf(failed.store, seeded.id)).toBe(SEEDED);
   });
 
-  // processImage's measured hash is always one the Store keeps, so the guard is shown at its seam: a value storedBlurhash
-  // would not keep is never written into a preview's metadata, which readPreview would then judge invalid.
   it("tags a preview with a measured hash only when the Store would keep it", () => {
     const edges = { width: 640, height: 160 };
     expect(smallMetadata(edges, SEEDED)).toEqual({ width: "640", height: "160", blurhash: SEEDED });
     expect(smallMetadata(edges, null)).toEqual({ width: "640", height: "160", blurhash: "" });
-    // Base83, but not of the length its size flag gives; and not base83 at all.
     for (const unstorable of [SEEDED.slice(0, -2), "not a blurhash"]) {
       expect(smallMetadata(edges, unstorable)).toEqual({ width: "640", height: "160", blurhash: "" });
     }
@@ -1886,7 +1799,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       distinct(a.rowA, rowB);
       a.gate.open.resolve();
       expect(await a.running).toMatchObject({ ok: true, stopped: "lease-overrun" });
-      // A put no `small`: its `full` landed last.
       expect(writes).toEqual(["B full", "B small", "A full"]);
       const next = await later(h, "C");
       expect(next.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
@@ -1933,7 +1845,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       const rowB = await previewFacts(h.store, row.id);
       distinct(a.rowA, rowB);
       expect(writes).toEqual(["B full", "A full", "B small"]);
-      // A's `full` (its half-box encode) and B's `small` are served.
       const full = await env.MEDIA.get(`files/${row.token}/full`);
       const info = await h.codec.real.info(new Uint8Array(await full!.arrayBuffer()));
       expect([info.width, info.height]).toEqual([1920, 480]);
@@ -1947,11 +1858,9 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     }
   });
 
-  // A row whose files exist (PNG_PLAIN), its `small` carrying `tag`.
   const taggedRow = (store: StoreStub, tag: Record<string, string>, shape: Parameters<typeof shapedRow>[1] = {}) =>
     shapedRow(store, { files: true, smallTag: tag, ...shape });
   const ONE = { width: "1", height: "1", blurhash: "" };
-  // The metadata a rebuild writes for the row as recorded (PNG_PLAIN, 8×6, builds a preview of its size).
   async function recordedTag(store: StoreStub, row: Row) {
     const { small } = (await meta(store, row.id)) as { small: Size2 };
     return {
@@ -2016,7 +1925,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 9, height: 9 });
     const step = await rebuild(h);
     expect(step.counts).toMatchObject({ built: 1 });
-    // Built as a row missing a file (recordRebuildSmall answers `meta`): REST shows the preview served now.
     expect(await transforms(h.store)).toBe(3);
     expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 8, height: 6 });
     expect(await tagOf(row)).toEqual(await recordedTag(h.store, row));
@@ -2077,7 +1985,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
   it("a row that went before its preview is recorded keeps its files", async () => {
     const h = await setup();
     const row = await taggedRow(h.store, { width: "2", height: "2", blurhash: "" });
-    // The row is doomed just before its record reaches the Store.
     const store = storeWith(h.store, {
       recordMediaRebuildSmall: async (...args: unknown[]) => {
         await sql(
@@ -2113,7 +2020,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     const step = await call(h, "dry", { bucket, store: counted.stub, dryRun: true });
     expect(step).toMatchObject({ ok: true, done: true, counts: { "would-build": MAX_BUILDS_PER_CALL + 2, built: 0 } });
     expect(counted.calls).toEqual(["mediaRebuildCandidates"]);
-    // Only the invalid row's original is read, its signature only, as for a missing file.
     expect(gets).toEqual([`originals/${invalid.id} {"offset":0,"length":16}`]);
     expect(h.codec.calls).toBe(0);
   });
@@ -2126,7 +2032,6 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     try {
       expect(await runB(h, raceCodec("vertical", "preview"), writes)).toMatchObject({ ok: true });
       distinct(a.rowA, await previewFacts(h.store, row.id));
-      // C passes the row while A's put is still pending.
       const c = await later(h, "C");
       expect(c.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
       a.gate.open.resolve();
@@ -2161,7 +2066,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       );
     });
     expect((await h.post(adminClaims(), "/admin/media/rebuild")).status).toBe(409);
-    // The env's maintenance has no start the Store records, so it is not enough.
     for (const mode of ["readonly", "full"]) {
       const held = adminHarness(h.store, team, { MAINTENANCE: mode }, undefined, () => new TestCodec());
       expect(await (await held.post(adminClaims(), "/admin/media/rebuild")).json()).toMatchObject({
@@ -2182,7 +2086,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     const body = await settling.json<{ code: string; readyAt: number }>();
     expect(body.code).toBe("rebuild-settling");
     expect(body.readyAt).toBeGreaterThan(Date.now() + REBUILD_SETTLE_MS - 60_000);
-    // Entering maintenance again keeps when it began.
     await h.store.setMaintenance(BUILD, true);
     expect(await (await h.post(adminClaims(), "/admin/media/rebuild")).json()).toMatchObject({ readyAt: body.readyAt });
     await settledMaintenance(h.store);
@@ -2210,7 +2113,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       const reason = toStoreUnavailable(await rejectionOf(h.store.dueOrphans(BUILD)))?.reason;
       expect(reason).toBe(flag);
     }
-    // The env's maintenance: the cron does nothing (API writes answer 503 at the gate, test/gate.test.ts).
     const h = await setup({ env: { MAINTENANCE: "off" }, held: false });
     await completeSetup(h.store);
     const doomed = await addRow(h.store, { files: true, gcAt: new Date(NOW - 1000).toISOString() });
@@ -2239,7 +2141,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       release: true,
     });
     expect((await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>()).counts.built).toBe(1);
-    // Released: kept with its generation and an end of 0, so no late renewal of it takes it back.
     expect(await leaseRow(h.store)).toEqual([expect.objectContaining({ until: 0 })]);
     expect(await lease(h.store, "next", admin)).toMatchObject({ status: "ok" });
   });
@@ -2298,7 +2199,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       await ensureAdmin(s);
       expect(await lease(s, "leased", ACCESS)).toMatchObject({ status: "ok" });
     }
-    // A live lease refuses the begin of an import, publication and a cutover reset.
     const begun = await beginImport(empty, text).then(
       () => null,
       (error: unknown) => error,
@@ -2313,7 +2213,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     });
     expect(await target.publish(BUILD, ACCESS)).toMatchObject({ ok: true });
 
-    // The reverse: while an import runs, no lease is taken (and so no rebuild runs).
     const importing = await migratedStore();
     await beginImport(importing, text);
     const refused = await rejectionOf(lease(importing, "during-import", ACCESS));
@@ -2328,7 +2227,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     expect(await h.store.setMaintenance(BUILD, false)).toMatchObject({ ok: false, code: "rebuild-in-progress" });
     const response = await h.post(adminClaims(), "/admin/maintenance", { on: false });
     expect(response.status).toBe(409);
-    // Even with the maintenance flag gone (as by hand), the media-deleting writes stay refused.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec("DELETE FROM kopje_state WHERE name = 'maintenance'");
     });
@@ -2340,12 +2238,10 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       () => h.store.forgetOrphans(BUILD, { tokens: [] }),
       () => h.store.releasedThumbnails(BUILD, {}),
       () => h.store.forgetThumbnailFiles(BUILD, { ids: [] }),
-      // PUT's media update may retire a thumbnail, whose sweep deletes its files (#1828 PR6 T3d).
       () => h.store.updateMedia(BUILD, { credential, id: "1", changes: { description: "x" } }),
     ]) {
       expect(toStoreUnavailable(await rejectionOf(call()))?.reason).toBe("rebuild-in-progress");
     }
-    // Other writes are not affected by the lease.
     expect(await h.store.sweepOAuth(BUILD, { now: NOW })).toBeDefined();
     await h.store.mediaRebuildLease(BUILD, { authority: admin, holder: "leased", release: true });
     expect(await h.store.expiredMedia(BUILD, { limit: 1 })).toEqual([]);
@@ -2357,7 +2253,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
   it("keeps its lease by the Store clock, whatever time a request carries", async () => {
     const h = await setup();
     const admin = { ...ACCESS, teamDomain: team.teamDomain };
-    // A request time far in the past or future is not read: the lease is the Store's.
     const skewed = { authority: admin, holder: "skewed", now: 0 } as Parameters<StoreStub["mediaRebuildLease"]>[1];
     expect(await h.store.mediaRebuildLease(BUILD, skewed)).toMatchObject({
       status: "ok",
@@ -2385,8 +2280,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       release = resolve;
     });
     let clock = NOW;
-    // The lease answers the call gets, its heartbeat's renewals included, so the test waits for them rather than for
-    // a fixed time.
     const answers: string[] = [];
     const store = new Proxy(h.store, {
       get: (target, property, receiver) =>
@@ -2425,27 +2318,22 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       { after: null, dryRun: false },
     );
     await reachedPut;
-    // The call is far past its deadline; the write is still awaited and the lease renewed.
     clock = NOW + 10 * REBUILD_LEASE_MS;
     const before = (await leaseRow(h.store))[0]?.until ?? 0;
     await vi.waitFor(async () => expect((await leaseRow(h.store))[0]?.until).toBeGreaterThan(before));
     expect(await lease(h.store, "other", admin)).toMatchObject({ status: "busy" });
-    // The lease is taken from it (as if it had expired): renewal fails while the write is pending.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec(
         "UPDATE kopje_state SET value = ? WHERE name = 'media_rebuild_lease'",
         JSON.stringify({ holder: "other", until: Date.now() + REBUILD_LEASE_MS }),
       );
     });
-    // A renewal after the takeover is refused, so the call knows it lost the lease before the write settles.
     const taken = answers.length;
     await vi.waitFor(() => expect(answers.slice(taken)).toContain("lost"));
     release();
     const step = await running;
     expect(step).toMatchObject({ ok: true, stopped: "lease-overrun", done: false });
-    // The write already started landed; none started after the lease was lost.
     expect(await files(row)).toEqual([true, false]);
-    // Not released: the other holder keeps it.
     expect((await leaseRow(h.store))[0]?.holder).toBe("other");
   });
 
@@ -2454,7 +2342,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     const admin = { ...ACCESS, teamDomain: team.teamDomain };
     const first = await h.store.mediaRebuildLease(BUILD, { authority: admin, holder: "h" });
     expect(first).toMatchObject({ status: "ok", generation: 1 });
-    // That lease ends, and the same holder takes the next generation.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec(
         "UPDATE kopje_state SET value = json_set(value, '$.until', 1) WHERE name = 'media_rebuild_lease'",
@@ -2468,7 +2355,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     expect((await leaseRow(h.store))[0]!.until).toBeGreaterThan(Date.now());
   });
 
-  // The store, with each lease call after the take held at `hold(n)` (n counts them from 1) before it reaches the Store.
   function holding(store: StoreStub, hold: (n: number) => Promise<void> | null) {
     let calls = 0;
     return new Proxy(store, {
@@ -2493,7 +2379,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     const gate = deferred();
     let writing = false;
     let hung: number | null = null;
-    // The first lease call while the full's put is pending (its first heartbeat) never reaches the Store.
     const store = holding(h.store, (n) => {
       if (writing && hung === null) {
         hung = n;
@@ -2529,7 +2414,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       { after: null, dryRun: false },
     );
     await vi.waitFor(() => expect(hung).not.toBeNull());
-    // The lease nears its end while the first heartbeat hangs: the later ones renew it.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec(
         "UPDATE kopje_state SET value = json_set(value, '$.until', ?) WHERE name = 'media_rebuild_lease'",
@@ -2558,8 +2442,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
           return env.MEDIA.put(key, value, options);
         },
       }) as unknown as R2Bucket;
-    // A's third lease call, the confirmation of its first put (after the take and the row's renewal), is answered by
-    // the Store at once; the reply reaches A only once `deliver` opens.
     const delivered = deferred();
     let held = false;
     let calls = 0;
@@ -2591,7 +2473,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
       { after: null, dryRun: false },
     );
     await vi.waitFor(() => expect(held).toBe(true));
-    // A's lease ends (its clock and the Store's), and B takes the next generation and rebuilds the row.
     clock += REBUILD_LEASE_MS + 1;
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec(
@@ -2626,7 +2507,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     let writing = false;
     let delayed = false;
     let arrived = false;
-    // The first heartbeat during the full's put is delayed past the call's end, then sent.
     const store = holding(h.store, () => {
       if (writing && !delayed) {
         delayed = true;
@@ -2669,7 +2549,6 @@ describe("media rebuild only while nothing deletes media, one call at a time", (
     late.resolve();
     await vi.waitFor(() => expect(arrived).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    // The late renewal named a released generation: nothing changed, and another call takes the lease.
     expect(await leaseRow(h.store)).toEqual([expect.objectContaining({ holder: "writer", until: 0 })]);
     expect(await lease(h.store, "other", admin)).toMatchObject({ status: "ok" });
   });
@@ -2708,13 +2587,11 @@ describe("media rebuild and PITR", () => {
     const marker = await env.MEDIA.get(`kopje/pitr-restored/${h.store.id.toString()}`);
     const restoredAt = (JSON.parse((await marker?.text()) ?? "{}") as { at: number }).at;
     expect(restoredAt).toBeGreaterThan(Date.now() - 60_000);
-    // The maintenance began long before: it settles again from the restore.
     const settling = (await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "a" })) as {
       status: string;
       readyAt: number;
     };
     expect(settling).toEqual({ status: "settling", readyAt: restoredAt + REBUILD_SETTLE_MS });
-    // An unpublished flag from before the restore is not ready either.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec("DELETE FROM kopje_state WHERE name = 'maintenance'");
       state.storage.sql.exec(
@@ -2725,7 +2602,6 @@ describe("media rebuild and PITR", () => {
     expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "a" })).toEqual({
       status: "needs-readonly",
     });
-    // One verified after the restore is.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec(
         "UPDATE kopje_state SET value = ? WHERE name = 'unpublished'",
@@ -2733,7 +2609,6 @@ describe("media rebuild and PITR", () => {
       );
     });
     expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "a" })).toMatchObject({ status: "ok" });
-    // Another Store is unaffected by this one's restore.
     const other = await setup();
     expect(await other.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "b" })).toMatchObject({
       status: "ok",
@@ -2749,8 +2624,7 @@ function flagsWith(lease: { until: number }): OperatorGate {
   return gate({ media_rebuild_lease: lease });
 }
 
-// A custom emoji's image (migration 0055_local_custom_emojis) is held to the emoji limits of platform/emoji-image.ts
-// by the rebuild too, each a per-row problem that retains the row and writes nothing (mastodon/media-rebuild.ts).
+// A custom emoji's image is held to platform/emoji-image.ts's limits by the rebuild too.
 describe("media rebuild of custom emoji images", () => {
   it("builds the files of emoji restored from their originals, as an originals-only restore leaves them", async () => {
     const h = await setup();
@@ -2758,7 +2632,6 @@ describe("media rebuild of custom emoji images", () => {
     const step = await rebuild(h);
     expect(step).toMatchObject({ done: true, problems: [] });
     expect(step.counts).toMatchObject({ built: 1 });
-    // No RGBA (an emoji has no blurhash), and the emoji's two transformations.
     expect(h.codec.outputs.map((call) => call.options.format)).toEqual(["image/png", "image/png"]);
     expect(await transforms(h.store)).toBe(2);
     expect(await blurhashOf(h.store, emoji.id)).toBeNull();
@@ -2780,7 +2653,6 @@ describe("media rebuild of custom emoji images", () => {
     expect(step.counts).toMatchObject({ built: 1, failed: 1 });
     expect(await files(emoji)).toEqual([false, false]);
     expect(await files(ordinary)).toEqual([true, true]);
-    // The emoji's two and the ordinary row's three.
     expect(await transforms(h.store)).toBe(5);
     expect(await sql(h.store, "SELECT id FROM custom_emojis WHERE id = ?", emoji.id)).toEqual([{ id: emoji.id }]);
   });

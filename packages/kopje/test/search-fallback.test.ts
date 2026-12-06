@@ -21,15 +21,9 @@ import { AP, MASTODON, mastodonActor, RemoteWeb } from "./inbox-helpers";
 import { ALICE, AS, DAVE, DAVE_URI, mastodonNote, type Note, token } from "./inbox-status-helpers";
 import { seedStatus } from "./status-helpers";
 
-// Search with resolve=true of a URL whose fetches resolve nothing (#1662; docs/threat-model.md ID-7, RES-6, VIS-1): the
-// resolution carries the status of the last answer the URL's own fetches received (federation/resolve.ts resolveUrl,
-// loader.ts answeredStatus), and storeResolved answers stored data by it as Mastodon 4.7.5's
-// ResolveURLService#process_url_from_db (resolve_url_service.rb:38-63): the stored account after a 500, 502, 503, 504
-// or no answer, the stored status (by its uri, or the uri its web address names) after a 401, 403 or 404, nothing
-// otherwise, and nothing stored is removed. The interaction's side is in test/interaction.test.ts.
+// ID-7, RES-6, VIS-1.
 
 const TIMEOUT_MS = 500;
-// Past TIMEOUT_MS: the answer comes after the load gave up.
 const HELD_MS = 5_000;
 const PAGE = "https://blog.example/post";
 const NO_ANSWER = { kind: "none", last: null };
@@ -37,8 +31,7 @@ const NO_ANSWER = { kind: "none", last: null };
 type Route = (request: Request) => Response | Promise<Response>;
 type Found = { accounts: { id: string; acct: string }[]; statuses: { id: string; uri: string }[] };
 
-// alice's app over RemoteWeb, with crafted answers by URL in `routes`, a DNS check that refuses the hosts in `refused`
-// (NET-1) and a load timeout of TIMEOUT_MS; every request kept in `fetched`.
+// NET-1.
 async function world() {
   const store = await migratedStore();
   await completeSetup(store);
@@ -70,7 +63,6 @@ async function world() {
     const { accounts, statuses } = await response.json<Found>();
     return { accounts, statuses };
   };
-  // A resolver of its own, with the request's budget at its start given in part.
   const resolve = (url: string, budget: Partial<FetchBudget> = {}) =>
     createResolver({
       build: () => BUILD,
@@ -85,7 +77,6 @@ async function world() {
         ...budget,
       }),
     })(h.env, url);
-  // The requests to `url` that `run` makes.
   const requestsOf = async (url: string, run: () => Promise<unknown>) => {
     const from = fetched.length;
     await run();
@@ -111,13 +102,11 @@ const status = (code: number) => () => new Response("", { status: code });
 const networkError = () => Promise.reject(new TypeError("network connection lost"));
 const alternateHeader = (href: string) => ({ link: `<${href}>; rel="alternate"; type="application/activity+json"` });
 
-// A note stored by a first search, then answered as `answer` sets it.
 type Answer = (t: World, url: string) => void;
 const failing =
   (code: number): Answer =>
   (t, url) =>
     t.web.fail(url, code);
-// The document as served, under another 2xx status (#1687: taken only from a 200).
 const servedAs =
   (code: number): Answer =>
   (t, url) => {
@@ -183,12 +172,10 @@ describe("the stored status after a failed fetch (S2)", () => {
       const id = (await t.search(n.id)).statuses[0]?.id;
       expect(id).toBeDefined();
       const address = n.url as string;
-      // Nothing is served at the address: a 404.
       let found: Found | undefined;
       expect(await t.requestsOf(address, async () => (found = await t.search(address)))).toBe(1);
       expect(found, address).toEqual({ accounts: [], statuses: [expect.objectContaining({ id, uri: n.id })] });
     }
-    // Not after an answer other than 401, 403 or 404.
     t.web.fail(plain.url as string, 503);
     expect((await t.search(plain.url as string)).statuses).toEqual([]);
   });
@@ -218,7 +205,6 @@ describe("the stored status after a failed fetch (S2)", () => {
     const address = guessed.url as string;
     const own = mastodonNote(t.bob, { id: address, url: address, published: guessedFirst ? late : early });
     t.web.serve(address, { "@context": AS, ...own });
-    // Stored in the other order than their ids.
     const [first, second] = guessedFirst ? [own, guessed] : [guessed, own];
     const ids = new Map<string, string | undefined>();
     for (const n of [first, second]) {
@@ -233,7 +219,6 @@ describe("the stored status after a failed fetch (S2)", () => {
 });
 
 describe("the stored account after a failed fetch (S2)", () => {
-  // A stored actor's id is fetched as that actor (resolve.ts resolveAccount); the answer to that fetch decides.
   it("answers a stored account after a server error or no answer only", { timeout: 60_000 }, async () => {
     const t = await world();
     const accountId = (await t.search(t.bob.uri)).accounts[0]?.id;
@@ -288,7 +273,6 @@ describe("the stored account after a failed fetch (S2)", () => {
     }
   });
 
-  // A 410 at a stored actor's id deletes the actor (actor-gone.ts), and answers nothing.
   it("answers nothing after a 410", async () => {
     const t = await world();
     expect((await t.search(t.bob.uri)).accounts).toHaveLength(1);
@@ -311,21 +295,17 @@ describe("the last answer of a URL's own fetches (S1)", () => {
 
   it("keeps the last answer", async () => {
     const t = await world();
-    // The page answers 200, its header alternate 503.
     t.routes.set(PAGE, () => html(PLAIN_PAGE, alternateHeader(ALT)));
     t.routes.set(ALT, status(503));
     expect(await t.resolve(PAGE)).toEqual({ kind: "none", last: 503 });
     expect(t.fetched.slice(-2)).toEqual([PAGE, ALT]);
-    // The alternate gets no answer: the page's 200 stays.
     t.routes.set(ALT, networkError);
     expect(await t.resolve(PAGE)).toEqual({ kind: "none", last: 200 });
     expect(t.fetched.slice(-2)).toEqual([PAGE, ALT]);
-    // The probe gets no answer.
     t.routes.set(PAGE, networkError);
     expect(await t.resolve(PAGE)).toEqual(NO_ANSWER);
   });
 
-  // A 200 the loader refuses is its 200, through the probe and through a stored actor's fetch.
   it("a refused answer counts as its status", async () => {
     const t = await world();
     let nested: unknown = "deep";
@@ -341,15 +321,12 @@ describe("the last answer of a URL's own fetches (S1)", () => {
       t.routes.set(PAGE, route);
       expect(await t.resolve(PAGE), name).toEqual({ kind: "none", last: 200 });
     }
-    // A stored actor whose document is served as plain JSON (not ActivityStreams): no account.
     expect((await t.search(t.bob.uri)).accounts).toHaveLength(1);
     t.routes.set(t.bob.uri, () => Response.json(t.bob.document));
     expect(await t.resolve(t.bob.uri)).toEqual({ kind: "none", last: 200 });
     expect((await t.search(t.bob.uri)).accounts).toEqual([]);
   });
 
-  // #1687: a first request answered 203 with a document of the URL is refused with its status, where the same answer
-  // at 200 resolves the status.
   it("a 2xx other than 200 counts as its status", async () => {
     const t = await world();
     const note = t.note();
@@ -363,7 +340,6 @@ describe("the last answer of a URL's own fetches (S1)", () => {
     const t = await world();
     t.routes.set(PAGE, () => redirect("https://elsewhere.example/post"));
     expect(await t.requestsOf(PAGE, async () => expect(await t.resolve(PAGE)).toEqual(NO_ANSWER))).toBe(1);
-    // Six same-origin redirects: the sixth is past MAX_REDIRECTS.
     const hops = [PAGE, ...[1, 2, 3, 4, 5].map((n) => `${PAGE}/${n}`)];
     hops.forEach((hop, n) => t.routes.set(hop, () => redirect(`${PAGE}/${n + 1}`)));
     const from = t.fetched.length;
@@ -371,9 +347,7 @@ describe("the last answer of a URL's own fetches (S1)", () => {
     expect(t.fetched.slice(from)).toEqual(hops);
   });
 
-  // RES-6: a request the budget refuses before it is sent is no answer, and the earlier answer stays; a body the
-  // request's bytes cut after the answer arrived counts as that answer's status, as Mastodon records response_code
-  // before it reads the body within its limit (fetch_resource_service.rb:47-49).
+  // RES-6.
   it("a budget refusal is no answer, a cut read its answer's status", async () => {
     const t = await world();
     expect((await t.search(t.bob.uri)).accounts).toHaveLength(1);
@@ -381,14 +355,12 @@ describe("the last answer of a URL's own fetches (S1)", () => {
       await t.requestsOf(t.bob.uri, async () => expect(await t.resolve(t.bob.uri, { fetches: 0 })).toEqual(NO_ANSWER)),
     ).toBe(0);
     expect(await t.resolve(t.bob.uri, { deadline: Date.now() - 1 })).toEqual(NO_ANSWER);
-    // The probe's document cut by the request's bytes.
     t.routes.set(PAGE, () => Response.json({ "@context": AS, id: PAGE, type: "Note" }, ct(AP)));
     expect(
       await t.requestsOf(PAGE, async () =>
         expect(await t.resolve(PAGE, { bytes: 10 })).toEqual({ kind: "none", last: 200 }),
       ),
     ).toBe(1);
-    // The page answers 200; its alternate is past the request's fetches.
     t.routes.set(PAGE, () => html(PLAIN_PAGE, alternateHeader(ALT)));
     t.routes.set(ALT, status(404));
     expect(
@@ -408,7 +380,6 @@ function redirect(location: string): Response {
 }
 
 describe("a target on this instance", () => {
-  // Nothing is fetched for it, and it is looked up by uri whatever (resolve.ts LOCAL, storeResolved's local branch).
   it("a local URL is looked up whatever", async () => {
     const t = await world();
     const uri = "https://kopje.test/ap/o/shown";
@@ -420,8 +391,6 @@ describe("a target on this instance", () => {
   });
 });
 
-// S2 applies to URL queries only: an address that resolves nothing is looked up by nothing. No stored uri is an
-// address, so only the Store's reads show it.
 describe("an address that resolves nothing", () => {
   it("reads nothing, where a URL is looked up", async () => {
     const store = await migratedStore();

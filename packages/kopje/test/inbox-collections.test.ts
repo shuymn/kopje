@@ -27,10 +27,8 @@ import type { TestActor } from "./inbox-helpers";
 import { AS, nextId, OTHER, type Setup, setup } from "./inbox-status-helpers";
 import { jobsRung } from "./move-helpers";
 
-// Inbound activities of remote collections (#1589's D20, Mastodon 4.7.5's ActivityPub::Activity::Add, Remove, Update
-// and Delete#delete_feature_authorization!; domain/inbox.ts, domain/remote-featured-collections.ts): an owner's Add,
-// Remove and Update of its collections and their items, id-less as Mastodon sends them, and a member's Delete of its
-// feature authorization, sent by the member or relayed by the collection's owner with the member's proof.
+// Inbound activities of remote collections (Mastodon 4.7.5's ActivityPub::Activity::Add, Remove, Update and
+// Delete#delete_feature_authorization!).
 
 type Owner = TestActor & { featuredCollections: string };
 type Listed = ReturnType<typeof collection>;
@@ -44,7 +42,6 @@ function update(owner: Owner, object: Listed) {
   return { "@context": AS, id: `${owner.uri}#updates/${nextId()}`, type: "Update", actor: owner.uri, object };
 }
 
-// An owner with one collection of `entries` stored through a read, the member's authorizations served.
 async function synced(t: Setup, owner: Owner, entries: Item[]): Promise<{ ownerId: string; listed: Listed }> {
   const listed = collection(owner, entries);
   entries.forEach((entry) => serveAuthorization(t.web, entry, listed.id));
@@ -68,12 +65,10 @@ describe("an owner's Add and Remove without an id (D20)", () => {
       expect(await t.post(owner, addOrRemove("Add", owner, owner.featuredCollections, added))).toBe(202);
     }
     expect((await collectionRows(t)).map((row) => row.uri)).toEqual([listed.id, added.id].toSorted());
-    // An empty collection queues no check, and asks for no jobs round.
     expect(jobsRung(t.queue)).toBe(false);
     const entry = item(owner, member);
     expect(await t.post(owner, addOrRemove("Add", owner, added.id, entry))).toBe(202);
     expect(await items(t, added.id)).toMatchObject([{ uri: entry.id, state: PENDING, check_due_at: NOW }]);
-    // The item's check is due now, and only a jobs round runs it.
     expect(jobsRung(t.queue)).toBe(true);
     expect(await t.post(owner, addOrRemove("Add", owner, added.id, entry))).toBe(202);
     expect(await items(t, added.id)).toMatchObject([{ uri: entry.id, state: PENDING, check_due_at: NOW }]);
@@ -81,7 +76,6 @@ describe("an owner's Add and Remove without an id (D20)", () => {
       expect(await t.post(owner, addOrRemove("Remove", owner, added.id, entry.id))).toBe(202);
     }
     expect(await items(t, added.id)).toEqual([]);
-    // A collection added with an item: its check is due now, and asks for a jobs round.
     const filled = collection(owner, [item(owner, member)]);
     t.queue.pending.length = 0;
     expect(await t.post(owner, addOrRemove("Add", owner, owner.featuredCollections, filled))).toBe(202);
@@ -132,7 +126,6 @@ describe("an owner's Add and Remove without an id (D20)", () => {
       { actor_uri: owner.uri },
     ]);
 
-    // In order: stored, then deleted.
     const timely = item(owner, member);
     expect(await t.post(owner, addOrRemove("Add", owner, listed.id, timely))).toBe(202);
     expect(await items(t)).toMatchObject([{ uri: timely.id }]);
@@ -142,8 +135,6 @@ describe("an owner's Add and Remove without an id (D20)", () => {
 });
 
 describe("a collection's name", () => {
-  // Collection validates the name's presence (Rails' blank?): U+0085 alone is blank, so no collection is stored; U+FEFF
-  // is not, so the collection is stored under it.
   it("stores no collection whose name is blank to Rails", async () => {
     const t = await setup();
     const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
@@ -175,18 +166,15 @@ describe("another account of the owner's server", () => {
     const before = { collections: await collectionRows(t), items: await items(t) };
     expect(before.items).toMatchObject([{ uri: entry.id }]);
 
-    // An item added to, or removed from, the owner's collection.
     const added = item(other, second);
     expect(await t.post(other, addOrRemove("Add", other, listed.id, added))).toBe(202);
     expect(await t.post(other, addOrRemove("Remove", other, listed.id, entry.id))).toBe(202);
-    // The owner's collection removed from, added to or updated in the other's featured collections, attributed to it.
     expect(await t.post(other, addOrRemove("Remove", other, other.featuredCollections, listed.id))).toBe(202);
     const taken = { ...listed, attributedTo: other.uri, name: "taken", orderedItems: [] };
     expect(await t.post(other, addOrRemove("Add", other, other.featuredCollections, taken))).toBe(202);
     expect(await t.post(other, update(other, taken))).toBe(202);
     expect({ collections: await collectionRows(t), items: await items(t) }).toEqual(before);
 
-    // The owner's own Add of the same member's item applies (the branch the other's reached).
     const own = item(owner, second);
     expect(await t.post(owner, addOrRemove("Add", owner, listed.id, own))).toBe(202);
     expect((await items(t)).map((row) => row.uri)).toEqual([entry.id, own.id]);
@@ -211,7 +199,6 @@ describe("an owner's Update of a collection", () => {
     expect((await collectionRows(t))[0]!.name).toBe(listed.name);
     t.queue.pending.length = 0;
     expect(await t.post(owner, update(owner, renamed))).toBe(202);
-    // The changed item's check is due now, and only a jobs round runs it.
     expect(jobsRung(t.queue)).toBe(true);
     expect((await collectionRows(t))[0]!.name).toBe("renamed");
     expect(await items(t)).toMatchObject([
@@ -236,13 +223,10 @@ describe("an owner's Update of a collection", () => {
     const { listed } = await synced(t, owner, []);
     const uris = async () => (await collectionRows(t)).map((row) => row.uri);
 
-    // Another actor's Update of a collection attributed to the owner stores nothing.
     const forged = collection(owner, []);
     expect(await t.post(other, update(other, forged))).toBe(202);
     expect(await uris()).toEqual([listed.id]);
 
-    // The owner's: stored with its items, queued for their checks (ProcessFeaturedCollectionService's
-    // find_or_initialize_by), and no sync asked.
     const entry = item(owner, member);
     const fresh = collection(owner, [entry]);
     t.queue.pending.length = 0;
@@ -309,7 +293,6 @@ describe("a member's Delete of its feature authorization", () => {
     expect(await items(t)).toMatchObject([{ state: ACCEPTED }]);
     expect(await t.post(member, deleteOf(member, entry.featureAuthorization, listed.id))).toBe(202);
     expect(await items(t)).toMatchObject([{ state: REVOKED, check_due_at: null, check_token: null }]);
-    // The owner's later listings leave it revoked.
     expect(await t.post(owner, update(owner, listed))).toBe(202);
     const ownerId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", owner.uri))[0]!.id;
     await requestSync(t, ownerId);
@@ -341,7 +324,6 @@ describe("a member's Delete of its feature authorization", () => {
     const member = await storedMember(t, "member", OTHER);
     const entry = item(owner, member);
     const { listed } = await synced(t, owner, [entry]);
-    // Unchecked: no verified authorization, so the Delete finds the row by its collection and its target.
     const body = deleteOf(member, entry.featureAuthorization, listed.id);
     const named = (body as { object?: object }).object;
     const elsewhere = { ...body, object: { ...named, interactionTarget: `${OTHER}/users/neighbour` } };

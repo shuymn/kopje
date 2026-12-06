@@ -29,12 +29,7 @@ import { aliceWithFollower } from "./profile-fixtures";
 import { ageAccount } from "./stale-author-helpers";
 import { community, getJson, outbound } from "./status-helpers";
 
-// Account#avatar_description and #header_description (migration 0097_profile_descriptions; Mastodon 4.6,
-// REST::AccountSerializer): presented on every Account and CredentialAccount, '' while the account is unavailable and
-// again after, cut at PROFILE_DESCRIPTION_LIMIT code points after decoding; PartialAccount carries the avatar's.
-// Written through update_credentials (Mastodon 4.6.1), at most PROFILE_DESCRIPTION_LIMIT code points as sent, and read
-// from a remote actor's icon and image as Mastodon 4.7 reads them, cut at PROFILE_DESCRIPTION_LIMIT.
-// Independent of the images, as in Mastodon: removing or replacing an image keeps its description.
+// Account#avatar_description and #header_description (Mastodon 4.6, REST::AccountSerializer).
 
 const ORIGIN = "https://kopje.test";
 
@@ -52,7 +47,6 @@ async function fixture() {
       id,
     );
   const shown = async (id: string) => (await getJson<Shown>(h, `/api/v1/accounts/${id}`, h.users.bob.token)).body;
-  // An account as presented by id, an unavailable one included (with_suspended).
   const presented = (id: string) =>
     runInDurableObject(
       h.store,
@@ -88,13 +82,11 @@ describe("profile image descriptions", () => {
     const { alice } = h.users;
     await describe(alice.id, "A cat", "A field");
     await describe(remote, "avatar", "header");
-    // Local suspension and unsuspension.
     await sql(h.store, "UPDATE local_accounts SET suspended_at = '2026-01-01' WHERE account_id = ?", alice.id);
     expect(await shown(alice.id)).toMatchObject({ suspended: true, avatar_description: "", header_description: "" });
     expect(await partial(alice.id)).toEqual([expect.objectContaining({ avatar_description: "" })]);
     await sql(h.store, "UPDATE local_accounts SET suspended_at = NULL WHERE account_id = ?", alice.id);
     expect(descriptions(await shown(alice.id))).toEqual(["A cat", "A field"]);
-    // A suspended remote account, and one whose deletion has started.
     expect(descriptions(await presented(remote))).toEqual(["avatar", "header"]);
     for (const { make, full, partialAccount, reset } of [
       {
@@ -118,7 +110,6 @@ describe("profile image descriptions", () => {
         expect(descriptions(await presented(remote)), reset).toEqual(["avatar", "header"]);
       }
     }
-    // Stored all along.
     expect(
       await sql(
         h.store,
@@ -264,8 +255,6 @@ describe("profile image descriptions through update_credentials", () => {
     expect(await stored()).toEqual(["A cat", "A field"]);
   });
 
-  // The actor publishes a description as its image's `summary` (federation.ts image): a change of a description alone
-  // records an Update(Person) while the image exists, and none without it, as the document changes only then.
   it("send an Update carrying the summary when only a description changes, while the image exists", async () => {
     const { h, alice, patch } = await writer();
     const sent = async () => (await outbound(h.store)).filter((o) => o.activity.type === "Update");
@@ -293,9 +282,7 @@ describe("profile image descriptions through update_credentials", () => {
 
 describe("remote profile image descriptions", () => {
   type Remote = Shown & Pick<Account, "show_featured" | "show_media" | "show_media_replies">;
-  // An actor's icon and image as Mastodon 4.7 renders them (ActivityPub::ImageSerializer), the description as summary
-  // when one is set; the avatar's description is given, the header's as its name, which Mastodon reads when the summary
-  // gives none.
+  // An actor's icon and image as Mastodon 4.7 renders them (ActivityPub::ImageSerializer).
   const images = (origin: string, name: string, avatar?: string, header?: string) => ({
     icon: { type: "Image", mediaType: "image/png", url: `${origin}/avatars/${name}.png`, summary: avatar },
     image: { type: "Image", mediaType: "image/png", url: `${origin}/headers/${name}.png`, name: header },
@@ -314,9 +301,6 @@ describe("remote profile image descriptions", () => {
     return [avatar_description, header_description, show_featured, show_media, show_media_replies];
   };
 
-  // Every path that stores a remote actor's document goes through upsertRemoteActor with remoteActorInput's input: here
-  // an activity's actor (a Follow, then an Update(Person)), the unknown author of a boosted status, and that author
-  // refetched once stale (applyRefresh).
   it("reads a remote actor's descriptions from every document the inbox stores; one without them clears them", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob", {
@@ -348,11 +332,7 @@ describe("remote profile image descriptions", () => {
   });
 
   // ProcessAccountService#image_url_and_description (process_account_service.rb:354-379) over the forms an icon arrives
-  // in, through remoteActorInput: the property's first value, an object whose type is the string "Image", its summary
-  // else its name by first_lang_string (federation/lang-string.ts), present as Rails judges it, stripped as Ruby does,
-  // then cut at PROFILE_DESCRIPTION_LIMIT code points (Mastodon cuts at 10,000). Fedify's parse refuses a whole
-  // document whose icon has a numeric language-map value (as Mastodon fails it) or a type other than Image, so those
-  // forms never reach the read (test/lang-string.test.ts reads the first).
+  // in.
   const image = (extra: Record<string, unknown>) => ({ type: "Image", url: "https://remote.example/a.png", ...extra });
   const MAP = { summaryMap: { en: "b" } };
   const name = { name: "n" };
@@ -395,10 +375,8 @@ describe("remote profile image descriptions", () => {
     expect([input?.avatarDescription, input?.headerDescription]).toEqual([expected, expected]);
   });
 
-  // RES-1: the descriptions are read from a fetched actor document of at most DOCUMENT_BODY_LIMIT bytes, which anyone can
-  // serve. Presence, strip and the cut are linear (test/lang-string.test.ts); here runs of whitespace fill the document
-  // between the icon and the image, each run inside a value followed by another character (a regex strip's quadratic
-  // case), a blank summary, and runs at both ends, read through remoteActorInput.
+  // RES-1: the descriptions are read from a fetched actor document of at most DOCUMENT_BODY_LIMIT bytes, which anyone
+  // can serve.
   it("reads descriptions that fill the document's cap within a generous time", async () => {
     const uri = "https://remote.example/users/erin";
     const run = " ".repeat(DOCUMENT_BODY_LIMIT / 5 - 256);

@@ -5,10 +5,6 @@ import type { Poll } from "../src/domain/poll-presenter";
 import type { MediaAttachment, Status } from "../src/domain/status-presenter";
 import type { Site } from "../src/domain/web-pages/site";
 
-// Presented values for rendering the web components directly (view data, as the page reads return it), for the
-// contracts a stored row cannot reach: values the stored bounds would refuse, at the sink. The pages render them as
-// the Worker does (c.html writes the element as it is).
-
 export const DOMAIN = "kopje.test";
 export const ORIGIN = `https://${DOMAIN}`;
 export const SITE: Site = { domain: DOMAIN, documents: { privacyPolicy: false, termsOfService: false } };
@@ -119,10 +115,7 @@ export function poll(fields: Partial<Poll> = {}): Poll {
 
 export { customEmoji } from "./emoji-fixtures";
 
-// The bytes a page component renders to.
 export async function render(node: unknown): Promise<string> {
-  // hono's async render returns a String object (raw()) typed as string; String() makes it the primitive the tests
-  // compare and search.
   // oxlint-disable-next-line typescript/no-unnecessary-type-conversion
   return String(await (node as JSXNode).toString());
 }

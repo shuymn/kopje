@@ -7,11 +7,6 @@ import { timed, upgradeSteps } from "./bench/steps";
 import { BUILD, migratedStore, testKernel } from "./helpers";
 import { alarmRecorder } from "./upgrade-observe";
 
-// The migration bench's steps (test/bench/steps.ts) are the kernel's: one per upgrade() call, named as the kernel's
-// start, step and done logs name them, in order, each timed so that a file that does work shows time of its own and the
-// steps together account for the whole upgrade's time.
-
-// A file that does work: it counts 200,000 rows of a recursive CTE into a table of its own.
 const COUNTING: Migration = {
   name: "9999_bench_steps_count",
   sql:
@@ -35,7 +30,6 @@ it("names and times each step of an upgrade as the kernel logs it", async () => 
       steps,
       ms,
       doneLogged,
-      // The kernel's own account of its steps: the bookmark's start, then each counted step.
       logged: logs.flatMap((entry) =>
         entry.event === "kopje.store.upgrade.start"
           ? [["bookmark", "bookmark"]]
@@ -60,8 +54,6 @@ it("names and times each step of an upgrade as the kernel logs it", async () => 
   expect(doneLogged).toBe(true);
   expect(steps.find((step) => step.name === COUNTING.name)?.ms).toBeGreaterThanOrEqual(1);
   expect(steps.every((step) => step.ms >= 0)).toBe(true);
-  // An upper bound only: the steps fit in the run's wall time. Their share of it has no lower bound, since under load the
-  // time between steps grows without limit.
   const total = steps.reduce((sum, step) => sum + step.ms, 0);
   expect(total).toBeLessThanOrEqual(ms + steps.length);
 });
@@ -71,7 +63,6 @@ it("names a finish that runs no counted step", async () => {
   const steps = await runInDurableObject(store, async (_instance, state) => {
     const shifted = alarmRecorder(state).state;
     const sql = state.storage.sql;
-    // A marker whose plan is valid and vouches for every file: nothing is pending and nothing is left to check.
     const ledger = sql
       .exec<{ name: string }>("SELECT name FROM kopje_migrations ORDER BY name DESC LIMIT 1")
       .one().name;

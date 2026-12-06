@@ -21,8 +21,6 @@ import integer from "./fixtures/ruby-integer/integer.json";
 import toI from "./fixtures/ruby-to-i/to-i.json";
 import { multipartForm } from "./media-helpers";
 
-// Ruby 4.0.9's String#to_i of each value (to-i.json, captured by its capture.rb); a magnitude past
-// Number.MAX_SAFE_INTEGER is read as that.
 describe("rubyToI", () => {
   it("is checked against Mastodon 4.7.5's Ruby", () => {
     expect(toI.ruby).toBe("4.0.9");
@@ -38,7 +36,6 @@ describe("rubyToI", () => {
     },
   );
 
-  // A JSON number's to_i, null where Ruby raises (a Float past its range), which Kopje reads as the cap.
   it.each(toI.numbers.map((row) => [row.json, row.to_i] as const))(
     "reads the JSON number %s as Ruby's to_i of it, %s",
     (json, ruby) => {
@@ -50,8 +47,6 @@ describe("rubyToI", () => {
   );
 });
 
-// Ruby 4.0.9's Kernel#Integer of each value (integer.json, captured by its capture.rb), null where it raises; a
-// magnitude past Number.MAX_SAFE_INTEGER is read as that.
 describe("rubyInteger", () => {
   it("is checked against Mastodon 4.7.5's Ruby", () => {
     expect(integer.ruby).toBe("4.0.9");
@@ -69,8 +64,6 @@ describe("rubyInteger", () => {
     },
   );
 
-  // Integer() of a JSON number truncates it as to_i does, so integer parameters read both by rubyNumberToI; null where
-  // Ruby raises (a Float past its range), which Kopje reads as the cap.
   it.each(integer.numbers.map((row) => [row.json, row.integer] as const))(
     "reads the JSON number %s as Ruby's Integer() of it, %s",
     (json, ruby) => {
@@ -132,7 +125,6 @@ async function read(request: Request, options?: ReadOptions): Promise<Params> {
 
 const png = (name = "a.png") => new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" });
 
-// Rails' params[name]: the query's last value, else the body's last; integer() reads it as an integer parameter does.
 describe("Params#get and Params#integer", () => {
   it("reads the last of repeated values, in the query or a form body", async () => {
     const query = await read(new Request("https://kopje.test/x?a=1&a=2"));
@@ -166,7 +158,6 @@ describe("Params#get and Params#integer", () => {
       "0",
       "3",
     ]);
-    // Other reads keep the number as JSON writes it.
     expect([p.get("a"), p.get("c")]).toEqual(["1e+21", "1e-7"]);
   });
 
@@ -185,7 +176,6 @@ describe("Params#get and Params#integer", () => {
   });
 });
 
-// A JSON null is marked on its entry, so sentNull and objects' `nulls` judge the entry get and objects select.
 describe("Params: a JSON null's mark", () => {
   it("is read on the selected entry, through the query merge", async () => {
     const alone = await read(post('{"note":null}', "application/json"));
@@ -212,8 +202,6 @@ describe("Params: a JSON null's mark", () => {
   });
 });
 
-// sentUnder: a name sent in any shape, which get() reads only as a string (the account search tells an absent q from
-// one sent as an array or a hash with it).
 describe("Params: sentUnder", () => {
   it("is true of a value or anything nested under the name, and of nothing else", async () => {
     for (const query of ["q=a", "q=", "q", "q[]", "q[]=a", "q[a]=b", "q[][a]=b", "q[][]=a", "q[a][b]=c"]) {
@@ -230,8 +218,6 @@ describe("Params: sentUnder", () => {
   });
 });
 
-// Rails' request.parameters is request_parameters.merge(query_parameters): a shallow Hash#merge, so a top-level key the
-// query sends replaces the body's whole value under it.
 describe("readParams: the query over the body, by top-level key", () => {
   const poll = { options: ["a", "b"], expires_in: "600" };
   const bodies: [string, Request][] = [
@@ -421,7 +407,6 @@ describe("Params#objects with file fields", () => {
     );
     expect(p.objects("media_attributes")).toEqual([{}, { id: "a" }]);
     expect(p.objects("media_attributes", THUMBNAIL)).toEqual([{ thumbnail: SENT_FILE }, { id: "a" }]);
-    // A repeated file-valued `id` starts the next object as a text one does.
     const repeated = await read(
       multipart([
         ["media_attributes[][id]", png()],
@@ -441,7 +426,6 @@ describe("Params#objects with file fields", () => {
       ]),
     );
     expect(p.objects("media_attributes", THUMBNAIL)).toEqual([{ thumbnail: SENT_FILE }]);
-    // The replaced text is gone: without file fields, the object holds nothing to read.
     expect(p.objects("media_attributes")).toEqual([{}]);
   });
 
@@ -515,13 +499,12 @@ describe("readParams: body and text bounds", () => {
     // The name 'a' contributes 1 byte; the value contributes 63 bytes.
     const fits = await readParams(multipart([["a", "\u{1F600}".repeat(15) + "xyz"]]), { limit: 1024, files: FILES });
     expect(fits.ok).toBe(true);
-    const value = "\u{1F600}".repeat(15) + "xyz"; // 63 bytes
+    const value = "\u{1F600}".repeat(15) + "xyz";
     expect((await readParams(multipart([["a", value]]), { limit, files: FILES })).ok).toBe(true);
     expect(await readParams(multipart([["a", `${value}b`]]), { limit, files: FILES })).toEqual({
       ok: false,
       status: 413,
     });
-    // Every text part counts as sent, also one a later part of its declared name replaces.
     const big = "x".repeat(2 * limit);
     expect(
       await readParams(
@@ -535,7 +518,6 @@ describe("readParams: body and text bounds", () => {
       ok: false,
       status: 413,
     });
-    // An empty form body still counts its query.
     const query = `?q=${"x".repeat(64)}`; // 1 + 64 bytes: one past the limit
     expect(await readParams(post("", "application/x-www-form-urlencoded", query), { limit })).toEqual({
       ok: false,
@@ -544,7 +526,6 @@ describe("readParams: body and text bounds", () => {
     expect((await readParams(post("", "application/x-www-form-urlencoded", query.slice(0, -1)), { limit })).ok).toBe(
       true,
     );
-    // The query counts too.
     expect(await readParams(multipart([["a", value]], "?q=1"), { limit, files: FILES })).toEqual({
       ok: false,
       status: 413,
@@ -564,7 +545,6 @@ describe("readParams: JSON path expansion", () => {
   });
 
   it("accepts MAX_PARAM_PATHS generated keys and refuses one more", async () => {
-    // One key per member: the object `o` itself is a key, and each of its members.
     const members = (n: number) => Array.from({ length: n }, (_, i) => `"${i}":1`).join(",");
     expect((await readParams(json(`{"o":{${members(MAX_PARAM_PATHS - 1)}}}`))).ok).toBe(true);
     expect(await readParams(json(`{"o":{${members(MAX_PARAM_PATHS)}}}`))).toEqual({ ok: false, status: 413 });
@@ -573,16 +553,14 @@ describe("readParams: JSON path expansion", () => {
   it("counts a long list of scalars in code units only, so it is not refused for its length", async () => {
     const list = `{"context":[${Array.from({ length: 100_000 }, () => '"home"').join(",")}]}`;
     expect((await readParams(json(list))).ok).toBe(true);
-    // 3,000 scalar items under a 1,000-character name exceed the code-unit budget.
     const name = "n".repeat(1000);
     const amplified = `{"${name}":[${Array.from({ length: 3_000 }, () => "1").join(",")}]}`;
     expect(await readParams(json(amplified))).toEqual({ ok: false, status: 413 });
   });
 
   it("refuses past PARAM_PATH_BUDGET code units", async () => {
-    // Each member costs prefix (1) + key + 2 units; the top-level key `o` costs 0 + 1 + 2 = 3.
     const key = "k".repeat(1000);
-    const per = 1 + 1000 + 2 + 4; // the key plus a 4-unit distinct suffix
+    const per = 1 + 1000 + 2 + 4;
     const n = Math.floor((PARAM_PATH_BUDGET - 3) / per);
     const members = (count: number) =>
       Array.from({ length: count }, (_, i) => `"${key}${String(i).padStart(4, "0")}":1`).join(",");
@@ -617,10 +595,8 @@ describe("Params#list", () => {
     expect((await json({ a: ["1", ""] })).list("a")).toEqual(["1", ""]);
     expect((await json({})).list("a")).toBeUndefined();
     expect((await json({ a: null })).list("a")).toBeUndefined();
-    // A scalar is not a list (strong parameters drop it).
     expect((await json({ a: "1" })).list("a")).toBeUndefined();
     expect((await urlencoded("a=1")).list("a")).toBeUndefined();
-    // Nested names, and the query's list, which replaces the body's.
     expect((await json({ o: { a: [] } })).list("o[a]")).toEqual([]);
     expect((await json({ a: [] }, "?a[]=2")).list("a")).toEqual(["2"]);
     expect((await urlencoded("a[]=1", "?a[]=")).list("a")).toEqual([""]);
@@ -634,7 +610,6 @@ describe("Params#list", () => {
 });
 
 describe("parseBoolean", () => {
-  // ActiveModel::Type::Boolean: only these spellings are false; another case of them is true, as Rails casts it.
   it.each([
     ["0", false],
     ["f", false],
@@ -659,8 +634,6 @@ describe("parseBoolean", () => {
   });
 });
 
-// One request per source for the same raw pairs: a GET's query, the query of a JSON request, a urlencoded body, and a
-// multipart body when every pair has a value and no `%`.
 function sources(raw: string): [string, Request][] {
   const list: [string, Request][] = [
     ["a GET's query", new Request(`https://kopje.test/x?${raw}`)],
@@ -678,9 +651,6 @@ function sources(raw: string): [string, Request][] {
   return list;
 }
 
-// PT1. Rack (in a middleware) and then Rails (in the controller) nest each source's pairs in order
-// (platform/rails-params.ts): a name nested as two kinds, by any key the route reads or not, refuses the request; a
-// later plain name replaces what an earlier one built under it, and no accessor reads what it replaced.
 describe("readParams: the shapes of one source, in Rack's order", () => {
   const refused = [
     "limit=1&limit[]=2",
@@ -699,9 +669,6 @@ describe("readParams: the shapes of one source, in Rack's order", () => {
     }
   });
 
-  // Rack keeps the nil `a[]` pushes, so its last item is no Hash and `[b][c]` starts a new one; Rails drops it and
-  // refuses `[b][c]` under the kept `b`. A bad `%`, and a key or a value that is not UTF-8 (nested values too: Rails
-  // checks each pair's value), refuse as well.
   it.each(["a[][b]=1&a[]&a[][b][c]=2", "a=%ZZ", "a[%2]=1", "a=%FF", "%FF=1", "a[b]=%FF", "a[%FF]=1"])(
     "refuses %j from a query or a urlencoded body",
     async (raw) => {
@@ -750,9 +717,6 @@ describe("readParams: the shapes of one source, in Rack's order", () => {
     }
   });
 
-  // As Rails' strong parameters permit them: an object's field holding a Hash or an Array is not read, but it still
-  // took its place in the object, so a later `y` starts the next one; a field may be named as any property of a
-  // JavaScript object.
   it("reads an array's objects with the boundaries of its tree", async () => {
     const raw =
       "a[][x]=1&a[][x]=2&a[][y][z]=3&a[][y]=4&a[][constructor]=c&a[][constructor]=d&a[][__proto__]=p&a[][x]]=m";
@@ -799,8 +763,6 @@ describe("readParams: the shapes of one source, in Rack's order", () => {
     }
   });
 
-  // Without `=`, a value is nil: read as blank and marked as a JSON null is; `name[]` alone is an empty list, as deep
-  // munge drops the nil it pushes.
   it("reads nil and empty values as Rails holds them", async () => {
     for (const [source, request] of sources("a&b=&c[]&d[]=&e[x]&f[]&f[]=1&g[][b]=1&g[]&g[][c]=2")) {
       const p = await read(request);
@@ -816,14 +778,12 @@ describe("readParams: the shapes of one source, in Rack's order", () => {
     }
   });
 
-  // Rack parts a form body's fields at an `&` and the spaces after it, and drops one NUL that ends it.
   it("reads a urlencoded body's fields as Rack parts them", async () => {
     const p = await read(post("a=1&  b=2&c=3\0", "application/x-www-form-urlencoded"));
     expect([p.get("b"), p.get(" b"), p.get("c")]).toEqual(["2", undefined, "3"]);
   });
 });
 
-// Rack's limits on a multipart body's parts, and the form it reads a POST body without a media type as.
 describe("readParams: Rack's multipart limits and untyped forms", () => {
   it("reads 4,095 parts and 127 file parts, and refuses one more of either", async () => {
     const parts = (count: number, files: number) =>
@@ -841,7 +801,6 @@ describe("readParams: Rack's multipart limits and untyped forms", () => {
     expect(answers).toEqual([true, 400, true, 400]);
   });
 
-  // Request#form_data?: a POST whose media type is missing or empty; a body sent as bytes has no Content-Type.
   it("reads a POST body without a media type as a urlencoded form, and no other method's", async () => {
     const untyped = (method: string, body: string) =>
       new Request("https://kopje.test/x", { method, body: new TextEncoder().encode(body) });
@@ -852,8 +811,6 @@ describe("readParams: Rack's multipart limits and untyped forms", () => {
   });
 });
 
-// PT2. Rails merges the query over the body by top-level key (Params#withQuery): of a name both send, every encoding
-// keeps the query's whole value, whatever kind each source's is, and none of what the body noted under it.
 describe("readParams: one source's value of a top-level key, after the merge", () => {
   const bodies = (fields: [string, string][], json: unknown, query: string): [string, Request][] => [
     ["urlencoded", post(new URLSearchParams(fields).toString(), "application/x-www-form-urlencoded", query)],
@@ -906,8 +863,7 @@ describe("readParams: one source's value of a top-level key, after the merge", (
   });
 });
 
-// PT3. The OAuth reads: a value a later one of the same source replaced still counts as a repeat (RFC 6749 §3.1,
-// §3.2), and a bodyOnly read takes no value from the query, whose shape is still checked.
+// The OAuth reads: a value a later one of the same source replaced still counts as a repeat (RFC 6749 §3.1, §3.2).
 describe("readParams: repeats and bodyOnly", () => {
   it("counts a repeat within a form body or the query", async () => {
     const requests: [string, Request][] = [
@@ -927,8 +883,6 @@ describe("readParams: repeats and bodyOnly", () => {
     }
     const single = await read(post("code=a&grant_type=x", "application/x-www-form-urlencoded"));
     expect(single.repeated(["grant_type", "code"])).toBeUndefined();
-    // Each time a plain name is sent counts, also where a pair nested under it came between and the later one replaced
-    // what it built.
     for (const [source, request] of sources("code&code[x]=v&code=last&grant_type&grant_type[x]=v&grant_type=g")) {
       const p = await read(request);
       expect([source, p.get("code"), p.repeated(["code"]), p.repeated(["grant_type"])]).toEqual([

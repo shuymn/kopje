@@ -31,8 +31,6 @@ type Grouped = {
 const HOUR = 3_600_000;
 const BUCKET = Math.floor(NOW / HOUR);
 
-// Alice's status, favourited by bob, carol and dave, boosted by bob; carol and dave follow her and dave mentions her,
-// in this order: fav bob, fav carol, reblog bob, follow carol, mention dave, fav dave, follow dave.
 async function scene() {
   const h = await community(["alice", "bob", "carol", "dave"]);
   const { alice, bob, carol, dave } = h.users;
@@ -44,7 +42,6 @@ async function scene() {
   const mention = await post(h, dave, { status: "@alice hi" });
   await act(h, dave, `/api/v1/statuses/${status.id}/favourite`);
   await follow(h, dave, alice.id);
-  // The v1 notifications, oldest first, by what they are.
   const v1 = (await getJson<Notification[]>(h, "/api/v1/notifications", alice.token)).body.toReversed();
   const id = (type: string, from: string) => {
     const found = v1.find((n) => n.type === type && n.account.id === from);
@@ -72,7 +69,6 @@ describe("grouped notifications (API v2)", () => {
   it("groups favourites and boosts of a status and follows, in Mastodon 4.5's shape", async () => {
     const { h, alice, bob, carol, dave, status, mention, v1, id } = await scene();
     const favourites = `favourite-${status.id}-${BUCKET}`;
-    // v1 names each notification's group.
     expect(v1.map((n) => [n.type, n.group_key])).toEqual([
       ["favourite", favourites],
       ["favourite", favourites],
@@ -137,8 +133,6 @@ describe("grouped notifications (API v2)", () => {
 
   it("answers partial accounts with expand_accounts=partial_avatars, and refuses another value", async () => {
     const { h, alice, bob, carol, dave } = await scene();
-    // Carol's avatar with its still (migration 0061_account_static_images), as an animated upload leaves them, and
-    // its description (0097_profile_descriptions).
     const [avatar, still] = ["https://kopje.test/media/AAAA/full.webp", "https://kopje.test/media/AAAA/small.webp"];
     await sql(
       h.store,
@@ -181,7 +175,6 @@ describe("grouped notifications (API v2)", () => {
       ["ungrouped", 1],
       ["ungrouped", 1],
     ]);
-    // A type that is never grouped groups nothing.
     expect((await read("?grouped_types[]=mention")).every(([key]) => key === "ungrouped")).toBe(true);
     expect(await read("?types[]=follow&types[]=reblog")).toEqual([
       ["follow", 2],
@@ -215,7 +208,6 @@ describe("grouped notifications (API v2)", () => {
       const none = await h.request(`/api/v2/notifications?${query}`, bearer(alice.token));
       expect([query, none.status, await none.json(), none.headers.get("link")]).toEqual([query, 200, body, null]);
     }
-    // It reads no notification: the walk stops at a limit of 0 (walkGroups).
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "read" as const, now: NOW };
     const readGroups = async (limit: number) => {
       const { output, statements } = await measuredStatements(h, listGroupedNotifications, {
@@ -234,7 +226,6 @@ describe("grouped notifications (API v2)", () => {
     expect(await readGroups(1)).toEqual([1, 1, true]);
     expect(await readGroups(0)).toEqual([0, 0, false]);
     const first = await grouped(h, "/api/v2/notifications?limit=2", alice.token);
-    // Each group counts and samples its notifications up to the page's newest, those below the page included.
     expect(first.body.notification_groups.map((g) => [g.type, g.notifications_count, g.sample_account_ids])).toEqual([
       ["follow", 2, [dave.id, carol.id]],
       ["favourite", 3, [dave.id, carol.id, bob.id]],
@@ -247,19 +238,16 @@ describe("grouped notifications (API v2)", () => {
       `<https://kopje.test/api/v2/notifications?limit=2&max_id=${id("favourite", dave.id)}>; rel="next", ` +
         `<https://kopje.test/api/v2/notifications?limit=2&min_id=${id("follow", dave.id)}>; rel="prev"`,
     );
-    // The next page meets carol's follow again: the follow group goes on, counted up to this page's newest.
     const second = await grouped(h, `/api/v2/notifications?limit=2&max_id=${id("favourite", dave.id)}`, alice.token);
     expect(second.body.notification_groups.map((g) => [g.type, g.notifications_count, g.sample_account_ids])).toEqual([
       ["mention", 1, [dave.id]],
       ["follow", 1, [carol.id]],
     ]);
-    // The last page: a group on it counts its notifications up to the page's newest.
     const last = await grouped(h, `/api/v2/notifications?max_id=${id("follow", carol.id)}`, alice.token);
     expect(last.body.notification_groups.map((g) => [g.type, g.notifications_count, g.sample_account_ids])).toEqual([
       ["reblog", 1, [bob.id]],
       ["favourite", 2, [carol.id, bob.id]],
     ]);
-    // Above min_id, walked oldest first: each group from its oldest notification above it, answered newest first.
     const above = await grouped(h, `/api/v2/notifications?limit=2&min_id=${id("favourite", bob.id)}`, alice.token);
     expect(
       above.body.notification_groups.map((g) => [g.type, g.notifications_count, g.page_min_id, g.page_max_id]),
@@ -277,7 +265,6 @@ describe("grouped notifications (API v2)", () => {
     const status = await post(h, alice, { status: "hello" });
     const senders = await Promise.all(Array.from({ length: 42 }, (_, i) => remoteAccount(h.store, `r${i}`)));
     const key = `favourite-${status.id}-${BUCKET}`;
-    // Three favourites, then 39 mentions: a page of 40 groups ends at the newest favourite.
     for (const [i, from] of senders.entries()) {
       await sql(
         h.store,
@@ -303,7 +290,6 @@ describe("grouped notifications (API v2)", () => {
     const { alice } = h.users;
     const status = await post(h, alice, { status: "hello" });
     const key = `favourite-${status.id}-${BUCKET}`;
-    // An older mention, then 600 favourites in one group.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
@@ -350,7 +336,6 @@ describe("grouped notifications (API v2)", () => {
         },
       ],
     });
-    // ungrouped-<id> names one notification, and the group of a grouped one.
     const mention = await grouped(h, `/api/v2/notifications/ungrouped-${id("mention", dave.id)}`, alice.token);
     expect(mention.body.notification_groups.map((g) => [g.group_key, g.type])).toEqual([
       [`ungrouped-${id("mention", dave.id)}`, "mention"],
@@ -417,12 +402,10 @@ describe("grouped notifications (API v2)", () => {
     await mute(h.store, alice.id, bob.id);
     const dismiss = (key: string, token = alice.token) =>
       h.request(`/api/v2/notifications/${key}/dismiss`, bearer(token, form({})));
-    // Another account's dismissal of the key leaves alice's group.
     expect((await dismiss(`favourite-${status.id}-${BUCKET}`, bob.token)).status).toBe(200);
     const dismissed = await dismiss(`favourite-${status.id}-${BUCKET}`);
     expect({ status: dismissed.status, body: await dismissed.json() }).toEqual({ status: 200, body: {} });
     expect(await types()).toEqual(["follow", "mention", "follow"]);
-    // Bob's favourite went with its group, though alice was not shown it.
     await sql(h.store, "DELETE FROM mutes");
     expect(await types()).toEqual(["follow", "mention", "follow", "reblog"]);
     expect((await dismiss(`ungrouped-${id("mention", dave.id)}`)).status).toBe(200);
@@ -445,11 +428,9 @@ describe("grouped notifications (API v2)", () => {
     expect(await count("/api/v1/notifications/unread_count?limit=2")).toBe(2);
     expect(await count("/api/v2/notifications/unread_count?limit=2")).toBe(2);
     expect(await count("/api/v1/notifications/unread_count?limit=-3")).toBe(3);
-    // Rails' last value, read by Ruby's to_i.
     expect(await count("/api/v1/notifications/unread_count?limit=1&limit=-3")).toBe(3);
     expect(await count("/api/v2/notifications/unread_count?limit=1&limit=0d3")).toBe(3);
     expect(await count("/api/v1/notifications/unread_count?limit=none")).toBe(0);
-    // types[] as the lists read it: an empty value matches no type, a scalar is dropped.
     for (const [version, all] of [
       ["v1", 7],
       ["v2", 4],
@@ -464,7 +445,6 @@ describe("grouped notifications (API v2)", () => {
     const marked = await act(h, alice, "/api/v1/markers", { notifications: { last_read_id: id("follow", carol.id) } });
     expect(marked.status).toBe(200);
     expect(await count("/api/v1/notifications/unread_count")).toBe(3);
-    // mention, then the favourite and follow groups above the marker.
     expect(await count("/api/v2/notifications/unread_count")).toBe(3);
     await act(h, alice, "/api/v1/markers", { notifications: { last_read_id: id("follow", dave.id) } });
     expect(await count("/api/v1/notifications/unread_count")).toBe(0);
@@ -502,7 +482,6 @@ describe("the group a notification joins", () => {
     };
     await at(0, bob);
     await at(11.5, carol);
-    // 12 hours after the group's hour: a new group, even though carol joined the first 30 minutes ago.
     await at(12, dave);
     await at(30, erin);
     const v1 = (await getJson<Notification[]>(h, "/api/v1/notifications", alice.token)).body;
@@ -512,7 +491,6 @@ describe("the group a notification joins", () => {
       [carol.id, `follow-${BUCKET}`],
       [bob.id, `follow-${BUCKET}`],
     ]);
-    // Favourites group by status.
     h.now.mockReturnValue(NOW + 31 * HOUR);
     const one: Status = await post(h, alice, { status: "one" });
     const two: Status = await post(h, alice, { status: "two" });

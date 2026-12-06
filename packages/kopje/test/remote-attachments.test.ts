@@ -41,11 +41,6 @@ import {
 } from "./remote-media-helpers";
 import { byText } from "./sort";
 
-// Remote attachments in the cache of remote media (domain/remote-media.ts syncAttachmentFiles and the removal steps,
-// federation/remote-media.ts lane 1, status-presenter.ts presentMedia): what the status writer enqueues and resets,
-// what a removal retires before the rows it names go, what retention and the backfill take, what the round stores,
-// and what a status shows.
-
 const CAP = 4 * 1024 * 1024 * 1024;
 const ORIGIN = "https://kopje.test";
 const DAY = 24 * 60 * 60 * 1000;
@@ -70,7 +65,6 @@ const attachmentSlots = (w: MediaWorld) =>
 		WHERE kind IN ('attachment', 'thumbnail') ORDER BY url, kind`,
   );
 
-// An audit pass under way whose cursor is past every token: each charge change is added to its sums too.
 const midAudit = (w: MediaWorld) =>
   sql(
     w.t.store,
@@ -83,7 +77,6 @@ const audit = async (w: MediaWorld) =>
 
 const removal = writeOperation<{ id: string }, boolean>((db, { id }) => deleteStatusBatch(db, id, Date.now()));
 
-// Slots whose attachment row is gone: none may be left by any removal.
 const orphans = (w: MediaWorld) =>
   sql<{ id: number }>(
     w.t.store,
@@ -99,7 +92,6 @@ const image = (n: number, icon = false) => ({
 });
 const video = (n: number) => ({ type: "Document", mediaType: "video/mp4", url: `${MASTODON}/system/media/${n}.mp4` });
 
-// A world with bob followed, the backfill done.
 async function world() {
   const w = await mediaWorld();
   await backfillDone(w);
@@ -108,7 +100,6 @@ async function world() {
   return { w, bob };
 }
 
-// Every pending slot stored by a round, the files served as `files` says.
 async function storeAll(w: MediaWorld, files: Record<string, Uint8Array>) {
   for (const [url, body] of Object.entries(files)) {
     w.serve(url, body, { "content-length": String(body.length) });
@@ -144,7 +135,6 @@ describe("the status writer (remote-statuses.ts writeMedia)", () => {
     });
     expect(out).toMatchObject({ stored: 4 });
     const before = new Map((await attachmentSlots(w)).map((s) => [`${s.kind} ${s.url}`, s]));
-    // The first keeps its file and changes its icon; the second is dropped; the third is kept as it was.
     const edited = {
       ...note,
       attachment: [
@@ -168,8 +158,6 @@ describe("the status writer (remote-statuses.ts writeMedia)", () => {
     for (const kept of [`attachment ${MASTODON}/system/media/1.png`, `attachment ${MASTODON}/system/media/3.mp4`]) {
       expect(after.find((s) => `${s.kind} ${s.url}` === kept)).toEqual(before.get(kept));
     }
-    // The old icon's object and the dropped attachment's are doomed; the kept files' stay stored (bob's own
-    // profile images, never served, are not this test's).
     const objects = await w.objects();
     expect(
       objects
@@ -194,7 +182,6 @@ describe("the status writer (remote-statuses.ts writeMedia)", () => {
     expect(await w.t.post(bob, create(bob, note))).toBe(202);
     const [first] = await attachmentSlots(w);
     expect(first).toMatchObject({ category: "image" });
-    // A claim of the image, its fetch under way while the Update arrives.
     const tokens = Array.from({ length: 30 }, (_, i) => `C${String(i).padStart(42, "0")}`);
     const claimed = await w.op(claimRemoteMedia, { now: w.clock.now, tokens, cap: CAP });
     const claim = claimed.claims.find((c) => c.url === url)!;
@@ -203,7 +190,6 @@ describe("the status writer (remote-statuses.ts writeMedia)", () => {
     expect(await w.t.post(bob, update(bob, edited, "2026-10-11T12:10:00Z"))).toBe(202);
     const [second] = await attachmentSlots(w);
     expect(second).toMatchObject({ id: first!.id, url, category: "video", generation: first!.generation + 1 });
-    // The image's admission and its record come late: both refused, its reservation doomed, the slot pending again.
     const fence = { slot: claim.slot, claim: claim.claim, generation: claim.generation, token: claim.token };
     expect(await w.op(admitRemoteMedia, { ...fence, hosts: [new URL(MASTODON).host] })).toEqual({ held: false });
     const outcome = {
@@ -232,7 +218,6 @@ describe("the status writer (remote-statuses.ts writeMedia)", () => {
       createdAt: new Date(w.clock.now - 13 * DAY).toISOString(),
     });
     expect((await attachmentSlots(w)).map((s) => s.url)).toEqual(["https://files.example/m/new.png"]);
-    // Retention 0 keeps everything, whenever it arrived.
     await backfillDone(w);
     await maintain(w, 0);
     await w.attach(author.id, "https://files.example/m/older.png", {
@@ -247,7 +232,6 @@ describe("the status writer (remote-statuses.ts writeMedia)", () => {
 });
 
 describe("the removal of a status and of an account", () => {
-  // A status of `n` attachments, each with a stored file and a reserved icon (a claim whose record never came).
   async function cached(w: MediaWorld, n: number) {
     const author = await w.remote({ avatar: null });
     const first = await w.attach(author.id, "https://files.example/m/0.png", {
@@ -307,7 +291,6 @@ describe("the removal of a status and of an account", () => {
   it("costs SLOT_RETIRE_CHANGES, its most, to retire a pending slot with its reserved object mid-audit", async () => {
     const w = await mediaWorld();
     const { status } = await cached(w, 1);
-    // Only the icon's slot: pending, its object reserved and counted by the audit pass.
     await sql(w.t.store, "DELETE FROM remote_media_objects WHERE kind = 'attachment'");
     await sql(w.t.store, "DELETE FROM remote_media WHERE kind = 'attachment'");
     await sql(w.t.store, "UPDATE remote_media_usage SET bytes = (SELECT sum(charge) FROM remote_media_objects)");
@@ -316,8 +299,6 @@ describe("the removal of a status and of an account", () => {
     const { rows: changes } = await writtenBy(w.t.store, (d) =>
       retireStatusMediaSlots(d, status, { left: () => 100 }, w.clock.now),
     );
-    // Every write it can make was made once: the object doomed, its charge and the audit's sums, the slot deleted, the
-    // pending count.
     expect(await attachmentSlots(w)).toEqual([]);
     expect((await w.objects()).map((o) => o.state)).toEqual(["doomed"]);
     expect(await w.usage()).toEqual({
@@ -364,7 +345,6 @@ describe("the removal of a status and of an account", () => {
     },
   );
 
-  // Each batch of the production removal, its rows changed, until nothing remains.
   async function batches(w: MediaWorld, run: (d: Db) => boolean) {
     const wrote: number[] = [];
     for (let more = true; more;) {
@@ -380,7 +360,6 @@ describe("the removal of a status and of an account", () => {
     "keeps each %s batch within its rows, retiring stored and reserved files mid-audit, and resumes to the end",
     async (kind) => {
       const w = await mediaWorld();
-      // 150 attachments: 150 stored files and 150 pending icons with reserved objects, all counted by the audit.
       const { author, status } = await cached(w, 150);
       await midAudit(w);
       const uri = (await sql<{ uri: string }>(w.t.store, "SELECT uri FROM accounts WHERE id = ?", author.id))[0]!.uri;
@@ -405,7 +384,6 @@ describe("the removal of a status and of an account", () => {
     async () => {
       const w = await mediaWorld();
       const { author, status, media } = await cached(w, 1);
-      // 1,000 uncached attachments ahead of the cached one.
       await sql(w.t.store, "UPDATE media_attachments SET position = 5000 WHERE id = ?", media[0]!);
       await sql(
         w.t.store,
@@ -417,7 +395,6 @@ describe("the removal of a status and of an account", () => {
         status,
         media[0]!,
       );
-      // And 1,000 rows of uploads on it too (as only an import could store), ahead of everything.
       await sql(
         w.t.store,
         `WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 1000)
@@ -427,7 +404,6 @@ describe("the removal of a status and of an account", () => {
         author.id,
         status,
       );
-      // A local status with 1,000 uploads.
       const local = (await sql<{ id: string }>(w.t.store, "SELECT account_id AS id FROM local_accounts LIMIT 1"))[0]!
         .id;
       const own = `7${"9".repeat(17)}`;
@@ -452,12 +428,10 @@ describe("the removal of a status and of an account", () => {
         for (let i = 0, more = true; more; i++) {
           expect(i).toBeLessThan(20);
           const { result, plans } = await plannedRun(w.t, window, removal, { id });
-          // A local status's removal reads only the completion check's window: its retire step returns first.
           if (id === own) {
             expect(plans).toHaveLength(1);
           }
           for (const { rows } of plans) {
-            // The window and a slot seek for each of its rows, at most.
             expect(rows).toBeLessThanOrEqual(2 * MEDIA_SLOT_WINDOW + 1);
           }
           more = result;
@@ -492,8 +466,6 @@ describe("the removal of a status and of an account", () => {
   it("keeps an attachment row while a slot names it, so none is left naming a row that is gone", async () => {
     const w = await mediaWorld();
     const { status, media } = await cached(w, 1);
-    // A slot the retire step leaves: written again as it deletes the icon's slot (a test trigger, once), so the media
-    // delete that follows in the batch meets an attachment row a slot still names.
     await sql(
       w.t.store,
       `CREATE TRIGGER test_late_attachment_slot AFTER DELETE ON remote_media
@@ -526,8 +498,6 @@ describe("the removal of a status and of an account", () => {
     const w = await mediaWorld();
     const { author, status, media } = await cached(w, 2);
     await sql(w.t.store, "UPDATE media_attachments SET status_id = NULL WHERE status_id = ?", status);
-    // A slot that appears after the purge retired the account's, before the unattached rows go: written as the step
-    // before deletes a mention of the account (a test trigger, once).
     await sql(w.t.store, "INSERT INTO status_mentions (status_id, account_id) VALUES (?1, ?2)", status, author.id);
     await sql(
       w.t.store,
@@ -544,7 +514,6 @@ describe("the removal of a status and of an account", () => {
     await sql(w.t.store, "UPDATE accounts SET deleted_at = '2026-10-01T00:00:00.000Z' WHERE id = ?", author.id);
     for (let more = true; more;) {
       more = await w.db((d: Db) => purgeBatch(d, uri, w.clock.now));
-      // After every batch: no slot names a row that is gone.
       expect(await orphans(w)).toEqual([]);
     }
     expect(await sql(w.t.store, "SELECT 1 FROM kopje_state WHERE name = 'test_late'")).toHaveLength(1);
@@ -569,7 +538,6 @@ describe("retention and the backfill", () => {
       "https://files.example/m/2.png": PNG,
     });
     expect(out).toMatchObject({ stored: 4 });
-    // The first attachment's files were stored 15 days ago, the second's a day ago, the avatar 15 days ago.
     await sql(
       w.t.store,
       `UPDATE remote_media_objects SET stored_at = ?1 WHERE slot_id IN (SELECT id FROM remote_media
@@ -612,7 +580,6 @@ describe("retention and the backfill", () => {
         extra === "hidden" ? 0 : 1,
       );
     }
-    // The previous release's backfill, finished.
     await sql(
       w.t.store,
       `INSERT OR REPLACE INTO kopje_state (name, value)
@@ -646,7 +613,6 @@ describe("retention and the backfill", () => {
       const w = await mediaWorld();
       const author = await w.remote({ avatar: null });
       const status = (await w.attach(author.id, "https://files.example/m/seed.png")).status;
-      // Attachments whose ids are their arrival: `n` from `from` on, arrived `at`, each with a stored file then.
       const grow = async (from: number, n: number, at: number) => {
         await sql(
           w.t.store,
@@ -689,7 +655,6 @@ describe("retention and the backfill", () => {
           `INSERT OR REPLACE INTO kopje_state (name, value)
 					VALUES ('remote_media_backfill', '{"v":3,"phase":"attachments","cursor":"9999999999999999999","partial":null,"done":false}')`,
         );
-      // The retention walk, the attachments phase's window and count, and the lanes' walks and demand.
       const pattern = /INDEXED BY (remote_media_objects_stored|remote_media_due)\b|WHERE id < \?1 AND id >= \?2/;
       const capture = async () => {
         await phase();
@@ -708,7 +673,6 @@ describe("retention and the backfill", () => {
       };
       const { before, after } = await staleStatistics(w.t, {
         capture,
-        // 20,000 more attachments that arrived within the retention, their files stored then.
         grow: () => grow(1000, 20_000, w.clock.now - 2 * DAY),
       });
       for (const plans of [before, after]) {
@@ -746,8 +710,6 @@ describe("the round over attachments (lane 1)", () => {
     await w.exact();
   });
 
-  // A streamed file served in two chunks, the second only when read: whether its body was cancelled.
-  // `at` runs as the request arrives. Chunks are views of `file`, nothing copied.
   function served(w: MediaWorld, url: string, file: Uint8Array, at: () => void = () => {}) {
     const state = { cancelled: false };
     w.serve(url, () => {
@@ -810,7 +772,6 @@ describe("the round over attachments (lane 1)", () => {
     const url = "https://files.example/m/v.mp4";
     await w.attach(author.id, url, { type: "video" });
     const body = served(w, url, mp4({ mdat: 3 * MiB }));
-    // The host is blocked after the fetch, before the admission.
     const store = new Proxy(w.t.store, {
       get: (target, key) => {
         const real = Reflect.get(target, key) as unknown;
@@ -844,13 +805,10 @@ describe("the round over attachments (lane 1)", () => {
       const author = await w.remote({ avatar: null });
       const url = "https://files.example/m/v.mp4";
       await w.attach(author.id, url, { type: "video" });
-      // The fetch takes all of the file's deadline but its admission's Store call and a second: the put, held, is
-      // given up at the deadline, some six seconds of real time later.
       const file = mp4({ mdat: 3 * MiB });
       served(w, url, file, () => {
         w.clock.now += WEB_MEDIA_TIMEOUT_MS - STORE_CALL_MS - 1000;
       });
-      // The put reads the whole body at once, and its answer is held past the deadline: it lands late.
       const gate = deferred();
       let landed: Promise<unknown> | undefined;
       const bucket = bucketWith({
@@ -865,7 +823,6 @@ describe("the round over attachments (lane 1)", () => {
         expect(await w.round({ bucket: () => bucket })).toMatchObject({ claimed: 1, stored: 0, failed: 1 });
         expect(outstandingRemoteMediaCalls()).toBeGreaterThan(0);
         const [object] = await w.objects();
-        // Doomed for after any put of its claim can land.
         expect(object).toMatchObject({ state: "doomed", slot_id: null });
         expect(object!.due_at).toBeGreaterThanOrEqual(object!.claimed_at + LATE_PUT_MS);
       } finally {
@@ -873,7 +830,6 @@ describe("the round over attachments (lane 1)", () => {
         gate.resolve();
         await settle(() => outstandingRemoteMediaCalls() === 0);
       }
-      // The late put succeeded: its file is in the bucket, whole, under the doomed object's key.
       await expect(landed).resolves.toBeTruthy();
       const [object] = await w.objects();
       expect((await env.MEDIA.head(`remote/${object!.token}/full`))?.size).toBe(file.length);
@@ -941,21 +897,17 @@ describe("the presented attachment (presentMedia)", () => {
       remote_url: "https://files.example/m/1.png",
       preview_remote_url: "https://files.example/p/1.png",
     });
-    // No cached icon: an image's still, else the file itself.
     expect(presentMedia(row({ cached: file }), ORIGIN).preview_url).toBe(`${ORIGIN}/media/r/${token("F")}/still.png`);
-    // An uncached remote icon gives way to the cached file of a static image, as to its still.
     expect(presentMedia(row({ cached: `${token("F")}:png:` }), ORIGIN).preview_url).toBe(
       `${ORIGIN}/media/r/${token("F")}/full.png`,
     );
     expect(presentMedia(row({ cached: `${token("F")}:png:`, preview_url: null }), ORIGIN).preview_url).toBe(
       `${ORIGIN}/media/r/${token("F")}/full.png`,
     );
-    // Nothing cached: the remote URLs, as before.
     expect(presentMedia(row({}), ORIGIN)).toMatchObject({
       url: "https://files.example/m/1.png",
       preview_url: "https://files.example/p/1.png",
     });
-    // Without an origin nothing is read from the cache.
     expect(presentMedia(row({ cached: file, cached_preview: icon }))).toMatchObject({
       url: "https://files.example/m/1.png",
       preview_url: "https://files.example/p/1.png",
@@ -971,7 +923,6 @@ describe("the presented attachment (presentMedia)", () => {
         preview_url: poster,
         preview_remote_url: null,
       });
-      // Not cached, and an icon that is the file itself: the poster too.
       expect(
         presentMedia(row({ type, url: "https://files.example/m/1.mp4", preview_url: null }), ORIGIN).preview_url,
       ).toBe(poster);
@@ -986,10 +937,8 @@ describe("the presented attachment (presentMedia)", () => {
           ORIGIN,
         ).preview_url,
       ).toBe(poster);
-      // An icon naming a part of the file (a fragment) is the file too.
       const part = { type, url: "https://files.example/m/1.mp4", preview_url: "https://files.example/m/1.mp4#t=0.1" };
       expect(presentMedia(row(part), ORIGIN).preview_url).toBe(poster);
-      // Without an origin (a scheduled post, an edit's snapshot as recorded): none.
       expect(presentMedia(row({ type, preview_url: null })).preview_url).toBeNull();
     }
     expect(
@@ -997,7 +946,6 @@ describe("the presented attachment (presentMedia)", () => {
     ).toBeNull();
     const audio = { type: "audio", url: "https://files.example/a.mp3", preview_url: "https://files.example/a.mp3#x" };
     expect(presentMedia(row(audio), ORIGIN).preview_url).toBeNull();
-    // An icon of its own is shown, remote or cached.
     expect(presentMedia(row({ type: "video", cached: file }), ORIGIN).preview_url).toBe(
       "https://files.example/p/1.png",
     );
@@ -1005,7 +953,6 @@ describe("the presented attachment (presentMedia)", () => {
       presentMedia(row({ type: "audio", cached: `${token("A")}:mp3:`, cached_preview: `${token("I")}:png:` }), ORIGIN)
         .preview_url,
     ).toBe(`${ORIGIN}/media/r/${token("I")}/full.png`);
-    // An unknown file keeps its url as its preview, as clients read it as the file itself.
     expect(presentMedia(row({ type: "unknown", preview_url: null }), ORIGIN).preview_url).toBe(
       "https://files.example/m/1.png",
     );

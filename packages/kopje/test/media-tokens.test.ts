@@ -12,15 +12,10 @@ import { base64, emojiStore, pngOf } from "./local-emoji-helpers";
 import { bytes, mediaForm, r2Keys, TestCodec, upload } from "./media-helpers";
 import { community } from "./status-helpers";
 
-// A file token is unique across every owner of files/<token>/: an upload's or emoji's reservation whose token a stored
-// card image, a tombstone (a card image claim's included) or another upload holds is refused before anything is
-// counted, charged, encoded or written, and answered 503.
-
 type Owner = "card_images" | "media_orphans" | "media_attachments";
 const OWNERS: Owner[] = ["card_images", "media_orphans", "media_attachments"];
 const IMAGE_ID = "100000000000000777";
 
-// Makes `token` held by `owner`, as each owner stores one.
 function hold(state: DurableObjectState, owner: Owner, token: string, accountId: string): void {
   const sql = state.storage.sql;
   if (owner === "card_images") {
@@ -47,7 +42,6 @@ function hold(state: DurableObjectState, owner: Owner, token: string, accountId:
   }
 }
 
-// What a refused reservation must leave untouched: the reservations, the attempt and transformation counters.
 async function trace(store: StoreStub) {
   const [counters] = await sql<{ n: number }>(
     store,
@@ -57,7 +51,6 @@ async function trace(store: StoreStub) {
   return { counters: counters!.n, reservations: rows!.n, files: (await r2Keys("files/")).length };
 }
 
-// A Store stub that makes the token of each `method` call held by `owner` right before the call reaches the Store.
 function seeding(store: StoreStub, method: string, owner: Owner, accountId: () => string): StoreStub {
   return new Proxy(store, {
     get: (target, key) => {

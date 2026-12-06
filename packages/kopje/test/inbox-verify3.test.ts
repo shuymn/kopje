@@ -18,9 +18,7 @@ import { MASTODON, mastodonActor, RemoteWeb, signedInit, type TestActor } from "
 import { writtenBy } from "./inbox-store-helpers";
 import { community, seedStatus } from "./status-helpers";
 
-// Regressions in inbound actor and relationship handling: Block generations, Misskey pair ids on every Follow
-// retraction path (ID-7), the purge's whole-batch write budget with the delivery's boost withdrawal and the media sweep
-// (RES-6), and Reject admission per caller (RES-4).
+// ID-7, RES-4, RES-6.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 
@@ -124,7 +122,6 @@ describe("ID-7: Block generations and Misskey pair ids", () => {
 });
 
 describe("RES-6: a purge batch writes at most PURGE_BATCH rows in all", () => {
-  // Runs one purge batch inside the Store and returns how many rows it wrote (SQLite's total_changes()).
   async function batch(store: StoreStub, uri: string): Promise<{ wrote: number; remaining: boolean }> {
     const { result: remaining, rows: wrote } = await writtenBy(store, (db) => purgeBatch(db, uri, NOW));
     return { wrote, remaining };
@@ -168,7 +165,6 @@ describe("RES-6: a purge batch writes at most PURGE_BATCH rows in all", () => {
     expect(first.remaining).toBe(true);
     expect(first.wrote).toBeLessThanOrEqual(PURGE_BATCH);
     expect(await count(t.h.store, "SELECT 1 FROM outbound_receipts")).toBeGreaterThan(0);
-    // Resumed, and the job delivered twice.
     for (let i = 0; i < 6; i++) {
       const next = await batch(t.h.store, bob.uri);
       expect(next.wrote).toBeLessThanOrEqual(PURGE_BATCH);
@@ -325,9 +321,6 @@ describe("RES-6: a purge batch writes at most PURGE_BATCH rows in all", () => {
   });
 
   it("reserves three rows a follow: with every follow held and every local side its own, a batch stays within it", async () => {
-    // Each input the follow window reads at its worst: follows past what one batch takes, each of a local account of
-    // its own (a recount row each) and each holding its handshake (handshake_replays, a cascaded row each), and
-    // nothing else of the account left, so the window gets the whole budget.
     const t = await together();
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, t.follow(bob));
@@ -364,7 +357,6 @@ describe("RES-6: a purge batch writes at most PURGE_BATCH rows in all", () => {
     const first = await batch(t.h.store, bob.uri);
     expect(first.remaining).toBe(true);
     expect(first.wrote).toBeLessThanOrEqual(PURGE_BATCH);
-    // The guarded branch: the batch reached the follows, and took as many as the reservation leaves room for.
     const taken = all - (await holds());
     expect(taken).toBeGreaterThan(PURGE_BATCH / PURGED_FOLLOW_ROWS - 10);
     expect(await count(t.h.store, "SELECT 1 FROM follows")).toBe(all - taken);

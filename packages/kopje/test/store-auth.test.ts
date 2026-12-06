@@ -9,8 +9,6 @@ import { imagesCodec } from "../src/platform/images";
 import { apiHarness, bearer, json, login, registerApp, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 
-// The token is checked in the transaction of the operation it authorizes: a token revoked, or an account suspended,
-// after the request was admitted but before its write, must not write.
 describe("authorization inside the Store operation", () => {
   const interferences = {
     revoked: (store: Parameters<typeof sql>[0]) => sql(store, "DELETE FROM oauth_tokens WHERE kind = 'access'"),
@@ -25,7 +23,6 @@ describe("authorization inside the Store operation", () => {
       const bob = await seedAccount(h.store, { username: "bob" });
       const { token } = await login(h);
 
-      // The real route table, with the interference between request admission and the handler's Store call.
       const late =
         (handler: ApiHandler): ApiHandler =>
         async (c, deps) => {
@@ -69,9 +66,6 @@ describe("authorization inside the Store operation", () => {
   }
 });
 
-// The same for every status and notification write: nothing is written when the token dies between admission and the
-// Store call. Each operation gets a fresh fixture in which it would write (the edges an undo removes exist, the
-// notification a dismiss removes exists), and every table it could touch is compared, counters included.
 describe("authorization inside the status and notification operations", () => {
   const interferences = {
     revoked: (store: Parameters<typeof sql>[0]) => sql(store, "DELETE FROM oauth_tokens WHERE kind = 'access'"),
@@ -93,8 +87,6 @@ describe("authorization inside the status and notification operations", () => {
     ["clear", () => ["/api/v1/notifications/clear", { method: "POST" }]],
   ];
 
-  // alice (signed in) has a status with media, a tag and a mention; bob has a status alice already favourited,
-  // boosted and bookmarked; alice has a notification; a remote account follows alice.
   async function fixture() {
     const h = await apiHarness();
     const alice = await seedAccount(h.store, { username: "alice", email: "alice@example.com" });
@@ -186,7 +178,6 @@ describe("authorization inside the status and notification operations", () => {
         );
         expect(response.status).toBeGreaterThanOrEqual(401);
         expect(response.status).toBeLessThanOrEqual(403);
-        // Revocation deleted the token rows, suspension set suspended_at; nothing else may differ.
         expect(await snapshot(h.store)).toEqual(before);
       });
     }
@@ -208,7 +199,6 @@ describe("token expiry", () => {
       new Date(NOW + 1000).toISOString(),
     );
     const before = await sql(h.store, "SELECT id, content, edited_at FROM statuses ORDER BY id");
-    // The body arrives after the token has expired.
     const slow = (body: unknown, method: string): RequestInit => {
       const bytes = new TextEncoder().encode(JSON.stringify(body));
       const stream = new ReadableStream<Uint8Array>(
@@ -219,7 +209,6 @@ describe("token expiry", () => {
             controller.close();
           },
         },
-        // Nothing is pulled until the handler reads the body.
         { highWaterMark: 0 },
       );
       return bearer(token, { method, headers: { "content-type": "application/json" }, body: stream });

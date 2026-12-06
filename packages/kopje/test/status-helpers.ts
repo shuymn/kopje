@@ -19,10 +19,6 @@ import {
 } from "./api-helpers";
 import { NOW } from "./app-helpers";
 
-// Fixtures for statuses, timelines and notifications: signed-in local users, remote accounts, statuses written
-// straight into the Store (for shapes the API cannot make, such as remote and limited statuses), and the
-// relationships that have no endpoint yet (blocks, mutes, domain blocks).
-
 export type User = { id: string; token: string };
 
 export type Status = Record<string, unknown> & {
@@ -35,7 +31,6 @@ export type Status = Record<string, unknown> & {
   tags: { name: string; url: string }[];
 };
 
-// A harness with signed-in local users, by username. Each gets a token with every scope.
 export async function community<const N extends string>(
   names: readonly N[],
   scope = "read write follow",
@@ -109,7 +104,6 @@ const seedStatusOperation = writeOperation<SeedStatus & { now: number }, string>
   return id;
 });
 
-// `count` receipts of the status `statusId`, signed by `accountId`, one per server (https://r<i>.example/inbox).
 export async function seedReceipts(
   store: StoreStub,
   statusId: string,
@@ -129,7 +123,6 @@ export async function seedReceipts(
   );
 }
 
-// Writes a status row directly (a remote status, a limited one, a boost by a remote account, ...).
 export async function seedStatus(store: StoreStub, status: SeedStatus): Promise<string> {
   return runInDurableObject(store, (_instance, state) =>
     seedStatusOperation.run(state.storage.sql, { ...status, now: NOW }),
@@ -144,7 +137,6 @@ export async function post(h: ApiHarness, user: User, body: Record<string, unkno
   return response.json();
 }
 
-// A post or an edit's answer, as its status code and body (`path` and `method` for an edit).
 export async function posting(
   h: ApiHarness,
   token: string,
@@ -158,8 +150,7 @@ export async function posting(
   return { status: response.status, body: await response.json() };
 }
 
-// Mastodon's media_attachments.validations.not_found, answered 422 for every id it cannot attach (MEDIA-1: one message
-// whatever the reason).
+// Mastodon's media_attachments.validations.not_found, one message whatever the reason (MEDIA-1).
 export const mediaNotFound = (...ids: string[]) => ({
   status: 422,
   body: { error: `Media ${ids.join(", ")} not found or already attached to another post` },
@@ -169,8 +160,6 @@ export async function act(h: ApiHarness, user: User, path: string, body: Record<
   return h.request(path, bearer(user.token, json(body)));
 }
 
-// `user` favourites, bookmarks and boosts the status `id`, each answered 200: its favourited, reblogged and
-// bookmarked are true for `user`.
 export async function interactWith(h: ApiHarness, user: User, id: string): Promise<void> {
   for (const action of ["favourite", "bookmark", "reblog"]) {
     const response = await act(h, user, `/api/v1/statuses/${id}/${action}`);
@@ -180,8 +169,6 @@ export async function interactWith(h: ApiHarness, user: User, id: string): Promi
   }
 }
 
-// A `status` notification of `recipientId` from `senderId` naming `statusId`, written straight into the Store: Kopje's
-// writers notify about originals, so one naming a boost is import-shaped.
 export async function importedNotification(
   store: StoreStub,
   recipientId: string,
@@ -204,7 +191,6 @@ export async function follow(h: ApiHarness, user: User, targetId: string): Promi
   }
 }
 
-// A remote account following a local one, as an accepted inbound Follow leaves it.
 export async function remoteFollows(store: StoreStub, followerId: string, targetId: string): Promise<void> {
   await sql(
     store,
@@ -268,7 +254,6 @@ export async function outbound(store: StoreStub): Promise<(Outbound & { signer: 
   return rows.map((row) => ({ signer: row.account_id, ...(JSON.parse(row.body) as Outbound) }));
 }
 
-// App websites isAppWebsite refuses, which registration answers 422 for and a status shows as `website: null`.
 export const WEBSITE_REFUSED: readonly [string, string][] = [
   ["blank", "  "],
   ["javascript:", "javascript:alert(1)"],

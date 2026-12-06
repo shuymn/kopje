@@ -14,13 +14,10 @@ import { NOW } from "./app-helpers";
 import { AP, LOCAL, MASTODON, type RemoteWeb, serveOwnHandle, type TestActor } from "./inbox-helpers";
 import { contexts } from "./quote-helpers";
 
-// The key and signature forms an actor of Mastodon 4.7's reading may use (docs/threat-model.md ID-1), each built from
-// its sender's source: Ed25519 keys, a draft-cavage signature naming a key that is not RSA, and an Ed25519 RFC 9421
-// signer of the form Mastodon 4.7's verifier requires. Nothing is fetched from a real server.
+// ID-1.
 
 const edPairs = new Map<number, Promise<CryptoKeyPair>>();
 
-// Ed25519 key pairs, generated once per test file and shared by index.
 export function ed25519Pair(index = 0): Promise<CryptoKeyPair> {
   let pair = edPairs.get(index);
   if (pair === undefined) {
@@ -30,7 +27,6 @@ export function ed25519Pair(index = 0): Promise<CryptoKeyPair> {
   return pair;
 }
 
-// An Ed25519 key as an actor document lists it: its id, its private half and its PEM-SPKI.
 export type Ed25519Key = { keyId: string; privateKey: CryptoKey; publicKey: CryptoKey; pem: string };
 
 export async function ed25519Key(keyId: string, index = 0): Promise<Ed25519Key> {
@@ -57,10 +53,7 @@ export function rsaPair(index = 0): Promise<CryptoKeyPair> {
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 // Keys Mastodon 4.7 reads (Multibase.decode_key_to_pem, multibase.rb:51-72) but Fedify 2.4.5 cannot import, or reads
-// otherwise, as a Multikey's publicKeyMultibase or a legacy key's publicKeyPem:
-//   - an ML-DSA-44 key: base58btc of the multicodec mldsa-44-pub (0x1210, varint 0x90 0x24) and 1312 fixed bytes;
-//   - an unknown multicodec: secp256k1-pub (0xe7, varint 0xe7 0x01) and 33 fixed bytes;
-//   - an EC P-256 PEM-SPKI, and a PEM that does not parse.
+// otherwise.
 export const ML_DSA_44_MULTIBASE = text(
   encodeMultibase("base58btc", new Uint8Array([0x90, 0x24, ...new Uint8Array(1312).fill(0x2a)])),
 );
@@ -89,9 +82,8 @@ export async function base64urlMultibase(publicKey: CryptoKey): Promise<string> 
 
 type Json = Record<string, unknown>;
 
-// An actor as a Fedify-based sender writes it (Person#toJsonLd, its @context as Fedify writes it): an RSA legacy key
-// #main-key (its draft-cavage signatures), and FEP-521a Multikeys in assertionMethod, an Ed25519 one #ed25519-key and an
-// RSA one #rsa-key. Served on `web` as application/activity+json. `actor` signs with the legacy key (signedInit).
+// An actor as a Fedify-based sender writes it (Person#toJsonLd): an RSA legacy key #main-key and FEP-521a Multikeys in
+// assertionMethod.
 export async function multikeyActor(web: RemoteWeb, username: string, options: { origin?: string; key?: number } = {}) {
   const index = options.key ?? 0;
   const uri = `${options.origin ?? MASTODON}/users/${username}`;
@@ -127,9 +119,8 @@ export async function multikeyActor(web: RemoteWeb, username: string, options: {
   return { actor, ed, rsa: rsaKey, document };
 }
 
-// The init of a POST of `activity` with a draft-cavage signature (hs2019, the algorithm Mastodon names) by
-// `keyId` over (request-target), host, date and digest, as Mastodon signs; its signature bytes are not a signature by
-// any key, since a key that is not RSA makes Fedify 2.4.5 throw before it compares them.
+// A draft-cavage POST signed as Mastodon signs (hs2019). Its bytes sign nothing: a key that is not RSA makes Fedify
+// 2.4.5 throw before it compares them.
 export async function cavageByKeyId(keyId: string, activity: unknown): Promise<RequestInit> {
   const body = JSON.stringify(activity);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
@@ -153,14 +144,11 @@ export type Rfc9421Options = {
   // The covered components, by default Mastodon 4.7's for a POST.
   components?: string[];
   at?: number;
-  // The signing algorithm, by default Ed25519.
   algorithm?: Parameters<typeof crypto.subtle.sign>[0];
 };
 
-// The init of a POST of `activity` to `path` with an RFC 9421 signature `sig1` by `keyId` (RFC 9421 §2.5's signature
-// base over `@method`, `@target-uri` and `content-digest`, with created and keyid, as Mastodon 4.7's verifier requires,
-// SignedRequest::HttpMessageSignature), signed with WebCrypto, and the Content-Digest of the body (RFC 9530, sha-256).
-// Fedify signs with RSA only, so the helper writes the signature itself.
+// An RFC 9421 signature as Mastodon 4.7's verifier requires (SignedRequest::HttpMessageSignature), with a
+// Content-Digest (RFC 9530). Fedify signs with RSA only, so this helper signs itself.
 export async function rfc9421Init(
   keyId: string,
   privateKey: CryptoKey,

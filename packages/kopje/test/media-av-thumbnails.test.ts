@@ -32,11 +32,6 @@ import {
 } from "./media-route-helpers";
 import { sweep } from "./media-thumbnail-helpers";
 
-// Custom thumbnails on POST /api/v1/media and /api/v2/media for video and audio (#1828 PR6 plan, "Multipart", "POST
-// timing", "POST link"; T15, T16, T17's route cases): one `thumbnail` part, judged once the file is known to be video
-// or audio; the thumbnail made by Images after the staging and before S3, by the staging's end; linked by S3 in its own
-// transaction, so every reply and every later reader shows it.
-
 beforeEach(emptyIncoming);
 
 afterEach(() => {
@@ -56,7 +51,6 @@ const UNAVAILABLE = { error: "Media processing is unavailable. Try again later."
 const MUST_BE_BLANK = { error: "Validation failed: Thumbnail must be blank" };
 const REPEATED = { error: "Validation failed: Thumbnail was sent more than once" };
 
-// The latest video or audio upload of alice's (a thumbnail is a later image row).
 async function parentId(w: RouteWorld): Promise<string> {
   const [row] = await sql<{ id: string }>(
     w.store,
@@ -104,7 +98,6 @@ async function tokenOf(w: RouteWorld, id: string): Promise<string> {
   return row?.file_token ?? "";
 }
 
-// S4 and S6 for the upload `id`, as the processor makes them.
 async function complete(w: RouteWorld, id: string): Promise<void> {
   const token = await tokenOf(w, id);
   const started = await w.store.startNormalize(BUILD, { id, token, invocation: `inv-${id}` });
@@ -121,7 +114,6 @@ function getOwn(w: RouteWorld, id: string) {
   return w.h.request(`/api/v1/media/${id}`, bearer(w.h.users.alice.token)).then(answerOf);
 }
 
-// The thumbnail's three facts in an answer: its preview (by its file token), its geometry and its blurhash.
 function showsChild(child: Child | undefined): unknown {
   return expect.objectContaining({
     preview_url: expect.stringContaining(`/media/${child?.file_token ?? "?"}/small.`),
@@ -130,8 +122,6 @@ function showsChild(child: Child | undefined): unknown {
   });
 }
 
-// The thumbnail's three facts as an answer shows them, and as its row stores them (C51: an answer's are the row's).
-// An answer's: the whole `meta.small` (size and aspect too).
 function factsOf(body: unknown): { preview_url: unknown; blurhash: unknown; small: unknown } {
   const { preview_url, blurhash, meta } = body as {
     preview_url: unknown;
@@ -141,7 +131,6 @@ function factsOf(body: unknown): { preview_url: unknown; blurhash: unknown; smal
   return { preview_url, blurhash, small: meta?.small };
 }
 
-// The row's: its preview, blurhash and the preview's stored width and height.
 async function storedFacts(
   w: RouteWorld,
   id: string,
@@ -230,7 +219,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     expect((await children(w))[0]?.thumbnail_of).toBe(await parentId(w));
   });
 
-  // Empty text is none and is not counted by D-9 (G1), so a file beside it is the thumbnail (code review r1 LOW 1).
   it.each([
     [
       "a thumbnail file then an empty thumbnail text",
@@ -252,8 +240,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     expect(response).toEqual({ status: 202, body: showsChild(child) });
   });
 
-  // The thumbnail D-9 picks (the one sent) is the one judged: an empty field beside non-empty text hides nothing
-  // (code review r2).
   it.each([
     ["after the file", () => [videoPart(), { name: "thumbnail", data: "x" }, { name: "thumbnail", data: "" }]],
     ["before the file", () => [{ name: "thumbnail", data: "x" }, { name: "thumbnail", data: "" }, videoPart()]],
@@ -280,7 +266,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     const w = await routeWorld();
     const second = thumbPart(new Uint8Array(4 * 1024 * 1024));
     const { body, contentType } = multipartBody([videoPart(), thumbPart(), second]);
-    // One chunk carries the second part's head and its first bytes (r3).
     const slow = new SlowBody(body, { chunk: 64 * 1024 });
     const response = await postMedia(w, { body: slow.stream(), contentType });
     expect(await answerOf(response)).toEqual({ status: 422, body: REPEATED });
@@ -334,7 +319,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     "takes a thumbnail of exactly IMAGE_SIZE_LIMIT bytes %s the file",
     async (where) => {
       const w = await routeWorld();
-      // A PNG padded to the limit, which this Images stand-in reads as the PNG itself.
       const padded = new Uint8Array(IMAGE_SIZE_LIMIT);
       padded.set(bytes(PNG_PLAIN));
       asPlainPng(w);
@@ -344,8 +328,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     },
   );
 
-  // The flush order and the allocation it bounds ("Multipart"): the file's last part is sent before the thumbnail
-  // after it is read, so no part buffer is held beside the thumbnail.
   it("sends the file's last part before reading a thumbnail after it (88 MiB - 1, then IMAGE_SIZE_LIMIT)", async () => {
     let slow: SlowBody | null = null;
     const pulledAt: number[] = [];
@@ -356,13 +338,11 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     const padded = new Uint8Array(IMAGE_SIZE_LIMIT);
     padded.set(bytes(PNG_PLAIN));
     const { body, contentType } = multipartBody([videoPart(mp4(fileSize)), thumbPart(padded)]);
-    // 1 MiB chunks: the chunk that ends the file carries the delimiter and the thumbnail's head and first bytes.
     const chunk = 1024 * 1024;
     slow = new SlowBody(body, { chunk });
     const response = await postMedia(w, { body: slow.stream(), contentType });
     expect(response.status).toBe(202);
     expect(pulledAt).toHaveLength(11);
-    // The last part went while at most two reads past the file's end were pulled, never the thumbnail's 16 MiB.
     expect(pulledAt.at(-1)).toBeLessThanOrEqual(fileSize + 1024 + 2 * chunk);
     expect((await input(await parentId(w)))?.byteLength).toBe(fileSize);
   }, 300_000);
@@ -380,7 +360,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     const slow = new SlowBody(body, { chunk });
     const response = postMedia(w, { body: slow.stream(), contentType });
     await partReached;
-    // The route, given time, would read the thumbnail's 16 MiB if it did not wait for the part's reply.
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
     expect(slow.pulled).toBeLessThanOrEqual(fileSize + 1024 + 2 * chunk);
     hold.resolve();
@@ -402,7 +381,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
       expect(w.gate.calls).not.toContain("queueNormalize");
       expect(await input(id)).toBeNull();
       expect(await charged(w.store)).toBe(0);
-      // The thumbnail's reservation is abandoned (due at once), its charge kept.
       expect(await children(w)).toEqual([expect.objectContaining({ thumbnail_of: null, processed: 1, url: "" })]);
     },
   );
@@ -468,7 +446,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     expect(await children(w)).toEqual([]);
   });
 
-  // The atomicity witnesses: S3 commits the link, so no reply is needed for the upload to keep its thumbnail.
   it("keeps the thumbnail of an upload whose S3 replies are both lost, dispatched by S12 and completed", async () => {
     const w = await routeWorld();
     w.gate.drops.set("queueNormalize", 2);
@@ -484,7 +461,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
 
   it("keeps the thumbnail of an upload whose route dies after S3: completed with it, swept with it at its grace", async () => {
     const w = await routeWorld();
-    // S3 commits and its reply never reaches the route, which makes no further call (W-T4).
     w.gate.hold("queueNormalize", "after");
     const committed = w.gate.reached("queueNormalize");
     void postMedia(w, multipartBody([videoPart(), thumbPart()]));
@@ -508,8 +484,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     expect(await env.MEDIA.head(originalKey(child?.id ?? ""))).toBeNull();
   });
 
-  // T17's route case: the thumbnail takes the account's last three transformations, so the video's still finds no room
-  // (chargeAvPoster `spent`) and the video completes with its poster, the thumbnail its preview.
   it("makes the thumbnail with three transformations left; the video completes with its poster (T17)", async () => {
     const w = await routeWorld();
     const config = readConfig(env);
@@ -576,7 +550,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
     const answered = await answerOf(await response);
     expect(answered).toEqual({ status: 202, body: showsChild(child) });
     expect(factsOf(answered.body)).toMatchObject(await storedFacts(w, child?.id ?? ""));
-    // The whole `meta.small` (size and aspect too) is the owner's GET's (206 while processing).
     expect(factsOf(answered.body)).toEqual(factsOf((await getOwn(w, id)).body));
     expect(w.gate.calls).toContain("getMedia");
   });
@@ -600,8 +573,6 @@ describe("a video or audio upload with a thumbnail (T15)", () => {
 });
 
 describe("the making by the staging's end (POST timing)", () => {
-  // Images calls that never settle, each resolving `reached` as it starts: the inspection's info(), the full encode's
-  // output() or the read of its output, or the preview's (small) output().
   const stalls = {
     info: (w: RouteWorld, reached: () => void) => {
       w.codec.info = () => {
@@ -641,8 +612,6 @@ describe("the making by the staging's end (POST timing)", () => {
       expect(w.gate.calls).toContain("releaseStaging");
       expect(w.gate.calls).not.toContain("completeMedia");
       expect(w.gate.calls).not.toContain("queueNormalize");
-      // Given up by the guard, so the making settled, the Images call still pending: its reservation was abandoned and
-      // taken by the sweep run after the response.
       expect(child).toMatchObject({ processed: 0, thumbnail_of: null });
       expect(await children(w)).toEqual([]);
       expect(await env.MEDIA.head(originalKey(child?.id ?? ""))).toBeNull();
@@ -650,8 +619,6 @@ describe("the making by the staging's end (POST timing)", () => {
     },
   );
 
-  // The preview's RGBA output is given up on the route's clock at its own end (RGBA_CALL_MS), before the staging's:
-  // the thumbnail is kept without a blurhash (code review r1 M6).
   it("gives up a stalled RGBA output at its own end on the route's clock, keeping the thumbnail without a blurhash", async () => {
     const w = await routeWorld();
     const reachedRgba = deferred();
@@ -701,12 +668,10 @@ describe("the making by the staging's end (POST timing)", () => {
     await w.advance(Math.min(...w.timers.pending));
     expect(await answerOf(await post.answered)).toEqual({ status: 503, body: RECEIVE_TOO_LONG });
     await vi.waitFor(() => expect(w.gate.calls).toContain("releaseStaging"));
-    // The thumbnail is not discarded while its own write is pending.
     expect(await children(w)).toEqual([expect.objectContaining({ id: child?.id, processed: 0 })]);
     put.resolve();
     await post.done;
     expect(w.gate.calls).not.toContain("completeMedia");
-    // Abandoned once the put settled, and taken by the sweep run after it.
     expect(await children(w)).toEqual([]);
     expect(await env.MEDIA.head(originalKey(child?.id ?? ""))).toBeNull();
     expect(await env.MEDIA.head(incomingKey(parent))).toBeNull();
@@ -732,7 +697,6 @@ describe("an image upload with a thumbnail on the active route (T16)", () => {
   });
 });
 
-// The test codec reads any input that begins with PNG_PLAIN as PNG_PLAIN (a thumbnail padded to a size).
 function asPlainPng(w: RouteWorld): void {
   const plain = bytes(PNG_PLAIN);
   const strip = (b: Uint8Array) => (b.byteLength > plain.byteLength && b[0] === plain[0] ? plain : b);
@@ -742,10 +706,6 @@ function asPlainPng(w: RouteWorld): void {
   w.codec.encode = (b, o) => encode(strip(b), o);
 }
 
-// Each encode (only the preview's, a still, with `still`) through a binding whose output() never answers, or whose
-// output's read never yields; `reached` once such an output() is asked for.
-// `pick`: the encodes that stall (every one, the preview's still, or the preview's RGBA output); the others are the
-// test codec's.
 function stallingEncode(
   w: RouteWorld,
   where: "output" | "read",

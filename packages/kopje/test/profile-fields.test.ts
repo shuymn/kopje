@@ -3,8 +3,7 @@ import { describe, expect, it } from "vitest";
 import { apiHarness, bearer, form, json, login, seedAccount, sql } from "./api-helpers";
 import { LEGACY } from "./federation-helpers";
 
-// Local profile fields (Mastodon's fields_attributes): at most four, stored as plain text, presented escaped with
-// http(s) URLs linked (HTML-2, HTML-3), in the API and as the actor's PropertyValue attachments.
+// Local profile fields (Mastodon's fields_attributes; HTML-2, HTML-3).
 
 async function withAlice() {
   const h = await apiHarness();
@@ -25,21 +24,15 @@ describe("profile fields over the API", () => {
     expect((await update({ fields_attributes: five })).status).toBe(422);
     const cleared = await update({ fields_attributes: [] });
     expect((await cleared.json<{ fields: unknown[] }>()).fields).toEqual([]);
-    // An empty JSON object is a sent, empty hash: it clears the fields too, as does an object of empty members.
     for (const empty of [{}, { 0: {} }]) {
       await update({ fields_attributes: [{ name: "a", value: "b" }] });
       const response = await update({ fields_attributes: empty });
       expect((await response.json<{ fields: unknown[] }>()).fields).toEqual([]);
     }
-    // A body without fields_attributes keeps them.
     await update({ fields_attributes: [{ name: "a", value: "b" }] });
     expect((await (await update({ note: "n" })).json<{ fields: unknown[] }>()).fields).toHaveLength(1);
   });
 
-  // Account#fields_attributes= drops a pair whose name and value are both blank by Rails (U+0085 is, U+FEFF is not) and
-  // stores the rest as sent; Account::Field#sanitize reads each name and value stripped by Ruby (NUL, tab, LF, VT, FF,
-  // CR and space) and cut to its first 255 characters, and a pair without a name or a value (nil, which sanitize
-  // raises on) is not read back. Kopje stores what those reads give.
   it("strips and cuts fields as Account::Field", async () => {
     const h = await withAlice();
     const { token } = await login(h, { scope: "read write" });
@@ -74,10 +67,6 @@ describe("profile fields over the API", () => {
     expect(JSON.parse(row!.fields)).toEqual(expected);
   });
 
-  // Account#fields_attributes= keeps a pair with a JSON null (nil) name or value beside a present one, and
-  // Account#fields leaves it out of every read (sanitize raises on nil), so it is neither counted nor judged: a null
-  // reads as a missing parameter, in an array or an indexed hash. Only JSON sends null; a form or multipart body's
-  // empty name is a blank label.
   it("drops a field with a JSON null name or value, as Account#fields reads it", async () => {
     const h = await withAlice();
     const { token } = await login(h, { scope: "read write" });
@@ -107,7 +96,6 @@ describe("profile fields over the API", () => {
     }
   });
 
-  // EmptyProfileFieldNamesValidator: a field whose name, as read back, is blank by Rails and whose value is not.
   it("refuses a value without a label", async () => {
     const h = await withAlice();
     const { token } = await login(h, { scope: "read write" });
@@ -132,7 +120,6 @@ describe("profile fields over the API", () => {
       });
     }
     expect(await sql(h.store, "SELECT fields FROM local_accounts")).toEqual([{ fields: "[]" }]);
-    // A label without a value is a field.
     const labelled = await update([{ name: "a", value: " " }]);
     expect(labelled.status).toBe(200);
     expect(await sql(h.store, "SELECT fields FROM local_accounts")).toEqual([

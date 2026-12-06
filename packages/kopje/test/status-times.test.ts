@@ -8,18 +8,14 @@ import { bearer, json, sql } from "./api-helpers";
 import { freshStore, migratedStore } from "./helpers";
 import { act, community, getJson, outbound, post, remoteAccount, remoteFollows, type Status } from "./status-helpers";
 
-// statuses.published_at and edited_at have no stored bound (docs/threat-model.md RES-2, "status times"): a converted
-// or imported row may hold any value there, and every read that copies one into an answer, a document or another row
-// takes statusPublishedSql or statusEditedSql (src/platform/stored-bounds.ts), the stored form or a fallback.
+// RES-2.
 
 const T = "2026-10-22T00:00:00.000Z";
 const ARRIVAL = "2026-10-21T12:00:00.000Z";
 const EPOCH = "1970-01-01T00:00:00.000Z";
-// Past the answer budget as JSON (six bytes each), as the issue's oversized time.
 const OVERSIZED = "\u0001".repeat(1_500_000);
 const blob = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
 
-// The two projections of a row holding `published`, `edited` and `created` (published_at, edited_at, created_at).
 function projected(
   sqlStorage: SqlStorage,
   [published, edited, created]: readonly SqlStorageValue[],
@@ -36,7 +32,6 @@ function projected(
 }
 
 describe("status times as read (RES-2)", () => {
-  // [published_at, edited_at, created_at] as stored, and the publication and edit times read.
   const CASES: [string, SqlStorageValue[], [string, string | null]][] = [
     ["in the stored form, not edited", [T, null, ARRIVAL], [T, null]],
     [
@@ -113,9 +108,8 @@ describe("status times as read (RES-2)", () => {
     });
   }, 60_000);
 
-  // SQLite's OP_Column with OPFLAG_BYTELENARG (0xc0 in p5) answers octet_length from the record header without loading
-  // the value; a read without it loads the whole value, however long. Each column a projection reads is judged so
-  // first, so a value past TIME_FORMAT_BYTES is never loaded.
+  // SQLite's OP_Column with OPFLAG_BYTELENARG answers octet_length from the record header without loading the value; a
+  // read without it loads the whole value.
   it("judges each time's bytes from the record header before it loads the value", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
       const sqlStorage = state.storage.sql;
@@ -137,7 +131,6 @@ describe("status times as read (RES-2)", () => {
 });
 
 describe("a status whose stored times are past the form (RES-2, RES-3)", () => {
-  // The issue's symptom: a page whose head held such a status refused with an error instead of answering.
   it("answers a page headed by it, at its arrival", async () => {
     const h = await community(["bob"]);
     const { bob } = h.users;
@@ -161,7 +154,6 @@ describe("a status whose stored times are past the form (RES-2, RES-3)", () => {
     const arrival = (
       await sql<{ arrival: string }>(h.store, "SELECT created_at AS arrival FROM statuses WHERE id = ?", status.id)
     )[0]!.arrival;
-    // The outbox: the status's Create (its Note) and the boost's Announce.
     const page = await runInDurableObject(h.store, (_instance, state) =>
       getOutbox.run(state.storage.sql, { username: "bob", before: "~" }),
     );
@@ -174,7 +166,6 @@ describe("a status whose stored times are past the form (RES-2, RES-3)", () => {
         expect((item.object as { published: string }).published).toBe(arrival);
       }
     }
-    // An edit: its Update's Note and the first version's snapshot.
     const edited = await h.request(
       `/api/v1/statuses/${status.id}`,
       bearer(bob.token, json({ status: "edited" }, { method: "PUT" })),
@@ -185,7 +176,6 @@ describe("a status whose stored times are past the form (RES-2, RES-3)", () => {
     ).toEqual([{ created_at: arrival }, expect.objectContaining({ created_at: expect.any(String) })]);
     const update = (await outbound(h.store)).find((o) => o.activity.type === "Update")!;
     expect((update.activity.object as { published: string }).published).toBe(arrival);
-    // The boost's Undo, whose Announce carries the boost's time.
     expect((await act(h, bob, `/api/v1/statuses/${status.id}/unreblog`)).status).toBe(200);
     const undo = (await outbound(h.store)).find((o) => o.activity.type === "Undo")!;
     const announce = undo.activity.object as { type: string; published: string };

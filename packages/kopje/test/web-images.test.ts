@@ -62,7 +62,6 @@ describe("profile images", () => {
       [null, null],
       [null, null],
     ]);
-    // The API shows them as the account's images, and cannot read, describe or attach them as uploads.
     const { alice } = h.users;
     const me = await (
       await h.request("/api/v1/accounts/verify_credentials", bearer(alice.token))
@@ -86,7 +85,6 @@ describe("profile images", () => {
         { error: `Media ${row.id} not found or already attached to another post` },
       ]);
     }
-    // The page shows the new avatar.
     expect(await (await h.request("/@alice")).text()).toContain(`src="${urls?.avatar_url}"`);
   });
 
@@ -106,7 +104,6 @@ describe("profile images", () => {
     const current = rows.find((row) => row.url === second);
     expect(old?.gc_at).not.toBeNull();
     expect(current?.gc_at).toBeNull();
-    // The sweep deletes the replaced image's files and row, and keeps the current one.
     await atStoreTime(NOW, () => sweepMedia(env, { build: () => env.CF_VERSION_METADATA.id, store: () => h.store }));
     expect(await r2Keys(`files/${old?.file_token}/`)).toEqual([]);
     expect(await r2Keys(`originals/${old?.id}`)).toEqual([]);
@@ -130,7 +127,6 @@ describe("profile images", () => {
     );
     const avatar = rows.find((row) => row.url === before?.avatar_url);
     const header = rows.find((row) => row.url === before?.header_url);
-    // An Update supersedes the earlier ones, so the latest is the one to read.
     const latestUpdate = async () =>
       (await outbound(h.store)).filter((o) => o.activity.type === "Update").at(-1)?.activity;
     const uploadsUpdate = await latestUpdate();
@@ -141,7 +137,6 @@ describe("profile images", () => {
     expect(credential).toMatchObject({ avatar: `${ORIGIN}/assets/avatar.jpg`, header: before?.header_url });
     expect(credential.source).toBeDefined();
     expect(await account(h)).toEqual({ avatar_url: null, header_url: before?.header_url });
-    // The sweep after the response deleted the avatar's upload and files; the header's stay.
     expect(await r2Keys(`files/${avatar?.file_token}/`)).toEqual([]);
     expect(await r2Keys(`originals/${avatar?.id}`)).toEqual([]);
     expect(await r2Keys(`files/${header?.file_token}/`)).toHaveLength(2);
@@ -159,7 +154,6 @@ describe("profile images", () => {
     expect(headerUpdate?.id).not.toBe(update?.id);
     expect(headerUpdate?.object).not.toHaveProperty("image");
 
-    // Removing an image the account does not have changes nothing and sends nothing.
     const again = await h.request("/api/v1/profile/avatar", bearer(alice.token, { method: "DELETE" }));
     expect(again.status).toBe(200);
     expect((await latestUpdate())?.id).toBe(headerUpdate?.id);
@@ -170,7 +164,6 @@ describe("profile images", () => {
     const csrf = await csrfOf(h, h.browser);
     await uploadImage(h, h.browser, "avatar", { csrf });
     const url = (await account(h))?.avatar_url;
-    // Both images naming one upload, as a converted account may.
     await sql(h.store, "UPDATE accounts SET header_url = ? WHERE username = ?", url ?? null, "alice");
     const removed = await h.request("/api/v1/profile/avatar", bearer(h.users.alice.token, { method: "DELETE" }));
     expect(removed.status).toBe(200);
@@ -188,7 +181,6 @@ describe("profile images", () => {
       expect((await uploadImage(h, h.browser, "header", fields)).status).toBe(403);
     }
     expect(await account(h)).toEqual({ avatar_url: null, header_url: null });
-    // Refused before Images: no transformation was charged (the reservation counted the attempt only).
     const transforms = await sql<{ name: string }>(h.store, "SELECT name FROM kopje_state WHERE name LIKE 'images_%'");
     expect(transforms).toEqual([]);
   });

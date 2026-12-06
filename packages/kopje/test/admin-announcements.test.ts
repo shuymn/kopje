@@ -11,9 +11,7 @@ import { seedAccount, sql } from "./api-helpers";
 import { BUILD } from "./helpers";
 import { ACCESS, accessAdminStore } from "./ops-helpers";
 
-// The Access admin's announcements (domain/announcements.ts, app/admin.ts /admin/announcements): Mastodon's
-// Admin::AnnouncementsController semantics, each write logged (VIS-29, AUTH-5), the caps (RES-4), and the cron's round
-// of scheduled publication and expiry (RES-6).
+// The Access admin's announcements (Mastodon's Admin::AnnouncementsController; VIS-29, AUTH-5, RES-4, RES-6).
 
 const FUTURE = "2099-01-01T00:00:00.000Z";
 const id = (n: number) => String(200_000_000_000_000_000n + BigInt(n));
@@ -33,13 +31,11 @@ describe("the Access admin’s writes", () => {
     const admin = announcementAdmin(store);
     const before = new Date().toISOString();
     const now = await admin.create({ text: "now", scheduledAt: "2020-01-01T00:00:00.000Z" });
-    // Published now, its past schedule cleared (Announcement#set_published).
     expect(now).toMatchObject({ published: true, scheduled_at: null, text: "now" });
     expect(now.published_at! >= before).toBe(true);
     expect(now.created_at).toBe(now.published_at);
     const later = await admin.create({ text: "later", scheduledAt: FUTURE });
     expect(later).toMatchObject({ published: false, published_at: null, scheduled_at: FUTURE });
-    // An update keeps published_at and sets updated_at; changing nothing logs nothing.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const changed = await admin.update(now.id, {
       text: "changed",
@@ -56,17 +52,14 @@ describe("the Access admin’s writes", () => {
       ok: false,
       code: "announcement-published",
     });
-    // Publishing sets published_at to now, even when published, and clears the schedule.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const republished = await admin.publish(now.id);
     expect(republished.published_at! > now.published_at!).toBe(true);
     const published = await admin.publish(later.id);
     expect(published).toMatchObject({ published: true, scheduled_at: null });
     expect(await admin.unpublish(later.id)).toMatchObject({ published: false, scheduled_at: null });
-    // An unpublished row may be scheduled, and unscheduled.
     expect(await admin.update(later.id, { scheduledAt: FUTURE })).toMatchObject({ scheduled_at: FUTURE });
     expect(await admin.update(later.id, { scheduledAt: null })).toMatchObject({ scheduled_at: null });
-    // Delete removes reactions and dismissals before the announcement; the log keeps up to 200 code units.
     const long = await admin.create({ text: `${"x".repeat(199)}\u{1F600}yz` });
     const alice = await seedAccount(store, { username: "alice", email: "alice@example.com" });
     await sql(
@@ -97,7 +90,6 @@ describe("the Access admin’s writes", () => {
       changed: ["text", "startsAt", "endsAt", "allDay"],
       identity: ACCESS.email,
     });
-    // A surrogate pair is never split: 199 units, then the pair would pass 200.
     expect((JSON.parse(rows.at(-1)!.detail) as { excerpt: string }).excerpt).toBe("x".repeat(199));
     expect(await store.adminAnnouncements(BUILD, {})).toMatchObject({
       announcements: [{ id: later.id }, { id: now.id }],
@@ -118,7 +110,6 @@ describe("the Access admin’s writes", () => {
     for (const text of ["x".repeat(10_000), "\u{1F600}".repeat(2500), "日".repeat(3333)]) {
       expect((await create({ text })).ok).toBe(true);
     }
-    // A lone surrogate is stored as U+FFFD.
     const lone = await create({ text: "a\uD83D" });
     expect(lone).toMatchObject({ ok: true, announcement: { text: "a�" } });
     const times = [
@@ -151,13 +142,11 @@ describe("the Access admin’s writes", () => {
     expect(
       await store.updateAnnouncement(BUILD, { authority: ACCESS, id: id(1), changes: { scheduledAt: FUTURE } }),
     ).toMatchObject(limit);
-    // A published one is published again; a scheduled one is published (no new live row).
     const listed = (await store.adminAnnouncements(BUILD, { limit: 50 })).announcements;
     await admin.publish(listed.find((a) => a.published)!.id);
     await admin.publish(listed.find((a) => a.scheduled_at !== null)!.id);
     await admin.unpublish(listed.find((a) => a.published)!.id);
     await admin.publish(id(1));
-    // 1,000 in all.
     await sql(
       store,
       `WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -194,7 +183,6 @@ describe("the Access admin’s writes", () => {
       expect(await store.unpublishAnnouncement(BUILD, { authority, id: existing })).toMatchObject(refused);
       expect(await store.deleteAnnouncement(BUILD, { authority, id: existing })).toMatchObject(refused);
     }
-    // Another Access identity than the configured admin is refused too.
     expect(
       await store.createAnnouncement(BUILD, { authority: { ...ACCESS, email: "other@example.com" }, ...base }),
     ).toMatchObject({ ok: false, code: "wrong-authority" });
@@ -203,7 +191,6 @@ describe("the Access admin’s writes", () => {
 });
 
 describe("an announcement’s delete (RES-6)", () => {
-  // `accounts` local accounts, each with a dismissal and (`reacting` of them) every one of 8 reactions.
   async function saturated(accounts: number, reacting: number) {
     const store = await accessAdminStore();
     await sql(store, "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES ('1', 'user', 1)");
@@ -249,7 +236,6 @@ describe("an announcement’s delete (RES-6)", () => {
       });
       return changes() - start;
     });
-    // 80 reactions, 10 dismissals, the row, its log row and its journal row.
     expect(written).toBe(93);
     expect(await sql(store, "SELECT count(*) AS n FROM announcement_reactions")).toEqual([{ n: 0 }]);
   });
@@ -391,7 +377,6 @@ describe("/admin/announcements", () => {
       await post(adminClaims(), "/admin/announcements", { text: "x" });
     }
     expect(await status("/admin/announcements", { text: "x" })).toEqual([409, "announcement-limit"]);
-    // 10,000 three-byte URLs' worth of links: past 64 KiB of content.
     await post(adminClaims(), `/admin/announcements/${created.id}/delete`);
     const links = "https://example.com/&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&& ";
     expect(await status("/admin/announcements", { text: links.repeat(Math.floor(10_000 / links.length)) })).toEqual([
@@ -436,7 +421,6 @@ describe("the cron’s round", () => {
     const admin = announcementAdmin(store);
     const scheduled = await admin.create({ scheduledAt: FUTURE });
     const ending = await admin.create({ startsAt: "2026-01-01T00:00:00.000Z", endsAt: "2098-12-31T23:59:59.999Z" });
-    // A user listens on `user`, so writes are journaled.
     await sql(
       store,
       "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES ('100000000000000001', 'user', 1)",

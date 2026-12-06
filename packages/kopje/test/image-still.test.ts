@@ -17,7 +17,6 @@ function still(input: Uint8Array, type: "image/gif" | "image/png" | "image/webp"
   return out;
 }
 
-// The chunk types of a PNG, in order.
 function pngChunkTypes(png: Uint8Array): string[] {
   const types: string[] = [];
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
@@ -27,7 +26,6 @@ function pngChunkTypes(png: Uint8Array): string[] {
   return types;
 }
 
-// A still is itself a verified, single-frame image of the same type, no larger than its input.
 function expectStill(out: Uint8Array, input: Uint8Array, type: "image/gif" | "image/png" | "image/webp") {
   expect(out.length).toBeLessThanOrEqual(input.length);
   expect(remoteImageMetadata(out, type)).toBeNull();
@@ -43,11 +41,9 @@ describe("imageStill", () => {
     expect(original?.pages).toBe(3);
     expect(made).toMatchObject({ format: "gif", pages: 1, width: 10, height: 8 });
     expect(made?.rgba).toEqual(original?.rgba);
-    // The graphic control extension right after the header and its colour table (2 entries) has delay 0.
     const control = 13 + 6;
     expect([...out.subarray(control, control + 3)]).toEqual([0x21, 0xf9, 0x04]);
     expect([...out.subarray(control + 4, control + 6)]).toEqual([0, 0]);
-    // The input's own control extension, after its 19-byte NETSCAPE2.0 extension, has a delay of 10.
     expect(gif[control + 19 + 4]).toBe(10);
   });
 
@@ -56,7 +52,6 @@ describe("imageStill", () => {
     const out = still(inside, "image/png");
     expectStill(out, inside, "image/png");
     expect(pngChunkTypes(out)).toEqual(["IHDR", "IDAT", "IEND"]);
-    // Frame 0 (red) is the default image.
     const red = await imageFacts(out);
     expect(red).toMatchObject({ format: "png", pages: 1 });
     expect([...(red?.rgba.subarray(0, 4) ?? [])]).toEqual([255, 0, 0, 255]);
@@ -64,7 +59,6 @@ describe("imageStill", () => {
     const fallback = still(outside, "image/png");
     expectStill(fallback, outside, "image/png");
     expect(pngChunkTypes(fallback)).toEqual(["IHDR", "IDAT", "IEND"]);
-    // The static fallback (green), never the animation's frame (red).
     const green = await imageFacts(fallback);
     expect([...(green?.rgba.subarray(0, 4) ?? [])]).toEqual([0, 255, 0, 255]);
     expect(green?.rgba).toEqual((await imageFacts(outside))?.rgba);
@@ -79,12 +73,10 @@ describe("imageStill", () => {
     const out = still(animated, "image/webp");
     expectStill(out, animated, "image/webp");
     expect(webpChunks(out).map(([type]) => type)).toEqual(["VP8X", "ALPH", "VP8 "]);
-    // The pixels are the frame's as a decoder reads it, its alpha included: no red background is composited.
     const [frame, made] = await Promise.all([decodeFixture(first), decodeFixture(out)]);
     expect(made.width).toBe(16);
     expect(made.data).toEqual(frame.data);
     expect(made.data.some((_, i) => i % 4 === 3 && (made.data[i] ?? 255) < 255)).toBe(true);
-    // The lossless two-frame fixture too.
     const lossless = bytes(ANIMATED_WEBP);
     expectStill(still(lossless, "image/webp"), lossless, "image/webp");
   });
@@ -130,7 +122,6 @@ describe("imageStill", () => {
   });
 
   it("handles a hostile 16 MiB GIF in linear time", { timeout: 60_000 }, () => {
-    // Thousands of frames of one-byte LZW sub-blocks after the first.
     const gif = bytes(ANIMATED_GIF);
     const header = gif.subarray(0, 13 + 6);
     const frame = concat(
@@ -151,8 +142,6 @@ describe("imageStill", () => {
     "makes an APNG still of millions of chunks with constant bookkeeping, stopping at the cap",
     { timeout: 60_000 },
     async () => {
-      // APNG with 1,300,000 empty IDAT chunks (each with its CRC) right after its IDAT, so the default image's data
-      // stays consecutive: 15.6 MB, below the 16 MiB attachment cap.
       const apng = bytes(APNG);
       const view = new DataView(apng.buffer);
       let idatEnd = 8;
@@ -160,7 +149,6 @@ describe("imageStill", () => {
         idatEnd += 12 + view.getUint32(idatEnd);
       }
       idatEnd += 12 + view.getUint32(idatEnd);
-      // CRC-32 of "IDAT" with no data (ISO/IEC 15948 section 5.3).
       const empty = new Uint8Array([0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0x35, 0xaf, 0x06, 0x1e]);
       const filled = (count: number) => {
         const filler = new Uint8Array(count * empty.length);
@@ -172,8 +160,6 @@ describe("imageStill", () => {
       const many = filled(1_300_000);
       expect(many.length).toBeLessThan(16 * 1024 * 1024);
       const cap = 2 * 1024 * 1024 - 1;
-      // A scoped passthrough counter of chunk-length reads (walkPng reads each length with DataView.getUint32):
-      // the capped walk stops near the cap instead of visiting all 1.3M chunks.
       // oxlint-disable-next-line typescript/unbound-method -- called back on the DataView it was called on
       const getUint32 = DataView.prototype.getUint32;
       let reads = 0;
@@ -192,7 +178,6 @@ describe("imageStill", () => {
       expect(capped).toBeNull();
       expect(reads).toBeGreaterThan(cap / 12 - 16);
       expect(reads).toBeLessThan(cap / 12 + 16);
-      // Within the cap every chunk is copied, and a decoder reads the same default image.
       const within = filled(100_000);
       const out = imageStill(within, "image/png", LARGE);
       expect(out?.length).toBe(still(apng, "image/png").length + 100_000 * 12);

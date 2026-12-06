@@ -7,9 +7,7 @@ import { ALICE, AS, localStatus, nextId, setup, type Setup } from "./inbox-statu
 import { seedEmojiRow } from "./local-emoji-helpers";
 import { quoting } from "./quote-helpers";
 
-// The Store calls of a self-gated federation GET (federation/routes.ts SELF_GATED_ROUTES): one read, which also
-// decides setup, plus the snapshot save of an always-served answer (SETUP-1, NET-5). Each request is made by a fresh
-// app, so no snapshot save is throttled by an earlier one.
+// The Store calls of a self-gated federation GET (federation/routes.ts SELF_GATED_ROUTES; SETUP-1, NET-5).
 
 const AP = { accept: "application/activity+json" };
 const EMOJI = "222222222222222222";
@@ -21,7 +19,6 @@ const T = "2026-10-11T00:00:00.000Z";
 const TEXT = "text/plain;charset=UTF-8";
 const AP_JSON = "application/activity+json";
 
-// alice's public status, quoted by bob with her approval: the stamp's path, and the ids to revoke it by.
 async function world() {
   const t = await setup();
   await seedInstanceKey(t.store);
@@ -43,7 +40,6 @@ async function world() {
     "SELECT authorization_id, status_id FROM quotes WHERE state = 'accepted'",
   );
   await seedEmojiRow(t.store, { id: EMOJI, shortcode: "blob", owner: ALICE });
-  // alice's collection, featuring herself.
   await sql(
     t.store,
     `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)

@@ -10,9 +10,6 @@ import { BUILD, migratedStore, deferred } from "./helpers";
 import { authors, HOUR, linkPosts, reviewLink, round as trendsRound, trendLinkRows } from "./trend-helpers";
 import { encodeWebp } from "./webp-fixtures";
 
-// Link trends across the real step boundaries (docs/engineering.md, "Tests"): a card round and an image round each
-// held at its fetch while the trends round commits, and a remote delete's hide committed between a round and a read.
-
 const LINK = "https://news.example/a";
 const IMAGE = "https://cdn.example/a.webp";
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -37,7 +34,6 @@ describe("link trends across steps", () => {
     await w.postLink(LINK);
     const running = w.cardRound();
     await reached.promise;
-    // The card is still pending: four accounts, no candidate.
     expect(await trendsRound(w.h.store, w.clock.t)).toMatchObject({ links: 0 });
     gate.resolve();
     expect(await running).toMatchObject({ attached: 1 });
@@ -48,7 +44,6 @@ describe("link trends across steps", () => {
   it("admits a link only once the image of its only qualifying copy is stored, the image round held meanwhile", async () => {
     const w = await cardWorld({ IMAGES_CARD_MONTHLY_TRANSFORMS: "10" });
     w.clock.t = NOW + 2 * HOUR;
-    // Four copies that never qualify (their images pending), and the local post's, which will.
     await linkPosts(w.h.store, await authors(w.h.store, 4), LINK, NOW + HOUR, { copy: { image: "pending" } });
     const body = await encodeWebp(64, 48);
     const gate = deferred();
@@ -93,7 +88,6 @@ describe("link trends across steps", () => {
       return page.value.items.map((item) => ({ url: item.url, uses: item.history[0]!.uses }));
     };
     expect(await list()).toEqual([{ url: LINK, uses: "6" }]);
-    // The newest post, its copy the one shown, with more boosts than a batch removes: its batch hides it and stops.
     const newest = ids.at(-1)!;
     await sql(
       store,

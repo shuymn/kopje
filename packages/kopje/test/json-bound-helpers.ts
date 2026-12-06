@@ -1,6 +1,5 @@
 import { MAX_JSON_NODES } from "../src/platform/json-bounds";
 
-// The values (objects, arrays and scalars) of a parsed JSON document, the root included, as jsonRefusal counts them.
 function jsonValues(value: unknown): number {
   return (
     1 +
@@ -10,9 +9,6 @@ function jsonValues(value: unknown): number {
   );
 }
 
-// Distinct ASCII strings that, listed by `build` (one value each), fill its document to exactly MAX_JSON_NODES values
-// and `limit` bytes of JSON text: padded evenly, the first taking the remainder. `build([])` is the document without
-// them.
 export function boundFillers(build: (entries: string[]) => unknown, limit: number): string[] {
   const count = MAX_JSON_NODES - jsonValues(build([]));
   const short = Array.from({ length: count }, (_, i) => `${i}`);

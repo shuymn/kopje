@@ -12,9 +12,6 @@ import { aliceWithFollower } from "./profile-fixtures";
 import { getJson, outbound } from "./status-helpers";
 import { ORIGIN } from "./web-helpers";
 
-// Account#indexable (migration 0058): set by update_credentials, presented in the Account and the CredentialAccount's
-// source (with source.discoverable), federated as toot:indexable, and read from remote actors. False while suspended.
-
 type Credential = {
   indexable: boolean;
   discoverable: boolean | null;
@@ -45,7 +42,6 @@ describe("indexable", () => {
       false,
       false,
     ]);
-    // Absent keeps it; a form value reads as Rails casts it.
     expect((await patch({ note: "n" })).indexable).toBe(true);
     expect((await patch({ indexable: "0" })).source.indexable).toBe(false);
     expect(await sql(h.store, "SELECT indexable FROM accounts WHERE id = ?", alice.id)).toEqual([{ indexable: 0 }]);
@@ -101,7 +97,6 @@ describe("indexable", () => {
       };
       const input = await remoteActorInput(await Person.fromJsonLd(document), document);
       expect(input?.indexable).toBe("indexable" in extra);
-      // Its claim confirmed, as WebFinger would confirm it (federation/resolve.ts confirmedInput).
       const confirmed = { ...input!, confirmed: input!.claim };
       await runInDurableObject(store, (_instance, state) =>
         state.storage.transactionSync(() => upsertRemoteActor(new Db(state.storage.sql), confirmed, ORIGIN, NOW)),
