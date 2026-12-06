@@ -37,9 +37,8 @@ import { attr, one, parseHtml, query, text } from "./web-dom";
 import { render, SITE } from "./web-fixtures";
 import { countedHarness } from "./web-helpers";
 
-// A status page's interaction tabs (issue #1185 §5): who boosted it (public and unlisted boosts only), who favourited
-// it, and its accepted quotes whose two statuses an anonymous viewer may see (VIS-4, VIS-6, VIS-27, VIS-28), each
-// newest first by the API's own cursor and paged both ways; and its counts, which link to them.
+// A status page's interaction tabs (VIS-4, VIS-6, VIS-27, VIS-28): boosts, favourites and accepted quotes, newest
+// first by the API's own cursor and paged both ways.
 
 type Harness = Awaited<ReturnType<typeof community>>;
 type Kind = Exclude<StatusTabKind, "replies">;
@@ -48,7 +47,6 @@ const ACCOUNT_TEXTS = { newer: STRINGS.pager.newerAccounts, older: STRINGS.pager
 
 let nextAccount = 730_000_000_000_000_000n;
 
-// A remote account written directly: its id. Its profile link derives from its actor id (https://<domain>/@<name>).
 function remoteIn(
   sqlStorage: SqlStorage,
   name: string,
@@ -74,9 +72,7 @@ function remoteIn(
   return id;
 }
 
-// A status row written directly: its id. The id is `row.id`, or else the Store's next local id (allocateLocalId), so
-// ids follow the seeding order, and no id or URI meets one the harness allocates before or after (seedStatus at NOW
-// draws within the same millisecond's 65,536 ids).
+// The id is `row.id`, or the Store's next local id, so no id or URI meets one the harness allocates.
 function statusIn(
   sqlStorage: SqlStorage,
   row: { id?: string; account: string; local: boolean; visibility: string; content?: string; reblogOf?: string },
@@ -96,7 +92,6 @@ function statusIn(
   return id;
 }
 
-// A quote by the status `id` of the status `quoted`, in `state`.
 function quoteIn(sqlStorage: SqlStorage, id: string, quoted: string, state: string) {
   sqlStorage.exec(
     `INSERT INTO quotes (status_id, quoted_uri, quoted_status_id, quoted_account_id, state, updated_at)
@@ -108,13 +103,10 @@ function quoteIn(sqlStorage: SqlStorage, id: string, quoted: string, state: stri
   );
 }
 
-// What an account tab shows: each row's profile link, the pager's links, every cursor it names and its empty line.
 function shownAccountTab(html: string) {
   return { ...shownAccounts(html, ACCOUNT_TEXTS), cursors: cursorsOf(one(parseHtml(html), "main")) };
 }
 
-// What the Quotes tab shows: each card's link (its date link, or a stub's), the pager's links, every cursor and the
-// links of the cards' reply-to lines.
 function shownQuoteTab(html: string) {
   const main = one(parseHtml(html), "main");
   const list = query(main, "ul", "feed")[0];
@@ -129,11 +121,7 @@ function shownQuoteTab(html: string) {
   };
 }
 
-// alice's public post, its boosts and its favourites, each in id order: rows each tab shows (remote accounts and bob)
-// between runs of rows it leaves out, one run longer than three candidate windows (readWindow(40) = 120): accounts the
-// instance suspended, accounts on a domain it blocks, and its suspended local account (their boosts are public, so
-// candidates; never shown). Boosts no candidate window reads: private, direct and limited ones, and a public boost
-// withdrawn (its removal under way).
+// One run of left-out rows is longer than three candidate windows (readWindow(40) = 120).
 async function interactions() {
   const h = await community(["alice", "bob", "secretcarol"]);
   const { alice, bob, secretcarol } = h.users;
@@ -199,7 +187,6 @@ async function interactions() {
     visible(30);
     add(bob.id, "/@bob", "unlisted");
     add(secretcarol.id, null);
-    // A withdrawn boost by an account the tab would otherwise list: its favourite shows, its boost does not.
     add(remoteIn(s, "withdrawn"), "https://remote.example/users/withdrawn", "public", true);
     hidden(400);
     visible(25);
@@ -214,7 +201,6 @@ async function interactions() {
   return { h, focal, ...seeded };
 }
 
-// What no page of a tab may name: a left-out account's name, and the id of a boost no window reads.
 function leaks(html: string, neverCandidates: readonly string[]): string[] {
   return [
     ...["HIDDEN", "secret"].filter((word) => html.includes(word)),
@@ -233,17 +219,13 @@ describe("a status page’s Boosts and Favourites tabs", () => {
       expect(expected[kind].length).toBeGreaterThan(2 * INTERACTORS_PAGE_SIZE);
       expect([kind, walked.down]).toEqual([kind, expected[kind]]);
       expect([kind, walked.up]).toEqual([kind, expected[kind]]);
-      // The runs of left-out accounts pass more than one window with nothing shown, and each such page links on.
       expect([kind, walked.sizes.join(" ")]).toEqual([kind, expect.stringMatching(/\b0 0\b/)]);
       for (const html of walked.pages) {
         expect([kind, leaks(html, neverCandidates)]).toEqual([kind, []]);
       }
     }
-    // The withdrawn boost's account shows on the Favourites tab only.
     expect(expected.favourites).toContain("https://remote.example/users/withdrawn");
     expect(expected.reblogs).not.toContain("https://remote.example/users/withdrawn");
-    // The guarded branches ran: the boosts no window reads are boosts of the post, and the left-out accounts' boosts
-    // are public.
     const [rows] = (await sql<{ hidden: number; unavailable: number }>(
       h.store,
       `SELECT sum(visibility IN ('private', 'direct', 'limited')) AS hidden,
@@ -255,8 +237,7 @@ describe("a status page’s Boosts and Favourites tabs", () => {
     expect(rows.unavailable).toBeGreaterThan(400);
   }, 300_000);
 
-  // VIS-6: a withdrawn boost (its Undo recorded, its removal under way) is gone for everyone, for the page and for
-  // GET /api/v1/statuses/:id/reblogged_by alike, as Mastodon lists kept boosts only.
+  // VIS-6; Mastodon lists kept boosts only.
   it("leave out a withdrawn boost, as the API does", async () => {
     const h = await community(["alice", "bob"]);
     const focal = await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public" });
@@ -279,7 +260,6 @@ describe("a status page’s Boosts and Favourites tabs", () => {
     ]);
     const api = await h.request(`/api/v1/statuses/${focal}/reblogged_by`);
     expect((await api.json<{ id: string }[]>()).map((account) => account.id)).toEqual([kept]);
-    // The guarded branch: the withdrawn boost is public.
     expect(
       await sql(
         h.store,
@@ -289,10 +269,7 @@ describe("a status page’s Boosts and Favourites tabs", () => {
     ).toEqual([{ n: 1 }]);
   });
 
-  // A withdrawn boost is no candidate (migration 0083), so it never ends a window: here it would be the 120th
-  // candidate (readWindow(40)) of both the first page, newest first, and the page above min_id=1, oldest first, past
-  // 119 public boosts of suspended accounts on each side, with no account to show. Its id appears in neither the page
-  // nor the API's Link header, read both ways.
+  // A withdrawn boost is no candidate (migration 0083), so it never ends a window.
   it("name no withdrawn boost as a cursor where it would end a full window", async () => {
     const h = await community(["alice"]);
     const focal = await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public" });
@@ -317,7 +294,6 @@ describe("a status page’s Boosts and Favourites tabs", () => {
     for (const query of ["", "?min_id=1"]) {
       const html = await viaRoute(h)(`/@alice/${focal}/reblogs${query}`);
       const page = shownAccountTab(html);
-      // The guarded branch: the window was full of hidden candidates, so the page links on by one of them.
       expect([query, page.items, page.cursors.length > 0]).toEqual([query, [], true]);
       expect([query, html.includes(withdrawn)]).toEqual([query, false]);
       const api = await h.request(`/api/v1/statuses/${focal}/reblogged_by${query}`);
@@ -327,11 +303,7 @@ describe("a status page’s Boosts and Favourites tabs", () => {
   });
 });
 
-// alice's public post and its quotes, each in id order: quotes the tab shows (accepted, public or unlisted, by alice,
-// bob or a remote account) among every kind it leaves out: quotes in any other state, accepted quotes by private,
-// direct, limited or withdrawn statuses (never candidates), accepted public quotes by a suspended account and by a
-// blocked server (candidates the rule hides; 130 of them in a row, more than six windows of 20), 60 private ones in a
-// row, and accepted quotes of another post. Some quotes reply to a post: a public one, linked, or a private one, not.
+// 130 hidden candidates in a row, more than six windows of 20.
 async function quotes() {
   const h = await community(["alice", "bob", "dave"]);
   const { alice, bob, dave } = h.users;
@@ -462,7 +434,6 @@ describe("a status page’s Quotes tab (VIS-27, VIS-28)", () => {
     const { h, focal, parent, secretParent, expected, candidates, neverCandidates } = await quotes();
     const walked = await walkPages(viaRoute(h), `/@alice/${focal}/quotes`, shownQuoteTab, (url, page) => {
       expectCursors(url, page.cursors, candidates);
-      // A reply-to line names only the public parent.
       for (const link of page.replyTo) {
         expect(link).toBe(`/@bob/${parent}`);
       }
@@ -470,14 +441,10 @@ describe("a status page’s Quotes tab (VIS-27, VIS-28)", () => {
     expect(expected.length).toBeGreaterThan(3 * QUOTES_PAGE_SIZE);
     expect(walked.down).toEqual(expected);
     expect(walked.up).toEqual(expected);
-    // The 130 quotes of the suspended account pass more than one window with nothing shown, and each such page links
-    // on.
     expect(walked.sizes.join(" ")).toMatch(/\b0 0\b/);
     const all = walked.pages.join("");
     expect(all).toContain(`/@bob/${parent}`);
     for (const html of walked.pages) {
-      // The whole HTML (meta tags, pager URLs, cards) names no quote the tab leaves out, by text or id, and not the
-      // private parent.
       expect(html).not.toContain("HIDDEN");
       expect(html).not.toContain("@dave");
       expect(html).not.toContain("erin");
@@ -486,8 +453,6 @@ describe("a status page’s Quotes tab (VIS-27, VIS-28)", () => {
         expect(html.includes(id) ? id : null).toBeNull();
       }
     }
-    // The guarded branches ran: the quotes left out are quotes of the post (or of another), in every state, and the
-    // replies' parents are set.
     const states = await sql<{ state: string; visibility: string; withdrawn: number; n: number }>(
       h.store,
       `SELECT q.state, s.visibility, s.withdrawn, count(*) AS n FROM quotes q JOIN statuses s ON s.id = q.status_id
@@ -511,7 +476,6 @@ describe("a status page’s Quotes tab (VIS-27, VIS-28)", () => {
   }, 300_000);
 });
 
-// The page read rendered as the route renders it, within `answerBytes`; each answer within its budget.
 function within(h: Harness, focal: string, kind: Kind, answerBytes: number) {
   return async (path: string) => {
     const cursor = cursorOf(path);
@@ -540,8 +504,6 @@ function within(h: Harness, focal: string, kind: Kind, answerBytes: number) {
   };
 }
 
-// The frame a tab's answer reserves, stated apart from the read's own: the list's stub for a list of statuses, none
-// for a list of accounts.
 function frameBytes(kind: Kind): number {
   const list: TabList =
     kind === "quotes" ? { kind, statuses: [], stub: LONGEST_STATUS_STUB, parents: {} } : { kind, accounts: [] };
@@ -583,9 +545,6 @@ describe("a status page’s interaction tabs at their ends", () => {
 });
 
 describe("a status page’s interaction tabs within the page budget", () => {
-  // 70 boosters and favouriters of about 3 kB of JSON each, every seventh about 20 kB, and 30 quotes of about 5 kB,
-  // every fifth about 30 kB: within 45 kB past the head, pages cut short by bytes, each continuing from its last
-  // item; a quote past what the head leaves is its stub, and the next page starts past it.
   it("walk to both ends through byte cuts and stubs", async () => {
     const h = await community(["alice", "bob"]);
     const focal = await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public" });
@@ -647,10 +606,7 @@ describe("a status page’s interaction tabs within the page budget", () => {
     }
   }, 120_000);
 
-  // The rule of the account tabs (budget.ts accountList): the first account is admitted whatever the head leaves, and
-  // the rest strictly, so a page whose head passes its page budget holds the head and one account, and moves on past
-  // it. Its ceiling, the head and an account each at its derived bound beside the frame, is derived in
-  // test/status-bounds.test.ts ("keeps the profile feed within WEB_PAGE_BYTES, …").
+  // budget.ts accountList: the first account is admitted whatever the head leaves, the rest strictly.
   it("admit the first account beside a head past the page budget", async () => {
     const h = await community(["alice"]);
     const focal = await seedStatus(h.store, {
@@ -712,7 +668,6 @@ describe("a status page’s tabs as pages", () => {
           [`${base}/quotes`, "0 quotes", current.endsWith("/quotes") ? "page" : null],
         ],
       ]);
-      // The focal post's counts link to the tabs, each named by its label (quotes, at 0, are not shown).
       const counts = query(one(doc, "article", "focal"), "div", "counts")[0]!;
       expect(query(counts, "a").map((a) => [attr(a, "href"), attr(a, "aria-label")])).toEqual([
         [base, "2 replies"],
@@ -720,7 +675,6 @@ describe("a status page’s tabs as pages", () => {
         [`${base}/favourites`, "0 favourites"],
       ]);
     }
-    // Each empty tab shows its empty line, and no pager link.
     for (const [kind, line] of [
       ["reblogs", STRINGS.post.noBoosts],
       ["favourites", STRINGS.post.noFavourites],
@@ -734,7 +688,6 @@ describe("a status page’s tabs as pages", () => {
       });
     }
     expect(shownQuoteTab(await viaRoute(h)(`${base}/quotes`)).empty).toEqual([STRINGS.post.noQuotes]);
-    // Past the oldest: only the pager, back to the items above it.
     expect(shownAccountTab(await viaRoute(h)(`${base}/reblogs?max_id=5`))).toEqual({
       items: [],
       newer: `${base}/reblogs?min_id=4`,
@@ -778,7 +731,6 @@ describe("a status page’s tabs as pages", () => {
         expect(response.headers.get("cache-control")).toBe("public, max-age=60");
         expect(response.headers.get("vary")).toBe("Accept");
       }
-      // HTML only: an ActivityPub client is served the same page.
       const activityPub = await h.request(path, { headers: { accept: "application/activity+json" } });
       expect([path, activityPub.status, activityPub.headers.get("content-type")]).toEqual([
         path,
@@ -792,8 +744,6 @@ describe("a status page’s tabs as pages", () => {
   it("answer the same 404 bytes for every hidden or unknown status, and move a legacy id to the same tab", async () => {
     const h = await community(["alice", "bob"]);
     const { alice } = h.users;
-    // A tab's URL is one where Mastodon serves its web app's shell: the 404 there carries `noindex`
-    // (test/web-robots.test.ts).
     const missing = await (await h.request("/@nobody@kopje.test")).text();
     const hidden: string[] = [];
     for (const visibility of ["private", "direct", "limited"] as const) {
@@ -811,7 +761,6 @@ describe("a status page’s tabs as pages", () => {
         const response = await h.request(path);
         expect([path, response.status, await response.text()]).toEqual([path, 404, missing]);
       }
-      // The guarded branch: the same shape of a status the page shows answers.
       expect((await h.request(`/@alice/${shown}/${kind}`)).status).toBe(200);
     }
     const legacy = "0123abcd-0000-4000-8000-000000000001";
@@ -841,11 +790,8 @@ describe("a status page’s tabs as pages", () => {
 });
 
 describe('a status page’s interaction tabs’ reads (RES-7, docs/visibility.md "Read bounds")', () => {
-  // Each tab's statements with statistics taken before the Store grew: the window seeks its index from the cursor
-  // (statuses_reblogged_by, favourites_status, quotes_accepted), never scanning statuses, favourites or quotes, and
-  // fills its cap (readWindow(40) = 120 for the accounts, 20 for the quotes: candidates a third of them shown, the rest
-  // by a suspended account); a page reads the same rows with 40 or 4,000 boosts no window reads (private, direct and
-  // limited), favourites and accepted quotes of other posts, and quotes of the post in other states, among them.
+  // Each tab's window seeks its index from the cursor under stale statistics, never scanning, and reads the same rows
+  // with 40 or 4,000 rows no window reads among the candidates.
   it("seek each tab’s index from the cursor both ways, with stale statistics", async () => {
     const h = await community(["alice", "bob", "dave"]);
     const { alice, bob, dave } = h.users;
@@ -890,7 +836,6 @@ describe('a status page’s interaction tabs’ reads (RES-7, docs/visibility.md
       }
       return { reblogs: boosts, favourites, quotes: quoting };
     });
-    // Rows no window of the post reads, between the candidates (each by an id past a candidate's).
     let n = 0;
     const hidden = async (count: number) => {
       await runInDurableObject(h.store, (_instance, state) => {
@@ -955,8 +900,6 @@ describe('a status page’s interaction tabs’ reads (RES-7, docs/visibility.md
           const seek = run.plans.find((statement) =>
             statement.plan.some((d) => new RegExp(`USING (?:COVERING )?INDEX ${index}`).test(d)),
           );
-          // The quotes' window reads each candidate's index entry and its status's row (its audience), for the page's
-          // candidates and the one past them.
           expect([kind, seek?.rows]).toEqual([kind, kind === "quotes" ? 2 * (size + 1) : size]);
           for (const statement of run.plans) {
             expect([
@@ -971,8 +914,6 @@ describe('a status page’s interaction tabs’ reads (RES-7, docs/visibility.md
     };
     const { before, after } = await staleStatistics(h, { capture, grow: () => hidden(3960) });
     expect(after).toBe(before);
-    // The guarded branch ran: the rows past the candidates are boosts of the post no window reads, and quotes and
-    // favourites the windows skip.
     const [counts] = (await sql<{ boosts: number; quotes: number; favourites: number }>(
       h.store,
       `SELECT (SELECT count(*) FROM statuses WHERE reblog_of_id = ?1 AND visibility IN ('private', 'direct', 'limited')) AS boosts,

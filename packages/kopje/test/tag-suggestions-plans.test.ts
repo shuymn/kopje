@@ -8,7 +8,7 @@ import { HIGH, LOW, seedViewerBetween, VIEWER } from "./plan-accounts";
 import { expectBeside, expectGrowth, PlanWitness, type Run, STATISTICS, type Statistics } from "./plan-witness";
 
 // RES-7: featured tag suggestions beside main's statement (test/plan-witness.ts); the rewrite adds what Mastodon 4.7.5
-// asks (the window's id bound, the kept originals, HAVING) and returns main's rows, reading no more as populations grow.
+// asks (the window's id bound, kept originals, HAVING) and returns main's rows, reading no more as rows grow.
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
