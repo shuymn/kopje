@@ -5,10 +5,7 @@ import { recordNotFound } from "./errors";
 import { feedPageQuery, pageResponse } from "./pagination";
 import { type Params, parseBoolean } from "./params";
 
-// /api/v1/notifications: the list with types[], exclude_types[], account_id, include_filtered and supported_types,
-// one notification with supported_types, dismiss and clear.
-
-// supported_types, as Mastodon reads it raw (params[:supported_types]): supported_types[] as an array, else a scalar.
+// Mastodon reads params[:supported_types] raw: supported_types[] as an array, else a scalar.
 export const supportedTypes = (p: Params) => fallbackTypes(p.list("supported_types") ?? p.get("supported_types"));
 
 export const listNotifications: ApiHandler = withParams(async (c, deps, p) => {

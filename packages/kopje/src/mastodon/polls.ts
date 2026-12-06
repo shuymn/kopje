@@ -14,19 +14,13 @@ import {
 } from "./context";
 import { mastodonError, recordNotFound } from "./errors";
 
-// Polls (Mastodon 4.5's Api::V1::PollsController and Api::V1::Polls::VotesController); the Store decides who may see
-// and vote (domain/polls.ts).
+// Mastodon 4.5's poll controllers; the Store decides who may see and vote (domain/polls.ts).
 
-// At most this many choices are read from a request (RES-1): a poll has at most 100, and a vote is refused at its
-// first choice that fails, so more are never needed.
+// RES-1: a poll has at most 100 choices, and a vote is refused at its first failing choice.
 const MAX_CHOICES_READ = 101;
 
-// GET /api/v1/polls/:id: the poll, if the viewer may see its status. A signed-in user's read of a remote poll that may
-// be stale refreshes it first (Api::V1::PollsController#refresh_poll, #1655): getPoll says the poll is due, the Store
-// reserves the attempt (reservePollRefresh), the Worker fetches the status's document (deps.fetchPoll), and the Store
-// applies it while nothing has written the poll since (refreshPoll). The answer is the stored poll when nothing is
-// fetched, another read reserved first, or the Store refuses writes; nothing is fetched while the env's MAINTENANCE is
-// not off.
+// A signed-in user's read of a remote poll that may be stale refreshes it first, as Api::V1::PollsController#refresh_poll
+// does; nothing is fetched while the env's MAINTENANCE is not off.
 export const showPoll: ApiHandler = async (c, deps) => {
   const credential = optionalCredential(c, deps);
   const id = c.req.param("id") ?? "";
@@ -43,9 +37,8 @@ export const showPoll: ApiHandler = async (c, deps) => {
   return poll === null ? recordNotFound() : c.json(poll);
 };
 
-// The poll after its refresh: the stored one when the Store refuses a write (WRITE_REFUSALS) or nothing is applied;
-// null when its status is gone or no longer visible to the reader. Any other Store failure is the request's error. The
-// credential of each call is taken after any network work before it.
+// The stored poll when the Store refuses a write or nothing is applied. Each credential is taken after any network work
+// before it.
 async function refreshed(
   c: ApiContext,
   deps: ApiDeps & { fetchPoll: NonNullable<ApiDeps["fetchPoll"]> },
@@ -88,8 +81,7 @@ async function refreshed(
   }
 }
 
-// POST /api/v1/polls/:id/votes: choices[] are the indexes of the choices voted for, each read by Ruby's Integer()
-// (a JSON number by its to_i). None (an absent or empty list) is refused as params.require refuses it.
+// Each choice read by Ruby's Integer() (a JSON number by its to_i); none is refused as params.require refuses it.
 export const votePoll: ApiHandler = withParams(async (c, deps, p) => {
   const choices = p
     .getAllIntegers("choices")

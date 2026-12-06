@@ -10,34 +10,32 @@ function yearOf(c: ApiContext): string {
   return requestedId(c.req.param("id") ?? "");
 }
 
-// GET /api/v1/annual_reports: the pending reports (REST::AnnualReportsSerializer).
 export const index: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), present: present(c) };
   return c.json(authorized(await storeCall(c, deps, (s, b) => s.annualReports(b, input))));
 };
 
-// GET /api/v1/annual_reports/:id: set_annual_report's find_by! answers Record not found for a year without one.
+// set_annual_report's find_by! answers Record not found for a year without one.
 export const show: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), year: yearOf(c), present: present(c) };
   const reports = authorized(await storeCall(c, deps, (s, b) => s.annualReport(b, input)));
   return reports === null ? recordNotFound() : c.json(reports);
 };
 
-// GET /api/v1/annual_reports/:id/state.
 export const state: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), year: yearOf(c) };
   return c.json({ state: authorized(await storeCall(c, deps, (s, b) => s.annualReportState(b, input))) });
 };
 
-// POST /api/v1/annual_reports/:id/generate: 200 {} (render_empty), the report made within the request when it is
-// made at all; no 202 and no Mastodon-Async-Refresh (docs/mastodon-deviations.md, "Annual reports").
+// 200 {} with the report made within the request; no 202 and no Mastodon-Async-Refresh (docs/mastodon-deviations.md,
+// "Annual reports").
 export const generate: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), year: yearOf(c) };
   authorized(await storeCall(c, deps, (s, b) => s.generateAnnualReport(b, input)));
   return c.json({});
 };
 
-// POST /api/v1/annual_reports/:id/read: GeneratedAnnualReport#view!, then {}.
+// GeneratedAnnualReport#view!.
 export const read: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), year: yearOf(c) };
   const marked = authorized(await storeCall(c, deps, (s, b) => s.markAnnualReportRead(b, input)));

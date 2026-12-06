@@ -14,15 +14,9 @@ import type { StoreStub } from "../platform/store-client";
 import { LOCAL_EMOJI_SHORTCODE, storedEmojiCategory } from "../platform/stored-bounds";
 import { writeFiles } from "./media";
 
-// The Access admin's upload of a local custom emoji (POST /admin/emojis, `kopje-admin emoji add`; domain/
-// local-emojis.ts). The admin CLI holds an Access service token, not an OAuth token, so it cannot use /api/v1/media:
-// the image comes base64 in the JSON body (app/admin.ts JSON_BODY_LIMIT, 1 MiB, holds 262,143 bytes encoded).
-//
-// Order: the request is checked whole and the image's free info() read (platform/emoji-image.ts emojiInputProblem,
-// RES-1, MEDIA-4) before the Store reserves the row and charges the two transformations (RES-6); then processImage
-// re-encodes (MEDIA-3), emojiOutputProblem judges the published files before any R2 write (an output refused keeps
-// the consumed charge), the files are written while the writer deadline holds, and completeEmoji promotes the row
-// (MEDIA-2). Any failure after the reservation abandons it; its R2 keys are deleted unless the Store keeps the row.
+// The Access admin's upload of a local custom emoji (POST /admin/emojis). The admin CLI holds an Access service token,
+// not an OAuth token, so the image comes base64 in the JSON body. The free info() is judged before the Store reserves and
+// charges (RES-1, RES-6, MEDIA-4), and the output before any R2 write (MEDIA-3).
 
 export type EmojiUploadDeps = {
   build: string;
@@ -31,7 +25,6 @@ export type EmojiUploadDeps = {
   images: ImageCodec;
   now: () => number;
   authority: ImportAuthority;
-  // IMAGES_MONTHLY_TRANSFORMS.
   monthlyTransforms: number;
   token: string;
 };
@@ -54,7 +47,6 @@ export type EmojiUploadResult = { ok: true; emoji: AdminEmoji } | EmojiUploadRef
 
 // Strict base64 (RFC 4648 §4, padded, no whitespace): a body atob would read leniently is refused.
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-// The longest encoding of an image below EMOJI_IMAGE_LIMIT bytes.
 const MAX_IMAGE_BASE64 = Math.ceil((EMOJI_IMAGE_LIMIT - 1) / 3) * 4;
 
 function refused(code: Exclude<EmojiUploadRefusal["code"], EmojiRefusal["code"]>, message: string): EmojiUploadRefusal {
@@ -125,8 +117,6 @@ export async function uploadEmoji(deps: EmojiUploadDeps, body: Record<string, un
   if ("ok" in request) {
     return request;
   }
-  // The size and signature first, so nothing that is not an emoji input reaches Images; then the free info(), judged
-  // before anything is charged (a codec error is classified as processImage classifies it).
   const preflight = emojiInputSizeProblem(request.image.length, sniffImageType(request.image));
   if (preflight !== null) {
     return refused(preflight, preflight === "invalid-image" ? INVALID : TOO_LARGE);
@@ -140,8 +130,7 @@ export async function uploadEmoji(deps: EmojiUploadDeps, body: Record<string, un
     return refused(problem, problem === "invalid-image" ? INVALID : TOO_LARGE);
   }
   const { build, store, token } = deps;
-  // The write window counts from this reading, after inspectImage and right before the reservation (reserveEmoji's
-  // deadline), so the one decision below to start the writes is the route's own clock.
+  // The write window counts from this reading, so the decision below to start the writes is on the route's own clock.
   const reserved = await store.reserveEmoji(build, {
     authority: deps.authority,
     token,
@@ -181,8 +170,6 @@ async function finish(
     return refused(problem, problem === "invalid-image" ? INVALID : TOO_LARGE);
   }
   const expired = refusalOf("upload-expired", "the upload expired before it completed; add the emoji again");
-  // The batch of three puts starts only before the deadline, the route's reading before the reservation plus
-  // WRITE_WINDOW_MS, decided once; the Store refuses a completion past its own limit (domain/local-emojis.ts).
   if (deps.now() >= upload.deadline) {
     return expired;
   }
@@ -213,8 +200,7 @@ function refusalOf(code: EmojiRefusal["code"], message: string): EmojiRefusal {
   return { ok: false, code, message };
 }
 
-// A failed upload, as mastodon/media.ts abandons one: the Store decides first, and the R2 keys go only for a doomed or
-// vanished reservation. If the Store cannot be asked, the keys stay for the sweep and its tombstone.
+// The Store decides first; the R2 keys go only for a doomed or vanished reservation.
 async function abandon(deps: EmojiUploadDeps, id: string): Promise<void> {
   try {
     const outcome = await deps.store.abandonEmoji(deps.build, { authority: deps.authority, id, token: deps.token });

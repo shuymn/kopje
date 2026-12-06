@@ -8,24 +8,18 @@ import { adminForbiddenError, type ApiDeps, type ApiEnv, storeCall, suspendedErr
 import { invalidTokenError } from "./errors";
 
 // What a route requires of the caller:
-//   public    : no token is read (credential null): outside /api (OAuth, /.well-known), whose handlers read their own
-//               credentials, and the five instance reads where Mastodon reads no user (AUTH-2), so a suspended
-//               owner's token gets what no token gets
-//   anonymous : no token is required, and a token sent is read only for its owner's suspension (AUTH-2, Mastodon's
-//               Api::BaseController#require_not_suspended! on a route that needs no token): every answer to a
-//               request whose token's owner is suspended is the 403, and any other token changes nothing, so a stale
-//               token a client still sends does not break the call
+//   public    : no token is read: outside /api, whose handlers read their own credentials, and the instance reads where
+//               Mastodon reads no user (AUTH-2)
+//   anonymous : no token is required; a token sent is read only for its owner's suspension (AUTH-2,
+//               require_not_suspended!), and any other token changes nothing
 //   token     : any valid token, app tokens included
-//   scope     : a token covering the scope (any one of them if several) and bound to a user
-//   scope, app : a token covering the scope; an app token (no user) reads as anonymous (Mastodon's
-//                doorkeeper_authorize! without require_user!)
-//   scope, optional : no token reads as anonymous; a token sent must be valid and cover the scope, and an app token
-//                     reads as anonymous (Mastodon's authorize_if_got_token!)
-//   optional        : the same with no scope: a token sent must be valid, whatever its scopes (Mastodon's reads that
-//                     declare no doorkeeper scope but use the current user)
-//   scope, admin    : the admin API (VIS-29): no token is answered 403 Forbidden here, with no Store call, and a token
-//                     sent passes the admin gate (domain/auth.ts adminGate) before its validity and scope are judged,
-//                     as Mastodon's Admin::PermissionsConcern runs before authorize_if_got_token!
+//   scope     : a token covering the scope (any one of several) and bound to a user
+//   scope, app : an app token reads as anonymous (doorkeeper_authorize! without require_user!)
+//   scope, optional : no token reads as anonymous; a token sent must be valid and cover the scope
+//                     (authorize_if_got_token!)
+//   optional        : the same with no scope
+//   scope, admin    : the admin API (VIS-29): no token is answered 403 here, and a token sent passes the admin gate
+//                     before its validity and scope are judged, as Admin::PermissionsConcern runs first
 export type RouteAccess =
   | "public"
   | "anonymous"
@@ -35,16 +29,9 @@ export type RouteAccess =
   | { scope: RequiredScope; admin: true; optional?: never; app?: never }
   | { scope?: never; optional: true; app?: never; admin?: never };
 
-// The one middleware that reads the bearer token and declares the route's scope for every API route. It does not
-// validate the token: the Store does, in the transaction of the operation the request performs (domain/auth.ts).
-// After a response below 400 to a request with a token, the token's activity is recorded (mastodon/activity.ts); an
-// anonymous route records none.
-//
-// An anonymous route with a token: its credential has no scope, and its owner is judged once. An operation that can
-// write judges it first in its own transaction (refuseSuspended), as do the hot reads' operations, which mark the
-// request (judged in context.ts); any answer not so marked, an early 4xx or a thrown error's included, is judged here
-// after the handler with one Store call (checkNotSuspended) and replaced by the 403, with none of its headers, when
-// the owner is suspended.
+// The one middleware that reads the bearer token and declares the route's scope; the Store validates the token in the
+// operation's transaction (domain/auth.ts). On an anonymous route with a token, an answer no operation judged is judged
+// here after the handler and replaced by the 403 when the owner is suspended (AUTH-2).
 export function requireAccess(access: RouteAccess, deps: Pick<ApiDeps, "build" | "store" | "now" | "activity">) {
   return createMiddleware<ApiEnv>(async (c, next) => {
     if (access === "public") {

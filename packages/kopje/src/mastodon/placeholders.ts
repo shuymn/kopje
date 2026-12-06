@@ -11,17 +11,13 @@ import {
 } from "./context";
 import { mastodonError, recordNotFound } from "./errors";
 
-// Features Kopje has no data for (translation, e-mail confirmation), answered as Mastodon answers when the feature has
-// nothing to show or is not configured, because clients call them and a missing route can stop a client (MD-1, MD-3,
-// docs/mastodon-deviations.md "Translation"). Each is replaced when its feature arrives with its own tables. The writes
-// act on records that never exist, so they change nothing.
+// Features Kopje has no data for (translation, e-mail confirmation), answered as Mastodon answers with the feature off,
+// because a missing route can stop a client (MD-1, MD-3).
 
 // Mastodon's not_found (ApplicationController#not_found, Api::BaseController#respond_with_error), as opposed to the
 // "Record not found" of an ActiveRecord::RecordNotFound.
 const NOT_FOUND = () => mastodonError(404, "Not Found");
 
-// The signed-in user's token, checked (validity, the route's scope if any, suspension) and bound to a user, as
-// Mastodon's require_user! asks: a route without a scope accepts any user token.
 async function signedIn(c: ApiContext, deps: ApiDeps): Promise<void> {
   const value = credential(c, deps);
   const viewer = authorized(await storeCall(c, deps, (s, b) => s.checkCredential(b, value)));
@@ -30,7 +26,6 @@ async function signedIn(c: ApiContext, deps: ApiDeps): Promise<void> {
   }
 }
 
-// The answer of a route that requires the signed-in user, given once the token passes.
 const forUser =
   (answer: (c: ApiContext) => Response): ApiHandler =>
   async (c, deps) => {
@@ -38,15 +33,12 @@ const forUser =
     return answer(c);
   };
 
-// POST /api/v1/statuses/:id/translate: Api::V1::Statuses::TranslationsController rescues
-// TranslationService::NotConfiguredError with not_found. Kopje has no translation service; a status the viewer cannot
-// see is answered the same (Api::V1::Statuses::BaseController#set_status), so the status is not looked up.
+// Api::V1::Statuses::TranslationsController rescues TranslationService::NotConfiguredError with not_found, and a status
+// the viewer cannot see answers the same, so the status is not looked up.
 export const translateStatus = forUser(NOT_FOUND);
 
-// POST /api/v1/emails/confirmations: Api::V1::Emails::ConfirmationsController#require_user_owned_by_application!
-// refuses a token without a user, or one whose user did not sign up through the token's application. No Kopje user
-// signed up through an application (registrations are closed), so every token with write:accounts is refused. Any
-// token at the route: write:accounts is checked here, since the route takes app tokens.
+// ConfirmationsController#require_user_owned_by_application!: no Kopje user signed up through an application, so every
+// token with write:accounts is refused. write:accounts is checked here, since the route takes app tokens.
 export const resendConfirmation: ApiHandler = async (c, deps) => {
   const value = credential(c, deps);
   const viewer = authorized(await storeCall(c, deps, (s, b) => s.checkCredential(b, value)));
@@ -56,15 +48,11 @@ export const resendConfirmation: ApiHandler = async (c, deps) => {
   return mastodonError(403, "This method is only available to the application the user originally signed-up with");
 };
 
-// GET /api/v1/emails/check_confirmation: ConfirmationsController#check renders current_user.confirmed?. Kopje's users
-// have no unconfirmed e-mail.
+// Kopje's users have no unconfirmed e-mail.
 export const checkConfirmation = forUser((c) => c.json(true));
 
-// GET /api/v1/donation_campaigns: Api::V1::DonationCampaignsController with no campaign source configured (its
-// default) answers 204 to any user; its require_user! answers 422 without one, and Api::BaseController's
-// require_not_suspended! 403 to a suspended user's token, expired or not (AUTH-1's order). It checks no doorkeeper
-// scope, so any user token passes. Any other token past its expiry, revoked or of an earlier epoch reads as none (MD-3,
-// AUTH-2's exception).
+// DonationCampaignsController with no campaign source answers 204 to any user, 422 without one, and 403 to a suspended
+// user's token (AUTH-1's order). Any other token past its expiry, revoked or of an earlier epoch reads as none (MD-3).
 export const donationCampaigns: ApiHandler = async (c, deps) => {
   const value = optionalTokenCredential(c, deps);
   const check = value === null ? null : await storeCall(c, deps, (s, b) => s.checkCredential(b, value));
@@ -77,10 +65,8 @@ export const donationCampaigns: ApiHandler = async (c, deps) => {
   return c.body(null, 204);
 };
 
-// POST /api/v1/accounts/:id/email_subscriptions: with e-mail subscriptions off (Setting.email_subscriptions unset),
-// Api::V1::Accounts::EmailSubscriptionsController answers a suspended user's token 403 (require_not_suspended!),
-// Record not found for an id that names no local account (set_account), and an empty 404 otherwise
-// (require_feature_enabled!). It reads no parameter and needs no token; any other token changes nothing (MD-3).
+// EmailSubscriptionsController with the feature off: 403 to a suspended user's token, Record not found for an id that
+// names no local account, and an empty 404 otherwise (MD-3).
 export const emailSubscription: ApiHandler = async (c, deps) => {
   const value = optionalTokenCredential(c, deps);
   const id = c.req.param("id") ?? "";
@@ -91,7 +77,6 @@ export const emailSubscription: ApiHandler = async (c, deps) => {
   return target === "missing" ? recordNotFound() : new Response(null, { status: 404 });
 };
 
-// An empty list, for an account that exists.
 const emptyAccountList: ApiHandler = async (c, deps) => {
   const id = c.req.param("id") ?? "";
   const account = authorized(
@@ -100,8 +85,7 @@ const emptyAccountList: ApiHandler = async (c, deps) => {
   return account === null ? recordNotFound() : c.json([]);
 };
 
-// GET /api/v1/accounts/:id/identity_proofs: [] for an account that exists, as Mastodon's deprecated
-// Accounts::IdentityProofsController answers, to a user token (require_user!, no scope).
+// Mastodon's deprecated Accounts::IdentityProofsController: [] to a user token.
 export const identityProofs: ApiHandler = async (c, deps) => {
   await signedIn(c, deps);
   return emptyAccountList(c, deps);
