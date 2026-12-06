@@ -511,230 +511,192 @@ following an unavailable account answers 404, and so do authorizing and rejectin
 
 ### Local custom emoji
 
-Local custom emoji (`local-emojis.ts`, migration `0055_local_custom_emojis`) are instance data shown to anyone, as
-Mastodon's: `GET /api/v1/custom_emojis` lists the enabled ones shown in the picker, and `GET /emojis/:id` serves any
-local emoji's `Emoji` object, disabled ones included (Mastodon's `CustomEmoji.local.find`). The snapshot a status or
-account keeps (`emojis`, and the `Emoji` tags of its Note or actor) is shown only where its status or account is (R1,
-R3, through `audience.ts`).
+Local custom emoji (`local-emojis.ts`) are instance data shown to anyone, as Mastodon's: `GET /api/v1/custom_emojis`
+lists the enabled ones shown in the picker, and `GET /emojis/:id` serves any local emoji's `Emoji` object, disabled ones
+included (Mastodon's `CustomEmoji.local.find`). The snapshot a status or account keeps (`emojis`, and the `Emoji` tags
+of its Note or actor) is shown only where its status or account is (R1, R3).
 
 ### Announcements (R40)
 
-Announcements (`announcements.ts`, migration `0056_announcements`) are the Access admin's: written only through
-`/admin/announcements` (AUTH-5) and shown, while published (`announcementShownSql`), to every signed-in local user
-alike, as Mastodon's `Announcement.published`. A draft, a scheduled or an unpublished announcement answers 404 to the
-dismiss and reaction routes. What a viewer is shown of its own is its dismissal (`read`) and its reactions (`me`);
-counts are everyone's. Mentions are resolved when read, to available accounts only (R1). The stream carries the same to
-every listener on `user` (R33). The rule has no per-viewer filter.
+Announcements (`announcements.ts`) are the Access admin's: written only through `/admin/announcements` (AUTH-5) and
+shown, while published (`announcementShownSql`), to every signed-in local user alike, as Mastodon's
+`Announcement.published`. A draft, a scheduled or an unpublished announcement is left out of the list and answers 404 to
+the dismiss and reaction routes. A viewer's own are its dismissal (`read`) and its reactions (`me`); counts are
+everyone's. Mentions are resolved when read, to available accounts only (R1). The stream carries the same to every
+listener on `user` (R33). The rule has no per-viewer filter.
 
 ### Trends (R41)
 
-Trends (`trends.ts`, migrations `0057_trends` and `0071_link_trends`) are worked out by the cron from what the Store
-holds (MD-5) and listed by `GET /api/v1/trends/tags`, `/statuses` and `/links`. A listed status passes
-`trendableStatusSql`, which requires a public original by an available author with no viewer; so the anonymous trending
-list is a subset of the anonymous public timeline (`publicConditions`), and a signed-in viewer's is that list less what
-R8 filters for them. Reviews, the per-author maximum and the 200-row bound are the same for every viewer, so no viewer
-learns of a status the public timeline would not show them. Hashtag names and counts come only from public originals of
-available accounts (the round, `tagHistory`: VIS-12). A link (a card's final URL) is counted from plain public originals
-of available authors and their public boosts by available boosters, read through public-only indexes
-(`status_cards_public_link`, `statuses_public_boosts`) and checked live (`visibility = 'public'`,
-`reblog_of_id IS NULL`, availability), so no unlisted, private, direct or limited post changes a count, a score or a
-link's `history`, and none takes a raw slot. A listed link is allowed now (its review, else its publisher's by the
-longest reviewed suffix, never the default) and shows the card of its qualifying copy, the newest of its 8 newest public
-copies that is an appropriate card on a public original by an available author: content anyone may see on the public
-timeline, the same for every viewer. Reviews are the Access admin's (AUTH-5). `test/policy-endpoints.test.ts` compares
-every page of the list with the model's `trending`, for every viewer, the anonymous list with the public timeline, and
-the trending links with their copies and history with `trendingLinks` and `linkHistory`.
+Trends (`trends.ts`) are worked out by the cron from what the Store holds (MD-5) and listed by
+`GET /api/v1/trends/tags`, `/statuses` and `/links`. A listed status passes `trendableStatusSql` (a public original by an
+available author, with no viewer), so the anonymous trending list is a subset of the anonymous public timeline and a
+signed-in viewer's is that list less what R8 filters for them. Reviews, the per-author maximum and the 200-row bound are
+the same for every viewer, so no viewer learns of a status the public timeline would not show them. Hashtag names and
+counts come only from public originals of available accounts (`tagHistory`, VIS-12). A link (a card's final URL) is
+counted from plain public originals of available authors and their public boosts by available boosters, read through
+public-only indexes (`status_cards_public_link`, `statuses_public_boosts`) and checked live (`visibility = 'public'`,
+`reblog_of_id IS NULL`, availability), so no other post changes a count, a score or a link's `history`, or takes a raw
+slot. A listed link is allowed now (its review, else its publisher's by the longest reviewed suffix, never the default)
+and shows the card of its qualifying copy: the newest of its 8 newest public copies that is an appropriate card on a
+public original by an available author. Reviews are the Access admin's (AUTH-5).
 
-The link timeline (`linkTimeline` in `timelines.ts`, Mastodon's `LinkFeed`) is open while trends are on and only for
-a link listed and allowed now (`listedTrendLinkSql`, the gate `trends.ts` exports); otherwise it answers 404 (MD-5).
-Its candidates are the link's public copies, read raw through `status_cards_public_link`, so every candidate is a
-public status by the membership the triggers hold and no unlisted, private, direct or limited copy takes a window
-slot. Over them it applies R8 (R2 with no viewer) and shows public originals by discoverable authors who have not
-moved (`linkFeedAuthorSql`: a move read as the presenter reads it, `movedRowSql`), as Mastodon's `Account.discoverable`:
-replies, content warnings and sensitive posts included, never a boost.
-`test/policy-endpoints.test.ts` compares each link's timeline, every way, with the model's `linkTimeline`.
+The link timeline (`linkTimeline` in `timelines.ts`, Mastodon's `LinkFeed`) is open while trends are on and only for a
+link listed and allowed now (`listedTrendLinkSql`); otherwise it answers 404 (MD-5). Its candidates are the link's
+public copies, read raw through `status_cards_public_link`, so no non-public copy takes a window slot. Over them it
+applies R8 (R2 with no viewer) and shows public originals by discoverable authors who have not moved
+(`linkFeedAuthorSql`), as Mastodon's `Account.discoverable`: replies, content warnings and sensitive posts included,
+never a boost.
 
 ### Suggestions (R39)
 
 Follow suggestions (`src/domain/suggestions.ts`, `GET /api/v1/suggestions` and `/api/v2/suggestions`, Mastodon's
-`AccountSuggestions`) come from the one source Kopje has data for, friends of friends (`FriendsOfFriendsSource`): the
-accounts the viewer's follows follow. A source is an accepted follow of the viewer's whose following R13 shows them
-(`suggestionSourceSql`: available, not hiding its network, not blocking the viewer; Mastodon asks only the second, so
-Kopje never counts an edge the viewer could not read in that following list, VIS-8). An edge is an accepted follow of a
-source; its target is a candidate when `suggestionCandidateSql` passes (someone else, `accounts.discoverable` 1, no
-follow by the viewer in either state, no dismissal, no move to a target the presenter shows as `moved`, and no move
-being resolved, `accounts.move_pending`, until its collection sync settles it) and R12 lists it (`listedForSql`:
-available, not blocked, muted while the mute applies or domain-blocked by the viewer by stored domain or actor host, not
-blocking the viewer). Mastodon also leaves out silenced and memorial accounts, which Kopje does not record; a moved one
-is left out here too. Candidates rank by how many counted edges reach them, then by `accounts.followers_count` (lowest
-first, as `presentedCountSql` reads it), then by id (newest first); the first `SUGGESTIONS_KEPT` (40) are kept and a
-request answers `offset` and `limit` of them (`[]` from offset 40 on, where Mastodon answers 500). A remote account's
-follower count is the one its followers collection reports, learned by its collection sync (0 until then). There is no
-cache: the order is deterministic, so an offset is stable only while the follows, blocks, mutes, dismissals and moves
-(a move set or being resolved, or one settling with nothing) stay as they were. v2 wraps each account as `{"source":
-"past_interactions", "sources": ["friends_of_friends"], "account": ...}`.
+`AccountSuggestions`) come from the one source Kopje has data for, friends of friends (`FriendsOfFriendsSource`). A
+source is an accepted follow of the viewer's whose following R13 shows them (`suggestionSourceSql`; Mastodon asks only
+about the hidden network, so Kopje never counts an edge the viewer could not read in that following list, VIS-8). An
+edge is an accepted follow of a source; its target is a candidate when `suggestionCandidateSql` passes and R12 lists it
+(`listedForSql`). Mastodon also leaves out silenced and memorial accounts, which Kopje does not record. Candidates rank
+by how many counted edges reach them, then by `accounts.followers_count` (lowest first, as `presentedCountSql` reads
+it), then by id (newest first); the first `SUGGESTIONS_KEPT` are kept and a request answers `offset` and `limit` of them
+(`[]` past them, where Mastodon answers 500). A remote account's follower count is the one its followers collection
+reports, learned by its collection sync (0 until then). There is no cache: the order is deterministic, so an offset is
+stable only while the follows, blocks, mutes, dismissals and moves stay as they were. v2 wraps each account as
+`{"source": "past_interactions", "sources": ["friends_of_friends"], "account": ...}`.
 
-The ranking is over a bounded graph, by windows of follow ids that the query reads as ranges of `follows_following`
-(`account_id`, `id`), each from the id of its last entry, which a scalar lookup of that index finds, so the access
-does not depend on the planner's statistics:
+The ranking is over a bounded graph, by windows of follow ids read as ranges of `follows_following` (`account_id`,
+`id`), each from the id of its last entry, which a scalar lookup of that index finds, so the access does not depend on
+the planner's statistics:
 
-- sources: the viewer's `SUGGESTION_SOURCES` (1,000) accepted follows with the highest ids; one R13 hides takes its
-  slot and brings nothing;
-- edges: each source's `SUGGESTION_EDGES_PER_SOURCE` (100) accepted follows with the highest ids, each taking a slot
-  whatever its target (the viewer, an account they follow or dismissed, a hidden or undiscoverable one);
-- cutoff: the first `SUGGESTION_EDGES` (10,000) edges, sources by descending follow id and each source's edges by
-  descending follow id, the order the two ranges give, so no sort holds them;
+- sources: the viewer's `SUGGESTION_SOURCES` accepted follows with the highest ids; one R13 hides takes its slot and
+  brings nothing;
+- edges: each source's `SUGGESTION_EDGES_PER_SOURCE` accepted follows with the highest ids, each taking a slot whatever
+  its target;
+- cutoff: the first `SUGGESTION_EDGES` edges, in the order the two ranges give (sources, then each source's edges, by
+  descending follow id), so no sort holds them;
 - candidates: the distinct targets of the kept edges that pass `suggestionCandidateSql`, each judged by R12 before the
   ranking, so a hidden account takes no place in it and cannot change who else is shown.
 
-So the answer is not a prefix of Mastodon's: an edge outside a window is not counted, which can reorder two candidates
-or bring in one Mastodon ranks lower (`test/suggestions.test.ts`, "ranks over the windowed graph"). What the windows
-still let a viewer infer comes from the raw edge window, kept so: an edge to an account the viewer is not shown takes a
-slot, so whether a candidate behind it is counted can tell the viewer that a source's newest 100 follows hold one more
-account than its following list shows them (`followListedSql` leaves out an account that blocks them or that they block
-or mute). It tells neither which account nor why; R12's judgment of the candidates themselves reveals nothing
-(`test/suggestions.test.ts`, "judges every candidate before the ranking": the same edge to an undiscoverable or a
-discoverable account blocking the viewer leaves the answer unchanged).
+So the answer is not a prefix of Mastodon's: an edge outside a window is not counted. Accepted leak: an edge to an
+account the viewer is not shown takes a slot, so whether a candidate behind it is counted can tell the viewer that a
+source's newest edges hold one more account than its following list shows them (`followListedSql` leaves out an account
+that blocks them or that they block or mute). It tells neither which account nor why; R12's judgment of the candidates
+themselves reveals nothing.
 
-A dismissal (`DELETE /api/v1/suggestions/:id`, `dismissSuggestion`) stores a row of `follow_recommendation_mutes`
-(migration `0050_follow_recommendation_mutes`) for an account Kopje knows (a legacy id resolves) and answers `{}`
-whatever the id, as Mastodon does. Only its owner's suggestions read it; a remote account's purge deletes the rows
-naming it in bounded batches.
+A dismissal (`DELETE /api/v1/suggestions/:id`, `dismissSuggestion`) stores a row of `follow_recommendation_mutes` for
+an account Kopje knows (a legacy id resolves) and answers `{}` whatever the id, as Mastodon does. Only its owner's
+suggestions read it; a remote account's purge deletes the rows naming it in bounded batches.
 
 ### Annual reports (R44)
 
 Annual reports (`src/domain/annual-reports.ts`, `/api/v1/annual_reports`, Mastodon's `AnnualReport`) are their owner's
-alone (`annualReportOwnSql`): `index` lists the owner's pending reports, `show` answers the owner's report of a year and
-`read` marks it read; another account's year answers as a year without a report (404 `Record not found`), and `state`
-and `generate` read the caller's own year only. A report counts the owner's statuses of the year's id range that are
-not withdrawn (`annualReportCountedSql`): every visibility, boosts included, as Mastodon's sources read the account's
-kept statuses. Its top status is chosen among those that are public or unlisted originals with a reply, boost or
-favourite; the report stores its id, and the presenter shows it (`by_reblogs`, and the status in `statuses`) only when
-`viewableStatusIds` admits it for the owner (R3): a top status deleted or withdrawn since, or an imported row naming a
-status the owner may not see, leaves `by_reblogs` null and `statuses` empty (VIS-12). The followers count takes every
-accepted follow of the owner dated in the year, whoever the follower is, as Mastodon's `passive_relationships` does: a
-follow is dated by its acceptance (by its request when it was accepted before Kopje 0.10.0); it is a number and names
-nobody. The top hashtag is a name of the owner's own counted statuses, presented through the hashtag bound
-(`listedTagName`).
+alone (`annualReportOwnSql`): `index`, `show` and `read` act on the owner's reports; another account's year answers as a
+year without a report (404 `Record not found`), and `state` and `generate` read the caller's own year only. A report
+counts the owner's statuses of the year's id range that are not withdrawn (`annualReportCountedSql`), as Mastodon's
+sources read the account's kept statuses. Its top status is chosen among public or unlisted originals with a reply,
+boost or favourite; the report stores its id, and the presenter shows it only when `viewableStatusIds` admits it for the
+owner (R3): otherwise `by_reblogs` is null and `statuses` empty (VIS-12). The followers count takes every accepted
+follow of the owner dated in the year, whoever the follower is, as Mastodon's `passive_relationships` (dated by
+acceptance, or by request when accepted before Kopje 0.10.0); it names nobody. The top hashtag is presented through the
+hashtag bound (`listedTagName`).
 
 ### Collections (R45)
 
 Collections (`src/domain/collections.ts`, `/api/v1/collections`, Mastodon's `Collection` and `CollectionItem`) are a
 local account's lists of accounts it features. A collection is found while its owner is available; otherwise it is not
 found by its id, where Mastodon 4.7.7 answers 403, and is listed nowhere, the owner's list answering 404 as Mastodon's
-does for a suspended account (where a domain block's coverage differs, see
-[mastodon-deviations.md](mastodon-deviations.md)). It is shown to an anonymous viewer and to any account its owner
-neither blocks nor domain-blocks: one the owner blocks gets 403 by its id and `{"collections": []}` for the owner's
-list. The owner's list shows only discoverable collections, but to the owner; a non-discoverable collection is still
-shown by its id. Its items, and the accounts `GET /api/v1/collections/:id` presents with it, are those
-`collectionItemShownSql` admits for the viewer: an unavailable member is left out where Mastodon shows it. An item of a
-remote owner's collection is shown only while the owner lists it (its `uri` set) or to its own member signed in, so a
-local member sees its own row at once and everyone else once the owner lists it, where Mastodon shows an accepted item
-to everyone at once (ID-6, ID-9 in [threat-model.md](threat-model.md)).
+does for a suspended account (domain block coverage: [mastodon-deviations.md](mastodon-deviations.md)). It is shown to
+an anonymous viewer and to any account its owner neither blocks nor domain-blocks: one the owner blocks gets 403 by its
+id and `{"collections": []}` for the owner's list. The owner's list shows only discoverable collections, but to the
+owner; a non-discoverable collection is still shown by its id. Its items, and the accounts `GET /api/v1/collections/:id`
+presents with it, are those `collectionItemShownSql` admits: an unavailable member is left out where Mastodon shows it.
+An item of a remote owner's collection is shown only while the owner lists it (its `uri` set) or to its own member,
+where Mastodon shows an accepted item to everyone at once (ID-6, ID-9 in [threat-model.md](threat-model.md)).
 
-An account may be featured only with its consent (`mayFeatureSql`): its answer to the owner (`featureApprovalSql`) is
-`automatic` or `manual`. A remote account answers by the `canFeature` its actor document states (`missing` while it
-states none), and one that consents is added `pending`, asked with a `FeatureRequest`, and shown only once its server
-accepts (ID-6). A local account a remote owner asks for with a `FeatureRequest` is decided by the same rule while it
-holds no row in that collection: it accepts, and is notified, only while it consents; once accepted, the row is its
-consent, and every later request of that owner for that collection is accepted while the row stands, whatever the rule
-answers then (ID-6, ID-9). Every account answer presents that answer to its viewer as `feature_approval.current_user`
-(`denied` with no viewer), read for each chunk of accounts presented in one statement (`featureApprovalReads`), the
-viewer taken from the Store's judgment of the token, never from the Worker.
+An account may be featured only with its consent (`mayFeatureSql`). A remote account answers by the `canFeature` its
+actor document states, and one that consents is added `pending`, asked with a `FeatureRequest`, and shown only once its
+server accepts (ID-6). A local account a remote owner asks for with a `FeatureRequest` is decided by the same rule while
+it holds no row in that collection; once accepted, the row is its consent, and every later request of that owner for
+that collection is accepted while the row stands, whatever the rule answers then (ID-6, ID-9). Every account answer
+presents the answer to its viewer as `feature_approval.current_user` (`denied` with no viewer), one statement per chunk
+of accounts (`featureApprovalReads`), the viewer taken from the Store's judgment of the token, never from the Worker.
 
-`in_collections` lists the collections holding an item of the viewer, who must be the account asked about, in any state,
-while the collection is found: the items are the viewer's own, so the owner's availability only hides a candidate of the
-window ("Read bounds"), whose cursor is the item's id. A block by a local account revokes its items in the target's
-collections and deletes the target's items in its own, in the block's transaction; a revoked item in a remote target's
-collection sends the account's `Delete` of its authorization to that owner alone. An inbound `Block` changes no item,
-and R45 hides the blocked side's view. A member added is notified `added_to_collection`, and each accepted member of a
-collection whose name, description, sensitivity or tag changes `collection_update`, which replaces its earlier one (R15:
-local recipients only, never the owner itself). Each is presented with its collection and items as R45 shows them to the
-recipient, and is left out when R45 does not show the collection.
+`in_collections` lists the collections holding an item of the viewer, who must be the account asked about, in any
+state, while the collection is found: the items are the viewer's own, so the owner's availability only hides a
+candidate of the window ("Read bounds"), whose cursor is the item's id. A block by a local account revokes its items in
+the target's collections and deletes the target's items in its own, in the block's transaction; a revoked item in a
+remote target's collection sends the account's `Delete` of its authorization to that owner alone. An inbound `Block`
+changes no item; R45 hides the blocked side's view. A member added is notified `added_to_collection`, and each accepted
+member of a collection whose name, description, sensitivity or tag changes `collection_update`, which replaces its
+earlier one (R15: local recipients only, never the owner). Each is presented with its collection and items as R45 shows
+them to the recipient, and left out when R45 does not show the collection.
 
 A local collection's public page (`/collections/:id`) reads it with no viewer, after answering for its owner as the
-owner's profile does (a suspended owner's page is gone), so a non-discoverable collection is served and only its
-accepted, available members are shown; a remote collection's id is not found there.
+owner's profile does, so a non-discoverable collection is served with only its accepted, available members; a remote
+collection's id is not found there.
 
-A status's `tagged_collections` are the collections it tags that R45 shows the viewer, each with the items R45 shows the
-viewer, on an original and a quoted status: a boost presents `[]` and its `reblog` the original's. They are read once a
-chunk of statuses presented (`taggedCollectionsOf` in `collection-presenter.ts`, from the status presenter's `hydrate`),
-a collection several statuses tag once. A collection is shown, and named by a status, only while a status can tag it,
-whatever the viewer (`taggableCollections`):
+A status's `tagged_collections` are the collections it tags that R45 shows the viewer, each with the items R45 shows,
+on an original and a quoted status: a boost presents `[]` and its `reblog` the original's. They are read once a chunk of
+statuses (`taggedCollectionsOf` in `collection-presenter.ts`). A collection is shown, and named by a status, only while
+a status can tag it, whatever the viewer (`taggableCollections`):
 
 - its owner is available, and its name, description and tag are well-formed UTF-8 as stored;
 - a local one is stored as local, its owner is a local account, and its id has the path the collection route takes;
 - a remote one is stored as remote, its id is on its owner's origin and not on the instance's domain, and its name and
   description are within its writer's bounds.
 
-So a restored dump's malformed UTF-8 is presented nowhere, and a restored row no writer would store (a remote row
-under a local id included) is neither shown, listed nor authorized. The writer applies the same rule to a post's links
-and a Note's tags before it takes the first four, so a collection no surface shows takes no slot; one that stops being
-available after the post is written is left out when read. No public page presents them: the status page and its
-thread, the profile's tabs and pins, the hashtag page, the interact handoff, oEmbed and the `/authorize_interaction`
-result present `[]`.
+So a restored row no writer would store (malformed UTF-8, a remote row under a local id) is neither shown, listed nor
+authorized. The writer applies the same rule to a post's links and a Note's tags before it takes the first four, so a
+collection no surface shows takes no slot. No public page presents them (they present `[]`).
 
-A local collection's id is built from its owner's stored actor id, `<actor id>/collections/<id>`, by one function
-(`localCollectionUri`) for every surface that names it (the API's `uri` and `tagged_collections`, the Note's tag, the
-collection's documents, the owner's `featured_collections`, the activities and the page's alternate); it is none where
-the account presenter shows no actor id either. None compares it with the request's host or the configured one, so a
-collection's id resolves exactly when its owner's actor id does: an account whose actor id does not (restored
-inconsistently, or kept from an earlier domain) has collections no more and no less reachable than itself, and the API
-creates and updates its collections as any owner's. The owner's `featured_collections` lists its local collections
-alone, under its stored actor id, wherever the actor route serves the owner. A link, a Note's tag, a Flag's object and a
-search with `resolve=true` name a collection through one resolver (`namedCollection`): a local collection by its id
-exactly as the surfaces emit it, or, over http or https on the instance's domain, by an address whose GET serves it as
-the routes read it (`servedCollectionAddress`), never by the author's actor id or the request's host; any other URL on
+A local collection's id is `<actor id>/collections/<id>` from its owner's stored actor id, built by `localCollectionUri`
+for every surface that names it; it is none where the account presenter shows no actor id either. Nothing compares it
+with the request's host or the configured one, so a collection's id resolves exactly when its owner's actor id does. The
+owner's `featured_collections` lists its local collections alone, under its stored actor id. A link, a Note's tag, a
+Flag's object and a search with `resolve=true` name a collection through one resolver (`namedCollection`): a local
+collection by its id exactly as the surfaces emit it, or, over http or https on the instance's domain, by an address
+whose GET serves it (`servedCollectionAddress`), never by the author's actor id or the request's host; any other URL on
 that domain names none. It decides before any caller's filter, so a URL that names a local collection names no remote
-one, and tags nothing when no status can tag that collection. No function that decides or looks up a local collection
-takes a request's origin: the instance's domain is a value only `configuredDomain` makes.
+one. No function that decides or looks up a local collection takes a request's origin: the instance's domain is a value
+only `configuredDomain` makes.
 
-A local status's ActivityPub forms name each collection it tags that a status can tag (`taggableCollections`, as the API
-decides it before R45) by its id alone, so no collection's name, description or members travel in the post's activities.
-That bounds the wire's content, not who learns of the collection: its id names the owner, and a fetch of it is judged by
-R45 for the fetcher, so a server whose user the owner blocks may still read it with another key (its instance actor's,
-unless the owner blocks that account or its domain), or show a copy it holds to that user.
+A local status's ActivityPub forms name each collection it tags that a status can tag by its id alone, so no
+collection's name, description or members travel in the post's activities. That bounds the wire's content, not who
+learns of the collection: a fetch of the id is judged by R45 for the fetcher, so a server whose user the owner blocks may
+still read it with another key, or show a copy it holds to that user.
 
 A local account's collections are served over ActivityPub (FEP-7aa9, `src/domain/collection-documents.ts`): the
 `featured_collections` collection and its pages, a `FeaturedCollection`, a `FeaturedItem` and a member's
 `FeatureAuthorization`. Each reads R45 with the fetcher as its viewer: the remote account whose stored key the request's
 signature names by its `keyId` (unverified, since every document is also served unsigned and naming a key only narrows
-the answer), else none. Each document is not found to a fetcher the collection's owner blocks or domain-blocks, and a
-document other than an authorization also while its owner is unavailable. An authorization is served while the
-collection's owner is unavailable, where Mastodon 4.7.7 answers 404 ([mastodon-deviations.md](mastodon-deviations.md),
-Collections); it is also not found to a fetcher its member blocks or domain-blocks, and exists only while its item is
-accepted and its member local and available. Every
-member list and count the documents give, embedded copies included, holds the accepted items whose member is available,
-so a suspended member is in none of them and its `FeaturedItem` is not found. A non-discoverable collection is served:
-`discoverable` governs listings only. Each change of a local collection is sent, signed by its owner, to the owner's
-followers and the collection's pending and accepted remote members (R23: an `Update` is content, an `Add` or `Remove`
-other): its `Add`, `Update` and `Remove`, and the `Add` and `Remove` of an item, the `Remove` also to the item's member,
-and recorded too when a member revokes its item or a block takes it out. A block's `Remove` goes to the members from the
-block on and to the owner's followers as a collection job reads them after it (as Mastodon's
-`CollectionRawDistributionWorker`), after the item's `Add` in every lane. Its `Add` and `Update` embed the same
-projection; a suspension sends nothing.
+the answer), else none. Each document is not found to a fetcher the owner blocks or domain-blocks, and a document other
+than an authorization also while its owner is unavailable. An authorization is served while the owner is unavailable,
+where Mastodon 4.7.7 answers 404 ([mastodon-deviations.md](mastodon-deviations.md), Collections); it is also not found
+to a fetcher its member blocks or domain-blocks, and exists only while its item is accepted and its member local and
+available. Every member list and count, embedded copies included, holds the accepted items whose member is available,
+so a suspended member is in none of them and its `FeaturedItem` is not found. `discoverable` governs listings only.
+Each change of a local collection is sent, signed by its owner, to the owner's followers and the collection's pending
+and accepted remote members (R23: an `Update` is content, an `Add` or `Remove` other): its `Add`, `Update` and `Remove`,
+and an item's `Add` and `Remove`, the `Remove` also to the item's member, recorded too when a member revokes its item or
+a block takes it out. A block's `Remove` goes to the members from the block on and to the owner's followers as a
+collection job reads them after it (as Mastodon's `CollectionRawDistributionWorker`), after the item's `Add` in every
+lane. Its `Add` and `Update` embed the same projection; a suspension sends nothing.
 
 ## Filters
 
-A viewer's filters (`src/domain/filters.ts`, Mastodon's `CustomFilter`) are applied after the rules above, to what that
-viewer is shown and to nobody else's reads. They are not a visibility rule and are not in `audience.ts`: a read first
-selects what the rules let the viewer see, and the presenter then reports, in each status's `filtered`, every active
-(unexpired) filter of the viewer that matches it, whatever its context and action (`warn`, `hide`, `blur`), as
-Mastodon's `StatusRelationshipsPresenter` does; a boost and its original report the same. Nothing is removed on the
-server: the client decides by context, so pages and cursors are those of the read. A filter matches a status by a
-keyword in its spoiler text, text (a remote status's lines as Mastodon's `PlainTextFormatter` extracts them), poll
-choices or media descriptions (of the original, for a boost), with `whole_word` as Mastodon's regex reads it, or by a
-status it names (the status or, for a boost, its original). A filter status can be added only for a status the viewer
-may view (`canView`); one they may not view is refused as a missing one is, and a filter status is listed by its ids
-alone, whatever the viewer may see of it later. `test/policy-filters.test.ts` checks the endpoints on generated worlds
-against a model of the matching. Matching is bounded per status and per response (VIS-18 in
+A viewer's filters (`src/domain/filters.ts`, Mastodon's `CustomFilter`) are not a visibility rule and are not in
+`audience.ts`: a read first selects what the rules let the viewer see, and the presenter then reports, in each status's
+`filtered`, every active filter of the viewer that matches it, whatever its context and action, as Mastodon's
+`StatusRelationshipsPresenter` does; a boost and its original report the same. Nothing is removed on the server, so
+pages and cursors are those of the read. A filter matches by a keyword in the spoiler text, text (a remote status's
+lines as Mastodon's `PlainTextFormatter` extracts them), poll choices or media descriptions (of the original, for a
+boost), with `whole_word` as Mastodon's regex reads it, or by a status it names (the status or, for a boost, its
+original). A filter status can be added only for a status the viewer may view (`canView`; otherwise refused as a missing
+one), and is listed by its ids alone. Matching is bounded per status and per response (VIS-18 in
 [threat-model.md](threat-model.md); [mastodon-deviations.md](mastodon-deviations.md), "Filters").
 
 ## Outbound recipients
 
 `recipientsFor(db, signer, activity, audience)` decides whom an activity of a local account reaches (R23), and
-`addresses(db, kind, signer, x)` whether it names an addressed account (R22). Both read the activity's kind,
-`outboundKind(activity)`:
+`addresses(db, kind, signer, x)` whether it names an addressed account (R22). Both read `outboundKind(activity)`:
 
 | Kind       | Activities                                                                                           | Followers                                                                                | Addressed accounts                                                         |
 | ---------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
@@ -744,45 +706,42 @@ against a model of the matching. Matching is bounded per status and per response
 
 A retraction also reaches every inbox that received what it withdraws, or may still: the receipts of its status, and
 the delivery rows and unexpanded targets of earlier activities about it (`receiversOf` in `deliveries.ts`). So a
-`Delete` reaches a follower who has left or been blocked since, and the `Undo` of a boost names and reaches the
-original's author even when the booster blocks them or their domain (its `Announce` left them out).
+`Delete` reaches a follower who has left or been blocked since, and the `Undo` of a boost reaches the original's author
+even when the booster blocks them or their domain.
 
 A `Flag` (a forwarded report, kind other) is addressed to the accounts `reportForwardees` gives, as Mastodon's
 `ReportService` chooses them: the reported remote account when its domain is among `forward_to_domains` (by default its
 own), and the remote accounts on those domains that the reported statuses reply to, less any whose inbox is one of the
 reported account's. It is the one activity signed by the instance actor rather than its lane's account (DATA-7).
 
-The rule for activities that are neither content nor retractions is Mastodon 4.5's: none of them is filtered by
-block or domain block. `FavouriteService`, `FollowService`, `BlockService` and `RejectFollowService` send to the
-account's inbox, and `ActivityPub::UpdateDistributionWorker` sends a profile `Update` to `followers.inboxes`
-(`AccountReachFinder`). A domain block instead ends the follows with the domain (`AfterBlockDomainFromAccountService`,
-the cleanup in `blocks.ts`); until the cleanup reaches a follower there, it is sent profile changes but no content.
+Kind other follows Mastodon 4.5: none of it is filtered by block or domain block (`FavouriteService`, `FollowService`,
+`BlockService` and `RejectFollowService` send to the account's inbox, and `ActivityPub::UpdateDistributionWorker` a
+profile `Update` to `followers.inboxes`). A domain block instead ends the follows with the domain (the cleanup in
+`blocks.ts`, Mastodon's `AfterBlockDomainFromAccountService`); until the cleanup reaches a follower there, it is sent
+profile changes but no content.
 
 `audienceTargets` turns the recipients into targets: followers and accounts named in `to` or `cc` by shared inbox,
 a silent recipient of an addressed activity by a copy of its own at its personal inbox (VIS-2), and the recipient of
 an activity without `to` by shared inbox, else personal inbox (R38's severing `Reject` by personal inbox alone, its
 `personalInbox` option). A follower's or poll voter's inbox is its shared inbox, else its personal one, chosen first
-and then read only when it is text of 1 to 4,096 UTF-8 bytes without NUL (`reachInboxSql`), whether the activity's
-targets are read at once or a retraction stages them in steps (as a block's collection `Remove`s stage followers);
-outside it the recipient is returned with no inbox and reaches nothing. Kopje stores at most 2,048 bytes of an actor
-document's inbox, so only an import or an older release holds such a value. No other SQL turns follows into inboxes or
-reads an account's shared inbox (the architecture test below). The signed `Delete` of a public or unlisted status is
-addressed to Public alone, so its targets follow the `to` and `cc` its unsigned form would have, which its envelope
-records (`addressing`) and staging reads as `stagedAddressing` validates them: it reaches the same inboxes with the same
-personal copies, each the signed body unchanged, which names nobody (VIS-2's exception and VIS-3 in
-[threat-model.md](threat-model.md)).
+and then read only when it is text of 1 to 4,096 UTF-8 bytes without NUL (`reachInboxSql`), whether the targets are read
+at once or a retraction stages them in steps; outside it the recipient is returned with no inbox and reaches nothing.
+Kopje stores at most 2,048 bytes of an actor document's inbox, so only an import or an older release holds such a value.
+No other SQL turns follows into inboxes or reads an account's shared inbox (the architecture test). The signed `Delete`
+of a public or unlisted status is addressed to Public alone, so its targets follow the `to` and `cc` its unsigned form
+would have, which its envelope records (`addressing`) and staging reads as `stagedAddressing` validates them: the same
+inboxes with the same personal copies, each the signed body unchanged, which names nobody (VIS-2's exception and VIS-3
+in [threat-model.md](threat-model.md)).
 
 A remote author's proven `Delete` of a public or unlisted original that local accounts boosted or quoted is forwarded
-through each of them (VIS-3 in [threat-model.md](threat-model.md), with its gaps): its audience names only the owner's
-references, which `shareReaches`' rule resolves when the forward is staged (one at a time, RES-6 in
-[threat-model.md](threat-model.md)): its boost and its public, unlisted or private quoting statuses (`Audience.shares`)
-into the owner's followers, by shared inbox, and every inbox that received each or may (`receiversOf`); its direct or
-limited quoting statuses (`Audience.receiptShares`) into the inboxes the quote was delivered to alone (`receiptsOf`),
-so no server that never received such a quote learns of it. The forwarded activity is the remote author's, so its
-`to` never decides a target: no account it names is addressed and nobody gets a personal copy. It is a retraction, so
-`recipientsFor` leaves out no follower and the send-time check never drops it. A direct or limited boost (a converted
-one) is no member: its booster's followers may not see it, so it forwards nothing. A withdrawn quoting status is no
-member either.
+through each of them (VIS-3, with its gaps): its audience names only the owner's references, which `shareReaches`
+resolves when the forward is staged (one at a time, RES-6): its boost and its public, unlisted or private quoting
+statuses (`Audience.shares`) into the owner's followers, by shared inbox, and every inbox that received each or may
+(`receiversOf`); its direct or limited quoting statuses (`Audience.receiptShares`) into the inboxes the quote was
+delivered to alone (`receiptsOf`), so no server that never received such a quote learns of it. The forwarded activity
+is the remote author's, so its `to` never decides a target: no account it names is addressed and nobody gets a personal
+copy. It is a retraction, so `recipientsFor` leaves out no follower and the send-time check never drops it. A direct or
+limited boost (a converted one) and a withdrawn quoting status forward nothing.
 
 ### Instance domain blocks (R38, VIS-30)
 
