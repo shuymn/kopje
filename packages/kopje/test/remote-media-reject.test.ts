@@ -28,10 +28,7 @@ import {
 } from "./remote-media-helpers";
 import { byText } from "./sort";
 
-// R38 reject_media in the cache of remote media (domain/remote-media.ts slotEligibleSql, audience.ts
-// mediaRejectedSql; Mastodon's DomainBlock.reject_media?): a domain whose rule has reject_media gets nothing enqueued,
-// claimed or recorded, and the validity walk retires what is cached of it. Each refusal has a control on another
-// domain that the same call serves.
+// R38; Mastodon's DomainBlock.reject_media?. Each refusal has a control on another domain that the same call serves.
 
 const CAP = 4 * 1024 * 1024 * 1024;
 let tokens = 0;
@@ -43,14 +40,12 @@ const stored = storedOutcome(10);
 
 const rejectMedia = (w: MediaWorld, domain: string) => blockDomain(w.t.store, domain, "noop", { rejectMedia: true });
 
-// Every slot claimed and stored, so the walk has files to retire.
 async function storeAll(w: MediaWorld): Promise<void> {
   for (const c of (await claim(w)).claims) {
     expect(await record(w, c, stored), c.url).toEqual({ held: true });
   }
 }
 
-// The slots by owner (an account or attachment id) or, for an emoji, its domain, with whether each holds a file.
 async function slotsOf(w: MediaWorld): Promise<string[]> {
   const rows = await sql<{ kind: string; who: string; url: string; token: string | null }>(
     w.t.store,
@@ -88,7 +83,7 @@ describe("reject_media (R38) in the remote media cache", () => {
     expect(await slotsOf(w)).toHaveLength(2);
     await rejectMedia(w, "later.example");
     await w.change(account.id, { avatar: account.avatar, header: null });
-    // The status writer's sync of the same row (remote-statuses.ts writeMedia).
+    // remote-statuses.ts writeMedia.
     await w.db((d) => syncAttachmentFiles(d, media, w.clock.now));
     expect(await slotsOf(w)).toEqual([]);
     expect((await w.objects()).map((o) => o.state)).toEqual(["doomed", "doomed"]);
@@ -110,11 +105,10 @@ describe("reject_media (R38) in the remote media cache", () => {
       rejectedPost.status,
       keptPost.status,
     );
-    // What the writers enqueued is gone, so only the backfill enqueues.
+    // So only the backfill enqueues.
     await sql(w.t.store, "DELETE FROM remote_media");
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = 0");
     await rejectMedia(w, "rejected.example");
-    // Every slot seen after a round: the next round's validity walk would retire one enqueued in error.
     const seen = new Set<string>();
     for (let round = 0; round < 4; round++) {
       await maintain(w);
@@ -140,14 +134,12 @@ describe("reject_media (R38) in the remote media cache", () => {
     await noteEmoji(w, snapshot("https://files.example/e/d.png"), "during.example");
     await rejectMedia(w, "early.example");
     const claimed = await claim(w);
-    // The early domain's slot is dropped at the claim; the others are claimed.
     expect(claimed.dropped).toBe(1);
     expect(claimed.claims.map((c) => c.url).toSorted()).toEqual(
       [during.avatar, kept.avatar, "https://files.example/e/d.png"].toSorted(byText),
     );
     expect((await w.slots()).some((s) => s.owner_id === early.id)).toBe(false);
-    // A block committed after the claim: the fence refuses the admission and the record of its domain's slots (the
-    // profile image by its account, the emoji by its slot's domain), and the object is doomed.
+    // The fence refuses the admission and the record of its domain's slots.
     await rejectMedia(w, "during.example");
     for (const c of claimed.claims) {
       const ours = c.url !== kept.avatar;
@@ -171,7 +163,6 @@ describe("reject_media (R38) in the remote media cache", () => {
     const during = await w.remote({}, "during.example");
     const kept = await w.remote({});
     w.serve(kept.avatar!, PNG);
-    // The round holds the fetch of the during domain's avatar until the block has committed.
     const reached = deferred();
     const release = deferred();
     w.serve(during.avatar!, async () => {
@@ -193,7 +184,6 @@ describe("reject_media (R38) in the remote media cache", () => {
     const doomed = objects.filter((o) => o.state === "doomed");
     expect(doomed).toHaveLength(1);
     expect(objects.filter((o) => o.state === "stored")).toHaveLength(1);
-    // No key of the refused claim was written; its reservation stays charged as doomed until its deletion.
     expect(await env.MEDIA.list({ prefix: `remote/${doomed[0]!.token}/` })).toMatchObject({ objects: [] });
     expect((await w.usage()).doomed).toBe(doomed[0]!.charge);
     await w.exact();
@@ -202,8 +192,8 @@ describe("reject_media (R38) in the remote media cache", () => {
   it("judges an account by its stored domain alone, not by its actor host", async () => {
     const w = await mediaWorld();
     await backfillDone(w);
-    // Mastodon's DomainBlock.reject_media?(account.domain): reject_media by the stored domain only (a rule naming only
-    // the actor host leaves the media cached), while suspend coverage reads the actor host too.
+    // Mastodon's DomainBlock.reject_media?(account.domain): by the stored domain only, while suspend coverage reads the
+    // actor host too.
     await blockDomain(w.t.store, "allowed.example.org", "noop");
     await rejectMedia(w, "example.org");
     await rejectMedia(w, "media.example");
@@ -230,10 +220,8 @@ describe("reject_media (R38) in the remote media cache", () => {
     expect(owners.filter((id) => id === byHost.id)).toHaveLength(2);
     expect(owners).not.toContain(byDomain.id);
     expect(await slotsOf(w)).toContain("emoji allowed.example.org https://files.example/e/x.png stored");
-    // The account's stored domain changes and the walk follows it.
     await sql(w.t.store, "UPDATE accounts SET domain = 'rejected.example' WHERE id = ?1", byHost.id);
     expect((await maintain(w)).counts.retired).toBe(2);
-    // Suspend coverage still reads the actor host: a suspend of it makes the account unavailable.
     await blockDomain(w.t.store, "social.example.org", "suspend");
     expect((await maintain(w)).counts.retired).toBe(2);
     expect(await sql(w.t.store, "SELECT count(*) AS n FROM remote_media WHERE account_id = ?1", exempt.id)).toEqual([
@@ -268,8 +256,7 @@ describe("reject_media (R38) in the remote media cache", () => {
     const other = await w.remote({}, "other.example");
     await w.remote({}, "b.other.example");
     await storeAll(w);
-    // The child first: a create under a stricter ruling block is refused (DomainBlock#stricter_than?), but a parent
-    // block may come later, or gain reject_media by an update.
+    // A create under a stricter ruling block is refused (DomainBlock#stricter_than?), but a parent block may come later.
     await blockDomain(w.t.store, "a.parent.example", "noop");
     await rejectMedia(w, "parent.example");
     await blockDomain(w.t.store, "other.example", "noop");
@@ -301,8 +288,7 @@ describe("reject_media (R38) in the remote media cache", () => {
     async () => {
       const w = await mediaWorld();
       await backfillDone(w);
-      // The deepest walk: a host past MAX_BLOCK_LABELS labels whose only block is its 2-label suffix, a noop without
-      // reject_media, so every suffix of 2 to MAX_BLOCK_LABELS labels is sought and the slot stays eligible.
+      // The deepest walk: every suffix of 2 to MAX_BLOCK_LABELS labels is sought.
       const deep = [...Array.from({ length: MAX_BLOCK_LABELS + 2 }, (_, i) => `l${i}`), "far", "example"].join(".");
       const accounts = async (n: number) => {
         for (let i = 0; i < n; i++) {
@@ -311,8 +297,7 @@ describe("reject_media (R38) in the remote media cache", () => {
       };
       await accounts(10);
       await blockDomain(w.t.store, "far.example", "noop");
-      // A block with reject_media of an unrelated domain, so the rule's guard (audience.ts REJECT_MEDIA_BLOCKS_SQL)
-      // lets every slot walk.
+      // So the rule's guard (audience.ts REJECT_MEDIA_BLOCKS_SQL) lets every slot walk.
       await rejectMedia(w, "unrelated.example");
       const capture = async () => {
         const { result, plans } = await plannedRun(
@@ -334,7 +319,6 @@ describe("reject_media (R38) in the remote media cache", () => {
         capture,
         grow: async () => {
           await accounts(VALIDITY_WALK + 40);
-          // Blocks of other domains, half with reject_media, none on any suffix of the walked host.
           await sql(
             w.t.store,
             `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
@@ -343,15 +327,11 @@ describe("reject_media (R38) in the remote media cache", () => {
           );
         },
       });
-      // Before growth the walk reads all 10 slots and wraps; after it, past its cap, it reads VALIDITY_WALK of them, each
-      // at the deepest walk, and continues after the last it read.
       expect([before.ids.length, after.ids.length]).toEqual([10, VALIDITY_WALK + 50]);
       expect(before.cursor).toBe("0");
       expect(after.cursor).toBe(String(after.ids[VALIDITY_WALK - 1]));
       for (const { plan } of [before, after]) {
-        // The rule walks seek by domain; the only scans of the blocks are the guards, each an EXISTS over a partial
-        // index: availability's of the suspend blocks and the rule's of the reject_media blocks (audience.ts
-        // SUSPEND_BLOCKS_SQL, REJECT_MEDIA_BLOCKS_SQL).
+        // The only scans of the blocks are the guards (SUSPEND_BLOCKS_SQL, REJECT_MEDIA_BLOCKS_SQL), each over a partial index.
         expect(scansOf(plan, ["pn", "pr"]), plan.join("\n")).toEqual([]);
         const scans = scansOf(plan, ["instance_domain_blocks"]);
         expect(
@@ -363,9 +343,7 @@ describe("reject_media (R38) in the remote media cache", () => {
           plan.join("\n"),
         ).toBe(true);
       }
-      // Rows read grow with the slots walked, not with the blocks.
       expect(after.rows / VALIDITY_WALK).toBeLessThanOrEqual(before.rows / 10 + 1);
-      // The next round walks the remaining 50 and wraps.
       expect((await maintain(w)).counts.retired).toBe(0);
       expect(await sql(w.t.store, "SELECT value FROM kopje_state WHERE name = 'remote_media_walk'")).toEqual([
         { value: "0" },
@@ -373,15 +351,12 @@ describe("reject_media (R38) in the remote media cache", () => {
       await w.exact();
     },
   );
-  // RES-7, MEDIA-7: without a block with reject_media, the rule's guard (audience.ts REJECT_MEDIA_BLOCKS_SQL) keeps the
-  // validity walk from reading any block for the rule. The accounts' stored domain, the deepest walk, has a noop block
-  // on its suffix, which the rule's walk would read for every slot; the round reads as many rows with it as without it,
-  // before and after 3,000 other noop blocks under stale statistics.
+  // RES-7, MEDIA-7.
   it("reads no block for the rule's walk while no block has reject_media, after ANALYZE and growth", async () => {
     const w = await mediaWorld();
     await backfillDone(w);
     const deep = [...Array.from({ length: MAX_BLOCK_LABELS + 2 }, (_, i) => `l${i}`), "far", "example"].join(".");
-    // Each avatar on another host, so the slot's own host coverage (slotEligibleSql) reads no block of the suffix.
+    // So the slot's own host coverage (slotEligibleSql) reads no block of the suffix.
     for (let i = 0; i < 10; i++) {
       await w.remote({ avatar: `https://files.example/a/deep${i}.png`, header: null }, deep);
     }

@@ -18,9 +18,7 @@ import { sql } from "./api-helpers";
 import { BUILD, deferred, migratedStore, rejectionOf } from "./helpers";
 import { bucketWith, GIF, mediaWorld, type MediaWorld, settle } from "./remote-media-helpers";
 
-// The cache's maintenance through the production round (federation/remote-media.ts): the Store's calls, the media
-// bucket and the sink, on one clock the Store reads too (Date, faked; timers stay real), with explicit barriers where
-// an R2 call is held while the Store moves on. Each test checks what R2 holds and that the usage row is exact.
+// One clock the Store reads too (Date, faked; timers stay real), with explicit barriers where an R2 call is held.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -31,13 +29,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// The round's clock and the Store's, moved together.
 function at(w: MediaWorld, ms: number): void {
   w.clock.now = ms;
   vi.setSystemTime(ms);
 }
 
-// n remote accounts whose avatars (animated GIFs: a full file and a still each) the round caches.
 async function cached(w: MediaWorld, n: number) {
   const accounts = [];
   for (let i = 0; i < n; i++) {
@@ -71,7 +67,6 @@ const validation = async (w: MediaWorld) => {
   return row === undefined ? null : (JSON.parse(row.value) as { cursor: string; failures?: number });
 };
 
-// The Store stub with `method` failing on its `n`th call (from 0).
 function failingOn(store: StoreStub, method: string, n: number) {
   let calls = 0;
   return new Proxy(store, {
@@ -89,7 +84,6 @@ function failingOn(store: StoreStub, method: string, n: number) {
   });
 }
 
-// The Store stub with each named call taking `ms` of the round's time before it runs.
 function slowStore(w: MediaWorld, delays: Record<string, number>) {
   return new Proxy(w.t.store, {
     get: (target, key) => {
@@ -104,7 +98,6 @@ function slowStore(w: MediaWorld, delays: Record<string, number>) {
   });
 }
 
-// The Store stub with `method` held until `gate` opens, `held` resolving once it is reached.
 function heldStore(store: StoreStub, method: string, gate: Promise<void>, held: () => void) {
   return new Proxy(store, {
     get: (target, key) => {
@@ -166,7 +159,7 @@ describe("deletion through the round", () => {
       gate.resolve();
       await settle(() => outstandingRemoteMediaCalls() === 0);
     }
-    // The delete landed after the round gave it up: R2 is empty, the ledger still charges it.
+    // The delete landed after the round gave it up.
     expect(await inBucket(tokens[0]!)).toBe(0);
     expect(await w.objects()).toMatchObject([{ state: "doomed", delete_attempts: 1 }]);
     at(w, w.clock.now + 5 * 60 * 1000);
@@ -188,7 +181,6 @@ describe("deletion through the round", () => {
     let out: Awaited<typeof round> | undefined;
     try {
       await reached.promise;
-      // The delete is done and the confirmation not yet run: R2 holds nothing, the ledger still charges it.
       expect(await inBucket(tokens[0]!)).toBe(0);
       expect(await w.objects()).toMatchObject([{ token: tokens[0], state: "doomed", delete_attempts: 0 }]);
       expect(await w.usage()).toEqual(charged);
@@ -230,15 +222,12 @@ describe("deletion through the round", () => {
       });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      // The stuck one and another fail together.
       await w.change(await accountOf(stuck), { avatar: null, header: null });
       await w.change(await accountOf(withIt), { avatar: null, header: null });
       expect((await w.round({ bucket })).deleted).toBe(0);
-      // A deletion doomed later goes at once, in its own group.
       await w.change(await accountOf(later), { avatar: null, header: null });
       expect((await w.round({ bucket })).deleted).toBe(1);
       expect(await inBucket(later)).toBe(0);
-      // The two are retried in ever smaller groups until they part; then the other goes.
       for (let i = 0; i <= DELETE_SPLITS && (await inBucket(withIt)) > 0; i++) {
         at(w, w.clock.now + DELETE_BACKOFF_MAX_MS);
         await w.round({ bucket });
@@ -254,8 +243,7 @@ describe("deletion through the round", () => {
 });
 
 describe("the orphan sweep through the round", () => {
-  // Two deletion groups and a due sweep with an orphan, every call slow within its budget: the sweep's time is kept
-  // from the deletions, and its page is checkpointed only after its delete.
+  // Every call slow within its budget.
   async function world(kept = 0) {
     const w = await mediaWorld();
     const { accounts, tokens: all } = await cached(w, 2 + kept);
@@ -272,10 +260,10 @@ describe("the orphan sweep through the round", () => {
     await sql(w.t.store, "UPDATE remote_media_objects SET delete_attempts = 1 WHERE token = ?", retried);
     const orphan = "O".repeat(43);
     await env.MEDIA.put(`remote/${orphan}/full`, GIF);
-    // A day past the orphan's upload (R2's clock), and the hourly sweep due.
+    // R2's clock.
     at(w, vi.getRealSystemTime() + 2 * 24 * 60 * 60 * 1000);
     const ours = [...all, orphan];
-    // Our keys only (the bucket is shared), as a first page with a next one to come.
+    // The bucket is shared.
     const list = async (options: R2ListOptions) => {
       const { cursor: _cursor, ...first } = options;
       const listed = await env.MEDIA.list(first);
@@ -345,7 +333,6 @@ describe("the orphan sweep through the round", () => {
     }
     expect(await env.MEDIA.head(`remote/${orphan}/full`)).not.toBeNull();
     expect((await sweepState()).cursor).toBe(before.cursor);
-    // Within the hour the sweep is not attempted again.
     expect((await w.round({ bucket: () => bucket(false), store: () => store })).orphans).toBe(0);
     at(w, w.clock.now + 60 * 60 * 1000);
     const next = await w.round({ bucket: () => bucket(false), store: () => store });
@@ -364,11 +351,9 @@ describe("the orphan sweep through the round", () => {
     try {
       const cursor = (await sweepState()).cursor;
       for (let hour = 0; hour < 2; hour++) {
-        // The sweep's round: it fails, and its cursor stays.
         const swept = await w.round({ bucket: () => bucket(true), store: () => store });
         expect(swept.orphans).toBe(0);
         expect((await sweepState()).cursor).toBe(cursor);
-        // The next round has the whole allocation for the others.
         at(w, w.clock.now + 5 * 60 * 1000);
         const other = await w.round({ bucket: () => bucket(true), store: () => store });
         if (hour === 0) {
@@ -426,7 +411,6 @@ describe("a late put through the round", () => {
         gate.resolve();
         await settle(() => outstandingRemoteMediaCalls() === 0);
       }
-      // The held put has landed.
       const key = `remote/${token}/${variant}`;
       expect(await env.MEDIA.head(key)).not.toBeNull();
       w.serve(account.avatar!, () => new Response("gone", { status: 404 }));
@@ -473,9 +457,8 @@ describe("PITR validation through the round", () => {
     await markRestore(w, restoredAt);
     try {
       at(w, restoredAt + REMOTE_SETTLE_MS);
-      // Each head takes 4,375 ms of the round's time, within its budget: after four objects (35 s) a fifth would fit
-      // the maintenance allocation (45 s) but not before the record's own budget (40 s), so it is not started, and
-      // the four are recorded.
+      // After four objects (35 s) a fifth would fit the maintenance allocation (45 s) but not before the record's own budget
+      // (40 s).
       const bucket = () =>
         bucketWith({
           head: async (_key, real) => {
@@ -501,7 +484,6 @@ describe("PITR validation through the round", () => {
     const w = await mediaWorld();
     const { accounts, tokens } = await cached(w, 2);
     const [stuck, next] = tokens as [string, string];
-    // Its file is fetched again once it is handled as missing; here the fetch fails, so the walk sees only the other.
     const [owner] = await sql<{ owner_id: string }>(
       w.t.store,
       "SELECT owner_id FROM remote_media WHERE token = ?",
@@ -522,7 +504,6 @@ describe("PITR validation through the round", () => {
         expect((await w.round({ bucket })).validated).toBe(0);
         expect(await validation(w)).toMatchObject({ cursor: "", failures: i });
       }
-      // The last failure handles it as missing: doomed, its slot fetched again; the walk goes on past it.
       await w.round({ bucket });
       expect((await w.objects()).find((o) => o.token === stuck)).toMatchObject({ state: "doomed" });
       expect(await validation(w)).toMatchObject({ cursor: stuck, failures: 0 });
@@ -577,7 +558,6 @@ describe("PITR validation through the round", () => {
     let out: Awaited<typeof round> | undefined;
     try {
       await held.promise;
-      // A restore to the bookmark while the delete is held: the rows as they were, the account's avatar too.
       await rewind();
     } finally {
       gate.resolve();
@@ -587,7 +567,6 @@ describe("PITR validation through the round", () => {
     await markRestore(w, restoredAt);
     try {
       expect(out.deleted).toBe(0);
-      // The delete removed the files of an object the restored ledger shows stored.
       expect(await inBucket(tokens[0]!)).toBe(0);
       expect(await w.objects()).toMatchObject([{ token: tokens[0], state: "stored" }]);
       expect((await w.round()).status).toBe("settling");
@@ -618,7 +597,6 @@ describe("walks across rounds", () => {
 				'https://files.example/b/' || i || '.png' FROM n`,
       count,
     );
-    // A URL refused every time (http) among them: never a slot, never in the way.
     await sql(
       w.t.store,
       "UPDATE accounts SET avatar_url = 'http://files.example/x.png' WHERE id = ?",
@@ -633,7 +611,6 @@ describe("walks across rounds", () => {
     await w.round();
     const first = await backfill();
     expect(first.done).toBe(false);
-    // Between the chunks: a processed account changes its avatar, and a new account arrives through its storing branch.
     const processed = `69${String(count).padStart(16, "0")}`;
     await w.change(processed, { avatar: "https://files.example/changed.png", header: null });
     const arrived = await w.remote();
@@ -659,7 +636,6 @@ describe("walks across rounds", () => {
   it("reports no drift for writes between the audit chunks", async () => {
     const w = await mediaWorld();
     const count = AUDIT_CHUNK + 20;
-    // Stored objects past one audit chunk, each an account's avatar.
     await sql(
       w.t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -681,7 +657,6 @@ describe("walks across rounds", () => {
 			SELECT token, id, 'stored', 100, 'avatar', 'image/png', 1, 1 FROM remote_media WHERE token IS NOT NULL`,
     );
     await sql(w.t.store, "UPDATE remote_media_usage SET bytes = bytes + ? WHERE id = 1", 100 * count);
-    // Accounts the backfill would enqueue are done: only the audit walks.
     await sql(
       w.t.store,
       `INSERT INTO kopje_state (name, value) VALUES ('remote_media_backfill', '{"v":1,"cursor":"000000000000000000","done":true}')
@@ -690,8 +665,6 @@ describe("walks across rounds", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await w.round();
-      // Between the chunks: an object the audit already counted is doomed and deleted, and one it has not yet counted
-      // too; a new claim reserves another.
       await w.change(`68${String(1).padStart(16, "0")}`, { avatar: null, header: null });
       await w.change(`68${String(count).padStart(16, "0")}`, { avatar: null, header: null });
       const fresh = await w.remote();

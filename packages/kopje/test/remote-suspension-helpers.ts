@@ -8,14 +8,12 @@ import { NOW } from "./app-helpers";
 import { storeReceive, writtenBy } from "./inbox-store-helpers";
 import { community } from "./status-helpers";
 
-// Remote suspension through the Mastodon admin API, for the suites of R38 (remote-suspension*.test.ts): the admin
-// world, the action and unsuspension, the remote job's rounds, and inbound activities through the Store's inbox.
+// R38.
 
 const OWNER = "owner@example.com";
 const ADMIN_SCOPES = "read write admin:read admin:write";
 export const ORIGIN = "https://kopje.test";
 
-// The owner (the OAuth admin) and four local accounts, each signed in; `admin` is the owner's admin token.
 export async function world(overrides: Record<string, unknown> = {}) {
   const h = await community(["owner", "alice", "bob", "carol", "dan"], "read write follow", {}, overrides);
   await setSetting(h.store, "admin_email", OWNER);
@@ -57,7 +55,7 @@ export const jobs = (store: StoreStub) =>
     "SELECT kind, subject, mode, phase, cursor FROM remote_moderation_jobs ORDER BY id",
   );
 
-// One round of the remote jobs in its own transaction, as runModerationJobs runs it; with the rows it wrote.
+// As runModerationJobs runs it.
 export async function round(
   store: StoreStub,
   after = "0",
@@ -66,7 +64,6 @@ export async function round(
   return ran === null ? null : { ...ran, rows };
 }
 
-// Rounds until the job is in the follows phase: the gate before its first Reject.
 export async function toFollows(store: StoreStub): Promise<void> {
   for (let i = 0; i < 20; i++) {
     if ((await jobs(store))[0]?.phase === "follows") {
@@ -77,7 +74,6 @@ export async function toFollows(store: StoreStub): Promise<void> {
   throw new Error("the job never reached its follows phase");
 }
 
-// The Rejects recorded so far: their signer, recipient and whether each withdraws (outbound_activities.retracts).
 export const rejects = (store: StoreStub) =>
   sql<{ signer: string; follower: string; retracts: number }>(
     store,
@@ -90,8 +86,7 @@ export const uriOf = async (store: StoreStub, id: string) =>
 
 let sequence = 0;
 
-// An activity from the remote actor `uri` through the Store's inbox, verified as the Worker passes it with the actor's
-// stored row (no document).
+// As the Worker passes it with the actor's stored row (no document).
 export async function receive(
   store: StoreStub,
   uri: string,
