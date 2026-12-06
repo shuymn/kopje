@@ -15,19 +15,9 @@ import { oembedIframe } from "../security/html";
 import { cardImageSource } from "./link-details";
 import { webPageUrlRefusal } from "./web-page";
 
-// A link card's oEmbed endpoint, as Mastodon's FetchOEmbedService and FetchLinkCardService#attempt_oembed read it
-// (app/services/fetch_oembed_service.rb, fetch_link_card_service.rb:108-150, v4.5.11). Pure: the round (link-cards.ts)
-// fetches through the sink's JSON mode and the Store keeps the endpoint cache (domain/link-cards.ts). Rule ids:
-// docs/mastodon-deviations.md, "Link previews"; the transition and conversion tables of the card round (link-cards.ts).
-//   - discovery: the first <link> of the scan (its first CARD_SCAN.links) whose type is exactly application/json+oembed
-//     or text/json+oembed (no XML), its decoded href resolved against the page's final URL, http upgraded to https (the
-//     page is https); another scheme or a URL the sink refuses means no endpoint (declared: Mastodon tries it);
-//   - the cache's template: the endpoint's href with each =http(s)://... value up to the next & replaced by ={url}
-//     (URL_REGEX, :5, 74), kept only when it passes the stored rule (stored-bounds.ts isOembedTemplate) and the URL
-//     checks here; expanded by RFC 6570 simple expansion (Addressable::Template#expand), bounded before it is built;
-//   - the document: version '1.0' (or the number 1, which JSON.parse cannot tell from 1.0), a type, then the mapping
-//     of :118-150; a blank title falls back to OpenGraph (declared: Mastodon saves it), a video without one accepted
-//     iframe is a link (declared).
+// A link card's oEmbed endpoint, as Mastodon 4.5.11's FetchOEmbedService and FetchLinkCardService#attempt_oembed read
+// it (fetch_oembed_service.rb, fetch_link_card_service.rb:108-150). Pure: the round (link-cards.ts) fetches and the
+// Store keeps the endpoint cache. Departures: docs/mastodon-deviations.md, "Link previews".
 
 const DISCOVERED_TYPES = new Set(["application/json+oembed", "text/json+oembed"]);
 // Mastodon's URL_REGEX (fetch_oembed_service.rb:5), case-insensitive.
@@ -52,8 +42,6 @@ export function discoverOembed(links: readonly PageLink[], finalUrl: string): st
   return webPageUrlRefusal(url) === null ? url.href : null;
 }
 
-// A template as the cache keeps and reads it: the stored rule, then the text with each {url} replaced by x as an
-// https URL the sink accepts. Else null.
 export function acceptedTemplate(value: unknown): string | null {
   if (!isOembedTemplate(value)) {
     return null;
@@ -66,7 +54,6 @@ export function acceptedTemplate(value: unknown): string | null {
   }
 }
 
-// The template of a discovered endpoint, or null when URL_REGEX does not match it or the result is not accepted.
 export function oembedTemplate(endpoint: string): string | null {
   URL_REGEX.lastIndex = 0;
   if (!URL_REGEX.test(endpoint)) {
@@ -75,8 +62,7 @@ export function oembedTemplate(endpoint: string): string | null {
   return acceptedTemplate(endpoint.replace(URL_REGEX, OEMBED_PLACEHOLDER));
 }
 
-// RFC 6570's unreserved characters, which simple expansion keeps; every other UTF-8 byte is percent-encoded (uppercase,
-// as Addressable writes it).
+// RFC 6570's unreserved characters; every other UTF-8 byte is percent-encoded, uppercase as Addressable writes it.
 const UNRESERVED = /^[A-Za-z0-9\-._~]$/;
 
 function encodedLength(url: string): number {
@@ -96,9 +82,7 @@ function encoded(url: string): string {
   return out;
 }
 
-// The cached endpoint for the claim URL `url`: `template` expanded, its length computed first (len(t) + k × (enc(url)
-// − 5) for k placeholders) so nothing past OEMBED_TEMPLATE_BYTES is built, then the sink's URL rule
-// (webPageUrlRefusal) before any policy or DNS step. Null: a cache miss.
+// The length is computed first, so nothing past OEMBED_TEMPLATE_BYTES is built. Null: a cache miss.
 export function expandTemplate(template: string, url: string): string | null {
   const accepted = acceptedTemplate(template);
   if (accepted === null) {
@@ -112,8 +96,7 @@ export function expandTemplate(template: string, url: string): string | null {
   return webPageUrlRefusal(expanded) === null ? expanded : null;
 }
 
-// A card image's source from an oEmbed field (fetch_link_card_service.rb:131, 135-136, 143): a non-blank string
-// resolved against the endpoint URL as requested, then cardImageSource; else ''.
+// fetch_link_card_service.rb:131, 135-136, 143.
 function imageOf(value: unknown, endpoint: string): string {
   if (typeof value !== "string" || railsBlank(value)) {
     return "";
@@ -125,8 +108,6 @@ function imageOf(value: unknown, endpoint: string): string {
   }
 }
 
-// What an endpoint's document makes: a card, a fallback to the page's OpenGraph fields, or no card.
-// The card's finalUrl is the round's (federation/link-cards.ts): the page's URL after redirects, or the claim URL.
 export type OembedOutcome =
   | { kind: "card"; fields: Omit<CardFields, "finalUrl"> }
   | { kind: "fallback" }
@@ -134,7 +115,7 @@ export type OembedOutcome =
 
 type Json = Record<string, unknown>;
 
-// Rails' blank? over a parsed JSON value: null, false, a blank string, an empty array or object.
+// Rails' blank? over a parsed JSON value.
 function blank(value: unknown): boolean {
   if (value === undefined || value === null || value === false) {
     return true;
@@ -148,11 +129,9 @@ function blank(value: unknown): boolean {
   return typeof value === "object" && Object.keys(value).length === 0;
 }
 
-// A text field (embed[:x] || ''): a string as is (the Store cuts it, storedCardText), anything else ''.
 const textOf = (value: unknown): string => (typeof value === "string" ? value : "");
 
-// author_url and provider_url (:123, 125): a present string joined to the endpoint URL as requested, http(s) only,
-// within CARD_OPTIONAL_URL_LIMIT; else ''.
+// author_url and provider_url (:123, 125).
 function joinedUrl(value: unknown, endpoint: string): string {
   if (typeof value !== "string" || railsBlank(value)) {
     return "";
@@ -167,7 +146,6 @@ function joinedUrl(value: unknown, endpoint: string): string {
   }
 }
 
-// The video's iframe: its src (stored-bounds.ts presentedEmbedSrc) and dimensions (iframeDimension), or null.
 function videoEmbed(html: unknown): Pick<CardFields, "embedSrc" | "iframeWidth" | "iframeHeight"> | null {
   const iframe = typeof html === "string" ? oembedIframe(html) : null;
   const src = iframe === null ? null : presentedEmbedSrc(iframe.src);
@@ -177,11 +155,8 @@ function videoEmbed(html: unknown): Pick<CardFields, "embedSrc" | "iframeWidth" 
   return { embedSrc: src, iframeWidth: iframeDimension(iframe.width), iframeHeight: iframeDimension(iframe.height) };
 }
 
-// The outcome of an endpoint's parsed document `value`, fetched from `endpoint` (the URL as requested, before
-// redirects): null falls back; another root that is not an object is no card (Mastodon's job fails); an invalid
-// version or a blank type falls back; an unknown or non-string type is no card; rich, a photo whose url is not a
-// non-blank string and a blank title fall back. The image is a link's or a video's thumbnail_url, a photo's url
-// (imageOf); a refused one leaves the card without an image.
+// `endpoint` is the URL as requested, before redirects. Another root that is not an object is no card (Mastodon's job
+// fails).
 export function oembedCard(value: unknown, endpoint: string): OembedOutcome {
   if (value === null) {
     return { kind: "fallback" };
@@ -226,7 +201,7 @@ export function oembedCard(value: unknown, endpoint: string): OembedOutcome {
       imageUrl: imageOf(type === "photo" ? embed.url : embed.thumbnail_url, endpoint),
       imageDescription: "",
       linkType: "unknown",
-      // attempt_oembed sets no author (fetch_link_card_service.rb:42): an endpoint's card names no creator.
+      // attempt_oembed sets no author (fetch_link_card_service.rb:42).
       creator: null,
     },
   };
