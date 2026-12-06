@@ -36,7 +36,7 @@ describe("limit", () => {
     expect(await count("/api/v1/timelines/public?limit=2")).toBe(2);
   });
 
-  // A JSON null is nil as well (sentNull), as a JSON body's reader takes it; the lists are GETs, whose body is not read.
+  // A JSON null is nil as well (sentNull); the lists are GETs, whose body is not read.
   it("takes the default for a JSON null limit, and keeps an empty one's answer", async () => {
     const read = async (body: string) => {
       const request = new Request("https://kopje.test/x", {

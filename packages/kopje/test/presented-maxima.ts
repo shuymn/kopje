@@ -7,10 +7,8 @@
 // spare at least SPARE_FLOOR (status-bounds.test.ts asserts both).
 export const SHAPE_CEILING_PERCENT = 89;
 
-// The heap model's bounds (status-bounds.test.ts): half of the Store isolate's 128 MB, within which a timeline's peak
-// stays; the least spare the timeline heap and the conversation's JSON keep, which a change may not cross without a
-// review (#1142); the step STATUS_ANSWER_BYTES is derived in; and the chunk caps the peaks are measured at
-// (status-presenter.ts PAGE_CHUNKS and LARGE_ITEM_CHUNKS, which the test holds equal).
+// The heap model's bounds (status-bounds.test.ts): half the Store isolate's 128 MB; the least spare a change may not
+// cross without a review; the step STATUS_ANSWER_BYTES is derived in; and the chunk caps the peaks are measured at.
 export const HALF = 64_000_000;
 export const SPARE_FLOOR = 4096;
 export const CAP_STEP = 8 * 1024;

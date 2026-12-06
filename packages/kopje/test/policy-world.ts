@@ -5,21 +5,7 @@ import type { Visibility } from "../src/domain/audience";
 import type { RepliesPolicy } from "../src/domain/lists";
 
 // A generated world for the policy oracle (test/policy-oracle.test.ts) and the bounds harness
-// (test/policy-bounds.test.ts): local accounts (one of them may be suspended, some may hide their network), remote
-// accounts on two domains (one of them may be being deleted, its statuses and edges still stored, and some may hide
-// their network, as Kopje learned of them), statuses of every visibility with mentions (some silent), boosts and
-// replies (some to a status never stored, and some continuing such a reply, as a purge leaves a reply to the account it
-// removes), and the edges the rules read: follows (pending and accepted, local accounts following local ones more
-// often), blocks both ways, mutes with and without an expiry and with and without notifications, and domain blocks in
-// their stored form; and local accounts' lists, exclusive or not, with each replies_policy, whose members are their
-// owner and accounts it follows, accepted or pending (whatever else the owner blocks, mutes or domain-blocks); and the
-// local accounts that follow the hashtag tagged statuses carry; and quotes (R35) in every stored state, legacy or not,
-// self-quotes among them, of statuses of every visibility, and quotes whose quoted status is gone; some statuses
-// withdrawn (their removal under way); and each original's
-// quote policy (R36), any combination of Mastodon's flags; and local accounts' dismissed suggestions (R39); and at most
-// one remote account's move (accounts.moved_to_account_id) to another account of the world, and at most one other
-// remote account whose move is being resolved (accounts.move_pending). Accounts, statuses and
-// lists are referred to by index; writeWorld gives them fixed ids.
+// (test/policy-bounds.test.ts); accounts, statuses and lists are referred to by index, writeWorld gives them fixed ids.
 
 declare module "vitest" {
   interface ProvidedContext {
@@ -62,12 +48,10 @@ type WorldAccount = {
   local: boolean;
   // A local account's suspension, or the instance's suspension of a remote account (R38: accounts.suspended_at).
   suspended: boolean;
-  // Remote accounts only: a domain mark (R38: suspension_source 'domain'), current or left from a lifted block. The
-  // model never reads it: availability reads the blocks live (instanceBlocks), and only the admin's lists read marks.
+  // Remote accounts only: a domain mark (R38), which the model never reads: availability reads the blocks live.
   domainMarked?: boolean;
   // Remote accounts only: its deletion has started (accounts.deleted_at), and its purge has removed nothing yet.
   deleting: boolean;
-  // hide_collections: a local account's setting, or what Kopje learned of a remote account's.
   hidesCollections: boolean;
   // Remote accounts only: the stored domain. The actor id's host may differ from it (see HOSTS).
   domain: string | null;
@@ -84,11 +68,9 @@ export type WorldStatus = {
   // A reply to a status the server never stored (replyTo is null): its parent and partner are unknown.
   replyToUnknown: boolean;
   tagged: boolean;
-  // statuses.quote_policy: Mastodon's flags, automatic in the high 16 bits (0 for a boost, as Kopje stores them).
-  // None is 0, as for the statuses a write property reads back.
+  // Mastodon's flags, automatic in the high 16 bits (0 for a boost); absent is 0.
   quotePolicy?: number;
-  // statuses.withdrawn: its retraction is recorded and its removal under way (a local status's DELETE, a remote
-  // status's Delete, a local boost's Undo). Absent is false, as for the statuses a write property reads back.
+  // Its retraction is recorded and its removal under way; absent is false.
   withdrawn?: boolean;
 };
 
@@ -116,7 +98,6 @@ function actorHost(form: (typeof HOSTS)[number], domain: string): string {
   }
 }
 
-// The stored states of a quote (migration 0033_quotes).
 export const QUOTE_STATES = ["pending", "accepted", "rejected", "revoked", "deleted"] as const;
 
 // A quote by the status `status` of the status `quoted` (an original, never itself; null: the quoted status is gone,
@@ -128,8 +109,7 @@ export type WorldQuote = {
   legacy: boolean;
 };
 
-// A list of a local account. Its members are the owner or accounts the owner follows (in either state): a Store holds
-// no other (migration 0007_list_members, the converter), so the world has none.
+// Its members are the owner or accounts the owner follows: a Store holds no other (migration 0007_list_members).
 export type WorldList = {
   owner: number;
   repliesPolicy: RepliesPolicy;
@@ -147,19 +127,13 @@ export type World = {
   // The instance's domain blocks (R38), one per domain, as stored.
   instanceBlocks: { domain: string; severity: "suspend" | "noop" }[];
   lists: WorldList[];
-  // Pins of accounts' own originals that are not direct or limited, as the API makes them for a local account and
-  // Kopje learns them of a remote one.
   pins: { account: number; status: number }[];
-  // Local accounts' conversation mutes, each of a thread (statuses.thread) of the world's statuses.
   conversationMutes: { account: number; thread: string }[];
-  // Local accounts that follow the hashtag the world's tagged statuses carry.
   tagFollowers: number[];
-  // Quotes, at most one by each status (an original).
   quotes: WorldQuote[];
   // Local accounts' dismissed follow suggestions (R39), each of an account.
   dismissals: { owner: number; target: number }[];
-  // Moves (accounts.moved_to_account_id): each of a remote account to another account, which always exists; at most
-  // one a world.
+  // accounts.moved_to_account_id; at most one a world.
   moves: { from: number; to: number }[];
   // Remote accounts whose move is being resolved (accounts.move_pending), none of them moved; at most one a world.
   pending: number[];
@@ -187,7 +161,6 @@ export function statusPublished(world: World, index: number): number {
   return Date.parse(TIMES[0]) - (world.statuses.length - index) * 60_000;
 }
 
-// The uri writeWorld gives a status, and the uri of the status never stored that a reply to one names.
 export function statusUri(index: number): string {
   return `https://${INSTANCE_DOMAIN}/ap/o/${index}`;
 }
@@ -196,8 +169,7 @@ export function unknownParentUri(index: number): string {
   return `https://elsewhere.example/objects/${index}`;
 }
 
-// The thread of a status (statuses.thread, which a reply takes from its parent when it is stored): the uri of the
-// status its reply chain starts at, or, when that one replies to a status never stored, the uri it names.
+// statuses.thread: a reply takes it from its stored parent.
 export function threadOf(statuses: readonly WorldStatus[], s: number): string {
   let at = s;
   for (let parent = statuses[at]?.replyTo ?? null; parent !== null; parent = statuses[at]?.replyTo ?? null) {
@@ -206,7 +178,6 @@ export function threadOf(statuses: readonly WorldStatus[], s: number): string {
   return statuses[at]?.replyToUnknown === true ? unknownParentUri(at) : statusUri(at);
 }
 
-// Keeps the first of each key.
 function unique<T>(items: readonly T[], key: (item: T) => string): T[] {
   const seen = new Set<string>();
   return items.filter((item) => {
@@ -265,9 +236,7 @@ export const worldArb: fc.Arbitrary<World> = fc
     now: fc.constantFrom(...TIMES),
     // Last, so the other fields of a seed's worlds stay as they were before it was added.
     deleting: fc.option(fc.nat(), { freq: 3 }),
-    // Statuses (not boosts) made replies to a status never stored, once all statuses are drawn.
     replyToUnknown: fc.array(fc.nat(), { maxLength: 3 }),
-    // Lists, each member drawn from its owner and the accounts the owner follows.
     lists: fc.array(
       fc.record({
         owner: fc.nat(),
@@ -285,8 +254,7 @@ export const worldArb: fc.Arbitrary<World> = fc
       fc.record({ domain: fc.constantFrom(...BLOCKABLE_DOMAINS), severity: fc.constantFrom("suspend", "noop") }),
       { maxLength: 2 },
     ),
-    // Last, as above: accepted follows by local accounts, of local accounts more often than not, so the accounts the
-    // viewer's follows follow (R39) are often there; and dismissed suggestions.
+    // Last, as above: local accounts' accepted follows, of local accounts more often, and dismissed suggestions.
     localFollows: fc.array(fc.record({ from: fc.nat(), to: fc.nat(), local: fc.constantFrom(true, true, false) }), {
       maxLength: 10,
     }),
@@ -309,8 +277,7 @@ export const worldArb: fc.Arbitrary<World> = fc
       accounts.push({
         name: `R${i}`,
         local: false,
-        // The instance's suspension (R38), drawn from bits already drawn, as hidesCollections below, so the worlds a
-        // seed gave before stay as they were but for it: about one remote account in four.
+        // R38, drawn from bits already drawn so the worlds a seed gave before stay as they were.
         suspended: raw.follows[LOCALS + i + 3]?.accepted === true && raw.follows[LOCALS + i + 3]?.notify === true,
         deleting: raw.deleting !== null && raw.deleting % raw.remotes.length === i,
         // Drawn from bits already drawn, as tagFollowers below: about one remote account in four.
@@ -346,8 +313,7 @@ export const worldArb: fc.Arbitrary<World> = fc
         ),
         reblogOf: boost ? target : null,
         replyToUnknown: false,
-        // Drawn from bits already drawn (a new field would change the worlds the fixed seeds of the other
-        // properties give): four automatic and four manual flags from the author's draw above what picks the author.
+        // Drawn from bits already drawn (a new field would change the fixed seeds' worlds).
         quotePolicy: boost ? 0 : ((Math.floor(raw.author / 128) % 16) << 16) | (Math.floor(raw.author / 2048) % 16),
         replyTo:
           raw.kind === "reply"
@@ -381,9 +347,7 @@ export const worldArb: fc.Arbitrary<World> = fc
       ].filter((f) => f.from !== f.to),
       pair,
     );
-    // A remote account's move to another account, drawn from bits already drawn (a new field of the raw generator
-    // would change the worlds the fixed seeds of the other properties give): with an odd number of blocks, from the
-    // first block's draw.
+    // Drawn from bits already drawn, as above: with an odd number of blocks, from the first block's draw.
     const moves = (raw.blocks.length % 2 === 1 ? raw.blocks.slice(0, 1) : []).map((m) => {
       const from = LOCALS + (m.from % raw.remotes.length);
       const others = accounts.flatMap((_, x) => (x === from ? [] : [x]));
@@ -422,8 +386,7 @@ export const worldArb: fc.Arbitrary<World> = fc
       pins: unique(
         [
           ...raw.pins.map((p) => ({ account: p.account % LOCALS, status: p.status })),
-          // Remote accounts' pins, drawn from the same bits (a new field would change the worlds the fixed seeds of
-          // the other properties give): each draw with an even status also pins one of a remote account's.
+          // Remote accounts' pins, drawn from the same bits: each draw with an even status also pins a remote one.
           ...raw.pins.flatMap((p) =>
             p.status % 2 === 0
               ? [{ account: LOCALS + (p.account % raw.remotes.length), status: Math.floor(p.status / 2) }]
@@ -454,14 +417,11 @@ export const worldArb: fc.Arbitrary<World> = fc
               })),
               (m) => `${m.account}:${m.thread}`,
             ),
-      // Local accounts following the world's hashtag, drawn from bits already drawn (a new field would change the
-      // worlds the fixed seeds of the other properties give): about one local account in four.
+      // Drawn from bits already drawn: about one local account in four.
       tagFollowers: Array.from({ length: LOCALS }, (_, x) => x).filter(
         (x) => raw.follows[x]?.showReblogs === true && raw.follows[x]?.notify,
       ),
-      // Quotes, drawn from bits already drawn (a new field would change the worlds the fixed seeds of the other
-      // properties give): about one original in three quotes another original (with one bit, one of its author's own
-      // when there is one) or a status that is gone, in each stored state, legacy or not.
+      // Drawn from bits already drawn: about one original in three quotes another or a status that is gone.
       quotes: raw.statuses.flatMap((r, s): WorldQuote[] => {
         const k = Math.floor(r.target / 2);
         if (statuses[s]?.reblogOf !== null || k % 3 !== 0) {
@@ -484,8 +444,7 @@ export const worldArb: fc.Arbitrary<World> = fc
         (d) => `${d.owner}:${d.target}`,
       ),
       moves,
-      // As the move: with two or three blocks past a multiple of four, the remote account of the first block's target
-      // draw, unless it is the moved one (the bound of 0125_account_move_pending holds a pending account unmoved).
+      // 0125_account_move_pending holds a pending account unmoved.
       pending: (raw.blocks.length % 4 >= 2 ? raw.blocks.slice(0, 1) : [])
         .map((b) => LOCALS + (b.to % raw.remotes.length))
         .filter((x) => !moves.some((m) => m.from === x)),
@@ -556,8 +515,7 @@ export function writeWorld(sql: SqlStorage, world: World): void {
       );
     }
   });
-  // in_reply_to_account_id as statuses.ts writes it (Status#carried_over_reply_to_account_id): the parent's author,
-  // or, when the author continues their own reply, that reply's partner; none for a reply to a status never stored.
+  // in_reply_to_account_id as statuses.ts writes it (Status#carried_over_reply_to_account_id).
   const partners: (string | null)[] = [];
   world.statuses.forEach((status, i) => {
     const parent = status.replyTo === null ? undefined : world.statuses[status.replyTo];

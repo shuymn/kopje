@@ -1,7 +1,7 @@
 import type { NotificationType } from "../src/domain/notifications";
 import { threadOf, type World, type WorldStatus } from "./policy-world";
 
-// The policy rules as docs/visibility.md states them, in plain TypeScript over a generated world (test/policy-world.ts),
+// The policy rules as docs/visibility.md states them, in TypeScript over a generated world (test/policy-world.ts),
 // written from the documented rules, not from src/domain/audience.ts. Accounts and statuses are indices; a null viewer
 // is anonymous.
 
