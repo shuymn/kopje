@@ -70,10 +70,8 @@ import {
 import { act, block, community, getJson, outbound, post, remoteAccount, seedStatus } from "./status-helpers";
 import { postsTab } from "./web-helpers";
 
-// The collections a status tags (#1589's D26, src/domain/collections.ts, migration 0120_tagged_collections): a local
-// post's links and a remote Note's FeaturedCollection tags, resolved without a fetch to collections Kopje stores, at
-// most MAX_TAGGED_COLLECTIONS a status and MAX_TAGGING_STATUSES a collection (design §6, PR 7). Each status's author is
-// another account than the collection's owner unless a case says otherwise.
+// Migration 0120_tagged_collections. Each status's author is another account than the collection's owner unless a case
+// says otherwise.
 
 const T = "2026-11-19T00:00:00.000Z";
 const LOCAL = "https://kopje.test";
@@ -81,7 +79,6 @@ const LOCAL = "https://kopje.test";
 const collectionId = (n: number) => String(500000000000000000n + BigInt(n));
 const accountId = (n: number) => String(700000000000000000n + BigInt(n));
 
-// A local collection of `owner` (alice or dave).
 async function localCollection(t: Setup, owner: string, n: number): Promise<string> {
   await sql(
     t.store,
@@ -96,7 +93,7 @@ async function localCollection(t: Setup, owner: string, n: number): Promise<stri
   return collectionId(n);
 }
 
-// A remote account with the actor id `uri`, written directly (an owner Kopje stores, never fetched here).
+// An owner Kopje stores, never fetched here.
 async function remoteOwner(t: Setup, n: number, uri: string): Promise<string> {
   const url = new URL(uri);
   await sql(
@@ -110,8 +107,7 @@ async function remoteOwner(t: Setup, n: number, uri: string): Promise<string> {
   return accountId(n);
 }
 
-// A remote collection of `owner` stored under `uri`, with the web address `url` (none when null), as a sync stores one
-// or, for rows no writer would store, as a restored dump holds them.
+// As a sync stores one, or, for rows no writer would store, as a restored dump holds them.
 async function remoteCollection(t: Setup, owner: string, n: number, uri: string, url: string | null = null) {
   await sql(
     t.store,
@@ -129,7 +125,6 @@ async function remoteCollection(t: Setup, owner: string, n: number, uri: string,
   return collectionId(n);
 }
 
-// A request to any URL, through the app as t.request sends one to the instance's.
 async function through(t: Setup, url: string, init: RequestInit = {}): Promise<Response> {
   const ctx = createExecutionContext();
   const response = await t.app.fetch(new Request(url, init), t.env, ctx);
@@ -137,7 +132,6 @@ async function through(t: Setup, url: string, init: RequestInit = {}): Promise<R
   return response;
 }
 
-// The collections the status `id` references, by id.
 async function tagged(t: Setup, id: string): Promise<string[]> {
   return (
     await sql<{ c: string }>(
@@ -151,7 +145,6 @@ async function tagged(t: Setup, id: string): Promise<string[]> {
 const count = async (t: Setup, table: string) =>
   (await sql<{ n: number }>(t.store, `SELECT count(*) AS n FROM ${table}`))[0]!.n;
 
-// A local post by dave linking `links`, one a line: its status id.
 async function posted(t: Setup, ...links: string[]): Promise<string> {
   return (await localStatus(t, { status: links.join("\n") }, "dave")).id;
 }
@@ -165,7 +158,6 @@ async function edited(t: Setup, id: string, ...links: string[]): Promise<void> {
   expect(response.status).toBe(200);
 }
 
-// `n` statuses of `author` written directly, each referencing the collection `id` (from the `from`th filler status).
 async function filled(t: Setup, id: string, author: string, n: number, from = 1): Promise<void> {
   await sql(
     t.store,
@@ -200,7 +192,7 @@ describe("a local post's links (7-T1)", () => {
       { id: L, uri: `${LOCAL}/ap/users/alice/collections/${L}`, url: `${LOCAL}/collections/${L}` },
     ]);
     expect(await tagged(t, await posted(t, `${LOCAL}/ap/users/alice/collections/${L}`))).toEqual([L]);
-    // Another username, a stored remote collection's id under the local route, and an unknown id: none.
+    // Another username, a stored remote collection's id under the local route, and an unknown id.
     expect(await tagged(t, await posted(t, `${LOCAL}/ap/users/dave/collections/${L}`))).toEqual([]);
     expect(await tagged(t, await posted(t, `${LOCAL}/collections/${R}`))).toEqual([]);
     expect(await tagged(t, await posted(t, `${LOCAL}/collections/${collectionId(99)}`))).toEqual([]);
@@ -233,9 +225,7 @@ describe("a local post's links (7-T1)", () => {
     expect(row?.collection_id).toBe(L);
   });
 
-  // #1815: text whose scheme has no `//` is no link (Mastodon's TextFormatter needs `//` and a host), so it tags
-  // nothing: the post's content shows it as text, the API and the Note name no collection, and an edit to it removes
-  // the tag a link with `//` gave.
+  // Mastodon's TextFormatter needs `//` and a host for a link.
   it("tags nothing by text whose scheme has no //, which it shows as text, after a post or an edit", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -282,7 +272,7 @@ describe("a local post's links (7-T1)", () => {
     expect(await tagged(t, id)).toEqual([]);
     await edited(t, id, `${LOCAL}/collections/${A}`);
     expect(await tagged(t, id)).toEqual([A]);
-    // A fills to MAX_TAGGING_STATUSES with this post among them: an edit keeping its link keeps the reference.
+    // An edit keeping its link at MAX_TAGGING_STATUSES keeps the reference.
     await filled(t, A, DAVE, MAX_TAGGING_STATUSES - 1);
     await edited(t, id, `${LOCAL}/collections/${A}`, `${LOCAL}/collections/${B}`);
     expect(await tagged(t, id)).toEqual([A, B]);
@@ -290,8 +280,6 @@ describe("a local post's links (7-T1)", () => {
   });
 });
 
-// The post operation as POST /api/v1/statuses runs it, for dave, with each statement measured.
-// postStatus's input for dave's post of `text`.
 async function postInput(t: Setup, text: string) {
   return {
     credential: { tokenHash: await sha256Hex(t.tokens.dave), scope: "write:statuses", now: NOW } as never,
@@ -333,9 +321,6 @@ describe("a post's slots (7-T2)", () => {
     expect(statements.filter((s) => s.query.includes("status_collections_collection"))).toHaveLength(4);
   });
 
-  // #1589's D3: the instance's domain, which decides every candidate, is read once for the post's links, however many
-  // of them resolve to a remote collection, and once each when the Note (statusFacts) and the answer read the post's
-  // tagged collections.
   it("reads the instance's domain once for a post's links", async () => {
     const t = await setup();
     const uri = `${MASTODON}/users/x/collections/1`;
@@ -422,11 +407,8 @@ describe("a link to a remote collection's web page (7-T3, c2a)", () => {
     expect(await tagged(t, await posted(t, `${M}/collections/1`))).toEqual([]);
   });
 
-  // The lookup reads at most 2 entries of collections_url however many rows share the url, under statistics taken over
-  // 3 of them, seeking the url and the range of ids on the link's origin: of the rows added (rows a restored dump may
-  // hold, their owners on another origin), 1,000 in the range sort first, so a walk that tested owners before its LIMIT
-  // would read them all, and 1,000 with ids on m.example.org sort before the range, so a walk that did not seek the
-  // range would read them all; the answer is none either way.
+  // Of the rows added (a restored dump's, owners on another origin), 1,000 in the range sort first and 1,000 before the
+  // range, so a walk that tested owners before its LIMIT, or did not seek the range, would read them all.
   it("reads two rows of one url under statistics taken before it grew", async () => {
     const t = await setup();
     const add = (from: number, n: number, owner: string, uri: string) =>
@@ -474,8 +456,7 @@ describe("a link to a remote collection's web page (7-T3, c2a)", () => {
   });
 });
 
-// A Mastodon 4.7.5 FeaturedCollection as note_serializer.rb embeds it in a Note's tag
-// (featured_collection_serializer.rb).
+// Mastodon 4.7.5's note_serializer.rb and featured_collection_serializer.rb.
 function embedded(id: string, owner: string, items: { member: string; authorization: string }[] = []) {
   return {
     type: "FeaturedCollection",
@@ -541,8 +522,6 @@ describe("a remote Note's tags (7-T4)", () => {
     expect(await count(t, "notifications")).toBe(before.notifications);
   });
 
-  // #1589's D3: a Note search resolves names the local collection its tag gives by the instance's domain, so it is
-  // referenced alike whether the search came over HTTPS or HTTP.
   it("references a local collection alike from a Note resolved over HTTPS or HTTP", async () => {
     const { t, bob, L } = await world();
     const notes = [mastodonNote(bob, tags(localUri(L))), mastodonNote(bob, tags(localUri(L)))];
@@ -558,10 +537,7 @@ describe("a remote Note's tags (7-T4)", () => {
     expect(references).toEqual([[L], [L]]);
   });
 
-  // #1589's D1 and D3: every tag goes to the one resolver, which names a local collection by any address its routes
-  // serve, http included, as a post's link does (only a remote collection's id is https, as stored). A Create naming L
-  // by its route or its web page over http references L, and so does an Update replacing the https tag with either,
-  // which moves the version.
+  // Every tag goes to the one resolver, which names a local collection by any address its routes serve, http included.
   it("references a local collection by its route or web page over http, from a Create and an Update", async () => {
     const { t, bob, L } = await world();
     const aliases = [`http://kopje.test/ap/users/alice/collections/${L}`, `http://kopje.test/collections/${L}`];
@@ -592,9 +568,7 @@ describe("a remote Note's tags (7-T4)", () => {
     });
   });
 
-  // #1815: an id whose scheme has no `//`, as URL parsing reads it (leading spaces and controls removed), names nothing,
-  // as Mastodon's Addressable finds no host in it; the status is stored. Spelled with `//`, in any case, over http, or
-  // with a leading space URL parsing strips, it names L. A newer Update giving a status that tag keeps it at none.
+  // URL parsing removes leading spaces and controls; Mastodon's Addressable finds no host without `//`.
   it("references no collection by an id whose scheme has no //, as Mastodon reads it", async () => {
     const { t, bob, L } = await world();
     const refused = [
@@ -637,8 +611,7 @@ describe("a remote Note's tags (7-T4)", () => {
     });
   });
 
-  // A tag's id is capped at COLLECTION_URI_BYTES (a remote collection's stored id) without its fragment, which no lookup
-  // compares: L's id padded by its fragment alone to COLLECTION_URI_BYTES + 1 bytes references L.
+  // No lookup compares the fragment.
   it("references a local collection by its id padded past COLLECTION_URI_BYTES by its fragment alone", async () => {
     const { t, bob, L } = await world();
     const id = `${localUri(L)}#`;
@@ -651,7 +624,6 @@ describe("a remote Note's tags (7-T4)", () => {
     });
   });
 
-  // #1589's D3, #1815's D4: the instance's domain is read once for a Note's tags, however many there are.
   it("reads the instance's domain once for a Note's tags", async () => {
     const { t, M, L, uriOf } = await world();
     const ids = [localUri(L), uriOf.M, `${LOCAL}/collections/${L}`, "https://third.example/collections/3"];
@@ -669,7 +641,7 @@ describe("a remote Note's tags (7-T4)", () => {
     const note = mastodonNote(bob, tags(...unknown, uriOf.M));
     expect(await t.post(bob, create(bob, note))).toBe(202);
     expect(await tagged(t, await statusId(t, note))).toEqual([]);
-    // MAX_TAG_LINK_CANDIDATES copies of one id are one candidate, so M, after them, is read.
+    // MAX_TAG_LINK_CANDIDATES copies of one id are one candidate.
     const repeated = mastodonNote(
       bob,
       tags(...Array.from({ length: MAX_TAG_LINK_CANDIDATES }, () => unknown[0]!), uriOf.M),
@@ -684,11 +656,9 @@ describe("a remote Note's tags (7-T4)", () => {
     expect(await t.post(bob, create(bob, note))).toBe(202);
     const id = await statusId(t, note);
     expect(await tagged(t, id)).toEqual([M]);
-    // A second Create under an activity id of its own.
     const again = { ...create(bob, { ...note, ...tags(localUri(L)) }), id: `${note.id}/activity-again` };
     expect(await t.post(bob, again)).toBe(202);
     expect(await tagged(t, id)).toEqual([M]);
-    // An Update at the stored version, and one older.
     const published = Date.parse(note.published as string);
     const at = (ms: number, extra: Record<string, unknown>, suffix: string) => {
       const activity = update(bob, { ...note, ...extra }, new Date(ms).toISOString());
@@ -697,7 +667,6 @@ describe("a remote Note's tags (7-T4)", () => {
     expect(await t.post(bob, at(published, tags(localUri(L)), "same"))).toBe(202);
     expect(await t.post(bob, at(published - 60_000, tags(localUri(L)), "stale"))).toBe(202);
     expect(await tagged(t, id)).toEqual([M]);
-    // A newer Update changing only its tags: the set, no history entry, the version moved.
     const v2 = published + 60 * 60 * 1000;
     expect(await t.post(bob, at(v2, tags(localUri(L)), "v2"))).toBe(202);
     expect(await tagged(t, id)).toEqual([L]);
@@ -705,7 +674,7 @@ describe("a remote Note's tags (7-T4)", () => {
     expect(await sql(t.store, "SELECT remote_version FROM statuses WHERE id = ?", id)).toEqual([
       { remote_version: new Date(v2).toISOString() },
     ]);
-    // A replayed v2 naming other collections, and a v1.5: v2's set stays (the watermark, docs/mastodon-deviations.md).
+    // The watermark: docs/mastodon-deviations.md.
     expect(await t.post(bob, at(v2, tags(uriOf.M), "v2-replayed"))).toBe(202);
     expect(await t.post(bob, at(v2 - 30 * 60 * 1000, tags(uriOf.M), "v1.5"))).toBe(202);
     expect(await tagged(t, id)).toEqual([L]);
@@ -730,10 +699,9 @@ describe("a remote Note's tags (7-T4)", () => {
   });
 });
 
-// ---- Presentation (7-T5): R45 decides what a status's tagged_collections shows, a chunk reads a collection once, and
-// no page reads a reference.
+// ---- Presentation: R45.
 
-// The local collection `n` of `owner`, written directly: listed among its owner's only when `discoverable`.
+// Listed among its owner's only when `discoverable`.
 async function ownedCollection(store: StoreStub, owner: string, n: number, discoverable: boolean): Promise<string> {
   await sql(
     store,
@@ -750,7 +718,6 @@ async function ownedCollection(store: StoreStub, owner: string, n: number, disco
 }
 
 let items = 0;
-// `member`'s item of the collection `collection` at `position`, in `state`.
 const item = (store: StoreStub, collection: string, member: string, position: number, state: number) =>
   sql(
     store,
@@ -765,13 +732,10 @@ const item = (store: StoreStub, collection: string, member: string, position: nu
     T,
   );
 
-// A presented status's collections, each with its items' accounts.
 const shown = (status: Pick<Status, "tagged_collections">) =>
   status.tagged_collections.map(({ id, items }) => ({ id, members: items.map((i) => i.account_id) }));
 
 describe("a status's tagged_collections (7-T5)", () => {
-  // carol's public post P linking alice's non-discoverable collection C, which holds bob's accepted item and erin's
-  // pending one; alice blocks victor.
   async function world() {
     const h = await community(["alice", "carol", "victor", "wendy"]);
     const { alice, carol, victor } = h.users;
@@ -798,7 +762,6 @@ describe("a status's tagged_collections (7-T5)", () => {
     const timeline = await getJson<Status[]>(h, "/api/v1/timelines/public");
     expect(timeline.status).toBe(200);
     expect(timeline.body.map((status) => [status.id, shown(status)])).toEqual([[P, [{ id: C, members: [bob] }]]]);
-    // While its owner is suspended, no viewer is shown it.
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", T, alice.id);
     expect(shown(await read(h, P, wendy.token))).toEqual([]);
     expect(shown(await read(h, P))).toEqual([]);
@@ -820,9 +783,7 @@ describe("a status's tagged_collections (7-T5)", () => {
     expect(shown((quote.quote as Quote).quoted_status!)).toEqual([{ id: C, members: [bob] }]);
   });
 
-  // 20 statuses each tagging one collection of 25 accepted items of distinct members, presented as one chunk: the
-  // collection and its items are read once, so the statements reading the references, collections and items grow by
-  // a status's reference and its json_each entry alone (at most 3 a status), where a read per status adds at least 26.
+  // A read per status would add at least 26 rows a status; a shared read adds at most 3.
   it("reads a collection the statuses of a chunk share once", async () => {
     const h = await community(["alice", "carol"]);
     const { alice, carol } = h.users;
@@ -867,8 +828,6 @@ describe("a status's tagged_collections (7-T5)", () => {
     expect([one.members, twenty.members]).toEqual([[25], Array.from({ length: 20 }, () => 25)]);
   });
 
-  // bob's public post P with a hashtag, pinned, linking four of alice's collections, and bob's reply R to P: each page
-  // reads as many rows as with P's references deleted, and presents P's tagged_collections empty.
   it("reads no reference for a page, which presents none, while the API presents them", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -885,7 +844,6 @@ describe("a status's tagged_collections (7-T5)", () => {
     expect((await act(h, bob, `/api/v1/statuses/${P}/pin`)).status).toBe(200);
     const R = (await post(h, bob, { status: "a reply", in_reply_to_id: P })).id;
     const url = `${LOCAL}/@bob/${P}`;
-    // Each status page with its thread: R's holds P among its ancestors.
     const replies = { kind: "replies", cursor: null } as const;
     const credential = { tokenHash: await sha256Hex(bob.token), scope: "write:follows", now: NOW } as const;
     const reads: [string, () => Promise<{ output: unknown; rows: number }>][] = [
@@ -933,7 +891,7 @@ describe("a status's tagged_collections (7-T5)", () => {
   });
 });
 
-// ---- ActivityPub (7-T1, 7-T10): every surface of a local status names the collections it tags by their ids alone.
+// ---- ActivityPub: every surface of a local status names the collections it tags by their ids alone.
 
 const AP_GET = { headers: { accept: "application/activity+json" } };
 const pathOf = (uri: string) => {
@@ -941,14 +899,12 @@ const pathOf = (uri: string) => {
   return `${url.pathname}${url.search}`;
 };
 
-// The ids the Note of the local status `id` names in its FeaturedCollection tags.
 async function noted(t: Setup, id: string): Promise<string[]> {
   const [row] = await sql<{ uri: string }>(t.store, "SELECT uri FROM statuses WHERE id = ?", id);
   const note = await (await t.request(pathOf(row!.uri), AP_GET)).json<{ tag: Record<string, unknown>[] }>();
   return note.tag.filter((tag) => tag.type === "FeaturedCollection").map((tag) => tag.id as string);
 }
 
-// Each distinct local id of `ids` dereferenced: its status and, when served, the id its document declares.
 async function served(t: Setup, ids: readonly string[]): Promise<{ status: number; id: string | null }[]> {
   const local = [...new Set(ids)].filter((id) => id.startsWith(`${LOCAL}/`));
   return Promise.all(
@@ -971,9 +927,7 @@ const FEATURED_COLLECTIONS_TERMS = {
 };
 
 describe("the ActivityPub surfaces of a status that tags collections (7-T1, 7-T10)", () => {
-  // dave's public P mentioning alice, with a hashtag, a custom emoji and a poll, linking alice's L and a valid remote
-  // M, quoting bob's Note (a remote status, so a QuoteRequest follows the Create), then pinned and edited, and its poll
-  // ended.
+  // A remote quoted status, so a QuoteRequest follows the Create.
   it("names each collection by its id alone, after the other tags, under the featured_collections terms", async () => {
     const t = await setup();
     await seedEmojiRow(t.store, { id: "190000000000000001", shortcode: "walking", owner: ALICE });
@@ -982,7 +936,7 @@ describe("the ActivityPub surfaces of a status that tags collections (7-T1, 7-T1
     await remoteCollection(t, owner, 2, `${MASTODON}/users/m/collections/2`);
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
-    // Quotable by anyone with bob's approval: dave's quote waits for it.
+    // Quotable by anyone with bob's approval.
     const quotedNote = mastodonNote(bob, {
       interactionPolicy: { canQuote: { manualApproval: ["https://www.w3.org/ns/activitystreams#Public"] } },
     });
@@ -1004,19 +958,18 @@ describe("the ActivityPub surfaces of a status that tags collections (7-T1, 7-T1
       body: JSON.stringify({ ...body, status: `${body.status} edited` }),
     });
     expect(edited.status).toBe(200);
-    // The edit's Update, read before the poll's Update supersedes it in the lane.
+    // Read before the poll's Update supersedes the edit's in the lane.
     const recordedOf = async () => (await outbound(t.store)).map((row) => row.activity as Record<string, unknown>);
     const [edit] = (await recordedOf()).filter(
       (activity) => activity.type === "Update" && (activity.object as { id?: string }).id === P.uri,
     );
     await endPolls(t.env, { build: () => BUILD, now: () => NOW + 2 * 60 * 60 * 1000, store: () => t.store });
-    // Each surface: the object, and the context its document carries.
     const surfaces: [string, unknown, Record<string, unknown>][] = [];
     const served = await (await t.request(pathOf(P.uri), AP_GET)).json<Record<string, unknown>>();
     surfaces.push(["the Question at its id", served["@context"], served]);
     const outbox = await (await t.request("/ap/users/dave/outbox", AP_GET)).json<{ first: string }>();
     const page = await (await t.request(pathOf(outbox.first), AP_GET)).json<Record<string, unknown>>();
-    // A page's items keep the contexts the Store built, nested in Fedify's page (§7.2, J-6).
+    // A page's items keep the contexts the Store built, nested in Fedify's page.
     const [inOutbox] = (page.orderedItems as { "@context": unknown; object: Record<string, unknown> }[]).filter(
       (item) => item.object.id === P.uri,
     );
@@ -1031,7 +984,6 @@ describe("the ActivityPub surfaces of a status that tags collections (7-T1, 7-T1
       recorded.filter((activity) => activity.type === type && (activity.object as { id?: string }).id === P.uri);
     const [creation] = about("Create");
     surfaces.push(["the recorded Create", creation!["@context"], creation!.object as Record<string, unknown>]);
-    // The poll's Update by its id, which names it after the time it is recorded, and its end.
     const [ended] = about("Update").filter((activity) => String(activity.id).startsWith(`${P.uri}#updates/poll-`));
     expect((ended!.object as { closed?: unknown }).closed).toEqual(expect.any(String));
     surfaces.push(["the edit's Update", edit!["@context"], edit!.object as Record<string, unknown>]);
@@ -1058,10 +1010,8 @@ describe("the ActivityPub surfaces of a status that tags collections (7-T1, 7-T1
   });
 });
 
-// ---- Deletion (7-T6, 7-T7): every path deleting a status or a collection deletes its references within its budget.
+// ---- Deletion: every path deleting a status or a collection deletes its references within its budget.
 
-// Runs `batch` (one purge or removal batch in a transaction) until it reports no more work, each batch's rows changed
-// (total_changes()) recorded; at most `max` batches.
 async function batches(
   store: StoreStub,
   batch: (db: Db) => boolean,
@@ -1084,8 +1034,7 @@ async function batches(
   return { wrote, ended: false };
 }
 
-// `n` remote accounts on many.example (`prefix` and 17 digits), and as many mentions of the status `status`: a batch's
-// filler, deleted one row each before the status's references.
+// A batch's filler, deleted one row each before the status's references.
 async function mentioned(store: StoreStub, status: string, n: number, prefix = "6"): Promise<void> {
   await sql(
     store,
@@ -1117,8 +1066,7 @@ const storedCollection = (store: StoreStub, id: string, owner: string, local: nu
   );
 
 describe("a status's deletion (7-T6)", () => {
-  // carol's reply with a poll, a trend row, a trend review and a card, her newest status, tagging 4 of alice's
-  // collections; `left` rows of the batch's budget remain once its mentions are deleted.
+  // `left` rows of the batch's budget remain once its mentions are deleted.
   async function reply(left: number) {
     const h = await community(["alice"]);
     const alice = h.users.alice.id;
@@ -1149,8 +1097,6 @@ describe("a status's deletion (7-T6)", () => {
   const references = async (store: StoreStub) =>
     (await sql<{ n: number }>(store, "SELECT count(*) AS n FROM status_collections"))[0]!.n;
 
-  // `batch` on a Db recording into `seen`, when the status's DELETE runs, the references it still holds, and for a
-  // removal `job` the rows written from that DELETE to the job's end (its UPDATE of inbound_jobs) and by that end.
   function observed(status: string, seen: number[], batch: (db: Db) => boolean, job = false): (db: Db) => boolean {
     return (db) => {
       const run = db.run.bind(db);
@@ -1197,7 +1143,6 @@ describe("a status's deletion (7-T6)", () => {
   it("removes a remote status after its Delete within each batch, whatever the budget left", async () => {
     for (let left = 1; left <= 30; left++) {
       const { h, status, carol } = await reply(left);
-      // The Delete's request: the job, and the status hidden (its card deleted, carol's newest status moved back).
       await runInDurableObject(h.store, (_instance, state) =>
         state.storage.transactionSync(() => startRemoval(new Db(state.storage.sql), status, carol, NOW)),
       );
@@ -1211,8 +1156,7 @@ describe("a status's deletion (7-T6)", () => {
         wrote.filter((rows) => rows > PURGE_BATCH),
         `left ${left}: ${wrote.join()}`,
       ).toEqual([]);
-      // None left at its delete, which writes 5 (the status, its poll, trend and trend review rows, and the parent's
-      // recount), then the job's end 1.
+      // The status, its poll, trend and trend review rows, and the parent's recount; then the job's end.
       expect(seen, `left ${left}`).toEqual([0, 5, 1]);
       expect(await references(h.store)).toBe(0);
       expect(await sql(h.store, "SELECT count(*) AS n FROM collections")).toEqual([{ n: 4 }]);
@@ -1221,7 +1165,6 @@ describe("a status's deletion (7-T6)", () => {
 });
 
 describe("a collection's deletion (7-T7)", () => {
-  // alice's 100 statuses, each tagging alice's collection X; the owner's collection is tagged by all of them.
   async function world() {
     const h = await community(["alice"]);
     const alice = h.users.alice.id;
@@ -1236,7 +1179,7 @@ describe("a collection's deletion (7-T7)", () => {
     );
     await storedCollection(h.store, collectionId(0), alice, 1, null);
     await sql(h.store, "INSERT INTO status_collections SELECT id, ? FROM statuses WHERE id GLOB '9*'", collectionId(0));
-    // The statuses the owners' filler notifications name, one each (notifications_natural).
+    // notifications_natural.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?3)
@@ -1249,8 +1192,7 @@ describe("a collection's deletion (7-T7)", () => {
     return { h, alice };
   }
 
-  // The owner `k`'s collection, tagged by alice's 100 statuses, and PURGE_BATCH - left notifications from the owner,
-  // which the purge deletes (its sender window) before it reaches the collection.
+  // The purge deletes the notifications (its sender window) before it reaches the collection.
   async function owner(h: ApiHarness, alice: string, k: number, left: number) {
     const uri = `https://owner${k}.example/users/o`;
     const id = accountId(k);
@@ -1290,7 +1232,6 @@ describe("a collection's deletion (7-T7)", () => {
       expect(
         await sql(h.store, "SELECT count(*) AS n FROM status_collections WHERE collection_id = ?", collection),
       ).toEqual([{ n: 0 }]);
-      // Every status stays, with its reference to X.
       expect(
         await sql(h.store, "SELECT count(*) AS n FROM status_collections WHERE collection_id = ?", collectionId(0)),
       ).toEqual([{ n: MAX_TAGGING_STATUSES }]);
@@ -1338,10 +1279,7 @@ describe("a collection's deletion (7-T7)", () => {
   });
 
   it("keeps the reference reads' plans under statistics taken before the growth", async () => {
-    // carol's collections X, tagged by 10 of alice's statuses, and Y, by carol's status S, when the statistics are
-    // taken; then X by 89 more and Y by 11 more. The plans of every statement reading status_collections (the writer
-    // on alice's untagged status, S's removal and carol's purge, each run and rolled back) are read before and after;
-    // the plan audit reads the same statements under singleton statistics.
+    // Statistics taken before the growth; the plan audit reads the same statements under singleton statistics.
     const h = await community(["alice"]);
     const alice = h.users.alice.id;
     const carol = await remoteAccount(h.store, "carol");
@@ -1398,7 +1336,6 @@ describe("a collection's deletion (7-T7)", () => {
             }
           }
         }
-        // Each statement once, with its plan's reads of status_collections.
         const seen = new Map<string, string[]>();
         for (const { query, plan } of planned) {
           seen.set(
@@ -1418,16 +1355,13 @@ describe("a collection's deletion (7-T7)", () => {
     const BY_STATUS = "SEARCH status_collections USING PRIMARY KEY (status_id=?)";
     const BY_COLLECTION = "USING COVERING INDEX status_collections_collection (collection_id=?)";
     expect(before).toEqual([
-      // The writer's held set, and its per-collection count.
       [BY_STATUS],
       [`SEARCH status_collections ${BY_COLLECTION}`],
-      // S's removal: its references (STATUS_CHILDREN), and the test that none is left.
       [
         "SEARCH status_collections USING COVERING INDEX status_collections_collection (collection_id=? AND status_id=?)",
         BY_STATUS,
       ],
       [BY_STATUS],
-      // The purge's window step, its deletes by key, and the collections' NOT EXISTS.
       [`SEARCH r ${BY_COLLECTION}`],
       ["SEARCH status_collections USING PRIMARY KEY (status_id=? AND collection_id=?)"],
       [`SEARCH r ${BY_COLLECTION}`],
@@ -1437,8 +1371,7 @@ describe("a collection's deletion (7-T7)", () => {
 });
 
 describe("rows no writer produces (7-T9)", () => {
-  // Remote collections a restored dump may hold, which the schema admits: X's uri does not parse, Y's url does not, and
-  // Z's owner is on another origin than its uri; S, a local status, references all three.
+  // The schema admits these restored rows.
   async function restored() {
     const t = await setup();
     const M = "https://m.example";
@@ -1462,9 +1395,8 @@ describe("rows no writer produces (7-T9)", () => {
     ]);
   });
 
-  // A restored description of 2,048 characters of four bytes each, a lead byte 0xC0 and three continuation bytes, which
-  // the CHECK admits (2,048 characters, 8,192 bytes) and which are read as 8,192 U+FFFD: 24,576 JSON bytes, twice what
-  // COLLECTION_JSON_MAX charges a description. Its collection is left out; V, beside it, is shown.
+  // 0xC0 and three continuation bytes, which the CHECK admits as one character, read as four U+FFFD: twice what
+  // COLLECTION_JSON_MAX charges a description.
   it("leaves out a restored collection whose text reads past its writer's bounds", async () => {
     const t = await setup();
     const owner = await remoteOwner(t, 1, `${MASTODON}/users/x`);
@@ -1485,11 +1417,8 @@ describe("rows no writer produces (7-T9)", () => {
     expect(body.tagged_collections.map(({ id }) => id)).toEqual([V]);
   });
 
-  // The first's tag is 256 characters of 0xC0 and three continuation bytes (1,024 bytes, within its CHECK, read as 1,024
-  // U+FFFD), the third's name F0 90 80, a sequence cut short that decodes to one U+FFFD of the same three bytes, and the
-  // fifth's description C0 80, read as two U+FFFD (within withinRemoteText's bound): each is malformed in one column
-  // alone, so none is presented. The fourth's description stores a U+FFFD, well-formed, so it is presented beside the
-  // second. S tags the first four, S2 the fifth.
+  // Each malformed in one column alone (F0 90 80 decodes to one U+FFFD of the same three bytes); a stored U+FFFD is
+  // well-formed.
   it("leaves out a restored collection whose text is malformed, however wide it decodes", async () => {
     const t = await setup();
     const owner = await remoteOwner(t, 1, `${MASTODON}/users/x`);
@@ -1519,10 +1448,7 @@ describe("rows no writer produces (7-T9)", () => {
     expect([await shown(S), await shown(S2)]).toEqual([[ids[1], ids[3]], []]);
   });
 
-  // Each text of a restored collection (maximalCollections' restored shape) as the tag reads return it, the REST one's
-  // and then the Note's: three times the bytes the read takes of it, which no stored bytes decode past
-  // (collection-maxima.ts, `malformed`), so the fill the heap model measures is the widest. None of the four is
-  // presented or named.
+  // collection-maxima.ts, `malformed`: no stored bytes decode past three times the bytes the read takes.
   it("reads a restored collection's every text at three times the bytes the read takes of it", async () => {
     const t = await setup();
     const S = await posted(t, "S");
@@ -1559,13 +1485,9 @@ describe("rows no writer produces (7-T9)", () => {
     expect({ presented: read.presented, named: read.named }).toEqual({ presented: 0, named: [] });
   });
 
-  // #1589's D2: a local collection can be tagged while its owner is a local account and its id (its owner's stored actor
-  // id and its own) has a path the collection route takes (ROUTE_USERNAME under /ap/users/, no query), on any host; the
-  // username plays no part. alice's actor id is restored as her route, the same path on another host (kept from an
-  // earlier domain), 64 letters, and her route beside a malformed username: L is tagged, presented and named under that
-  // actor id. As a-b, 65 letters, a path off /ap/users and her route with a query, it is not; V, beside it, always is.
-  // #1815: a stored actor id spelled without `//`, or under another scheme, is compared as URL parsing reads it (only
-  // a raw input is gated, collections.ts lookedUpUrl): L is named by its id as a link or a tag gives it.
+  // The owner must be a local account and its actor id's path one the collection route takes (ROUTE_USERNAME under
+  // /ap/users/, no query), on any host. A stored actor id is compared as URL parsing reads it; only a raw input is gated
+  // (collections.ts lookedUpUrl).
   it("decides a local collection by its owner's actor id's path, on any host, whatever the username", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1588,7 +1510,7 @@ describe("rows no writer produces (7-T9)", () => {
       [`${LOCAL}/users/alice`, alice],
       [`${LOCAL}/ap/users/alice?x=1`, alice],
     ];
-    // L by its id on old.example: a post's link for the spelling without `//`, a Note's tag for ftp, which no link is.
+    // A post's link for the spelling without `//`, a Note's tag for ftp, which no link is.
     const byId: Record<string, () => Promise<string[]>> = {
       "https:old.example/ap/users/alice": async () =>
         tagged(t, await posted(t, `https://old.example/ap/users/alice/collections/${L}`)),
@@ -1627,10 +1549,7 @@ describe("rows no writer produces (7-T9)", () => {
     ]);
   });
 
-  // A local collection owned by o2, a remote account (a restored row the import admits) whose actor id has the path the
-  // collection route takes: only its owner's locality (#1589's D2) leaves it out. The routes serve a local account's
-  // alone, so /ap/users/o2/collections/… answers 404; neither the REST read nor the Note presents or names it, and a
-  // link to it by either local form references none; V, beside it, is.
+  // A restored row the import admits; the routes serve a local account's alone.
   it("leaves out a local collection whose owner is not a local account", async () => {
     const t = await setup();
     const owner = await remoteOwner(t, 2, `${MASTODON}/ap/users/o2`);
@@ -1649,10 +1568,7 @@ describe("rows no writer produces (7-T9)", () => {
     expect(await tagged(t, await posted(t, ...links))).toEqual([]);
   });
 
-  // alice's username restored as a-b, of Mastodon's grammar but not the routes' (#1811): a post linking four of her
-  // collections by their ids and then dave's own D gives D a slot, which the API presents, the Note names and the
-  // route serves; the four, which no surface shows, take none, so they do not crowd D out of the first
-  // MAX_TAGGED_COLLECTIONS.
+  // a-b is of Mastodon's grammar but not the routes'.
   it("gives a post's slots only to collections a status can tag, before it takes the first four", async () => {
     const t = await setup();
     const unroutable: string[] = [];
@@ -1674,14 +1590,8 @@ describe("rows no writer produces (7-T9)", () => {
     expect(await served(t, [d])).toEqual([{ status: 200, id: d }]);
   });
 
-  // #1589's D1: a local collection's id is its owner's stored actor id and its own, on every surface, whatever the host a
-  // request came on: the API's status and collection, the Note, the owner's listing, the FeaturedCollection at the
-  // owner's route, a FeaturedItem (under the same actor id), dave's FeatureAuthorization and the page's alternate. Over
-  // HTTPS and HTTP each emitted id dereferences to a document of that id, and the owner's writes answer 200 with ids
-  // under the actor id. After a domain change (/admin/config) the ids stay under the stored actor id, which then
-  // resolves no more than alice's actor id does. With alice's actor id restored as /ap/users/old_alice, every surface
-  // emits the old_alice id, which, as her actor id, answers 404; her actor document at her route advertises its
-  // listing there, and that listing is served (D4).
+  // Over HTTPS and HTTP each emitted id dereferences to a document of that id; after a domain change the ids stay under
+  // the stored actor id.
   it("builds a local collection's id from its owner's stored actor id on every surface, whatever the host", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1696,7 +1606,6 @@ describe("rows no writer produces (7-T9)", () => {
     const fetched = (url: string, init: RequestInit = {}) => through(t, url, init);
     const on = (origin: string, path: string, init: RequestInit = {}) => fetched(`${origin}${path}`, init);
     const as = (who: "alice" | "dave") => ({ authorization: `Bearer ${t.tokens[who]}` });
-    // Every id a surface emits for L, read on `origin`, and the ids beside it.
     const emitted = async (origin: string) => {
       const json = async <T>(path: string, init?: RequestInit) => (await on(origin, path, init)).json<T>();
       const status = await json<Status>(`/api/v1/statuses/${S}`, { headers: as("dave") });
@@ -1734,7 +1643,6 @@ describe("rows no writer produces (7-T9)", () => {
         item: featuredItem.id,
       };
     };
-    // The owner's writes on `origin`: a new collection and an update of L, each its status and its id's actor part.
     const writes = async (origin: string) =>
       Promise.all(
         (
@@ -1752,7 +1660,6 @@ describe("rows no writer produces (7-T9)", () => {
           return [response.status, body?.collection.uri.replace(/\/collections\/\d+$/, "") ?? null];
         }),
       );
-    // An id fetched as itself, and on http: its status and the id its document declares.
     const dereferenced = async (id: string) =>
       Promise.all(
         [id, id.replace(/^https:/, "http:")].map(async (url) => {
@@ -1808,10 +1715,7 @@ describe("rows no writer produces (7-T9)", () => {
     expect([advertised, await statusOf(advertised)]).toEqual([`${actor}/featured_collections`, 200]);
   });
 
-  // #1589's D3: whether a link names a local collection is decided by the instance's domain, not by its author's actor
-  // id, nor by the request's host or the link's scheme: dave's actor id kept on an earlier domain, his post linking L's
-  // url on this one over http references L, which the API presents and the Note names, read over HTTPS and over HTTP
-  // alike; his post linking it over https references it too.
+  // Decided by the instance's domain, not by the author's actor id, the request's host or the link's scheme.
   it("names a local collection by the instance's domain, whatever the author's actor id's", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1835,9 +1739,7 @@ describe("rows no writer produces (7-T9)", () => {
     }).toEqual({ tagged: [[L], [L]], presented: [[l], [l]], named: [l] });
   });
 
-  // #1589's D1 and D3: search with resolve=true finds a local collection by the uri and url the API returns, and by its
-  // route on the instance's domain over http and https, before and after a domain change, for each local owner,
-  // deciding by the collection's id and the instance's domain, never by the request's origin.
+  // Decided by the collection's id and the instance's domain, never by the request's origin.
   it("finds a local collection by the uri and url the API returns and by its route, over http and after a domain change", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1875,10 +1777,6 @@ describe("rows no writer produces (7-T9)", () => {
     expect(t.web.fetched.slice(fetchedBefore)).toEqual([]);
   });
 
-  // #1589's D1 and D3: a link, a tag or a search names a local collection by its id exactly as every surface emits it,
-  // under its owner's stored actor id, or by its route on the instance's domain with its owner's username, as the route
-  // takes it: with alice's actor id at /ap/users/old_alice, the old_alice id and the /ap/users/alice route are
-  // referenced by a post and a remote Note and found by search, and the route under dave's username is not.
   it("names a local collection by its id as emitted, or by its route with its owner's username", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1918,13 +1816,8 @@ describe("rows no writer produces (7-T9)", () => {
     });
   });
 
-  // #1589's D1 and D3: one parser reads a local collection's address for its routes and for a lookup by URL
-  // (platform/collection-address.ts), so a URL on the instance's domain names a collection exactly when its GET serves
-  // it: the page by its id as the router decodes the path (`%31` is a 1), whatever the query, a short id naming no
-  // stored one; the FeaturedCollection by its raw path (a percent-encoded digit is Fedify's 404) with a format the
-  // route answers with (`?format=xml` is its 406) and a query it reads (`a=%FF`, not UTF-8, is its 400 whatever the
-  // format). Each URL is fetched as ActivityPub (the collection served: its id's last segment) and searched for and
-  // linked by a post, with alice's L and her collection O, whose id is 18 digits with leading zeros.
+  // platform/collection-address.ts is the one parser for the routes and a lookup by URL: the router decodes `%31` as a 1
+  // for the page; a percent-encoded digit is Fedify's 404, `?format=xml` its 406, and `a=%FF` its 400.
   it("names a local collection by a URL exactly when its GET serves it", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1984,10 +1877,7 @@ describe("rows no writer produces (7-T9)", () => {
     );
   });
 
-  // #1589's D1 and D26, a URL resolved before it is filtered: alice's actor id kept on an earlier domain, L's id is
-  // https://old.example/ap/users/alice/collections/<L>, which zed's collection R there is stored under too, and L's
-  // restored name is malformed, so no status can tag L. A post linking that id and a Note tagging it reference nothing,
-  // for the id names L, never R, as search finds L; with L gone, the id names R, which a post then references.
+  // A URL is resolved before it is filtered.
   it("tags nothing by a local collection's id when no status can tag it, whatever remote row shares the id", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -2019,10 +1909,7 @@ describe("rows no writer produces (7-T9)", () => {
     });
   });
 
-  // #1589's D2 and D4: a restored row of alice's, `local = 0` with an id on the instance's origin (validRemoteCollection
-  // admits it: on its owner's origin), with dave's accepted item. Only a local collection is on that origin, so S's
-  // reference to it is neither presented nor named, a link to its id references none, alice's listing holds her local
-  // L alone, and dave's FeatureAuthorization of the item answers 404; L, beside it, is listed and tagged.
+  // validRemoteCollection admits a remote row on its owner's origin; only a local collection is on the instance's.
   it("neither lists nor tags a remote row whose id is on the instance's origin", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -2050,9 +1937,7 @@ describe("rows no writer produces (7-T9)", () => {
     }).toEqual({ presented: [L], named: [l], linked: [], listed: [1, [l]], authorization: 404 });
   });
 
-  // Four collections of x, then suspended, and then y's: a post linking the four and then y's, and a remote Note
-  // tagging them in that order, give y's a slot, since the writer decides as the readers do (taggableCollections), with
-  // no viewer: the four, which no surface shows anyone, take none.
+  // The writer decides as the readers do (taggableCollections), with no viewer.
   it("gives a post's slots only to collections whose owner is available, before it takes the first four", async () => {
     const t = await setup();
     const x = await remoteOwner(t, 1, `${MASTODON}/users/x`);
@@ -2074,9 +1959,7 @@ describe("rows no writer produces (7-T9)", () => {
     expect(await noted(t, S)).toEqual([`${MASTODON}/users/y/collections/9`]);
   });
 
-  // A remote collection whose restored name is F0 90 80, a sequence cut short that decodes to one U+FFFD of the same
-  // three bytes, beside a well-formed one: a post linking both references the second alone, as the readers would show
-  // it alone (the U+FFFD comparison of taggableCollections).
+  // The U+FFFD comparison of taggableCollections.
   it("gives no slot to a collection whose restored text is malformed", async () => {
     const t = await setup();
     const owner = await remoteOwner(t, 1, `${MASTODON}/users/x`);
@@ -2096,7 +1979,7 @@ describe("rows no writer produces (7-T9)", () => {
     ]);
   });
 
-  // U's owner deleted, V's available: S's Note names V alone (collectionFoundSql), as the API presents it.
+  // collectionFoundSql.
   it("lets a Note name no collection whose owner is unavailable", async () => {
     const t = await setup();
     const gone = await remoteOwner(t, 1, `${MASTODON}/users/x`);
@@ -2115,9 +1998,7 @@ describe("rows no writer produces (7-T9)", () => {
     ]);
   });
 
-  // W's owner holds a restored actor id of 8,192 bytes on W's origin, past ACTOR_URI_LIMIT, which accounts.uri admits and
-  // every read takes as '' (actorUriSql): W is not valid, so the API and the Note leave out S's reference to it, and a
-  // link to its id or to its web page references nothing. V, beside it, is shown.
+  // accounts.uri admits it and every read takes it as '' (actorUriSql).
   it("leaves out a collection whose owner's id is past ACTOR_URI_LIMIT, and references none", async () => {
     const t = await setup();
     const M = "https://m.example";
@@ -2161,16 +2042,11 @@ describe("rows no writer produces (7-T9)", () => {
   });
 });
 
-// The saturated complete read of design §5.1 (7-T7): one owner's MAX_STORED_COLLECTIONS stored collections omitted,
-// each with MAX_TAGGING_STATUSES references, 25 live and 25 retired items of remote members and a collection_update
-// notification for each of 25 local accounts, `pushes` pushes waiting on those notifications; the read lists 10 new
-// collections of 25 items each, 20 pins replacing 20 and 10 featured hashtags replacing 10. Without `references`, the
-// same with none.
+// The saturated complete read: MAX_STORED_COLLECTIONS omitted, each with MAX_TAGGING_STATUSES references.
 async function saturated(t: Setup, { references, pushes }: { references: boolean; pushes: number }) {
   const O = "https://o.example/users/o";
   const owner = await remoteOwner(t, 0, O);
   const exec = (query: string, ...params: SqlStorageValue[]) => sql(t.store, query, ...params);
-  // 50 members on m.example, 25 local recipients (r…), and alice's 1,250 statuses tagging 4 collections each.
   await exec(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
 		INSERT INTO accounts (id, uri, username, domain) SELECT printf('71%016d', i), 'https://m.example/users/m' || i,
@@ -2242,7 +2118,6 @@ async function saturated(t: Setup, { references, pushes }: { references: boolean
 			FROM statuses s CROSS JOIN k WHERE s.id GLOB '9*'`,
     );
   }
-  // The owner's 40 statuses, 20 pinned, and 10 featured hashtags.
   await exec(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
 		INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -2305,7 +2180,6 @@ async function saturated(t: Setup, { references, pushes }: { references: boolean
 
 const OMITTED = ["collections", "collection_items", "status_collections", "notifications", "push_deliveries"] as const;
 
-// The rows of the omitted collections and their children, by table.
 async function omittedRows(t: Setup): Promise<Record<(typeof OMITTED)[number], number>> {
   const [row] = await sql<Record<(typeof OMITTED)[number], number>>(
     t.store,
@@ -2319,8 +2193,7 @@ async function omittedRows(t: Setup): Promise<Record<(typeof OMITTED)[number], n
   return row!;
 }
 
-// The read as one completeCollectionRead call in a Store transaction: its rows changed (total_changes() on the Store's
-// connection, cascades and trigger writes included) and its time.
+// total_changes() on the Store's connection, cascades and trigger writes included.
 async function completed(t: Setup, input: unknown): Promise<{ changes: number; ms: number }> {
   return runInDurableObject(t.store, (_instance, state) => {
     const sql = state.storage.sql;
@@ -2360,7 +2233,7 @@ describe("a complete read at saturation (7-T7)", () => {
           notifications: 0,
           push_deliveries: 0,
         });
-        // No other row of those tables went: the new collections' items were added, and nothing else of them deleted.
+        // The new collections' items were added, and nothing else of them deleted.
         expect(await sql(t.store, "SELECT count(*) AS n FROM status_collections")).toEqual([{ n: 0 }]);
         expect(
           await sql(
@@ -2372,7 +2245,7 @@ describe("a complete read at saturation (7-T7)", () => {
         expect(await sql(t.store, "SELECT count(*) AS n FROM collections WHERE uri GLOB '*/new*'")).toEqual([
           { n: 10 },
         ]);
-        // The omission (9,800 with references), and the whole call within its own bound.
+        // 9,800 with references.
         expect(Object.values(before).reduce((a, b) => a + b, 0)).toBe(references ? 9_800 : 4_800);
         expect(changes).toBeLessThanOrEqual(10_434);
         times[references ? "with" : "without"].push(ms);
@@ -2387,8 +2260,8 @@ describe("a complete read at saturation (7-T7)", () => {
     );
   }, 300_000);
 
-  // PR 6's exemption keeps a collection holding a local member's row when a complete read omits it, with its
-  // references; the owner's Remove of it deletes them with it, under the mark that admits that delete.
+  // A complete read keeps a collection holding a local member's row; the owner's Remove deletes it under the mark that
+  // admits that delete.
   it("keeps a collection holding a local member's row with its references, which its owner's Remove deletes", async () => {
     const t = await setup();
     const O = "https://o.example/users/o";
@@ -2433,11 +2306,10 @@ describe("a complete read at saturation (7-T7)", () => {
     expect(await count(t, "collections")).toBe(0);
   });
 
-  // A restored dump can hold more pushes than MAX_PUSH_BACKLOG (#1797); the references stay within the triggers' bound.
+  // A restored dump can hold more pushes than MAX_PUSH_BACKLOG.
   it("deletes the 5,000 references of a restored Store's omitted collections, reporting the rest", async () => {
     const t = await setup();
     const { input } = await saturated(t, { references: true, pushes: 1_250 });
-    // 2,000 pushes in all: a second subscription of each recipient for the first 750 notifications.
     await sql(
       t.store,
       `INSERT INTO oauth_tokens (token_hash, kind, client_id, account_id, scopes)
