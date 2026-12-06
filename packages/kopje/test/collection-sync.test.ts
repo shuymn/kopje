@@ -56,10 +56,7 @@ import { accountId, ALICE, ALICE_URI, AS, nextId, OTHER, type Setup, setup } fro
 import { jobsRung } from "./move-helpers";
 import { watchedCursor } from "./read-helpers";
 
-// The collections part of a remote account's sync (#1589's D21: domain/remote-collections.ts PART_COLLECTIONS,
-// domain/remote-featured-collections.ts, federation/collections.ts): an account's featuredCollections collection and
-// its first FEATURED_COLLECTION_PAGES pages read within one round's budget under COLLECTIONS_CAPS, at most
-// MAX_REMOTE_COLLECTIONS embedded collections kept with their first MAX_REMOTE_ITEMS items.
+// The collections part of a remote account's sync (domain/remote-collections.ts PART_COLLECTIONS).
 
 const fetchedUnder = (web: RemoteWeb, from: number, prefix: string) =>
   web.fetched.slice(from).filter((url) => url.startsWith(prefix));
@@ -96,14 +93,12 @@ describe("the collections part of a sync", () => {
         .map((entry) => entry.id)
         .toSorted(),
     );
-    // The first collection's URI-only item is skipped: one item each.
     expect((await items(t)).length).toBe(MAX_REMOTE_COLLECTIONS);
   });
 
   it("keeps the first 25 items, deletes the dropped ones, and deletes unlisted collections only after a complete read", async () => {
     const t = await setup();
     const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
-    // Members Kopje does not store: their items are kept by featuredObject alone, unqueued.
     const ghosts = Array.from({ length: 30 }, (_, n) => ({ uri: `${OTHER}/users/ghost${n}` }));
     const entries = ghosts.map((ghost) => item(owner, ghost));
     const first = collection(owner, entries);
@@ -120,14 +115,12 @@ describe("the collections part of a sync", () => {
       expect(row).toMatchObject({ state: PENDING, account_id: null, check_due_at: null });
     }
 
-    // A complete read listing 20 items of the first and the third: the dropped items and the second go.
     serveCollections(t.web, owner, [[{ ...first, orderedItems: entries.slice(0, 20) }], [third]]);
     await requestSync(t, ownerId);
     await syncAll(t);
     expect((await collectionRows(t)).map((row) => row.uri)).toEqual([first.id, third.id].toSorted());
     expect((await items(t, first.id)).map((row) => row.uri)).toEqual(entries.slice(0, 20).map((entry) => entry.id));
 
-    // A read whose second page cannot be read (a 404) keeps the third, which it did not see.
     serveCollections(t.web, owner, [[first]], true);
     t.web.fail(`${owner.featuredCollections}?page=2`, 404);
     await requestSync(t, ownerId);
@@ -145,7 +138,6 @@ describe("the collections part of a sync", () => {
     const uris = async () => (await collectionRows(t)).map((row) => row.uri);
     expect(await uris()).toEqual(held.map((entry) => entry.id).toSorted());
 
-    // A read whose second page cannot be read lists a new one in place of the last: the new one finds no slot.
     const replacement = collection(owner, []);
     const listed = [...held.slice(0, 5), ...held.slice(5, -1), replacement];
     serveCollections(t.web, owner, [listed.slice(0, 5), listed.slice(5)]);
@@ -154,8 +146,7 @@ describe("the collections part of a sync", () => {
     await syncAll(t);
     expect(await uris()).toEqual(held.map((entry) => entry.id).toSorted());
 
-    // The same listing read through: the last goes, and the new one takes its slot. The first, listed with a value
-    // Mastodon would not store, goes too.
+    // The first, listed with a value Mastodon would not store, goes too.
     const unstorable = { ...listed[0]!, sensitive: undefined };
     serveCollections(t.web, owner, [[unstorable, ...listed.slice(1, 5)], listed.slice(5)]);
     await requestSync(t, ownerId);
@@ -243,7 +234,6 @@ describe("the collections part of a sync", () => {
     ]);
     expect(t.web.fetched.slice(from).filter((url) => url.startsWith(OTHER))).toEqual([]);
 
-    // Once Kopje stores the account (by its own activity), the next read queues the item.
     const stored = await storedMember(t, "ghost", OTHER);
     expect(stored.uri).toBe(ghost.uri);
     await requestSync(t, ownerId);
@@ -265,12 +255,10 @@ describe("the collections part of a sync", () => {
     await syncAll(t);
     expect(await items(t)).toMatchObject([{ state: PENDING, check_due_at: NOW }]);
 
-    // A check claimed, its fetch in flight while the syncs run.
     const check = t.web.hold(entry.featureAuthorization);
     const checked = checkRound(t);
     await check.reached;
 
-    // An invalidated handle with a refresh asked for (remote-actors.ts): the document part, then the read it requests.
     const invalidate = async () => {
       await sql(t.store, "UPDATE accounts SET username = '! ' || id WHERE id = ?", ownerId);
       await sql(
@@ -289,10 +277,8 @@ describe("the collections part of a sync", () => {
     const reading = t.web.hold(root);
     const rounds = syncCollections(t.env, deps);
     await reading.reached;
-    // The held fetch is recorded when it is answered.
     expect(t.web.fetched.slice(from)).toEqual([owner.uri, webfinger]);
     expect(await sql(t.store, "SELECT refresh FROM collection_syncs")).toEqual([{ refresh: 0 }]);
-    // Invalidated again while the read's round holds the sync: the read's end keeps the refresh.
     await invalidate();
     reading.release();
     expect(await rounds).toBe(true);
@@ -304,7 +290,6 @@ describe("the collections part of a sync", () => {
     expect(t.web.fetched.slice(from)).toEqual([owner.uri, webfinger, root, `${root}?page=1`]);
     expect(await sql(t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
 
-    // The reads listed the item unchanged and kept its claim: the check completes.
     check.release();
     expect(await checked).toBe(false);
     expect(await items(t)).toMatchObject([
@@ -317,7 +302,6 @@ describe("the collections part of a sync", () => {
     const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
     const ownerId = await storedOwner(t, owner);
     const stored = PART_FEATURED | PART_NETWORK | PART_TAGS;
-    // A claimed read ended with `parts`: the sync's columns after it. No move is pending: the move part reads as read.
     const end = async (parts: number, claimed: number) => {
       const sync = await t.store.claimCollectionSync(BUILD, { now: NOW });
       if (sync === null || sync === "more") {
@@ -342,13 +326,11 @@ describe("the collections part of a sync", () => {
       expect(await end(first!, 0)).toEqual([
         { parts_read: first! & stored, collections_read: first === PART_COLLECTIONS ? 1 : 0, through: 0 },
       ]);
-      // Read through, with nothing pending: the sync ends.
       expect(await end(second!, first!)).toEqual([]);
     }
   });
 
   describe("and the owner's changes during its read", () => {
-    // The stored collections, their names and their items, by uri.
     const stored = (t: Setup) =>
       sql(
         t.store,
@@ -363,7 +345,6 @@ describe("the collections part of a sync", () => {
       object,
     });
 
-    // An owner with two collections stored by a read, `kept` (one item) and `other` (none).
     async function world() {
       const t = await setup();
       const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
@@ -378,8 +359,6 @@ describe("the collections part of a sync", () => {
     }
     type World = Awaited<ReturnType<typeof world>>;
 
-    // Each change, committed by the owner (or a search) while a read waits for its second page, and the pages its
-    // server serves after it.
     const CHANGES: [string, (w: World) => Promise<unknown[][]>][] = [
       [
         "an Add of a collection",
@@ -441,7 +420,6 @@ describe("the collections part of a sync", () => {
         const { t, owner, ownerId } = w;
         const root = owner.featuredCollections;
         await requestSync(t, ownerId);
-        // The read fetched the root and page 1; page 2 is answered as served when it was asked for.
         const held = t.web.hold(`${root}?page=2`, { snapshot: true });
         const round = syncCollections(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW });
         await held.reached;
@@ -449,7 +427,6 @@ describe("the collections part of a sync", () => {
         serveCollections(t.web, owner, await change(w));
         const changed = await stored(t);
         expect(changed).not.toEqual(before);
-        // The read's end, before any later round reads the root again.
         const again = t.web.hold(root);
         held.release();
         await Promise.race([again.reached, round]);
@@ -468,7 +445,6 @@ describe("the collections part of a sync", () => {
     it("applies a read claimed after the owner's change", async () => {
       const { t, owner, kept, other, ownerId } = await world();
       await requestSync(t, ownerId);
-      // An Add while the sync waits, no round holding it.
       const added = collection(owner, []);
       expect(await t.post(owner, activity("Add", owner, owner.featuredCollections, added))).toBe(202);
       serveCollections(t.web, owner, [[kept], [{ ...other, name: "renamed" }, added]]);
@@ -532,7 +508,6 @@ describe("the collections part of a sync", () => {
         expect(await syncCollections(t.env, deps)).toBe(false);
         expect(sent.filter((url) => url.startsWith(page))).toEqual([page, page]);
         expect((await collectionRows(t)).map((row) => row.uri)).toEqual([kept.id]);
-        // The part is read through: no round reads it again.
         expect(await sql(t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
         expect(COLLECTIONS_CAPS).toEqual({ documentBytes: 512 * KIB, maxRedirects: 0 });
         expect(PART_COLLECTIONS).toBe(8);
@@ -541,14 +516,10 @@ describe("the collections part of a sync", () => {
   });
 });
 
-// ---- A local member's row in a remote collection (#1589's D21 and D24).
-
 type Featured = { t: Setup; owner: TestActor & { featuredCollections: string }; listed: ReturnType<typeof collection> };
 
 let featuredOwners = 0;
 
-// A remote owner holding one collection (listed, served) that alice is featured in, accepted on its FeatureRequest:
-// her row, unlisted (its uri NULL) and waiting on nothing.
 async function featuring(items: unknown[] = []): Promise<Featured & { ownerId: string; row: string }> {
   const t = await setup();
   await sql(t.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", ALICE);
@@ -563,11 +534,9 @@ async function featuring(items: unknown[] = []): Promise<Featured & { ownerId: s
   return { t, owner, listed, ownerId, row: row!.id };
 }
 
-// The owner's item listing alice's row by the authorization Kopje serves for it.
 const servedItem = (w: Featured & { row: string }) =>
   localItem(w.owner, ALICE_URI, `${ALICE_URI}/feature_authorizations/${w.row}`);
 
-// A read of the owner's collections claimed and completed at `at`, the collection listing `entries`.
 async function readAt(w: Featured & { ownerId: string }, entries: unknown[], at: number): Promise<void> {
   w.listed.orderedItems = entries;
   w.listed.totalItems = entries.length;
@@ -579,8 +548,7 @@ async function readAt(w: Featured & { ownerId: string }, entries: unknown[], at:
 const syncsOf = (t: Setup) => sql<{ account_id: string }>(t.store, "SELECT account_id FROM collection_syncs");
 
 describe("a local member's row and the reads of its owner's collections", () => {
-  // Fails if a read's omission deletes the row (threat-model.md ID-9: an omission hides, only evidence deletes), or if
-  // a read that lists it leaves it hidden.
+  // ID-9: an omission hides, only evidence deletes.
   it("shows the row on a read that lists it, and hides it, never deletes it, on one that omits it", async () => {
     const w = await featuring();
     const served = servedItem(w);
@@ -590,15 +558,10 @@ describe("a local member's row and the reads of its owner's collections", () => 
       await readAt(w, [], at);
       expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED, uri: null }]);
     }
-    // Listed again: shown again, the same row.
     await readAt(w, [served], NOW + 240_000);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED, uri: served.id }]);
   });
 
-  // An entry whose item cannot be one of the collection's (an item on another origin) lists no one, so
-  // a read whose only entry naming the row's authorization is one hides the row, at its place. Fails if the read takes
-  // that entry for the row's (the row kept shown under its old item, moved to the entry's position, or shown under the
-  // foreign item).
   it("hides the row on a read whose only entry naming its authorization is an item on another origin", async () => {
     const w = await featuring();
     const served = servedItem(w);
@@ -610,10 +573,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED, uri: null, position: 1 }]);
   });
 
-  // An entry whose item uri another row holds (here another collection's item, on the owner's origin)
-  // names no row of a local member either, so a read whose only entry naming the row's authorization is one hides the
-  // row, at its place. Fails if the read takes that entry for the row's (the row kept shown under its old item and moved
-  // to the entry's position).
   it("hides the row on a read whose only entry naming its authorization is an item another collection holds", async () => {
     const w = await featuring();
     const held = item(w.owner, { uri: `${OTHER}/users/held` });
@@ -642,9 +601,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED, uri: null, position: 1 }]);
   });
 
-  // An entry naming the row's authorization under an item uri another row holds lists no one, so the
-  // row is listed by the first entry naming its authorization that it can take, in either order. Fails if the member's
-  // first entry decides alone (the held one first hides the row).
   it("lists the row by the first entry naming it whose item uri no other row holds, in either order", async () => {
     for (const heldFirst of [true, false]) {
       const w = await featuring();
@@ -677,14 +633,11 @@ describe("a local member's row and the reads of its owner's collections", () => 
     }
   });
 
-  // Fails if a read hides a row changed at or after its claim (its listing may predate the change), the same
-  // millisecond included, or hides a revoked row.
   it("keeps a row changed at or after the read's claim shown, and leaves a revoked row to the cleanup", async () => {
     const w = await featuring();
     const served = servedItem(w);
     await readAt(w, [served], NOW + 60_000);
-    // The read is claimed at NOW + 120 s; the row changes at NOW + 150 s, while its listing is read; it completes at
-    // NOW + 180 s.
+    // Claimed at NOW + 120 s, changed at NOW + 150 s while its listing is read, completed at NOW + 180 s.
     let clock = NOW + 120_000;
     const page = `${w.owner.featuredCollections}?page=1`;
     const loader = {
@@ -708,10 +661,9 @@ describe("a local member's row and the reads of its owner's collections", () => 
     await requestSync(w.t, w.ownerId);
     const deps = { ...inboxDeps(() => w.t.store, loader), now: () => clock };
     for (let round = 0; round < 8 && (await syncCollections(w.t.env, deps)); round++) {
-      // Another sync waits.
+      // Each round runs the syncs due.
     }
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, uri: served.id }]);
-    // Changed in the millisecond of the claim: kept too.
     await sql(
       w.t.store,
       "UPDATE collection_items SET updated_at = ? WHERE id = ?",
@@ -720,11 +672,9 @@ describe("a local member's row and the reads of its owner's collections", () => 
     );
     await readAt(w, [], NOW + 240_000);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, uri: served.id }]);
-    // A later read, claimed after the change, hides it.
     await readAt(w, [], NOW + 300_000);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED, uri: null }]);
 
-    // A revoked row: no read hides or deletes it.
     const v = await featuring();
     const listedV = servedItem(v);
     await readAt(v, [listedV], NOW + 60_000);
@@ -733,8 +683,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await localRows(v.t, ALICE)).toMatchObject([{ id: v.row, state: 3, uri: listedV.id }]);
   });
 
-  // Fails if a truncated listing (more than MAX_REMOTE_ITEMS orderedItems) hides the row it does not name among its
-  // first MAX_REMOTE_ITEMS: the row may be listed past them.
   it("hides nothing on a truncated listing", async () => {
     const w = await featuring();
     const served = servedItem(w);
@@ -746,7 +694,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
       NOW + 120_000,
     );
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED, uri: served.id }]);
-    // The local row holds its slot: the remote members' items fill the 24 left.
     expect((await items(w.t, w.listed.id)).filter((row) => row.account_id !== ALICE)).toHaveLength(
       MAX_REMOTE_ITEMS - 1,
     );
@@ -758,14 +705,12 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED, uri: null }]);
   });
 
-  // An owner's Add or Update of the whole collection, and a search, only show (a push may be a late copy).
-  // Fails if either hides or deletes a local member's row it leaves out.
+  // A push may be a late copy, so an Add, an Update or a search only shows.
   for (const kind of ["Add", "Update"] as const) {
     it(`keeps a row an owner's ${kind} of the collection leaves out shown`, async () => {
       const w = await featuring();
       const served = servedItem(w);
       await readAt(w, [served], NOW - 60_000);
-      // The collection as the owner sends it, without alice's item.
       const object = { ...w.listed, orderedItems: [], totalItems: 0, name: "renamed" };
       const actor = w.owner.uri;
       const body =
@@ -780,23 +725,18 @@ describe("a local member's row and the reads of its owner's collections", () => 
     });
   }
 
-  // Fails if a complete read that does not list a collection holding a local member's row deletes it (pages that
-  // shift between a read's fetches may omit a live collection), or if the cleanup of its last local row does not ask
-  // for the read that reclaims it.
+  // Pages that shift between a read's fetches may omit a live collection.
   it("keeps a collection holding a local member's row that a complete read omits, until the cleanup of the row", async () => {
     const w = await featuring();
     const other = collection(w.owner, []);
     serveCollections(w.t.web, w.owner, [[w.listed, other]]);
     await requestSync(w.t, w.ownerId);
     await syncAll(w.t, w.t.web.loader, NOW + 60_000);
-    // A complete read listing neither: the one without a local member's row is deleted.
     serveCollections(w.t.web, w.owner, [[]]);
     await requestSync(w.t, w.ownerId);
     await syncAll(w.t, w.t.web.loader, NOW + 120_000);
     expect((await collectionRows(w.t)).map((row) => row.uri)).toEqual([w.listed.id]);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: w.row, state: ACCEPTED }]);
-    // Revoked (a retired row keeps it too), then the cleanup past RETIRED_ITEM_TTL_MS: the row deleted and one read of
-    // the owner asked for, which deletes the collection.
     await sql(
       w.t.store,
       "UPDATE collection_items SET state = 3, updated_at = ? WHERE id = ?",
@@ -807,7 +747,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
     await syncAll(w.t, w.t.web.loader, NOW + 180_000);
     expect((await collectionRows(w.t)).map((row) => row.uri)).toEqual([w.listed.id]);
     const later = NOW + 120_000 + 86_400_000 + 1;
-    // Its added_to_collection notification, the row and the read it asks for.
     expect(await prune(w.t, later)).toEqual({ deleted: 3, syncDue: true });
     expect(await localRows(w.t, ALICE)).toEqual([]);
     expect(await syncsOf(w.t)).toEqual([{ account_id: w.ownerId }]);
@@ -815,10 +754,7 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await collectionRows(w.t)).toEqual([]);
   });
 
-  // The cron runs the cleanup beside its jobs round (worker.ts), so the round may find no sync due before the cleanup
-  // commits the read it asks for: the cleanup rings the jobs queue itself once it commits. Here the jobs round runs to
-  // its end while the cleanup's call is held; a row younger than RETIRED_ITEM_TTL_MS asks for nothing and rings for
-  // none. Fails if the read waits for the next cron tick.
+  // The cron runs the cleanup beside its jobs round (worker.ts), so the cleanup rings the jobs queue once it commits.
   it.each([
     ["rings for the read a cleaned-up row asks for", true],
     ["rings for none when no row is cleaned up", false],
@@ -858,17 +794,14 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(jobsRung(w.t.queue)).toBe(old);
   });
 
-  // RES-4 for the reclamation: a local member's retired row in a remote collection takes two writes of the round's
-  // RETIRED_ROWS_PER_ROUND (its delete and its owner's sync request), after the child rows. Fails if the request is not
-  // counted (the round writes past its budget) or the rows past it are lost rather than left to the next round.
+  // RES-4: a retired local row takes two of RETIRED_ROWS_PER_ROUND writes (its delete and its owner's sync request).
   it("deletes at most half the round's budget left of local members' retired rows, and continues the next round", async () => {
     const t = await setup();
     const owner = await featuredOwner(t.web, `fo${++featuredOwners}`, COLLECTIONS_ONLY);
     const ownerId = await storedOwner(t, owner);
     await sql(t.store, "DELETE FROM collection_syncs");
     const old = new Date(NOW - 86_400_000 - 1).toISOString();
-    // 6 collections of 50 retired rows, one for each of 50 local accounts, and 41 notifications of them (alice's: a
-    // notification's recipient is an account with a local_accounts row).
+    // A notification's recipient is an account with a local_accounts row.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
@@ -903,7 +836,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
       ALICE,
     );
     const left = async () => (await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM collection_items"))[0]!.n;
-    // The notifications, then 229 rows: the one write left is not enough for another.
     const rows = Math.floor((RETIRED_ROWS_PER_ROUND - 41) / 2);
     expect(await prune(t, NOW)).toEqual({ deleted: 41 + 2 * rows, syncDue: true });
     expect(await left()).toBe(300 - rows);
@@ -912,8 +844,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await left()).toBe(0);
   });
 
-  // A retired item of a member Kopje does not know (object_uri only) is a remote member's: its cleanup takes one write
-  // and requests no read. Fails if the cleanup reads a missing account as a local one.
   it("requests no read at the cleanup of a retired item of a member Kopje does not know", async () => {
     const t = await setup();
     const owner = await featuredOwner(t.web, `fo${++featuredOwners}`, COLLECTIONS_ONLY);
@@ -939,8 +869,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await syncsOf(t)).toEqual([]);
   });
 
-  // Fails if a read admits a new collection only under MAX_REMOTE_COLLECTIONS (a kept collection would then take one of
-  // the slots of those it lists), or if a push admits one past MAX_REMOTE_COLLECTIONS.
   it("admits a read's collections up to MAX_STORED_COLLECTIONS, and a push's up to MAX_REMOTE_COLLECTIONS", async () => {
     const w = await featuring();
     const fresh = Array.from({ length: MAX_REMOTE_COLLECTIONS }, () => collection(w.owner, []));
@@ -962,13 +890,10 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await collectionRows(w.t)).toHaveLength(MAX_REMOTE_COLLECTIONS + 1);
   });
 
-  // 6-T8. Fails if the read applies the first 25 listed items regardless of local rows (the live trigger refuses the
-  // 25th and the part never completes), if a retired row takes a live slot, or if the request's row meets the trigger.
   it("applies a listing into the slots local members' rows leave, and gives a request a slot", async () => {
     const w = await featuring();
     const members = await seededMembers(w.t, MAX_REMOTE_ITEMS, "s");
     const entries = members.map((member) => item(w.owner, member));
-    // Their servers serve each authorization, so their checks accept them (live items).
     for (const entry of entries) {
       serveAuthorization(w.t.web, entry, w.listed.id);
     }
@@ -978,15 +903,12 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(stored.filter((row) => row.account_id !== ALICE).map((row) => row.object_uri)).toEqual(
       members.slice(0, MAX_REMOTE_ITEMS - 1).map((member) => member.uri),
     );
-    // Alice's row retired: it holds no live slot, and the next read stores all 25.
     await sql(w.t.store, "UPDATE collection_items SET state = 3 WHERE id = ?", w.row);
     await readAt(w, entries, NOW + 60_000);
     stored = await items(w.t, w.listed.id);
     expect(stored.filter((row) => row.account_id !== ALICE).map((row) => row.object_uri)).toEqual(
       members.map((member) => member.uri),
     );
-    // The cleanup deleted it; a request while the collection holds 25 remote members' items: the last-positioned one
-    // deleted, alice's row stored and accepted.
     await sql(w.t.store, "DELETE FROM collection_items WHERE id = ?", w.row);
     expect(await w.t.post(w.owner, featureRequest(w.owner, ALICE_URI, w.listed.id))).toBe(202);
     stored = await items(w.t, w.listed.id);
@@ -995,7 +917,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
       members.slice(0, MAX_REMOTE_ITEMS - 1).map((member) => member.uri),
     );
     expect((await outbound(w.t, ALICE)).at(-1)!.activity.type).toBe("Accept");
-    // An Add of another remote member's item to the full collection: not stored, no error.
     const [extra] = await seededMembers(w.t, 1, "x");
     const added = item(w.owner, extra!);
     expect(
@@ -1004,13 +925,11 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect(await sql(w.t.store, "SELECT 1 FROM collection_items WHERE uri = ?", added.id)).toEqual([]);
   });
 
-  // Fails if a request evicts a local member's row for its slot.
   it("refuses a request when local members' rows hold every live slot", async () => {
     const w = await featuring();
     const collectionId = (
       await sql<{ id: string }>(w.t.store, "SELECT id FROM collections WHERE uri = ?", w.listed.id)
     )[0]!.id;
-    // Alice's row retired and cleaned up (the grant guard lets a retired row go).
     await sql(w.t.store, "UPDATE collection_items SET state = 3 WHERE id = ?", w.row);
     await sql(w.t.store, "DELETE FROM collection_items WHERE collection_id = ?", collectionId);
     const at = new Date(NOW).toISOString();
@@ -1040,7 +959,6 @@ describe("a local member's row and the reads of its owner's collections", () => 
   });
 });
 
-// One round of the cron's cleanup of retired items at `now`.
 function prune(t: Setup, now: number) {
   return runInDurableObject(t.store, (_instance, state) =>
     state.storage.transactionSync(() =>
@@ -1049,17 +967,11 @@ function prune(t: Setup, now: number) {
   );
 }
 
-// RES-7 for a local member's rows (#1589's D21 and D24): each statement it adds walks one collection's rows
-// (collection_items_order, at most MAX_STORED_ITEMS by the trigger), one owner's collections (collections_account, at
-// most MAX_STORED_COLLECTIONS) or reads one row by a unique key. Statistics are taken (ANALYZE) on a small world; the
-// grown world then fills two of the owner's collections to their stored cap, the one with every live slot taken (25
-// live remote members, 25 retired rows: takeSlot frees a live slot) and the other with one live slot free (24 and 26:
-// takeSlot frees a stored row), and grows every other key past it: the owner's 8 other collections and another owner's
-// 10 at their caps. Each statement's rows grow by at most its key's bound.
+// RES-7 for a local member's rows: each statement walks one collection's rows, one owner's collections, or one row
+// by a unique key; its rows grow by at most its key's bound.
 describe("a local member's reads at their caps, on statistics from before the growth", () => {
   type Measured = { query: string; rows: number };
 
-  // Runs `fn` on a Db over the Store's storage in one transaction, each statement's rows read recorded.
   function measuredDomain<T>(t: Setup, fn: (db: Db) => T): Promise<{ output: T; statements: Measured[] }> {
     return runInDurableObject(t.store, (_instance, state) => {
       const statements: Measured[] = [];
@@ -1108,7 +1020,6 @@ describe("a local member's reads at their caps, on statistics from before the gr
       ]);
       await storedOwner(t, x);
       await syncAll(t);
-      // Both collections at their stored cap: 25 retired rows besides their 25 items, the second's last item retired.
       const retired = await seededMembers(t, MAX_STORED_ITEMS - MAX_REMOTE_ITEMS, `r${n}m`);
       for (const [k, { id }] of [listed, second].entries()) {
         await sql(
@@ -1149,9 +1060,6 @@ describe("a local member's reads at their caps, on statistics from before the gr
     return { t, owner, listed, second, ownerId };
   }
 
-  // The exemption's and the admission's ceilings, every input at its cap at once: the owner's MAX_STORED_COLLECTIONS
-  // collections, none listed, each at MAX_STORED_ITEMS rows (24 live remote members, 25 retired, and one local member's
-  // accepted row last in collection_items_order), and another owner's as many, on statistics from one collection.
   it("keeps every collection a local member's row holds, reading at most each one's stored rows, at every cap", async () => {
     const t = await setup();
     const n = ++featuredOwners;
@@ -1178,8 +1086,6 @@ describe("a local member's reads at their caps, on statistics from before the gr
         at,
       );
     }
-    // Each collection's rows: the remote members first (the first 24 live, the rest retired), alice's accepted row
-    // last.
     await sql(
       t.store,
       `INSERT INTO collection_items (id, collection_id, account_id, state, position, created_at, updated_at)
@@ -1211,11 +1117,8 @@ describe("a local member's reads at their caps, on statistics from before the gr
       { n: MAX_STORED_COLLECTIONS },
     ]);
     const [walk] = unlisted.statements;
-    // The owner's collections (each an index entry and its row, for its uri), and each one's rows walked to its last,
-    // with one account probe each; the two scans' ends.
     expect(walk!.rows).toBeGreaterThanOrEqual(MAX_STORED_COLLECTIONS * 2 * MAX_STORED_ITEMS);
     expect(walk!.rows).toBeLessThanOrEqual(MAX_STORED_COLLECTIONS * 2 * (1 + MAX_STORED_ITEMS) + 2);
-    // A read's new collection at the cap: refused on the gate's count, at most MAX_STORED_COLLECTIONS entries.
     const fresh = collection(owner, []);
     const admitted = await measuredDomain(t, (db) =>
       applyFeaturedCollection(
@@ -1253,7 +1156,6 @@ describe("a local member's reads at their caps, on statistics from before the gr
         await sql<{ id: string }>(w.t.store, "SELECT id FROM collections WHERE uri = ?", w.listed.id)
       )[0]!.id;
       const owner = { id: w.ownerId, uri: w.owner.uri };
-      // A request into each collection: in the grown world, the first frees a live slot, the second a stored row.
       const answer = await measuredDomain(w.t, (db) =>
         [w.listed, w.second].map((instrument, k) =>
           answerFeatureRequest(
@@ -1270,8 +1172,6 @@ describe("a local member's reads at their caps, on statistics from before the gr
         { kind: "answered", reason: "feature-accepted", jobsPending: false },
         { kind: "answered", reason: "feature-accepted", jobsPending: false },
       ]);
-      // A listing's read of the local rows, and a complete read's deletion of the collections it does not list, which
-      // walks the two holding alice's rows and deletes none of them.
       const uris = (await collectionRows(w.t)).filter((row) => row.account_id === w.ownerId).map((row) => row.uri);
       const listing = await measuredDomain(w.t, (db) => {
         deleteUnlisted(
@@ -1288,16 +1188,14 @@ describe("a local member's reads at their caps, on statistics from before the gr
     const few = byQuery(await run(await readsWorld(false)));
     const manyStatements = await run(await readsWorld(true));
     const many = byQuery(manyStatements);
-    // Both of takeSlot's deletes ran in the grown world.
     expect(
       ["ORDER BY i.position DESC, i.id DESC LIMIT 1", "ORDER BY updated_at, id LIMIT 1"].map((tail) =>
         [...many.keys()].some((query) => query.startsWith("DELETE FROM collection_items") && query.includes(tail)),
       ),
     ).toEqual([true, true]);
     const grown = [...many].flatMap(([query, { rows, runs }]) => {
-      // A walk of the owner's collection grows by at most its stored rows, twice where it joins their members, and a
-      // new row by its two triggers' counts of the collection (D4); the deletion of the unlisted ones by the owner's
-      // collections and, for each of the two it walks, twice its stored rows; any other statement not at all.
+      // A collection walk grows by at most its stored rows, twice where it joins members; a new row by its two triggers'
+      // counts; the deletion of unlisted ones by the owner's collections and twice each walked one's rows.
       const bound = query.startsWith("DELETE FROM collections")
         ? MAX_STORED_COLLECTIONS + 2 * 2 * MAX_STORED_ITEMS
         : /collection_items_order|INSERT INTO collection_items/.test(query)
@@ -1312,7 +1210,6 @@ describe("a local member's reads at their caps, on statistics from before the gr
   });
 });
 
-// Each statement's rows in all, by its text.
 function byQuery(statements: { query: string; rows: number }[]) {
   const rows = new Map<string, { rows: number; runs: number }>();
   for (const { query, rows: read } of statements) {

@@ -20,11 +20,8 @@ import { migratedStore } from "./helpers";
 import { byText } from "./sort";
 import { community, remoteAccount, seedStatus } from "./status-helpers";
 
-// RES-6: a status's delete (deleteStatusWithin) and a remote account's purge (purgeBatch) remove the rows that name
-// their parent a batch at a time and delete the parent only once none is left, so the parent's delete cascades
-// nothing. A table that cascades from the parent but is missing from inbox.ts's lists would be emptied by that final
-// delete, unbounded. These tests read every cascading foreign key of the migrated schema and require each table to be
-// in the list or exempted here with the reason it is bounded or never met.
+// RES-6: a status's delete and a remote account's purge delete their parent only once no child row is left, so its
+// delete cascades nothing; every cascading foreign key must be listed or exempted here with its reason.
 
 // Tables met through the status's cascades (or SET NULL) that deleteStatusWithin does not list.
 const STATUS_EXEMPT: Record<string, string> = {
@@ -39,9 +36,7 @@ const STATUS_EXEMPT: Record<string, string> = {
     "below media_attachments: a processing row is an unfinished upload's (processed = 0), which no status holds (CHECK status_id IS NULL OR processed = 1), so a status's delete meets none",
 };
 
-// Tables met through the account's cascades that the purge's completion check (accountHasRows) does not list. A
-// purge deletes only a remote account (`domain IS NOT NULL`), so a table only a local account owns never holds its
-// rows; the tables naming local_accounts are not met at all, since local_accounts restricts the delete.
+// A purge deletes only a remote account, and local_accounts restricts the delete, so local-only tables are not met.
 const ACCOUNT_EXEMPT: Record<string, string> = {
   conversations: "owned by a local account only; a remote account is the only one purged",
   conversation_statuses: "below conversations, owned by a local account only",
@@ -59,9 +54,7 @@ const ACCOUNT_EXEMPT: Record<string, string> = {
     "below media_attachments: a local upload's only (the media upload route's), one row per upload at most; a remote account is the only one purged",
 };
 
-// Triggers that write. A batched delete or purge counts every row changed (total_changes()), so a trigger its writes
-// fire must have its own writes counted where the batch decides it has room. Each one is named here with where that
-// is, or why no batch fires it.
+// Triggers that write: a batch counts total_changes(), so each is named with where its writes are counted.
 const WRITING_TRIGGERS: Record<string, string> = {
   statuses_thread: "fires on a status insert, which no batched delete or purge makes",
   statuses_last_status_stored: "fires on a status insert, which no batched delete or purge makes",
@@ -113,10 +106,7 @@ const WRITING_TRIGGERS: Record<string, string> = {
     "one media_attachments row (the deleted upload's current thumbnail, by media_attachments_thumbnail) per deleted local video or audio upload: purgeMedia deletes at most SWEEP_BATCH, the import reset at most RESET_BATCH_ROWS a step, and the batched deletes of remote media (inbox.ts, remote-statuses.ts) take only rows without a file token, which are never a parent, so it writes none there",
 };
 
-// Streaming subscriptions of the account on `user`, `user:notification`, a list, `direct`, `public` and a hashtag, which
-// arm every journal trigger (migrations 0026_streaming, 0028_streaming_home, 0032_streaming_lists and
-// 0035_streaming_public), and its conversation mark, which makes every conversation write take a change sequence; or,
-// with 'feeds', on `public` and a hashtag alone, which arm the status triggers for public statuses only.
+// Arms every journal trigger, or with 'feeds' only the status triggers for public statuses.
 async function listen(store: StoreStub, listening: boolean | "feeds", accountId: string): Promise<void> {
   if (listening === "feeds") {
     await sql(
@@ -136,7 +126,6 @@ async function listen(store: StoreStub, listening: boolean | "feeds", accountId:
   }
 }
 
-// The journal's rows: a batch, armed or not, journals nothing.
 async function journaled(store: StoreStub): Promise<unknown> {
   return sql(store, "SELECT count(*) AS n FROM stream_events");
 }
@@ -158,8 +147,6 @@ function foreignKeys(sql: SqlStorage): ForeignKey[] {
   );
 }
 
-// The tables whose rows a delete in `root` cascades to or updates (CASCADE or SET NULL), transitively; the tables
-// in `stop` are reported but not followed.
 function cascadesFrom(keys: ForeignKey[], root: string, stop: readonly string[]): string[] {
   const found = new Set<string>();
   const queue = [root];
@@ -181,8 +168,7 @@ function unguarded(found: string[], listed: readonly { table: string }[], exempt
   return found.filter((table) => !listed.some((child) => child.table === table) && exempt[table] === undefined);
 }
 
-// The foreign keys naming `root` itself that cascade or set null, as `table.column`: a table with two of them (quotes)
-// needs an entry for each, since each is removed by its own statement.
+// A table with two such keys (quotes) needs an entry for each.
 function directKeys(keys: ForeignKey[], root: string): string[] {
   return keys
     .filter((key) => key.table === root && ["CASCADE", "SET NULL"].includes(key.onDelete))
@@ -198,7 +184,6 @@ describe("cascade guard (RES-6)", () => {
         unguarded(found, STATUS_CHILDREN, STATUS_EXEMPT),
         "these tables cascade from statuses: add each to STATUS_CHILDREN in src/domain/inbox.ts, or exempt it in STATUS_EXEMPT with the reason its rows stay bounded",
       ).toEqual([]);
-      // An exemption or entry for a table that no longer cascades is stale.
       expect(Object.keys(STATUS_EXEMPT).filter((table) => !found.includes(table))).toEqual([]);
       expect(STATUS_CHILDREN.filter((child) => child.references === undefined && !found.includes(child.table))).toEqual(
         [],
@@ -220,8 +205,6 @@ describe("cascade guard (RES-6)", () => {
     });
   });
 
-  // A table below another child names it by its own foreign key, comes before it (so the parent's delete finds none
-  // of its rows left), and has its own existence check: it has no status column.
   it("lists a table below another child before it, by its foreign key to it", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
       const keys = foreignKeys(state.storage.sql);
@@ -238,9 +221,6 @@ describe("cascade guard (RES-6)", () => {
     });
   });
 
-  // A logical reference to a child's rows (no foreign key, so no delete of the child reaches it) comes right before
-  // the child, is found through an index led by its column, joined through the child in its existence check, and is
-  // retired by its own step: the child's delete keeps a row while a reference to it remains.
   it("retires each logical reference to a child before the child, through an index of its column", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
       const sql = state.storage.sql;
@@ -262,7 +242,6 @@ describe("cascade guard (RES-6)", () => {
               sql.exec<{ name: string }>(`PRAGMA index_info("${name}")`).toArray()[0]?.name === child.column,
           );
         expect(indexes.length).toBeGreaterThan(0);
-        // The child's own delete names the reference, so a row it still names is kept.
         const own = STATUS_CHILDREN[at + 1]!.remove.filter(
           (write) => typeof write === "string" && write.startsWith(`DELETE FROM ${child.references}`),
         );
@@ -295,7 +274,6 @@ describe("cascade guard (RES-6)", () => {
 
   it("lists or exempts every table that cascades from accounts", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
-      // What cascades below statuses is the status side's: the purge deletes statuses through deleteStatusWithin.
       const found = cascadesFrom(foreignKeys(state.storage.sql), "accounts", ["statuses"]);
       expect(
         unguarded(found, PURGED_ACCOUNT_CHILDREN, ACCOUNT_EXEMPT),
@@ -306,7 +284,6 @@ describe("cascade guard (RES-6)", () => {
     });
   });
 
-  // The purge deletes a collection only once none of these names it (purgeCollectionRows), as for a status's children.
   it("lists every table that cascades from collections", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
       const found = cascadesFrom(foreignKeys(state.storage.sql), "collections", []);
@@ -317,8 +294,6 @@ describe("cascade guard (RES-6)", () => {
     });
   });
 
-  // A logical reference (an account id no foreign key holds) is cleared by the purge through its own index: it is not a
-  // foreign key, so no delete of the account reaches it, and its partial index holds exactly the rows that name one.
   it("clears each logical reference through a partial index of its column", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
       const sql = state.storage.sql;
@@ -344,8 +319,6 @@ describe("cascade guard (RES-6)", () => {
     });
   });
 
-  // A table with two foreign keys naming accounts (follows, blocks, reports) has its rows found by each: the
-  // completion check names every such column, so the account's delete finds none of its rows by either.
   it("lists each foreign key naming accounts, not only its table", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
       const direct = directKeys(foreignKeys(state.storage.sql), "accounts");
@@ -363,15 +336,10 @@ describe("cascade guard (RES-6)", () => {
   });
 });
 
-// The tables that name local_accounts (a local user's own rows, and the moderation columns of migration
-// 0029_admin_reports) are never met by a batched delete or purge: local_accounts restricts its account's delete, and
-// no code deletes a local account. A foreign key to local_accounts that cascades or sets null is therefore bounded
-// only while that holds; this pins it, so a delete of local accounts cannot be added without bounding them first. That
-// no code deletes one is test-node/policy-boundary.test.ts's.
+// No code deletes a local account (test-node/policy-boundary.test.ts) and local_accounts restricts its delete, so its
+// cascades are bounded only while that holds; this pins it.
 
-// Below a status's children, a batch deletes only what the schema bounds per row (STATUS_CHILDREN reads each from a
-// window of its parents), so a converted or imported Store holds no more: each such table, with its bound per parent
-// row and the trigger that holds it.
+// Each table below a status's children, with its bound per parent row and the trigger that holds it.
 const LOCAL_DELETE_BOUNDS: Record<string, { per: string; bound: number; trigger: string }> = {
   favourite_likes: { per: "favourites", bound: MAX_TRACKED_LIKES, trigger: "favourite_likes_cap" },
 };
@@ -406,8 +374,6 @@ describe("cascade guard below local_accounts (RES-6)", () => {
         { from: "local_accounts", table: "accounts", column: "account_id", onDelete: "RESTRICT" },
       ]);
       expect(cascadesFrom(keys, "accounts", ["statuses"])).not.toContain("local_accounts");
-      // The report's moderation columns name the admin's account, and let go of it if it ever went; its reporter is any
-      // account (migration 0054_remote_reports), found by the purge's completion check.
       expect(
         keys
           .filter((key) => key.table === "local_accounts" && key.from === "reports")
@@ -428,9 +394,7 @@ describe("cascade guard below local_accounts (RES-6)", () => {
 });
 
 describe("cascade guard below oauth_tokens (RES-6)", () => {
-  // The tokens job of a suspension (src/domain/suspension.ts) deletes the rows of a token of an earlier epoch child-first, in
-  // TOKEN_CHILDREN's order, and the token last, so no delete cascades and each round counts what it writes. A table
-  // that cascades from oauth_tokens but is missing there would be emptied by the token's delete, unbounded.
+  // The suspension's tokens job deletes child-first in TOKEN_CHILDREN's order, so the token's delete cascades nothing.
   it("lists every table that cascades from oauth_tokens, each before the tables it cascades from", async () => {
     await runInDurableObject(await migratedStore(), (_instance, state) => {
       const keys = foreignKeys(state.storage.sql);
@@ -439,7 +403,6 @@ describe("cascade guard below oauth_tokens (RES-6)", () => {
         found,
         "these tables cascade from oauth_tokens: add each to TOKEN_CHILDREN in src/domain/suspension.ts, child first, and delete its rows in the tokens job",
       ).toEqual([...TOKEN_CHILDREN].toSorted());
-      // Child first: every parent a listed table cascades from, below oauth_tokens, comes after it.
       TOKEN_CHILDREN.forEach((table, index) => {
         const parents = keys
           .filter((key) => key.from === table && ["CASCADE", "SET NULL"].includes(key.onDelete))
@@ -461,9 +424,7 @@ describe("a status in many conversations", () => {
     const h = await community(["alice"]);
     const remote = await remoteAccount(h.store, "carol");
     const status = await seedStatus(h.store, { accountId: remote, visibility: "direct", content: "<p>x</p>" });
-    // 600 conversations holding the status, of 12 local accounts under 50 sets of participants each (a status
-    // joins a conversation again when an Update changes whom it mentions): each link's delete also deletes its
-    // conversation, so 1,200 rows, more than a batch writes.
+    // Each link's delete also deletes its conversation: 1,200 rows, more than a batch writes.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12)
@@ -510,9 +471,6 @@ describe("a status in many conversations", () => {
 });
 
 describe("a status in many conversations that keep an older one, their owners streaming `direct`", () => {
-  // Each link's delete moves its conversation's last status back to the older status: with the owner's mark, the
-  // trigger writes the mark, its journal row (the owner's first) and the conversation, at most four rows with the link
-  // (migration 0032_streaming_lists).
   it.each([false, true])(
     "stays within PURGE_BATCH, each mark and stream_seq advancing (listening: %s)",
     async (listening) => {
@@ -534,7 +492,6 @@ describe("a status in many conversations that keep an older one, their owners st
       for (const { id } of owners) {
         await listen(h.store, listening, id);
       }
-      // 600 conversations (12 owners, 50 sets of participants each) holding both statuses, the newer one last.
       await sql(
         h.store,
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
@@ -565,7 +522,6 @@ describe("a status in many conversations that keep an older one, their owners st
       }
       expect(batches.length).toBeGreaterThan(1);
       expect(batches.every((wrote) => wrote <= PURGE_BATCH)).toBe(true);
-      // The marks' moves journaled one row per owner, whatever the batches (the position never moved).
       expect(await sql(h.store, "SELECT count(*) AS n FROM stream_events WHERE kind = 'conversation'")).toEqual([
         { n: listening ? owners.length : 0 },
       ]);
@@ -587,13 +543,8 @@ describe("a status in many conversations that keep an older one, their owners st
 });
 
 describe("a status's own delete within a batch", () => {
-  // A purge reaches the account's newest status, a reply with a poll that quotes another status (accepted), after its
-  // children left the batch exactly the rows the delete used to reserve: the status, its poll, the parent's recount, and
-  // the account's last status, which the trigger of migration 0021_directory moves back, one row more. Its quote went
-  // before it with the quoted status's count (the trigger quotes_count_deleted), two rows.
-  // With a streaming listener the journal triggers are armed (migrations 0026_streaming, 0028_streaming_home and
-  // 0035_streaming_public; the feeds alone arm them for these public statuses); the batch writes the same rows and
-  // journals nothing.
+  // The batch leaves exactly the rows the final delete reserves: the status, its poll, the parent's recount, the
+  // account's last status (0021_directory's trigger) and the quote's two.
   it.each([false, true, "feeds"] as const)(
     "stays within PURGE_BATCH when the status is the newest of its account (listening: %s)",
     async (listening) => {
@@ -615,8 +566,7 @@ describe("a status's own delete within a batch", () => {
       expect(await sql(h.store, "SELECT quotes_count FROM statuses WHERE id = ?", quoted)).toEqual([
         { quotes_count: 1 },
       ]);
-      // The mentions the batch deletes first: all of the budget but the 3 rows the delete used to reserve and the 2
-      // of the quote.
+      // All of the budget but the 3 rows the delete reserves and the 2 of the quote.
       const mentions = PURGE_BATCH - 5;
       await sql(
         h.store,
@@ -633,7 +583,6 @@ describe("a status's own delete within a batch", () => {
       expect(await sql(h.store, "SELECT last_status_id AS id FROM accounts WHERE id = ?", remote)).toEqual([
         { id: reply },
       ]);
-      // The statuses' own inserts are journaled with a listener; the batches add nothing.
       const before = await journaled(h.store);
       expect(before).toEqual([{ n: listening ? 3 : 0 }]);
       const batches: number[] = [];
@@ -669,7 +618,6 @@ describe("a status's own delete within a batch", () => {
       await listen(h.store, listening, h.users.alice.id);
       const remote = await remoteAccount(h.store, "carol");
       const status = await seedStatus(h.store, { accountId: remote, visibility: "public" });
-      // The status's own insert is journaled with a listener; the batches add nothing.
       const before = await journaled(h.store);
       expect(before).toEqual([{ n: listening ? 1 : 0 }]);
       await sql(
@@ -710,11 +658,7 @@ describe("a status's own delete within a batch", () => {
 });
 
 describe("a quoted status's detach while someone listens", () => {
-  // 400 accepted quotes of one status, each holding an authorization of Kopje's, by remote statuses the listener's
-  // `user` stream arms: each detach writes the quote, its target's count (quotes_count_changed), the authorization's
-  // revocation (quotes_authorization_retired) and the journal row (stream_quote_state), so a batch takes a fourth of
-  // the rows left (STATUS_CHILDREN's quoted_status_id entry). A local status's removal meets the same rows
-  // (test/local-delete.test.ts, its worst case).
+  // Each detach writes the quote, its target's count, the authorization's revocation and a journal row: four rows.
   it("writes at most PURGE_BATCH rows a batch, four a quote", async () => {
     const h = await community(["alice"]);
     await listen(h.store, true, h.users.alice.id);
@@ -758,8 +702,6 @@ describe("a quoted status's detach while someone listens", () => {
       }
     }
     expect(batches.every((batch) => batch.wrote <= PURGE_BATCH)).toBe(true);
-    // Each quote at its four rows. The first batch also hides the status (as its Delete's request would have); the
-    // second, its whole budget left, detaches a fourth of PURGE_BATCH.
     const [first, second] = batches;
     expect(first!.wrote).toBeGreaterThanOrEqual(4 * first!.deleted);
     expect([second!.deleted - first!.deleted, second!.journaled - first!.journaled]).toEqual([
@@ -774,10 +716,8 @@ describe("a quoted status's detach while someone listens", () => {
 });
 
 describe("trend and card rows within a batch (0057_trends, 0067_status_cards)", () => {
-  // The status's final delete reserves 7 rows: the status, its poll, its trend_statuses, status_trend_reviews and
-  // status_cards rows, the account's last status (0021_directory moves it back: the status is the account's newest) and
-  // the parent's recount. The mentions the batch deletes first leave exactly those rows, so the batch ends at
-  // PURGE_BATCH. With one row fewer left (6), the delete waits for the next batch.
+  // The final delete reserves 7 rows: the status, its poll, trend_statuses, status_trend_reviews and status_cards rows,
+  // the account's last status (0021_directory) and the parent's recount.
   it.each([
     [true, 7],
     [false, 7],
@@ -828,7 +768,6 @@ describe("trend and card rows within a batch (0057_trends, 0067_status_cards)", 
       expect(first).toEqual({ wrote: PURGE_BATCH - 6, more: true });
       expect(await sql(h.store, "SELECT count(*) AS n FROM trend_statuses")).toEqual([{ n: 1 }]);
       expect(await sql(h.store, "SELECT count(*) AS n FROM status_cards")).toEqual([{ n: 1 }]);
-      // The seven rows, then the account (no job row to complete).
       expect((await batch()).wrote).toBe(8);
       return;
     }
@@ -879,10 +818,7 @@ describe("trend and card rows within a batch (0057_trends, 0067_status_cards)", 
 });
 
 describe("replies walk rows within a batch (0106_reply_walk_debts)", () => {
-  // The rows of a status's scans and debts (reply-walk-debts.ts): its cursor, the debts it holds as a root and those
-  // naming it, n rows, which STATUS_CHILDREN's steps delete before it within the batch's budget. With the 7 rows its
-  // final delete reserves (above) and n more left, the status goes in this batch; with 6 and n, the steps take the n
-  // and the status waits for the next.
+  // With the 7 rows the final delete reserves and n more left the status goes in this batch; with 6 it waits.
   it.each([7, 6])("deletes a status's cursor and debts before it within the budget (left: %i + n)", async (left) => {
     const h = await community(["alice"]);
     const parent = await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public" });
@@ -951,7 +887,6 @@ describe("replies walk rows within a batch (0106_reply_walk_debts)", () => {
     }
   });
 
-  // A status holding 450 debts as a root, named by 3 of other roots, with its cursor: 100 rows left in the first batch.
   it.each(["the status's delete", "its author's purge"] as const)(
     "deletes 450 debts of a root over batches, each within PURGE_BATCH, before the status (%s)",
     async (how) => {
@@ -1013,7 +948,6 @@ describe("replies walk rows within a batch (0106_reply_walk_debts)", () => {
           break;
         }
       }
-      // The first batch spends its budget on the mentions and 100 walk rows; the rest go in the next.
       expect(batches[0]).toBe(PURGE_BATCH);
       expect(batches.length).toBeGreaterThan(1);
       expect(batches.every((wrote) => wrote <= PURGE_BATCH)).toBe(true);
