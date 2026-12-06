@@ -316,8 +316,7 @@ account it follows made, and the account's lists that showed them; for a public 
 public, local, media and subscribed hashtag feeds it reached. A `delete` on `public*` or `hashtag*` is the status's
 alone, never a boost's, as Mastodon's `RemoveStatusService` publishes it. Unlike Mastodon, an author who blocks the
 viewer sends them no `delete`. Kopje also deletes at most 40 boosts per viewer and sends none for an account's purge
-([mastodon-deviations.md](mastodon-deviations.md), Streaming). `test-node/layering.test.ts` inventories the capture
-sites.
+([mastodon-deviations.md](mastodon-deviations.md), Streaming).
 
 ## Pins and conversation mutes
 
@@ -429,7 +428,7 @@ The admin suspends a remote account (R38, `src/domain/remote-suspension.ts`), as
   local accounts up to the follow frozen at the suspension, each with a withdrawing `Reject` (VIS-3) to the follower's
   current personal inbox alone, as Mastodon sends it (`inbox_url`): a Follow's answer matters to the follower's server
   only. Its requests are kept, as Mastodon's `reject_remote_follows!` keeps `FollowRequest`s, but hidden from the
-  request list and count, and authorizing one is refused.
+  request list and count, and authorizing one is refused, until an unsuspension.
 - Severing deletes the follower's `follow` and `follow_request` notifications and records its `Follow` id as retracted
   (ID-7). Each round writes at most `MODERATION_ROUND_ROWS` rows.
 - Local accounts' follows of it are kept. A pending one's `Follow`, and a local account's `Reject` of its request, are
@@ -567,10 +566,9 @@ restored row no writer would store is neither shown, listed nor authorized. The 
 taking a post's first four.
 
 A local collection's id is `<actor id>/collections/<id>` from its owner's stored actor id, never from a request's host.
-A link, a Note's tag, a Flag's object and `resolve=true` name a collection by one resolver: a local collection by that
-id, or by an address on the instance's domain whose GET serves it; any other URL on that domain names none, and a URL
-that names a local collection names no remote one. A local status's activities name the collections it tags by id
-alone; a fetch of the id is judged by R45 for the fetcher, so a server may still read it with another key.
+Links, Note tags, Flag objects and `resolve=true` name a collection through one resolver: a URL on the instance's domain
+names only the local collection its GET serves, never a remote one. A local status's activities name the collections it
+tags by id alone; a fetch of the id is judged by R45 for the fetcher, so a server may still read it with another key.
 
 Over ActivityPub (FEP-7aa9, `src/domain/collection-documents.ts`) each document is judged by R45 for the fetcher: the
 remote account whose stored key the signature's `keyId` names, unverified, since every document is also served unsigned
@@ -669,9 +667,9 @@ in one transaction that fetches nothing. A block names a normalized domain with 
   `blocked.example` on every path. Mastodon drops a single trailing dot
   ([mastodon-deviations.md](mastodon-deviations.md)).
 - **The label bound.** A stored block has at most `MAX_BLOCK_LABELS` (8) labels (the table's CHECK), so a host's rule
-  is among its suffixes of at most 8 labels. The rule is by bytes: a key's rule is that of the nearest block equal,
-  byte for byte, to one of its literal-dot suffixes of 2 to 8 labels before its first NUL. A restored key that is not
-  valid UTF-8 ([dump-format.md](dump-format.md)) is judged by the same rule. A host past 1,012 bytes is never walked
+  is among its suffixes of at most 8 labels. The rule is by bytes (R-exact): a key's rule is that of the nearest block
+  equal, byte for byte, to one of its literal-dot suffixes of 2 to 8 labels before its first NUL. A restored key that is
+  not valid UTF-8 ([dump-format.md](dump-format.md)) is judged by the same rule. A host past 1,012 bytes is never walked
   and is covered: no server's name is longer (DNS's longest is 253 octets, RFC 1035 §2.3.4, each code point at most 4
   UTF-8 bytes).
 - **Availability.** A remote account is unavailable when a block covers either its stored domain or its actor id's
@@ -687,7 +685,8 @@ in one transaction that fetches nothing. A block names a normalized domain with 
     ([mastodon-deviations.md](mastodon-deviations.md), remote suspension).
   - **Limit (imported lists):** a covered account leaves a local follower's lists before the follow ends, at most 257
     rows a round, and nothing restores them; a follower imported with more lists that include it needs several rounds,
-    and if the block is lifted meanwhile the follow can survive with some memberships removed.
+    and if the block is lifted meanwhile the follow can survive with some memberships removed. Accepted: each step's
+    reads scan all of the follower's lists, at most `MAX_LISTS` through the API but unbounded for imported legacy lists.
 
   No account is stored or moves into a covered domain, so the last walk finds every covered account. Once all jobs
   drain, marks and availability are a function of the final decisions alone; severing is never reversed. Each round
@@ -697,9 +696,10 @@ in one transaction that fetches nothing. A block names a normalized domain with 
 - **The admin's lists.** While the domain job exists, `status=active` and `status=suspended` answer 503 with
   `Retry-After: 30` and "moderation in progress, try again", never a short page. Searches read the live rule.
 - **For operators: how long marking takes.** On the benchmark store (1,000,000 accounts over 1,000 domains), a walk of
-  the whole store is about 500 rounds, 3 to 6 s of Store time and 125 Queue messages back to back, and the lists answer
-  503 that long. A block covering many accounts marks about 100 a round: about 80 s of Store time and 2,500 messages
-  per million accounts it covers. The cron resumes the rounds if a message is lost.
+  the whole store is about 500 `MARK_WINDOW` rounds of 7 to 9 ms (p99 36 ms), 3 to 6 s of Store time and 125 Queue
+  messages back to back, and the lists answer 503 that long. A block covering many accounts marks about 100 a round:
+  about 80 s of Store time and 2,500 messages per million accounts it covers. The cron resumes the rounds if a message
+  is lost.
 - **Deliveries.** The send-time check refuses a covered inbox host, and a row all of whose listed hosts are covered;
   retractions still go, and a refused handshake is held ("Held handshakes").
 - **Fetches (advisory).** The Worker asks the Store before each request, a redirect's included, and makes none to a
@@ -735,8 +735,7 @@ is not a retraction is dropped when:
 A purged recipient counts as gone. A shared inbox that also serves an available recipient is sent. A row without
 provenance, or with provenance only an import stores, gets the sender and inbox rules only. A recipient covered only
 through a stored domain that differs from its listed host counts as not covered at a shared inbox; a row without
-provenance to a gateway inbox for a blocked domain is judged by the gateway's host. The oracle's `sends` in
-`test/policy-model.ts` states the rule.
+provenance to a gateway inbox for a blocked domain is judged by the gateway's host.
 
 #### Held handshakes
 
@@ -757,10 +756,8 @@ any change of the follow.
   with nothing sent when a follow of the pair is stored, when the follower's `Undo` names its `Follow`, and when the
   follower is purged. A stored identity that is not valid UTF-8 is never sent (RES-5).
 - **Replayed.** A job family (`src/domain/handshake-replays.ts`, RES-5) takes one due hold at a time and records the
-  handshake again with its original id only when, read live, the follow still owes it, both accounts are available, the
-  inbox is deliverable and uncovered, and R21 (no move being resolved) holds for a `Follow`, or inbound acceptance (no
-  block nor domain block of the follower) for an `Accept`; a `Reject` needs no block rule. Otherwise the hold waits for
-  its next check. A replayed `Accept` is the pair's current answer (NET-2).
+  handshake again with its original id only when, read live, the follow still owes it and the rules its send faces
+  pass; otherwise the hold waits for its next check. A replayed `Accept` is the pair's current answer (NET-2).
 - **The boundary.** No `Follow`, `Accept`, or `Reject` of a request is confirmed for sending while its recipient is
   unavailable; a POST confirmed before an unavailability commits may still finish. A replayed `Reject` is a queued
   answer under NET-2's keep rule and its accepted window ([threat-model.md](threat-model.md)).
@@ -769,11 +766,8 @@ any change of the follow.
 
 ## Status ids the presenter accepts
 
-The status presenter (`src/domain/status-presenter.ts`) takes only ids the policy module made, as TypeScript brands
-(types only): `VisibleStatusId` (the read rule passed it for the viewer), `OwnStatusId` (the viewer's own, not
-withdrawn) and `WithVisibleStatus<Row, K>` (rows whose column `K` holds `VisibleStatusId`s). `statusReads` in
-`audience.ts` writes the rule into each of a viewer's status queries as a conjunct of its own WHERE, with the viewer and
-time bound as parameters, so no caller can leave it out or stand in for it.
+The status presenter (`src/domain/status-presenter.ts`) takes only ids the policy module made, as the brands
+`VisibleStatusId`, `OwnStatusId` and `WithVisibleStatus` in `audience.ts`.
 
 The presenter reads a boost's original under R2 for the same viewer whatever the boost's brand: a visible boost whose
 original the viewer may not see is left out (R3), and an own boost is shown with `reblog: null`, as the response to
@@ -781,10 +775,8 @@ deleting a boost of an original the viewer may no longer see. Only the own-statu
 
 ## The architecture test
 
-`test-node/policy-boundary.test.ts` keeps the rules of this page in the policy module: SQL elsewhere calls its fragments
-instead of reading the tables they decide on. It also pins the single writers of notifications, outbound activities and
-audience rows, the selection of an activity's recipients, where the status id brands may be made and named, and that no
-source deletes a local account. Its `RULES` array is the inventory, each entry with its reason.
+`test-node/policy-boundary.test.ts` keeps the rules of this page in the policy module; its `RULES` array is the
+inventory, each entry with its reason.
 
 The fragments nest within SQLite's depth limits ([engineering.md](engineering.md), "Queries").
 
@@ -862,25 +854,13 @@ whole length, and Mastodon's API gives a group show no token to continue from.
 Reads bounded otherwise: search (2,500 per library source), the directory (`DIRECTORY_WINDOW`), the admin lists, context
 (its traversal cap; the status web page's ancestors at most 40), conversations, and the blocks, mutes, domain blocks and
 follow requests lists (no rule before `LIMIT`). Suggestions read their R39 windows as index ranges; the measured maximum
-is 326,768 rows over 10,000 candidates (`test/suggestions-bounds.test.ts`). A cursor range is a direct range that an
-index can seek (`test-node/range-predicates.test.ts`). `test/read-windows.test.ts` and
-`test/condition-walk-reads.test.ts` check bounds, continuation and non-disclosure.
+is 326,768 rows over 10,000 candidates. A cursor range is a direct range that an index can seek.
 
 ## The oracle and the bounds harness
 
 A pull request that adds or changes a rule of this page changes `test/policy-model.ts` with it, and a new read or
 delivery path takes its rule from the policy module rather than its own SQL.
 
-`test/policy-model.ts` states the rules in plain TypeScript, without importing the module; `test/policy-world.ts`
-generates the worlds the harnesses share with [fast-check](https://fast-check.dev/). Each harness's header says what it
-checks:
-
-- `test/policy-oracle.test.ts`: each fragment accepts exactly the pairs the model's rule accepts. A failure prints the
-  shrunk world and the seed; `FC_SEED=<seed> pnpm vitest run test/policy-oracle.test.ts` replays it.
-- `test/policy-endpoints.test.ts`: the read endpoints show only what their rule allows, never a boost without its
-  visible original, and no page comes back short while members remain.
-- `test/policy-writes.test.ts`: what each action records (targets, `to` and `cc`, notifications, pushes, list members,
-  endorsements, conversations) agrees with the model (R15, R16, R22, R23, R25, VIS-30).
-- `test/streaming-oracle.test.ts` (R33) and `test/stream-delete.test.ts` (R32).
-- `test/policy-bounds.test.ts`, the bounds harness (RES-7): each read, streamed item and round stays within its growth
-  budget as data it should not read grows.
+`test/policy-model.ts` states the rules in plain TypeScript, without importing the module. The `test/policy-*.test.ts`
+harnesses and the streaming oracles check the module against it, and `test/policy-bounds.test.ts` is the bounds harness
+(RES-7).
