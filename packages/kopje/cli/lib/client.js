@@ -1,6 +1,5 @@
 /* global fetch */
-// HTTP client of the admin API (/admin/*). Credentials go only into request headers; nothing here ever formats them
-// into a message.
+// HTTP client of the admin API (/admin/*). Credentials go only into request headers, never into a message.
 
 export class AdminError extends Error {
   /**
@@ -17,7 +16,6 @@ export class AdminError extends Error {
     this.body = body;
   }
 
-  // Worth retrying: the request failed in transit or the server had a transient problem.
   get transient() {
     return (
       this.status === 0 || this.status === 502 || this.status === 503 || this.status === 504 || this.status === 500
@@ -28,14 +26,10 @@ export class AdminError extends Error {
 /**
  * A parsed JSON response of the admin API.
  * @typedef {Record<string, unknown>} Json
- * The dump's position, which the Store hands out and takes back; the CLI reads only these fields.
  * @typedef {{ dump: string, phase: "rows" | "links" | "done", table: number }} DumpCursor
  * @typedef {{ ok: boolean, tables: unknown[], foreignKeyViolations: number, problems: string[] }} VerifyReport
- * The import's progress: `report` is null until verification decides it.
  * @typedef {{ id: string, state: string, lastSeq: number, digest: string, headerSha256: string,
  *   trailerSha256: string | null, report: VerifyReport | null }} ImportProgress
- * The responses whose fields the CLI reads, by path, as src/app/admin.ts can return them (platform/store-admin.ts
- * declares most); any other is printed as it is.
  * @typedef {{
  *   "/admin/health": { ok: boolean },
  *   "/admin/capacity": { databaseSize: number, tables: { name: string, rows: number }[] },
@@ -166,10 +160,7 @@ export function createClient({ url, credentials, fetch: fetchImpl = (input, init
   }
 
   return {
-    /**
-     * The same client, authorized by the session credential of a token import instead of IMPORT_TOKEN.
-     * @param {string} secret
-     */
+    /** @param {string} secret */
     withSession: (secret) =>
       createClient({
         url,
@@ -183,7 +174,6 @@ export function createClient({ url, credentials, fetch: fetchImpl = (input, init
     /** @template {string} P @param {P} path @param {Uint8Array} bytes @param {Record<string, string>} query */
     postBytes: (path, bytes, query) => json("POST", path, { body: bytes, query }),
     /**
-     * The dump step: a JSON line with the cursor, then the chunk bytes.
      * @param {DumpCursor} cursor
      * @param {number | undefined} maxBytes
      * @returns {Promise<{ meta: { cursor: DumpCursor }, chunk: Uint8Array }>}
