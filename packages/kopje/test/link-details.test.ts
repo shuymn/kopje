@@ -13,12 +13,11 @@ import {
 } from "../src/federation/link-details";
 import { type PageScan, SCAN_LIMITS, scanHtml } from "../src/platform/html-scan";
 
-// The card extractor (federation/link-details.ts) over pages scanned as the round scans them (CARD_SCAN): Mastodon's
-// spec/lib/link_details_extractor_spec.rb (v4.5.11) ported, then Kopje's rules for what Mastodon leaves open.
+// Mastodon v4.5.11's spec/lib/link_details_extractor_spec.rb, ported, then Kopje's rules for what it leaves open.
 
 const ORIGINAL = "https://example.com/dog.html?tracking=123";
 
-// Mastodon's CDATA_JUNK_PATTERN read with JavaScript's m flag: the baseline removeCdataJunk is held to.
+// Mastodon's CDATA_JUNK_PATTERN read with JavaScript's m flag.
 const CDATA_JUNK_PATTERN =
   /^\s*(?:\/\*\s*<!\[CDATA\[\s*\*\/|\/\/\s*<!\[CDATA\[|\/\*\s*\]\]>\s*\*\/|\/\/\s*\]\]>)\s*$/gm;
 
@@ -41,7 +40,7 @@ const LD_JSON = JSON.stringify({
   inLanguage: { name: "English", alternateName: "en" },
 });
 
-// 'structured data' of the spec: Rails casts datePublished to a time, which Kopje stores in the 24-byte form.
+// Rails casts datePublished to a time, which Kopje stores in the 24-byte form.
 const STRUCTURED = {
   title: "Man bites dog",
   description: "A dog's tale",
@@ -131,9 +130,7 @@ describe("link details: the Mastodon spec", () => {
     );
   });
 
-  // The removal is linear: a round's pages (CARD_ROUND_CLAIMS), each with the scan's most JSON-LD scripts (jsonLd), each
-  // at its cap (jsonLdChars) of line terminators before the text, are read within a generous time; the last script's
-  // headline shows every script was read.
+  // The last script's headline shows every script was read.
   it("removes CDATA lines from a round of scripts at the JSON-LD cap within a generous time", async () => {
     const ld = JSON.stringify({ "@type": "WebPage", headline: "h" });
     const scripts = [
@@ -184,10 +181,8 @@ describe("link details: the Mastodon spec", () => {
     ).toMatchObject(STRUCTURED);
   });
 
-  // #1718: a script holding an unpaired surrogate escape does not parse, as Mastodon's JSON.parse raises on a high one
-  // (link_details_extractor.rb:272, the script skipped); Kopje skips one holding a lone low one too, which Mastodon
-  // reads (docs/mastodon-deviations.md, "Reading inbound activities"). Only the title is compared: a failure that
-  // printed the lone surrogate would be lost to the test runner's WebSocket (invalid UTF-8).
+  // Mastodon's JSON.parse raises on a high surrogate (link_details_extractor.rb:272); Kopje skips a lone low one too
+  // (docs/mastodon-deviations.md). Only the title is compared: a printed lone surrogate is lost to the runner's WebSocket.
   it.each([
     ["a lone high surrogate", String.raw`\ud800`, STRUCTURED.title],
     ["a lone low surrogate", String.raw`\udc00`, STRUCTURED.title],
@@ -200,9 +195,7 @@ describe("link details: the Mastodon spec", () => {
     expect((await details(body(page))).title).toBe(title);
   });
 
-  // Bytes that are not UTF-8 in a page are read as U+FFFD, one for each maximal sequence that is not UTF-8 (WHATWG
-  // decoding), as Mastodon's HTML5 parser reads them (link_details_extractor.rb:300): its script is read with them, the
-  // title carrying as many U+FFFD as Mastodon's (docs/mastodon-deviations.md).
+  // WHATWG decoding, as Mastodon's HTML5 parser reads the page (link_details_extractor.rb:300; docs/mastodon-deviations.md).
   it.each([
     ["a surrogate's bytes", [0xed, 0xb0, 0x80], 3],
     ["an overlong form", [0xc0, 0xaf], 2],
@@ -272,9 +265,8 @@ describe("link details: the Mastodon spec", () => {
     ).toMatchObject({ ...STRUCTURED, title: "Man bites dog" });
   });
 
-  // The spec's canonical "null" and "undefined" cases: valid_url_or_nil refuses both literals (and blank) before it
-  // resolves, where new URL would read them as paths. Kopje does not read the canonical URL; valid_url_or_nil is also
-  // og:site's, after host_to_url, which makes a bare "null" the host http://null as Mastodon does.
+  // Mastodon's valid_url_or_nil refuses both literals and blank before it resolves; host_to_url makes a bare "null" the
+  // host http://null.
   it.each(["null", "undefined", "", "  "])("refuses %j before resolving it", (value) => {
     expect(validUrl(value, ORIGINAL)).toBeNull();
     expect(validUrl(`${value}x`, ORIGINAL)).toMatch(/^https:\/\/example\.com\//);
@@ -294,16 +286,15 @@ describe("link details: the rules Kopje follows", () => {
       `<script type="application/ld+json">${JSON.stringify({ "@type": "WebPage", ...fields })}</script>`;
     expect((await details(`${ld({ headline: "" })}<meta property="og:title" content="og">`)).title).toBe("");
     expect((await details(`${ld({})}<meta property="og:title" content="og">`)).title).toBe("og");
-    // A meta with no content ends the lookup, as Mastodon's nil attribute does, and the next source is read.
+    // As Mastodon's nil attribute does.
     expect(
       (await details(`<meta property="og:title"><meta property="og:title" content="later"><title>t</title>`)).title,
     ).toBe("t");
-    // A value that is not a string reads as absent (a declared deviation).
+    // A declared deviation.
     expect((await details(`${ld({ headline: 7 })}<title>t</title>`)).title).toBe("t");
   });
 
-  // StructuredData#text_or_language_tagged_string (`mastodon#39190`): an object whose @value and @language are both
-  // truthy in Ruby reads as its @value; anything else as before, a value that is not a string being absent.
+  // Mastodon's StructuredData#text_or_language_tagged_string (mastodon#39190).
   describe("a language-tagged headline or description", () => {
     const ld = (fields: object) =>
       `<script type="application/ld+json">${JSON.stringify({ "@type": "WebPage", ...fields })}</script>` +
@@ -336,17 +327,16 @@ describe("link details: the rules Kopje follows", () => {
   });
 
   it("decodes numeric references a second time to their code points, as HTMLEntities does", async () => {
-    // &amp;#0; is a NUL after the second decode, which strip removes: a blank title, so no card.
+    // &amp;#0; is a NUL after the second decode, which strip removes.
     expect((await details("<title>&amp;#0;</title>")).title).toBe("");
     expect((await details("<title> &amp;#x00; </title>")).title).toBe("");
-    // C1 references stay C1 (HTML5 would read &#128; as the euro sign); the writer's stored rule then applies.
+    // HTML5 would read &#128; as the euro sign.
     expect(
       await details('<title>a&amp;#128;b</title><meta name="description" content="&amp;#x9F;&amp;#0;d">'),
     ).toMatchObject({
       title: "a\u0080b",
       description: "\u009f\u0000d",
     });
-    // A surrogate or a code point past U+10FFFF stays as written; a named reference decodes by its name.
     expect((await details("<title>&amp;#xD800;&amp;#1114112;&amp;amp;&amp;copy;</title>")).title).toBe(
       "&#xD800;&#1114112;&\u00a9",
     );
@@ -366,8 +356,6 @@ describe("link details: the rules Kopje follows", () => {
     expect((await details("<title> t</title>")).title).toBe(" t");
   });
 
-  // The strip is linear (platform/strip.ts): a round's pages (CARD_ROUND_CLAIMS), each a JSON-LD script at the scan's
-  // cap (jsonLdChars) whose headline holds a run of spaces inside, are read within a generous time.
   it("reads a round of headlines at the JSON-LD cap within a generous time", async () => {
     const script = (headline: string) => JSON.stringify({ "@type": "WebPage", headline });
     const headline = `x${" ".repeat(SCAN_LIMITS.jsonLdChars - script("xx").length)}x`;
@@ -429,7 +417,6 @@ describe("link details: the rules Kopje follows", () => {
     ];
     const page = scripts.map((s) => `<script type="application/ld+json">${s}</script>`).join("");
     expect(await details(page)).toMatchObject({ title: "first", authorName: "" });
-    // A deep nesting is flattened without recursion.
     const deep = `${"[".repeat(8000)}{"name":"deep"}${"]".repeat(8000)}`;
     const nested = `<script type="application/ld+json">{"@type":"NewsArticle","author":${deep}}</script>`;
     expect((await details(nested)).authorName).toBe("deep");
@@ -464,7 +451,7 @@ describe("link details: the rules Kopje follows", () => {
         SCAN_LIMITS.langChars +
         SCAN_LIMITS.jsonLd * SCAN_LIMITS.jsonLdChars,
     );
-    // The links' term: 64 × 3,200 more than without them.
+    // 64 links × 3,200.
     expect(CARD_OUTPUT_MAX_UNITS).toBe(428_096 + 64 * 3200);
     expect(SCAN_LIMITS.links).toBe(64);
   });
@@ -495,12 +482,11 @@ describe("link details: the image (0070_card_images)", () => {
     });
     expect((await details(page("/img/a.png"))).imageUrl).toBe("https://example.com/img/a.png");
     expect((await details(page("/img/a.png"), "http://example.com/a")).imageUrl).toBe("");
-    // The strict https predicate: http and other schemes, and the literals valid_url_or_nil refuses, are none.
     for (const refused of ["http://cdn.example/a.jpg", "httpsfoo://x", "https://", "null", "", "data:image/png,x"]) {
       expect((await details(page(refused))).imageUrl, refused).toBe("");
     }
     expect(await details("<title>t</title>")).toMatchObject({ imageUrl: "", imageDescription: "" });
-    // The alt text is read without an image too (Mastodon presents it either way).
+    // Mastodon presents the alt text either way.
     expect((await details('<meta property="og:image:alt" content="alt">')).imageDescription).toBe("alt");
   });
 });
@@ -514,7 +500,7 @@ describe("link details: the link type (0071_link_trends)", () => {
     for (const [html, linkType] of [
       [`<title>t</title>${og("article")}`, "article"],
       [body(ld("NewsArticle")), "article"],
-      // The object Mastodon reads is the first of a supported type: a WebPage first is not an article.
+      // Mastodon reads the first object of a supported type.
       [body(`${ld("WebPage")}${ld("NewsArticle")}`), "unknown"],
       [body(ld("Article")), "unknown"],
       [`<title>t</title>${og("website")}`, "unknown"],
@@ -545,15 +531,14 @@ describe("link details: the creator (fediverse:creator, Mastodon 4.6)", () => {
       [`<title>t</title>${meta("property", "fediverse:creator", "@alice@kopje.test")}`, "@alice@kopje.test"],
       [`<title>t</title>${meta("name", "Fediverse:Creator", "alice")}`, "alice"],
       [`<title>t</title>${meta("PROPERTY", "FEDIVERSE:CREATOR", "bob")}`, "bob"],
-      // The first only, whichever attribute names it.
       [
         `<title>t</title>${meta("name", "fediverse:creator", "first")}${meta("property", "fediverse:creator", "x")}`,
         "first",
       ],
-      // Decoded once by the scan, never a second time (Nokogiri's attribute, no HTMLEntities).
+      // Nokogiri's attribute, no HTMLEntities.
       [`<title>t</title>${meta("property", "fediverse:creator", "a&amp;amp;b")}`, "a&amp;b"],
       ["<title>t</title>", null],
-      // A first meta without content ends the lookup, as Mastodon's nil does.
+      // As Mastodon's nil does.
       [`<title>t</title><meta property="fediverse:creator">${meta("name", "fediverse:creator", "x")}`, null],
     ] as const) {
       expect((await details(html)).creator, html).toBe(creator);
