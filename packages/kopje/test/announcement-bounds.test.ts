@@ -396,7 +396,7 @@ describe("the maxima of an announcement (RES-3)", () => {
     const list = 16 * rowHeapBytes(listRow) + 16 * rowHeapBytes(dismissal);
     const presentation = 64 * rowHeapBytes(mention) + 1024 * rowHeapBytes(emoji) + 8 * rowHeapBytes(reaction);
     expect(ANNOUNCEMENT_ROW_CAPS).toEqual({ list, presentation });
-    // The heap model: docs/engineering.md, "Heap at 8 MiB".
+    // The heap model: docs/threat-model.md, "Heap at 8 MiB per answer".
     const answer = DERIVED.list;
     const transient = 2 * (ANNOUNCEMENT_CONTENT_BYTES + 310_064 + 60_009);
     const heap = 1.25 * (list + presentation) + 3 * answer + transient;

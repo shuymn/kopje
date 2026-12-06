@@ -34,9 +34,7 @@ import { NOW } from "./app-helpers";
 import { plannedRun, type PlannedStatement, scansOf, staleStatistics } from "./read-helpers";
 import { csrfOf, postForm, signIn } from "./web-helpers";
 
-// RES-6 for POST /api/v1/apps: a per-IP rate limit (the Rate Limiting binding) and a storage budget of
-// never-authorized apps, from which a full registration removes only what it needs, with a visible refusal; the cron
-// removes no app, and an authorized app is kept.
+// RES-6.
 
 const APP = { client_name: "Flood", redirect_uris: "https://flood.example/cb", scopes: "read" };
 
@@ -44,7 +42,6 @@ function limiter(allowed: (key: string) => boolean) {
   return { limit: vi.fn(({ key }: { key: string }) => Promise.resolve({ success: allowed(key) })) };
 }
 
-// Fills the budget with apps created at `at`, without the API.
 async function fill(store: StoreStub, count: number, at: number, prefix = "filler"): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     for (let i = 0; i < count; i++) {
@@ -66,7 +63,6 @@ function registeredAt(store: StoreStub, app: App, at: number): Promise<unknown> 
   return sql(store, "UPDATE oauth_clients SET created_at = ? WHERE id = ?", new Date(at).toISOString(), app.client_id);
 }
 
-// The access token of a client_credentials request of `app`.
 async function appToken(h: ApiHarness, app: App): Promise<string> {
   const response = await h.request(
     "/oauth/token",
@@ -81,7 +77,6 @@ async function appToken(h: ApiHarness, app: App): Promise<string> {
   return (await response.json<{ access_token: string }>()).access_token;
 }
 
-// An app token for each app `where` selects, its hash `prefix` and the app's id.
 function seedAppTokens(store: StoreStub, prefix: string, where = "1"): Promise<unknown> {
   return sql(
     store,
@@ -89,7 +84,6 @@ function seedAppTokens(store: StoreStub, prefix: string, where = "1"): Promise<u
   );
 }
 
-// One run of the cron (jobs/scheduled.ts) at `now`.
 function cron(h: ApiHarness, now = NOW): Promise<unknown> {
   return handleScheduled({ ...env, MAINTENANCE: "off" } as unknown as Env, {
     build: () => env.CF_VERSION_METADATA.id,
@@ -98,8 +92,7 @@ function cron(h: ApiHarness, now = NOW): Promise<unknown> {
   });
 }
 
-// A full budget of pending apps after a cron run at NOW: A unused and 3 days old, B unused and a minute short of a day,
-// and 498 recent; alice can authorize either.
+// A unused and 3 days old, B unused and a minute short of a day, and 498 recent.
 async function agedPair(options: { scopes?: string } = {}): Promise<{ h: ApiHarness; a: App; b: App }> {
   const h = await apiHarness();
   await seedAccount(h.store, { username: "alice", email: "alice@example.com" });
@@ -142,7 +135,6 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(h.store, "id LIKE 'old-%'")).toBe(9);
     expect(await count(h.store, "authorized = 0")).toBe(MAX_PENDING_APPS);
 
-    // Now full of recent ones and one older than the grace period: an unused one goes.
     const h2 = await apiHarness();
     await fill(h2.store, 1, NOW - EVICTION_GRACE_MS - 1000, "aged");
     await fill(h2.store, MAX_PENDING_APPS - 1, NOW - EVICTION_GRACE_MS + 1000);
@@ -181,12 +173,10 @@ describe("app registration budget (RES-6)", () => {
 
   it("cannot be filled for good with app tokens: registration succeeds again once they age", async () => {
     const h = await apiHarness();
-    // An attacker fills the budget with apps that each hold an app token.
     await fill(h.store, MAX_PENDING_APPS, NOW - 1000, "flood");
     await seedAppTokens(h.store, "h-");
     expect((await h.request("/api/v1/apps", json(APP))).status).toBe(429);
     expect(await count(h.store)).toBe(MAX_PENDING_APPS);
-    // An hour later the oldest goes for each new registration; the bound holds.
     h.now.mockReturnValue(NOW + EVICTION_GRACE_MS);
     expect((await h.request("/api/v1/apps", json(APP))).status).toBe(200);
     expect((await h.request("/api/v1/apps", json(APP))).status).toBe(200);
@@ -231,10 +221,8 @@ describe("app registration budget (RES-6)", () => {
       JSON.stringify({ expiresAt: NOW - 1 }),
     );
     await cron(h);
-    // The run swept: the expired code and sign-in attempt are gone.
     expect(await sql(h.store, "SELECT token_hash FROM oauth_tokens WHERE token_hash = 'expired'")).toEqual([]);
     expect(await sql(h.store, "SELECT name FROM kopje_state WHERE name = 'web_login:expired'")).toEqual([]);
-    // Every app stays: the token holder and its token, the unused ones a day old, the recent ones and the authorized.
     expect(await count(h.store, `id = '${holder.client_id}'`)).toBe(1);
     expect((await h.request("/api/v1/apps/verify_credentials", bearer(held))).status).toBe(200);
     expect(await count(h.store, "id LIKE 'old-%'")).toBe(3);
@@ -254,8 +242,6 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(h.store, `id = '${app.client_id}' AND authorized = 1`)).toBe(1);
   });
 
-  // B is a minute short of its day at the cron's run, so the cron keeps it under either rule, and past it at a
-  // registration two minutes later.
   it("keeps an app past the day until a registration needs its slot, removing the oldest unused one first", async () => {
     const scenario = async () => {
       const { h, a, b } = await agedPair();
@@ -278,9 +264,7 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(second.h.store, "authorized = 0")).toBe(MAX_PENDING_APPS);
   });
 
-  // Accepted risk (docs/threat-model.md, app tokens under registration pressure): an unused app the cron used to remove
-  // now keeps its registration and can get an app token, and a full budget's eviction then takes the oldest
-  // token-holding app in its place.
+  // Accepted risk: docs/threat-model.md, app tokens under registration pressure.
   it("lets an aged unused app get an app token, and a full registration then evicts the oldest token holder", async () => {
     const h = await apiHarness();
     const b = await registerApp(h, { scopes: "read" });
@@ -299,10 +283,7 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(h.store, "authorized = 0")).toBe(MAX_PENDING_APPS);
   });
 
-  // Accepted risk (docs/threat-model.md, apps removed under registration pressure): the app a full registration removes
-  // can differ from the one the cron used to remove. A, unused and 3 days old, gets an app token a minute after the cron
-  // (the cron no longer removed it), so C's registration takes B, unused and just past its day, which the cron would
-  // have removed at its next run.
+  // Accepted risk: docs/threat-model.md, apps removed under registration pressure.
   it("removes the next unused app past its day at a full registration once an older one got an app token", async () => {
     const { h, a, b } = await agedPair({ scopes: "read" });
     h.now.mockReturnValue(NOW + 60 * 1000);
@@ -317,8 +298,7 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(h.store, "authorized = 0")).toBe(MAX_PENDING_APPS);
   });
 
-  // A restored Store over budget (an upgraded pre-0086 dump, or a later export of one): the cron keeps the backlog, and
-  // each registration removes at most OAUTH_SWEEP_BATCH of it and answers 429 until one fits.
+  // A restored Store over budget: an upgraded pre-0086 dump, or a later export of one.
   it(
     "brings a restored backlog under budget over several registrations, at most OAUTH_SWEEP_BATCH each",
     { timeout: 60_000 },
@@ -344,15 +324,12 @@ describe("app registration budget (RES-6)", () => {
         { status: 429, removed: OAUTH_SWEEP_BATCH, inserted: 0 },
         { status: 200, removed: 1, inserted: 1 },
       ]);
-      // The oldest went first.
       expect(await count(h.store, `id = 'restored-${2 * OAUTH_SWEEP_BATCH}'`)).toBe(0);
       expect(await count(h.store, `id = 'restored-${2 * OAUTH_SWEEP_BATCH + 1}'`)).toBe(1);
       expect(await count(h.store, "authorized = 0")).toBe(MAX_PENDING_APPS);
     },
   );
 
-  // Both passes share one registration's OAUTH_SWEEP_BATCH: 250 unused apps go by the unused pass, and eviction gets
-  // only the 250 left, though 252 more would make room.
   it("shares the 500-app limit when both passes remove apps", async () => {
     const h = await apiHarness();
     await fill(h.store, 250, NOW - 3 * UNUSED_APP_TTL_MS, "unused");
@@ -365,8 +342,6 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(h.store)).toBe(501);
   });
 
-  // A restored Store's unused pass looks only at the oldest PENDING_READ_CAP apps past the day: behind 1,000 older token
-  // holders, two unused apps are not seen, and eviction takes the 500 oldest holders first.
   it("evicts older token holders before unused apps it does not reach in a restored backlog", async () => {
     const h = await apiHarness();
     await fill(h.store, PENDING_READ_CAP, NOW - 3 * UNUSED_APP_TTL_MS, "held");
@@ -379,9 +354,7 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(h.store, "id LIKE 'held-%'")).toBe(PENDING_READ_CAP - OAUTH_SWEEP_BATCH);
   });
 
-  // RES-6: an app a user authorized stays registered after every token is gone, as Mastodon v4.7.5's cron removes no
-  // application and its registration evicts none; a client that kept its client_id signs in with it again, and its
-  // statuses keep showing it.
+  // RES-6: Mastodon v4.7.5's cron removes no application and its registration evicts none.
   it("keeps an app whose authorization was revoked past the sweep, and authorizes it again by the same client_id", async () => {
     const h = await apiHarness();
     await seedAccount(h.store, { username: "alice", email: "alice@example.com" });
@@ -398,7 +371,6 @@ describe("app registration budget (RES-6)", () => {
     expect(await count(h.store, `id = '${app.client_id}'`)).toBe(1);
     expect(await sql(h.store, "SELECT token_hash FROM oauth_tokens WHERE client_id = ?", app.client_id)).toEqual([]);
     await sql(h.store, "UPDATE oauth_clients SET created_at = ?", new Date(NOW - 2 * UNUSED_APP_TTL_MS).toISOString());
-    // A never-authorized app of the same age, which the sweep keeps too.
     await fill(h.store, 1, NOW - 2 * UNUSED_APP_TTL_MS, "old");
     const swept = await runInDurableObject(h.store, (_instance, state) =>
       sweepOAuth.run(state.storage.sql, { now: NOW }),
@@ -423,21 +395,17 @@ describe("app registration budget (RES-6)", () => {
     );
     expect(revoked.status).toBe(200);
     expect(await sql(h.store, "SELECT token_hash FROM oauth_tokens WHERE client_id = ?", app.client_id)).toEqual([]);
-    // The revoked app is the oldest of all, past the day and the grace, and every pending slot is taken.
     await sql(h.store, "UPDATE oauth_clients SET created_at = ?", new Date(NOW - 2 * UNUSED_APP_TTL_MS).toISOString());
     await fill(h.store, MAX_PENDING_APPS, NOW - EVICTION_GRACE_MS - 1000);
     expect((await h.request("/api/v1/apps", json(APP))).status).toBe(200);
     expect(await count(h.store, `id = '${app.client_id}'`)).toBe(1);
-    // The oldest never-authorized app went in its place.
     expect(await count(h.store, "id = 'filler-0'")).toBe(0);
     expect(await count(h.store, "id LIKE 'filler-%'")).toBe(MAX_PENDING_APPS - 1);
   });
 });
 
-// RES-7 for the budget's statements: authorized apps, each with a user's token, grown after ANALYZE, are never read.
-// Every input at its worst: MAX_PENDING_APPS pending apps (the budget full), each older than the day and holding an app
-// token, so the unused pass reads every one and removes none and eviction runs; the web client not yet authorized, so
-// it is a pending candidate too. The cron's sweep reads no app.
+// RES-7: every pending app older than the day and holding an app token, so the unused pass reads every one and
+// removes none and eviction runs.
 describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
   const AUTHORIZED = 3 * MAX_PENDING_APPS;
   const registration = (phase: string): RegisterAppInput => ({
@@ -453,8 +421,7 @@ describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
   const UNUSED_PASS_WALK = "SEARCH c USING COVERING INDEX oauth_clients_pending (created_at<?)";
   const UNUSED_PASS_TOKENS = "SEARCH u USING COVERING INDEX oauth_tokens_client (client_id=?)";
 
-  // The unused pass reads its candidates by the index in its order, oldest first, in a co-routine (the only SCAN is of
-  // that co-routine), checks their tokens outside it, and needs no sort.
+  // The only SCAN is of the co-routine.
   function expectUnusedPassPlan(plans: PlannedStatement[]): void {
     const unusedPass = plans.filter((p) => p.query.startsWith("DELETE") && p.query.includes("oauth_tokens u"));
     expect(unusedPass).toHaveLength(1);
@@ -506,20 +473,18 @@ describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
 					SELECT 'u-' || id, 'access', id, ?, 'read' FROM oauth_clients WHERE authorized = 1`,
           alice,
         );
-        // MAX_PENDING_APPS beside the web client (small-0), which the budget does not count: it is full.
+        // The budget does not count the web client (small-0).
         await fill(h.store, MAX_PENDING_APPS, NOW - 2 * UNUSED_APP_TTL_MS, "pending");
         await seedAppTokens(h.store, "a-", "authorized = 0");
       },
     });
     expect(after.registered.result).toMatchObject({ status: "ok" });
-    // The budget was full: the unused pass removed none (each holds an app token), and eviction took the oldest.
     expect(await count(h.store, "id = 'pending-0'")).toBe(0);
     expect(await count(h.store, "id LIKE 'authorized-%'")).toBe(AUTHORIZED);
     expect(after.swept.result).toEqual({ tokens: 0, webState: 0 });
     expect(after.marked.result).toEqual({ status: "ok" });
     expect(await count(h.store, "id = 'new-after' AND authorized = 1")).toBe(1);
 
-    // The budget's walks of the pending set, and the reads and writes of one app by its key. The sweep names no app.
     const walks = (query: string) => query.includes("oauth_clients_pending");
     const statements = [...after.registered.plans, ...after.marked.plans];
     expect(after.registered.plans.some((p) => walks(p.query))).toBe(true);
@@ -530,10 +495,8 @@ describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
       if (walks(statement.query)) {
         expect(statement.plan.join(" | "), statement.query).toMatch(/USING (?:COVERING )?INDEX oauth_clients_pending/);
         expect(scansOf(statement.plan, ["oauth_clients", "oauth_tokens", "u"]), statement.query).toEqual([]);
-        // Per pending candidate (MAX_PENDING_APPS and the web client): its index entry and, in the unused pass, one
-        // seek of its tokens (the first hit ends it); a removed one at most four more (its row by key, its index
-        // entries and the foreign-key check of its tokens); the web client's setting is one seek. Measured 502 and
-        // 1,004, the same with ten times as many authorized apps: none is read.
+        // Per candidate: its index entry and one seek of its tokens; a removed one at most four more; the web client's setting
+        // one seek.
         expect(statement.rows, statement.query).toBeLessThanOrEqual(6 * (MAX_PENDING_APPS + 1) + 2);
       } else {
         expect(statement.plan, statement.query).toEqual(
@@ -546,10 +509,6 @@ describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
     }
   });
 
-  // A restored Store's backlog of 10 × PENDING_READ_CAP pending apps, every one older than the day and holding an app
-  // token, behind the web client, not yet authorized and the oldest of all, which every walk passes over: each count
-  // reads up to its cap, the unused pass reads its cap of candidates and removes none, and eviction removes its
-  // OAUTH_SWEEP_BATCH, the registration's whole budget, and refuses. No read grows with the backlog.
   it(
     "reads at most PENDING_READ_CAP pending apps and removes at most OAUTH_SWEEP_BATCH from a restored backlog",
     { timeout: 60_000 },
@@ -584,7 +543,6 @@ describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
       expect(await count(h.store, `id = 'backlog-${OAUTH_SWEEP_BATCH - 1}'`)).toBe(0);
       expect(await count(h.store, `id = 'backlog-${OAUTH_SWEEP_BATCH}'`)).toBe(1);
       expectUnusedPassPlan(after.plans);
-      // Three counts, the unused pass and eviction, each by the partial index and no table scan.
       const counts = after.plans.filter((p) => p.query.startsWith("SELECT COUNT"));
       const deletes = after.plans.filter((p) => p.query.startsWith("DELETE"));
       expect([counts.length, deletes.length, after.plans.length]).toEqual([3, 2, 5]);
@@ -592,10 +550,6 @@ describe("app budget reads with stale statistics (RES-6, RES-7)", () => {
         expect(statement.plan.join(" | "), statement.query).toMatch(/USING (?:COVERING )?INDEX oauth_clients_pending/);
         expect(scansOf(statement.plan, ["oauth_clients", "oauth_tokens", "u"]), statement.query).toEqual([]);
       }
-      // A count reads its cap of index entries, the web client's besides, and the web client's setting (measured 1,002
-      // each); the unused pass the same entries and one seek of each candidate's tokens (2,004); eviction, for each of
-      // its OAUTH_SWEEP_BATCH apps, its index entry, its row by key, its index entries and its one token's row and index
-      // entries (5,002).
       for (const statement of counts) {
         expect(statement.rows, statement.query).toBeLessThanOrEqual(PENDING_READ_CAP + 2);
       }

@@ -35,21 +35,15 @@ import { localRgba } from "./images-binding";
 import { atStoreTime, r2Keys } from "./media-helpers";
 import { encodeWebp } from "./webp-fixtures";
 
-// The cron's card image round (federation/card-images.ts) over the Store's claim, admissions and record
-// (domain/card-images.ts), the sink's image mode and the local Images binding.
-
 const SHARE = { IMAGES_CARD_MONTHLY_TRANSFORMS: "1000" };
 const IMAGE = "https://cdn.example/a.webp";
 const SITE = "https://site.example/a";
 const iso = (ms: number) => new Date(ms).toISOString();
 
 const webp = (bytes: Uint8Array) => () => new Response(bytes, { headers: { "content-type": "image/webp" } });
-// The URL of a stored card image as presented: the instance's served file of its token.
 const STORED_IMAGE = /^https:\/\/kopje\.test\/media\/[A-Za-z0-9_-]+\/full\.webp$/;
-// The 5-minute cron's tick.
 const TICK = 300_000;
 
-// A status of alice's linking `page`, whose card names `image` (routed to a WebP), attached through a card round.
 async function postWithImage(w: CardWorld, page: string, image: string) {
   w.addRoutes({ [page]: pageWith(image), [image]: webp(await encodeWebp(64, 48)) });
   const id = await w.postLink(page);
@@ -57,14 +51,12 @@ async function postWithImage(w: CardWorld, page: string, image: string) {
   return id;
 }
 
-// The image status `id`'s card presents (GET /api/v1/statuses/:id, which must answer 200).
 async function presentedImage(w: CardWorld, id: string) {
   const response = await w.h.request(`/api/v1/statuses/${id}`, bearer(w.alice.token));
   expect(response.status).toBe(200);
   return (await response.json<{ card?: { image?: string | null } | null }>()).card?.image;
 }
 
-// `n` statuses whose cards name images i.webp (attached through a card round), each image routed to a WebP.
 async function withImages(w: CardWorld, n = 1, size: [number, number] = [64, 48]) {
   const body = await encodeWebp(...size);
   const ids: string[] = [];
@@ -78,7 +70,6 @@ async function withImages(w: CardWorld, n = 1, size: [number, number] = [64, 48]
   return ids;
 }
 
-// A Store stub whose `method` calls are replaced by `replace` (the call's index among them, from 0).
 function wrapped(
   store: StoreStub,
   method: string,
@@ -97,9 +88,7 @@ function wrapped(
   });
 }
 
-// A codec over the local binding with its RGBA stand-in (localRgba) whose binding calls can be held, recording them:
-// info() (the preflight and the WebP output's), the WebP output() ('encode') and the RGBA output() ('rgba'), which
-// `rgba` answers in place of the stand-in when given.
+// info() is the preflight's and the WebP output's; output() is 'encode' (WebP) or 'rgba'.
 function steeredCodec(
   steer: {
     holdEncode?: Promise<void> | undefined;
@@ -137,8 +126,7 @@ function steeredCodec(
   return { codec: imagesCodec(binding, { input: steer.input ?? "stream" }), calls };
 }
 
-// A Store stub that moves the clock to 20 ms before the first claim's deadline once the `nth` `method` call returns,
-// so the guard of the call after it gives up (in 20 ms) while that call is held.
+// Moves the clock to 20 ms before the first claim's deadline once the `nth` `method` call returns.
 function nearDeadline(w: CardWorld, method: string, nth = 0): StoreStub {
   return wrapped(w.h.store, method, async (n, real) => {
     const result = await real();
@@ -149,7 +137,6 @@ function nearDeadline(w: CardWorld, method: string, nth = 0): StoreStub {
   });
 }
 
-// The put of `url`'s image given up (DeadlinePassed) while shouldStop(), every other request and put as usual.
 function stopPutFor(w: CardWorld, url: string, shouldStop: () => boolean) {
   let last = "";
   return {
@@ -196,7 +183,6 @@ describe("the card image round", () => {
     expect(object?.httpMetadata?.contentType).toBe("image/webp");
     expect(new Uint8Array(await object!.arrayBuffer()).subarray(8, 12)).toEqual(new TextEncoder().encode("WEBP"));
     expect((await w.card(id!))!.image_id).toBe(row!.id);
-    // The card counter is charged once before each output; the uploads' counter never.
     expect(await sql(w.h.store, "SELECT name, value FROM kopje_state WHERE name GLOB 'images_*'")).toEqual([
       { name: `images_card_transforms:${iso(NOW).slice(0, 7)}`, value: "2" },
     ]);
@@ -205,7 +191,6 @@ describe("the card image round", () => {
 
   it("charges each output to the month of its own start, read after the awaits before it", async () => {
     const w = await cardWorld(SHARE);
-    // The round starts just before a UTC month ends, and the month turns between the two outputs, within the claim.
     const turn = Date.UTC(2026, 10, 1);
     expect(turn).toBeGreaterThan(NOW);
     w.clock.t = turn - 60_000;
@@ -268,7 +253,7 @@ describe("the card image round", () => {
       } as unknown as R2Bucket;
       const steered = steeredCodec();
       const result = await w.imageRound({ images: () => steered.codec, store: () => store, bucket: () => bucket });
-      // One claim only: the round's own queue never stops it, so `stopped` is the claim's.
+      // The round's own queue never stops it, so `stopped` is the claim's.
       expect(result, failing).toMatchObject({ claimed: 1, unattempted: 1, stored: 0, stopped: true });
       expect(steered.calls).toEqual(["info", "encode", "info"]);
       expect(puts).toHaveLength(failing === "put" ? 1 : 0);
@@ -335,8 +320,7 @@ describe("the card image round", () => {
     const first = await w.imageRound({ images: () => steered.codec });
     const second = await w.imageRound({ images: () => steered.codec });
     expect(first.none + second.none).toBe(4);
-    // The port was refused before any network step; no Images call was made for any.
-    // The card round claims the newest links first, so the images queue in that order; only the set matters here.
+    // The card round claims the newest links first; only the set matters here.
     expect(w.requests.toSorted()).toEqual(
       sources
         .slice(1)
@@ -345,7 +329,7 @@ describe("the card image round", () => {
     );
     expect(steered.calls).toEqual([]);
     expect(await w.images()).toEqual([]);
-    // CARD_IMAGE_BODY_LIMIT is exclusive, as Mastodon's less_than.
+    // Exclusive, as Mastodon's less_than.
     expect(exact.byteLength).toBe(8_388_608);
   });
 
@@ -355,7 +339,6 @@ describe("the card image round", () => {
     const store = wrapped(w.h.store, "webHopRefused", () => Promise.reject(new Error("policy unreadable")));
     expect(await w.imageRound({ store: () => store })).toMatchObject({ claimed: 1, unattempted: 1 });
     expect(w.requests).toEqual([]);
-    // Due again a hold after the claim's hold end, not at once.
     expect((await w.images())[0]).toMatchObject({ due_at: NOW + 2 * CARD_IMAGE_HOLD_MS, attempts: 0, claim: 1 });
   });
 
@@ -389,7 +372,7 @@ describe("the card image round", () => {
     const id = await postWithImage(w, `${SITE}new`, fresh);
     w.requests.length = 0;
     await w.imageRound();
-    // The backlog's rows share one rank (by id, test/card-images.test.ts); only the first request matters.
+    // The backlog's rows share one rank (test/card-images.test.ts).
     expect(w.requests[0]).toBe(`GET ${fresh}`);
     expect(await presentedImage(w, id)).toMatch(STORED_IMAGE);
     await deleteStoredObjects(w);
@@ -399,7 +382,6 @@ describe("the card image round", () => {
     const w = await cardWorld(SHARE);
     await withImages(w, 3);
     let fresh = "";
-    // The fresh image is recorded while the first round's claims run, after they were taken.
     const claimed = wrapped(w.h.store, "claimCardImages", async (n, real) => {
       const result = await real();
       if (n === 0) {
@@ -409,7 +391,6 @@ describe("the card image round", () => {
       }
       return result;
     });
-    // The backlog's host policy cannot be read: each of its claims is refunded before its GET.
     const store = wrapped(claimed, "webHopRefused", (_n, real, input) =>
       (input as { host: string }).host === "cdn.example" ? Promise.reject(new Error("policy unavailable")) : real(),
     );
@@ -423,9 +404,7 @@ describe("the card image round", () => {
   it("keeps an already-due image claimable across a concurrent card record", async () => {
     const w = await cardWorld(SHARE);
     const [original] = await withImages(w);
-    // A millisecond from its day.
     await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1, due_at = ?1", NOW - CARD_IMAGE_EXPIRE_MS + 1);
-    // A card naming the image is recorded at NOW + 1 while the claim, whose now is NOW, is on its way.
     const store = wrapped(w.h.store, "claimCardImages", async (n, real) => {
       if (n === 0) {
         w.clock.t = NOW + 1;
@@ -433,7 +412,6 @@ describe("the card image round", () => {
       }
       return real();
     });
-    // Stored in that round: the record moved only the rank, so the due row stayed due.
     expect(await w.imageRound({ store: () => store })).toMatchObject({ stored: 1 });
     expect(await presentedImage(w, original!)).toMatch(STORED_IMAGE);
     const [row] = await w.images();
@@ -450,18 +428,15 @@ describe("the card image round", () => {
       await withImages(w, 3);
       w.clock.t = NOW + 10;
       const fresh = await postWithImage(w, `${SITE}new`, "https://good.example/new.webp");
-      // The three re-shared before any claim: the card round's donor copies join their images.
       w.clock.t = NOW + 20;
       for (let i = 0; i < 3; i++) {
         await w.postLink(`${SITE}${i}`);
       }
       await w.cardRound();
-      // Each of the three is refunded before its GET, every round.
       const store = wrapped(w.h.store, "webHopRefused", (_n, real, input) =>
         (input as { host: string }).host === "cdn.example" ? Promise.reject(new Error("policy unavailable")) : real(),
       );
       expect(await w.imageRound({ store: () => store })).toMatchObject({ claimed: 3, unattempted: 3 });
-      // The refunded three skip the next round whatever its jitter below one hold.
       w.clock.t = next;
       expect(await w.imageRound({ store: () => store })).toMatchObject({ claimed: 1, stored: 1 });
       expect(await presentedImage(w, fresh)).toMatch(STORED_IMAGE);
@@ -473,18 +448,15 @@ describe("the card image round", () => {
     const w = await cardWorld(SHARE);
     await withImages(w);
     await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1, due_at = ?1", NOW - CARD_IMAGE_EXPIRE_MS + 2_000);
-    // One refund (its claim tried once), then its source recovers.
     w.clock.t = NOW - 1_000;
     const refuse = wrapped(w.h.store, "webHopRefused", () => Promise.reject(new Error("one refund before recovery")));
     expect(await w.imageRound({ store: () => refuse })).toMatchObject({ unattempted: 1 });
-    // Three healthy images queued, then a fresh card names the tried one.
     w.clock.t = NOW - 100;
     for (let i = 0; i < 3; i++) {
       await postWithImage(w, `${SITE}other${i}`, `https://good.example/${i}.webp`);
     }
     w.clock.t = NOW - 1;
     const copy = await postWithImage(w, `${SITE}copy`, IMAGE);
-    // The refund was due at once (its day nearly over then), and the join keeps that due time.
     w.clock.t = NOW;
     await w.imageRound();
     w.clock.t = NOW + TICK;
@@ -496,9 +468,6 @@ describe("the card image round", () => {
   });
 
   it("gives an older healthy image a slot despite two cohorts of newer refunds, within the rounds the backoff allows", async () => {
-    // The model, from the constants: 2 × CARD_IMAGE_ROUND_CLAIMS newer rows refunded at every claim, claimed newest
-    // first, each due its hold and CARD_IMAGE_HOLD_MS × 2^min(claim − 1, CARD_IMAGE_BACKOFF_STEPS) after its claim;
-    // the healthy row is claimed in the first round with a slot left (the 5th, with rounds one hold apart).
     const failing = Array.from({ length: 2 * CARD_IMAGE_ROUND_CLAIMS }, () => ({ due: 0, claim: 0 }));
     let bound = 0;
     for (let k = 1; bound === 0 && k <= 64; k++) {
@@ -551,7 +520,6 @@ describe("the card image round", () => {
     const w = await cardWorld(SHARE);
     await postWithImage(w, `${SITE}stall`, IMAGE);
     const healthy = await postWithImage(w, `${SITE}healthy`, "https://good.example/h.webp");
-    // The healthy image's day ends a minute after the next tick.
     const age = NOW - CARD_IMAGE_EXPIRE_MS + TICK + 60_000;
     await sql(w.h.store, "UPDATE card_images SET due_at = ?1, enqueued_at = ?1", age);
     await sql(w.h.store, "UPDATE card_images SET due_at = ?2, enqueued_at = ?2 WHERE source_url = ?1", IMAGE, age - 1);
@@ -566,8 +534,7 @@ describe("the card image round", () => {
     await deleteStoredObjects(w);
   });
 
-  // The image's day ends `end` after NOW; one transient policy failure refunds the first claim, at `first`; the later
-  // ticks run healthy. The refund is due a tick of jitter before the last tick of its day.
+  // The refund is due a tick of jitter before the last tick of its day.
   it.each([
     { when: "on the last tick of its day, with no backlog", end: TICK + 60_000, first: 0, ticks: [TICK] },
     { when: "after a first tick a second late", end: TICK + 60_000, first: 1_000, ticks: [TICK] },
@@ -597,7 +564,7 @@ describe("the card image round", () => {
   it("stores older healthy images despite a newer malformed pending row", async () => {
     const w = await cardWorld(SHARE);
     await withImages(w, CARD_IMAGE_ROUND_CLAIMS + 1);
-    // The rows share one rank, so the highest id comes first: it is past a bound no other term reads.
+    // The rows share one rank, so the highest id comes first.
     const rows = await w.images();
     await bypassingBounds(w, "card_images_bounds_update", () =>
       sql(w.h.store, "UPDATE card_images SET width = 0 WHERE id = ?", rows.at(-1)!.id),
@@ -649,7 +616,6 @@ describe("a claim stopped by what is not the image's", () => {
         ? Promise.reject(storeMaintenanceError("import-in-progress"))
         : real(),
     );
-    // Each refund skips the round at its hold end.
     for (let k = 0; k < 2; k++) {
       w.clock.t = NOW + 2 * TICK * k;
       expect(await w.imageRound({ store: () => store, bucket: () => bucket }), failure).toMatchObject({
@@ -660,7 +626,6 @@ describe("a claim stopped by what is not the image's", () => {
     }
     const copy = await w.postLink(`${SITE}0`);
     await w.cardRound();
-    // The second refund waits two holds past its hold end.
     w.clock.t = NOW + 2 * TICK + CARD_IMAGE_HOLD_MS + cardImageBackoffMs(2);
     expect(await w.imageRound({ store: () => store, bucket: () => bucket })).toMatchObject({ stored: 1 });
     for (const id of [original!, copy]) {
@@ -685,11 +650,9 @@ describe("a call given up keeps its slot", () => {
         expect(first).toMatchObject({ claimed: 3, unattempted: 1, released: 2, stopped: true });
         expect(steered.calls).toEqual(["info", "encode"]);
         expect(outstandingCardImageCalls()).toBe(1);
-        // The transformation stays charged (I10).
         expect(
           await sql(w.h.store, "SELECT value FROM kopje_state WHERE name GLOB 'images_card_transforms:*'"),
         ).toEqual([{ value: "1" }]);
-        // The next round claims nothing while the call runs: its claim carries no token, expiry and GC still run.
         const tokens = vi.fn();
         const store = wrapped(w.h.store, "claimCardImages", (_n, real, given) => {
           tokens((given as { tokens: string[] }).tokens);
@@ -703,7 +666,7 @@ describe("a call given up keeps its slot", () => {
         expect(tokens).toHaveBeenCalledWith([]);
         expect(steered.calls).toEqual(["info", "encode"]);
       } finally {
-        // A failed assertion must not leave the held call suppressing later claims, in this file or the next.
+        // A held call left unresolved suppresses later claims, in this file or the next.
         hold.resolve();
         await vi.waitFor(() => expect(outstandingCardImageCalls()).toBe(0));
       }
@@ -725,7 +688,6 @@ describe("a call given up keeps its slot", () => {
       new ReadableStream<Uint8Array>({
         pull: () => {
           state.pulls++;
-          // Stalls: no chunk ever comes.
           return new Promise<void>(() => {});
         },
         cancel: () => {
@@ -748,7 +710,6 @@ describe("a call given up keeps its slot", () => {
     expect(state.pulls).toBeGreaterThan(0);
     expect(state.cancelled).toBe(true);
     await vi.waitFor(() => expect(outstandingCardImageCalls()).toBe(0));
-    // The released one is due at once; the refunded one a hold past its claim's hold end.
     w.clock.t = NOW + TICK;
     expect(await w.imageRound({ images: () => imagesCodec(env.IMAGES) })).toMatchObject({ claimed: 1, stored: 1 });
     w.clock.t = NOW + 2 * CARD_IMAGE_HOLD_MS - 1;
@@ -768,7 +729,6 @@ describe("a call given up keeps its slot", () => {
       await withImages(w, 3);
       const hold = deferred();
       const steered = steeredCodec({ holdRgba: hold.promise, input });
-      // The clock is moved near the claim's deadline by the second charge, right before the RGBA output.
       const near = nearDeadline(w, "startCardImage", 1);
       try {
         const first = await w.imageRound({ images: () => steered.codec, store: () => near });
@@ -793,7 +753,6 @@ describe("a call given up keeps its slot", () => {
         expect(tokens).toHaveBeenCalledWith([]);
         expect(steered.calls).toEqual(["info", "encode", "info", "rgba"]);
       } finally {
-        // A failed assertion must not leave the held call suppressing later claims.
         hold.resolve();
         await vi.waitFor(() => expect(outstandingCardImageCalls()).toBe(0));
       }
@@ -835,7 +794,6 @@ describe("a call given up keeps its slot", () => {
         { value: "2" },
       ]);
     } finally {
-      // A failed assertion must not leave the given-up read suppressing later claims.
       await vi.waitFor(() => expect(outstandingCardImageCalls()).toBe(0));
     }
     w.clock.t = NOW + TICK;
@@ -860,7 +818,7 @@ describe("a call given up keeps its slot", () => {
         return null;
       },
     } as unknown as R2Bucket;
-    // The put's deadline is the claim's: the clock is moved near it by admission #3, the second admission.
+    // Admission #3, the second admission, moves the clock near the claim's deadline.
     const near = nearDeadline(w, "admitCardImage", 1);
     try {
       const result = await w.imageRound({ bucket: () => bucket, store: () => near });
@@ -868,10 +826,9 @@ describe("a call given up keeps its slot", () => {
       expect(outstandingCardImageCalls()).toBe(1);
       const rows = await w.images();
       expect(rows.every((row) => row.attempts === 0 && row.stored_at === null)).toBe(true);
-      // Both claims' tombstones stay: the stalled write may still land.
+      // The stalled write may still land.
       expect(await w.orphans()).toHaveLength(2);
     } finally {
-      // As above: the stalled put must not outlive the test.
       hold.resolve();
       await vi.waitFor(() => expect(outstandingCardImageCalls()).toBe(0));
     }
@@ -930,7 +887,6 @@ describe("the admissions", () => {
       expect(steered.calls).toEqual(calls);
       expect(puts).toEqual([]);
       await w.h.store.setMaintenance(BUILD, false);
-      // The claim stays open (its record was refused too) and is claimed again after its hold.
       expect((await w.images())[0]).toMatchObject({ attempts: 1, stored_at: null });
     },
   );
@@ -974,7 +930,6 @@ describe("the reconciliation gate", () => {
       await gate.promise;
       return real();
     });
-    // The claim stamps its tombstone at the Store's time (one media clock), here NOW.
     const { running } = await atStoreTime(NOW, async () => {
       const round = w.imageRound({ store: () => store });
       await reached.promise;
@@ -986,13 +941,11 @@ describe("the reconciliation gate", () => {
     expect(tombstone!.delete_after).toBe(iso(NOW + CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS));
     const reconcile = (at: number) =>
       atStoreTime(at, () => reconcileMedia(env, { build: () => BUILD, store: () => w.h.store }));
-    // Past the hold, before delete_after: nothing is reconciled.
     for (const at of [NOW + CARD_IMAGE_HOLD_MS + 1, NOW + CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS - 1]) {
       expect(await reconcile(at)).toBe(0);
       expect(await r2Keys(key)).toEqual([key]);
       expect(await w.orphans()).toHaveLength(1);
     }
-    // Past it: the object and the tombstone go, and the late record finds no fence.
     expect(await reconcile(NOW + CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS)).toBe(1);
     expect(await r2Keys(key)).toEqual([]);
     gate.resolve();
@@ -1008,7 +961,6 @@ describe("the reconciliation capacity", () => {
     async () => {
       const w = await cardWorld(SHARE);
       await withImages(w, 3);
-      // An image GC backlog of 10,000 unreferenced stored rows, and 250 upload tombstones due at once.
       await sql(
         w.h.store,
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
@@ -1031,7 +983,6 @@ describe("the reconciliation capacity", () => {
           )
         )[0]!.n;
       const counts = { paused: 0, collectedAfterPause: 0 };
-      // Ticks every 5 minutes, then again from the claims' delete_after on.
       const ticks = [
         ...Array.from({ length: 10 }, (_, k) => NOW + k * 300_000),
         ...Array.from({ length: 10 }, (_, k) => NOW + CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS + k * 300_000),
@@ -1052,7 +1003,7 @@ describe("the reconciliation capacity", () => {
           counts.paused++;
           expect(before).toBeGreaterThanOrEqual(100);
         } else if (claimed.collected > 0) {
-          // The GC adds at most one walk to a backlog below the drain's batch: 163 due at most of its own.
+          // The GC adds at most one walk to a backlog below the drain's batch.
           expect(before).toBeLessThan(100);
           expect(await due(at)).toBeLessThanOrEqual(99 + 64);
           counts.collectedAfterPause += counts.paused > 0 ? 1 : 0;
@@ -1061,7 +1012,6 @@ describe("the reconciliation capacity", () => {
       }
       expect(counts.paused).toBeGreaterThan(0);
       expect(counts.collectedAfterPause).toBeGreaterThan(0);
-      // Every upload and claim tombstone was reconciled.
       expect(
         await sql(
           w.h.store,
@@ -1082,12 +1032,10 @@ describe("the bounds of a round (RES-6)", () => {
       puts: CARD_IMAGE_PUTS,
       ownStoreCalls: CARD_IMAGE_OWN_STORE_CALLS,
     }).toEqual({ subrequests: 36, policyReads: 12, images: 12, puts: 3, ownStoreCalls: 16 });
-    // 12 requests and 24 DNS lookups; 12 policy reads before the DNS checks and 12 after.
     expect(CARD_IMAGE_ROUND_CLAIMS * CARD_IMAGE_CLAIM_MS).toBeLessThanOrEqual(CARD_IMAGE_FETCHES_MS);
     expect(CARD_IMAGE_HOLD_MS).toBeGreaterThanOrEqual(2 * CARD_IMAGE_ROUND_MS);
     expect(CARD_IMAGE_ROUND_CLAIMS * ((24 * 60) / 5)).toBe(864);
-    // The cron subtotal after this round (docs/threat-model.md RES-6): the other rounds' 484 requests, 136 DNS lookups,
-    // 136 policy reads and 13 own Store calls, plus this round's.
+    // RES-6: the other rounds' 484 requests, 136 DNS lookups, 136 policy reads and 13 own Store calls, plus this round's.
     expect({
       requests: 484 + CARD_IMAGE_SUBREQUESTS / 3,
       dns: 136 + (2 * CARD_IMAGE_SUBREQUESTS) / 3,

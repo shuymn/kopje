@@ -18,24 +18,10 @@ import { apiHarness, seedAccount, sql } from "../api-helpers";
 import { NOW } from "../app-helpers";
 import { measuredStatements, scopedToken } from "../read-helpers";
 
-// The annual report cost benchmark (RES-7; the caps of src/domain/annual-reports.ts are chosen with it): `state` and
-// `generate` for the campaign year on the all-caps witness (test/annual-report-fixtures.ts buildWitness, the
-// admissible hashtag ranked REPORT_TAG_CANDIDATES-th, every statement on its slowest path), in a Store whose tables
-// those statements read are populated as test/bench/seed.ts populates them (scaled by KOPJE_BENCH_SCALE):
-// 1,000,000 accounts, 3,000,000 accepted follows (three per account), 2,000,000 statuses of the remote accounts in
-// turn, every other one a reply, each with a hashtag of 1,000 names. Statistics are taken before the witness is built,
-// so they are older than the data, as on a Store that grew since its last ANALYZE.
+// RES-7: the caps of src/domain/annual-reports.ts are chosen with this bench. Statistics are taken before the witness is
+// built, as on a Store that grew since its last ANALYZE. Local wall time stands in for CPU time; run `uptime` with it.
 //
-// SAMPLES samples on a Store in the same state: no report exists when one starts (the previous sample's is deleted,
-// untimed). Each times `state` (asserting `eligible` and the slowest-path reads of C1 to C4, so it cannot be timing
-// `available` or an early stop) and then `generate` (asserting the report it wrote and the slowest-path reads of G1 to
-// G4, G3 returning REPORT_TAG_CANDIDATES rows). Each call runs the operation inside the Store through
-// measuredStatements, the same recording in every sample and candidate, timed around it. The bench prints each sample,
-// the medians and their sum, the caps and the machine's load when the run started, and fails when the median `state`
-// plus the median `generate` passes BUDGET_MS. Local wall time stands in for CPU time; it varies with the machine's
-// load, so run `uptime` with it.
-//
-//   pnpm --filter kopje bench:annual-report          (vitest.annual-report-bench.config.ts)
+//   pnpm --filter kopje bench:annual-report
 //   KOPJE_BENCH_SCALE=0.01 pnpm --filter kopje bench:annual-report     a quick check of the script (not a measure)
 
 const SAMPLES = 3;
@@ -50,10 +36,9 @@ declare module "vitest" {
 
 const SHAPE = { accounts: 1_000_000, local: 20, domains: 1_000, follows: 3, statuses: 2_000_000, tagNames: 1_000 };
 
-// The tables the year's statements read, in seed.ts's shape, through its batch form.
 function populate(storage: DurableObjectStorage, scale: number): void {
   const sqlStorage = storage.sql;
-  // Numbers are bound as REAL by workerd, which SQLite's % keeps REAL: every number is cast to an integer first.
+  // workerd binds numbers as REAL, which SQLite's % keeps REAL: every number is cast to an integer first.
   const run = (query: string, ...params: SqlStorageValue[]) =>
     storage.transactionSync(() =>
       sqlStorage
@@ -86,7 +71,6 @@ function populate(storage: DurableObjectStorage, scale: number): void {
     SHAPE.domains,
     now,
   );
-  // The bench's local accounts only: the harness's own already have their rows.
   run(
     `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey)
 		SELECT id, username || '@kopje.bench', X'00', X'00', 'k' FROM accounts
@@ -159,7 +143,7 @@ it("states and generates the all-caps witness's report within the budget", async
     year: String(YEAR),
     storeNow: IN_CAMPAIGN,
   });
-  // Date.now() moves only between I/O events: the clock is read across an await on each side.
+  // Date.now() moves only between I/O events.
   const timed = async <T>(call: () => Promise<T>): Promise<{ value: T; ms: number }> => {
     await scheduler.wait(1);
     const started = Date.now();
@@ -171,7 +155,6 @@ it("states and generates the all-caps witness's report within the budget", async
   for (let sample = 0; sample < SAMPLES; sample++) {
     const state = await timed(() => measuredStatements(h, annualReportState, input("read:accounts")));
     expect(state.value.output).toEqual({ status: "ok", value: "eligible" });
-    // Each statement on its slowest path, within its bound (test/annual-report-statements.ts).
     const stated = expectStatements(state.value.statements, STATE_STATEMENTS, true);
     const generated = await timed(() => measuredStatements(h, generateAnnualReport, input("write:accounts"), true));
     expect(generated.value.output).toEqual({ status: "ok", value: undefined });

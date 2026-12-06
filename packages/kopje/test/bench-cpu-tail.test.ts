@@ -3,10 +3,7 @@ import { describe, expect, it } from "vitest";
 import tail, { batchOf } from "../bench/migration-cpu/tail";
 import { keptTrace, type TraceRow } from "../bench/migration-cpu/trace";
 
-// The Tail collector keeps the harness's alarm invocations (bench/migration-cpu/trace.ts, C14): an alarm event carries a
-// scheduled time and no cron. A fetch or JS RPC of the harness is kept as another event's trace only when it carries a
-// bench or upgrade entry; a Cron, a Tail event and another script's are dropped, and of the logs only the harness's
-// and the kernel's upgrade entries are kept.
+// An alarm event carries a scheduled time and no cron.
 
 const HARNESS = "kopje-bench-cpu";
 
@@ -51,7 +48,6 @@ describe("the collector's filter", () => {
       ],
       source: { event: "alarm", keys: ["scheduledTime"], entrypoint: null, executionModel: "durableObject" },
       logTimes: [1, 2],
-      // Every line the trace carried, the two it filtered out too.
       logCount: 4,
     });
   });
@@ -95,7 +91,6 @@ describe("the collector's filter", () => {
 
   it("drops a Cron, a Tail event, a fetch or JS RPC with no kept entry, and another script's alarm", () => {
     const fetch = { request: { method: "POST", url: "https://x/rpc/state", headers: {}, cf: {} } };
-    // The harness Worker's own (stateless) events with no kept entry.
     const plain = {
       logs: [{ timestamp: 1, level: "log", message: [{ event: "kopje.request" }] }],
       executionModel: "stateless",
