@@ -14,6 +14,8 @@ import { bytes } from "./media-helpers";
 import { linkCardRoundMemory } from "./memory-model";
 
 // RES-6: the combined memory model of the cron's web rounds in one isolate, each in its own waitUntil.
+// Not counted (RES-2): quote verification and collection sync documents, backup streams, deliveries, the stream tick,
+// the native transport buffers of fetch, Images and R2, lol-html and JSON.parse's internals.
 const ALLOWANCE = 64_000_000;
 
 describe("the combined cron memory model", () => {

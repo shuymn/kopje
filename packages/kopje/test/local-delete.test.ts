@@ -1282,6 +1282,7 @@ describe("the staging of the Delete before the cleanup (VIS-3)", () => {
   it("stages the Delete before the receipts go, whatever the first batch left", async () => {
     const t = await setup();
     const status = await localStatus(t, { status: "pinned by many" });
+    // PURGE_BATCH - 1 pins leave one row of the batch: too few to stage, so the receipts must survive to the next one.
     const pinners = await remoteAccountsAt(t.store, "4", "p", PURGE_BATCH - 1);
     await sql(
       t.store,

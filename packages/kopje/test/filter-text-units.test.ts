@@ -844,6 +844,7 @@ describe("the level pass reads figures, never text (RES-3)", () => {
         expect(rows).toHaveLength(100);
         return { rows, read: cursor.rowsRead };
       };
+      // 128: rows workerd counts per unmeasured target at its caps (json_each, status, 100 choices, poll, 2×4 media).
       const unmeasured = read();
       expect(unmeasured.rows.map((row) => row.units)).toEqual(targets.map((id) => boundOf(real, id)));
       expect(unmeasured.read).toBeLessThanOrEqual(100 * 128);

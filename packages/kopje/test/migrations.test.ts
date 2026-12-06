@@ -12302,6 +12302,7 @@ describe("0096_remote_handles", () => {
       expect(
         sql.exec("SELECT \"unique\" FROM pragma_index_list('accounts') WHERE name = 'accounts_domain_username'").one(),
       ).toEqual({ unique: 1 });
+      // accounts_local_username is unchanged and again the newer of the two (pragma_index_list lists the newest first).
       expect(
         sql
           .exec(

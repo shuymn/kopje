@@ -1,5 +1,6 @@
 // Reference models of a remote author's statuses, their deletion and retractions (ID-6, ID-7, RES-6, VIS-3), written
-// from the docs and never from src/; test/status-delete.test.ts drives the Store against them.
+// from the docs and never from src/; test/status-delete.test.ts drives the Store against them. Peer models the author's
+// server as Mastodon v4.7.5, citing the file and line of each rule.
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -17,6 +18,7 @@ export const UPDATE_CREATES_WITHIN_MS = DAY;
 export const REAL_TIME_WINDOW_MS = 6 * HOUR;
 // Mastodon's render_with_cache keeps a rendered status 3 minutes (cache_concern.rb:31-32 in v4.7.5).
 export const RENDER_CACHE_MS = 3 * MINUTE;
+// VoteService schedules the poll's Update 3 minutes after a vote (vote_service.rb:48 in v4.7.5).
 export const POLL_UPDATE_DELAY_MS = 3 * MINUTE;
 // docs/mastodon-deviations.md "Polls": a read refreshes a poll when no Update was applied to it, and no attempt was
 // reserved for it, in the last full minute (one exactly a minute ago still counts).
@@ -741,6 +743,8 @@ export class Peer {
     return true;
   }
 
+  // UpdateStatusService: an edit with no change is refused (update_status_service.rb:124); any change, the sensitive
+  // flag alone included (status.changed?, :175), sets edited_at to now (:126).
   edit(uri: string, snapshot: Snapshot, now: number): boolean {
     const status = this.statuses.get(uri)!;
     if (status.state !== "posted" || sameSnapshot(status.versions.at(-1)!.snapshot, snapshot)) {
@@ -759,6 +763,8 @@ export class Peer {
     return true;
   }
 
+  // VoteService schedules DistributePollUpdateWorker (vote_service.rb:48), whose `lock: :until_executed`
+  // (distribute_poll_update_worker.rb:7) folds a vote while one waits into that job: the due time is kept.
   vote(uri: string, now: number): boolean {
     const status = this.statuses.get(uri)!;
     if (status.state !== "posted") {
@@ -807,6 +813,8 @@ export class Peer {
     return true;
   }
 
+  // StatusesController#show (statuses_controller.rb:35): a deleted status answers 404 before render_with_cache is read
+  // (cache_concern.rb:31-32), else the cached body until RENDER_CACHE_MS after its render, unrefreshed.
   serve(uri: string, now: number): Obj | "gone" {
     const status = this.statuses.get(uri)!;
     if (status.state !== "posted") {
