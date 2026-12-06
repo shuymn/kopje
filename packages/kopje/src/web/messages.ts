@@ -50,7 +50,6 @@ export type Messages = {
     unavailable: string;
     serverErrorTitle: string;
     serverError: string;
-    // An error page's way on beside its chrome: the same URL again (500 and 503).
     retry: string;
   };
   signIn: {
@@ -83,12 +82,10 @@ export type Messages = {
     noFollowers: string;
     noFollowing: string;
     hidesList: (name: Child) => Child;
-    // The tabs: Posts is `posts`.
     postsAndReplies: string;
     media: string;
   };
   tag: {
-    // A hashtag page's title and heading, from the hashtag's name.
     title: (name: string) => string;
     noPosts: string;
   };
@@ -146,10 +143,8 @@ export type Messages = {
   pager: {
     older: string;
     newer: string;
-    // A list of accounts' pages, newest first: a follow list, the endorsed accounts, a status's boosts and favourites.
     olderAccounts: string;
     newerAccounts: string;
-    // A status's replies' pages, oldest first.
     earlierReplies: string;
     laterReplies: string;
     // The short labels a narrow pager shows (the full one stays its name): newest first, then oldest first.
@@ -162,11 +157,9 @@ export type Messages = {
     about: string;
     rules: string;
     contactAndDetails: string;
-    // The contact account, then the contact email.
     contact: string;
     email: string;
     documents: string;
-    // The software and its version, as NodeInfo gives them.
     software: string;
     version: (version: string) => string;
   };
@@ -177,24 +170,19 @@ export type Messages = {
     lastUpdated: string;
   };
   media: {
-    // A described attachment's badge, and its name: it shows the description.
     alt: string;
     showDescription: string;
     // The name of an attachment's link without a description: a file's the page does not play, or an image's
     // (hidden text, as no marker shows a missing description).
     attachment: string;
   };
-  // A poll: how many took part (voters, or votes when it does not count voters), and whether it has ended.
   poll: {
     people: (n: number) => string;
     votes: (n: number) => string;
     closed: string;
     ends: string;
-    // An open poll whose counts are hidden until it ends.
     resultsLater: string;
   };
-  // A status's edit history: the dialog's title, each version's label, and the one notice that older
-  // versions are left out.
   history: {
     title: string;
     current: string;
@@ -202,7 +190,6 @@ export type Messages = {
     original: string;
     olderVersionsLeftOut: (n: number) => string;
   };
-  // The state of a quote whose quoted post is not shown.
   quote: {
     pending: string;
     revoked: string;
@@ -219,7 +206,6 @@ export type Messages = {
     notFoundTitle: string;
     notFound: string;
     lookUpAnother: string;
-    // Each names the account (profile.title's form).
     followedTitle: string;
     // The account named in a sentence is markup (its address in <strong>, part of the sentence's content).
     followed: (account: Child) => Child;
@@ -228,7 +214,6 @@ export type Messages = {
     alreadyRequested: (account: Child) => Child;
     refusedTitle: string;
     refused: (account: Child) => Child;
-    // The account's move is being resolved: nothing was followed yet.
     pendingTitle: string;
     pending: (account: Child) => Child;
   };
@@ -241,7 +226,6 @@ export type Messages = {
     followTitle: (name: string) => string;
     followHeading: (name: Child) => Child;
     followPrompt: string;
-    // The status page's Share menu item that opens its dialog.
     openOnYourServer: string;
     openTitle: string;
     openPrompt: string;
@@ -250,7 +234,6 @@ export type Messages = {
     go: string;
     // The refusal of a server that is not a domain name.
     invalidServer: string;
-    // Between the form and the address to search for.
     or: string;
     // The value to search for on another server, by its name, and what to do with it (the field's hint).
     handle: string;
@@ -258,19 +241,16 @@ export type Messages = {
     searchHandle: string;
     searchUrl: string;
     continueTo: (host: string) => string;
-    // The handoff page's link to the viewer's server.
     continue: string;
     back: string;
     ifLinkFails: string;
   };
-  // The status page's embed code, as the oEmbed html.
   embed: {
     embed: string;
     title: string;
     code: string;
     prompt: string;
   };
-  // The copy control: the labels of its button, and the results the script writes.
   copy: {
     copyHandle: string;
     copyUrl: string;
@@ -285,12 +265,9 @@ export type Messages = {
     website: string;
     account: string;
     scopes: string;
-    // The permissions an app asks for, in plain language by group, and the warning over admin ones.
     scopeGroups: Record<"read" | "write" | "follow" | "push" | "admin", string>;
-    // The same groups by one word each, as settings' authorized apps list them.
     scopeNames: Record<"read" | "write" | "follow" | "push" | "admin", string>;
     admin: string;
-    // The scopes' own names, behind a disclosure.
     technicalScopes: string;
     approve: string;
     deny: string;
@@ -355,7 +332,6 @@ export type Messages = {
     headerFile: string;
     upload: string;
     imageHint: string;
-    // An image's description (alt text), up to `limit` characters.
     avatarDescription: string;
     headerDescription: string;
     descriptionHint: (limit: number) => string;

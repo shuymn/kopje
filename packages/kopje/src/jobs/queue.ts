@@ -23,12 +23,8 @@ export const SPOOL_REQUEUE_DELAY_SECONDS = 1800;
 // Delay before a message that failed to process is retried. Retries count against max_retries (wrangler.jsonc).
 const QUEUE_RETRY_DELAY_SECONDS = 60;
 
-// Replays spooled inbox requests. While maintenance lasts (env or Store), each one is sent again as a fresh message
-// and the original is acked: message.retry() would count against max_retries and drop the request after a long
-// enough maintenance. A fresh message also starts a fresh 14-day retention; spooledAt keeps the original time.
-// message.retry() is kept for real processing errors.
-// Delivery doorbells (jobs/deliver.ts) share the Queue; however many a batch holds, they start one round.
-// Inbound processing deps beyond the Store default to the platform's own (production passes them all).
+// While maintenance lasts, a spooled request is sent again as a fresh message and the original acked: message.retry()
+// would count against max_retries and drop it after a long enough maintenance. spooledAt keeps the original time.
 export type QueueDeps = Pick<InboxDeps, "build" | "store"> &
   Partial<Omit<InboxDeps, "build" | "store">> & { delivery?: Omit<DeliveryDeps, "build" | "store"> };
 
@@ -51,7 +47,6 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
     const delivery = queueDeps.delivery ?? { now: () => Date.now(), fetch: (input, init) => fetch(input, init) };
     await handleDoorbells(doorbells, env, { ...delivery, build: deps.build, store: deps.store });
   }
-  // One jobs round per batch, however many jobs messages and replays with pending jobs it holds.
   let wantJobs = false;
   for (const message of batch.messages) {
     if (isDeliverMessage(message.body)) {
@@ -73,8 +68,8 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
       message.retry({ delaySeconds: QUEUE_RETRY_DELAY_SECONDS });
       continue;
     }
-    // A request a cutover rollback already handed to the legacy instance is never journaled or replayed again, whatever
-    // the mode: a copy of it may still be in the Queue (docs/cutover-runbook.md).
+    // A request a cutover rollback already handed to the legacy instance is never journaled or replayed again: a copy
+    // of it may still be in the Queue (docs/cutover-runbook.md).
     const digest = await spoolDigest(body);
     const handedOff = await handedOffOrUnknown(digest, env, deps);
     if (handedOff === "error") {
@@ -86,8 +81,7 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
       message.ack();
       continue;
     }
-    // A cutover being rolled back: the request goes to the Store's rollback journal, and from there to the legacy
-    // instance. If the Store refuses it, it is held in the Queue as in maintenance.
+    // If the Store refuses it, it is held in the Queue as in maintenance.
     if (
       config.ok &&
       config.config.CUTOVER_ROLLBACK === "journal" &&
@@ -101,7 +95,7 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
       continue;
     }
     try {
-      // The original request, verified against the time it was spooled (OPS-1).
+      // OPS-1.
       const outcome = await processInbox(
         env,
         deps,
@@ -119,7 +113,6 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
         wantJobs = true;
       }
       if (outcome.status === 503) {
-        // A remote fetch failed in a way that may pass: try again later (counts as a retry).
         message.retry({ delaySeconds: QUEUE_RETRY_DELAY_SECONDS });
       } else {
         // Done, or refused for good (401, 404, 415): a refused request is dropped, as the live inbox answers it.
@@ -142,11 +135,9 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
 
 type FamilyRound = { pending: boolean; delivers: boolean };
 
-// What a Worker family's committed Store calls recorded so far, which runFamilies reads also when a later call of the
-// family throws: delivers, deliveries; pending, work for a later round (a collection sync, a purge, a removal).
 type FamilyProgress = { delivers: boolean; pending: boolean };
 
-// The Store's families of job rounds, in a jobs round's order, each its own Store call (RES-5).
+// Each its own Store call (RES-5).
 export const STORE_JOB_FAMILIES: readonly {
   family: string;
   run: (store: StoreStub, build: string, input: { now: number }) => Promise<FamilyRound>;
@@ -165,14 +156,11 @@ type Families = readonly {
   run: (env: Env, deps: InboxDeps, progress: FamilyProgress) => Promise<FamilyRound>;
 }[];
 
-// The Store's families as the round calls them. Each call takes a fresh stub, so a failed call leaves none behind for
-// the next family.
 const STORE_FAMILIES: Families = STORE_JOB_FAMILIES.map(({ family, run }) => ({
   family,
   run: (env, deps) => callStore(() => run(deps.store(env), deps.build(env), { now: deps.now() })),
 }));
 
-// The Worker's families, whose rounds await network work.
 const WORKER_FAMILIES: Families = [
   { family: "collections", run: syncCollectionsRound },
   { family: "collection_checks", run: checkCollectionItems },
@@ -186,9 +174,6 @@ const WORKER_FAMILIES: Families = [
   },
 ];
 
-// Runs each family in turn, each its own error boundary; refused: the Store refused a call, which ends the round.
-// delivers and pending: a family recorded deliveries or work for a later round, also one that threw after a call of it
-// that recorded them had committed (FamilyProgress); a refusal still ends the round with nothing counted.
 async function runFamilies(families: Families, env: Env, deps: InboxDeps): Promise<FamilyRound & { refused: boolean }> {
   let pending = false;
   let delivers = false;
@@ -210,16 +195,8 @@ async function runFamilies(families: Families, env: Env, deps: InboxDeps): Promi
   return { pending, delivers, refused: false };
 }
 
-// A round of every job family: the seven Store calls (the inbound jobs, domain block cleanups, notification request
-// jobs, moderation jobs, collection jobs, held handshakes and unlock acceptances), then the Worker's syncs of remote
-// accounts' collections (federation/collections.ts), checks of their members' feature authorizations
-// (federation/collection-checks.ts), verifications of received quotes (federation/quotes.ts) and walks of remote
-// replies collections (federation/replies.ts), eleven error boundaries in all. Their work and progress are
-// durable in the Store, so the round is only nudged: one family's failure is logged and stops no other; the Store
-// refusing (maintenance, a retryable or reset error) ends the round with nothing counted (cron resumes it). The
-// deliveries the Store calls recorded are rung before the network work, those the Worker's families recorded (a
-// collection read's answers, an item check's Add) after it, and one jobs message asks for the next round while any
-// family has work left (RES-5).
+// Every job family, each its own error boundary; their work and progress are durable in the Store, so the round is only
+// nudged, and a Store refusal ends it with nothing counted (cron resumes it, RES-5).
 export async function jobsRound(env: Env, deps: InboxDeps): Promise<void> {
   const store = await runFamilies(STORE_FAMILIES, env, deps);
   if (store.delivers) {
@@ -237,8 +214,6 @@ export async function jobsRound(env: Env, deps: InboxDeps): Promise<void> {
   }
 }
 
-// Cron: a jobs round every run, outside maintenance. This is what makes a purge or Move finish, and a sync or a
-// verification run, even if every Queue message about it was lost.
 export async function runScheduledJobs(env: Env, deps: InboxDeps): Promise<void> {
   if (envInMaintenance(env)) {
     return;
@@ -246,8 +221,7 @@ export async function runScheduledJobs(env: Env, deps: InboxDeps): Promise<void>
   await jobsRound(env, deps);
 }
 
-// /setup's Queue check (domain/setup.ts): the probe is marked as received. A transient Store refusal (maintenance, an
-// upgrade) is retried, so a received probe is not reported as lost; any other failure is logged and acked.
+// A transient Store refusal is retried, so a received probe is not reported as lost.
 async function consumeProbe(message: Message, id: string, env: Env, deps: InboxDeps): Promise<void> {
   try {
     await callStore(() => deps.store(env).consumeSetupProbe(deps.build(env), { id, now: deps.now() }));
@@ -277,10 +251,8 @@ async function requeue(message: Message, body: SpoolMessage, queue: Queue): Prom
   }
 }
 
-// A refused request (the journal at its quota, an import running) stays in the Queue as in maintenance, where it
-// counts toward the backlog that bounds spool admission.
-// null: the Store cannot tell now (maintenance, an upgrade); the request is held rather than replayed blind. 'error':
-// a real failure, retried.
+// A refused request stays in the Queue, where it counts toward the backlog that bounds spool admission; null (the Store
+// cannot tell now) holds it rather than replaying blind.
 async function handedOffOrUnknown(digest: string, env: Env, deps: InboxDeps): Promise<boolean | null | "error"> {
   try {
     return await callStore(() => deps.store(env).handedOff(deps.build(env), digest));

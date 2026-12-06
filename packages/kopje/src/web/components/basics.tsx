@@ -7,8 +7,6 @@ import type { Link } from "../view/link";
 import { Icon } from "./icon";
 import { L1Context } from "./layout";
 
-// The small parts every page shares.
-
 // Stored HTML, sanitized at its sink (SafeHtml, HTML-1), with the content's language when known: the one element that
 // writes HTML unescaped (test-node/raw-html.test.ts). `as`: a profile field's value is its list's dd.
 export const Rich: FC<{ html: SafeHtml; as?: "div" | "dd"; class?: string; lang?: string }> = ({
@@ -18,10 +16,8 @@ export const Rich: FC<{ html: SafeHtml; as?: "div" | "dd"; class?: string; lang?
   lang,
 }) => jsx(as, { class: className, lang, dangerouslySetInnerHTML: { __html: html.html } });
 
-// An instant carries data-local (rewritten to the viewer's zone by the L1 bundle) only on a page that
-// loads the bundle (L1Context); elsewhere it keeps the server's full UTC text unmarked, since nothing rewrites it. A
-// calendar date never carries it. true is the compact shape, 'full' and 'deadline' the exceptions
-// (src/client/local-time.ts).
+// data-local only on a page that loads the L1 bundle (L1Context), since nothing else rewrites it; a calendar date never
+// carries it.
 export const DateTime: FC<{ iso: string; text: string; local: boolean | "full" | "deadline" }> = ({
   iso,
   text,
@@ -60,9 +56,7 @@ export const Card: FC<{
 }> = ({ as = "div", class: className, role, children }) =>
   jsx(as, { class: className === undefined ? "card" : `card ${className}`, role }, children);
 
-// A link to a Link: one on another host opens nothing of this site's and says where it goes, in hidden text naming that
-// server. No icon marks it: the address or host beside such a link already shows the server, and one rule keeps every
-// remote link alike.
+// A link on another host says where it goes, in hidden text naming that server.
 export const LinkTo: FC<{ link: Link; class?: string; children?: Child }> = ({ link, class: className, children }) => {
   const { m } = useUi();
   return link.external ? (
@@ -77,7 +71,6 @@ export const LinkTo: FC<{ link: Link; class?: string; children?: Child }> = ({ l
   );
 };
 
-// A link back where the viewer came from, above a page's heading: navigation, not one of the page's actions.
 export const BackLink: FC<{ href: string; label: string }> = ({ href, label }) => (
   <a class="quiet-link" href={href}>
     <Icon name="back" size={16} decorative />
@@ -87,7 +80,6 @@ export const BackLink: FC<{ href: string; label: string }> = ({ href, label }) =
 
 type ButtonVariant = "primary" | "default" | "quiet";
 
-// An icon before or after a button's text: `end` puts it after (a pager's onward link).
 type ButtonIcon = { name: IconName; end?: boolean };
 
 const withIcon = (icon: ButtonIcon | undefined, children: Child) => {
@@ -105,13 +97,11 @@ const withIcon = (icon: ButtonIcon | undefined, children: Child) => {
   );
 };
 
-// `label`: the accessible name, when the visible text is a shortened form of it (a narrow pager's).
 export const LinkButton: FC<{
   href: string;
   variant?: ButtonVariant;
   icon?: ButtonIcon;
   label?: string;
-  // A pager's link's relation to this page: rel="prev" or "next".
   rel?: "prev" | "next";
   children?: Child;
 }> = ({ href, variant = "default", icon, label, rel, children }) => (
@@ -120,11 +110,8 @@ export const LinkButton: FC<{
   </a>
 );
 
-// The labels of a pager's two sides: in full, and the short forms a narrow pager shows (the full one stays the name).
 export type PagerTexts = { newer: string; older: string; newerShort: string; olderShort: string };
 
-// Newer and older pages, or earlier and later ones (`texts`): each side only when it is offered, the older one at the
-// row's end; nothing when neither is.
 const Pager: FC<{ newer: string | null; older: string | null; texts: PagerTexts }> = ({ newer, older, texts }) => {
   const { m } = useUi();
   const side = (href: string, full: string, short: string, older: boolean) => (
@@ -146,8 +133,7 @@ const Pager: FC<{ newer: string | null; older: string | null; texts: PagerTexts 
   );
 };
 
-// A paged list: the list, then its pager. An empty page that links on shows only its pager; the empty
-// line shows only when no page lies either way. Posts, accounts and a status's replies all page through this.
+// An empty page that links on shows only its pager; the empty line shows only when no page lies either way.
 export const PagedList: FC<{
   empty: boolean;
   emptyText: Child;
@@ -185,9 +171,7 @@ const ALERT_ICONS: Record<AlertStatus, IconName> = { ok: "check", warn: "cw", fa
 // Each status's classes, written out, as every class the stylesheet styles is (test-node/stylesheet.test.ts).
 const ALERT_CLASS: Record<AlertStatus, string> = { ok: "alert ok", warn: "alert warn", fail: "alert fail" };
 
-// The one alert (a form's result, a check's outcome, a refused form): the same box for every status, which its bar's
-// and icon's colour show, its title in bold and its detail as small text below. A failure is an alert, the others a
-// status. A field's own error is not an alert: FieldError, under the field.
+// The same box for every status; a field's own error is not an alert but FieldError, under the field.
 export const Alert: FC<{ status: AlertStatus; title: Child; children?: Child }> = ({ status, title, children }) => (
   <div class={ALERT_CLASS[status]} role={status === "fail" ? "alert" : "status"}>
     <Icon name={ALERT_ICONS[status]} size={18} decorative />

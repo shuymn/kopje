@@ -32,16 +32,10 @@ import { accountPreview, accountTarget, statusPreview, statusTarget } from "../w
 import { wantsActivityPub } from "./negotiation";
 import { embedHeaders, HANDOFF_HEADERS, l1Headers, PUBLIC_HEADERS } from "./web-headers";
 
-// The public pages: what the instance shows people who are not using a client, to an anonymous viewer
-// (VIS-4). Each page makes one Store call, a page read that also reads the site facts (domain/web-pages/), and answers
-// 503 before setup has fixed the domain (SETUP-1). These routes read no session and no cookie, so a page is the same
-// with and without one. On another host than the domain the page read's own domain decides WEB-6's answer
-// (app/app.ts), before anything is rendered. ActivityPub requests for /@user and /@user/:id forward to the actor and object endpoints, which
-// make their own reads. Every path of a page's shape that no page serves answers the ordinary 404 page, and every
-// hidden case of a page answers the same bytes as a missing one.
+// The public pages, as an anonymous viewer sees them (VIS-4, docs/web-pages.md). Each makes one Store call, reads no
+// session or cookie, and answers 503 before setup (SETUP-1); a hidden case answers the same bytes as a missing one.
 
 export type PublicDeps = ApiDeps & {
-  // Serves another path of this app for the same request (content negotiation to the ActivityPub documents).
   dispatch: (request: Request, env: Env, ctx: Context["executionCtx"]) => Response | Promise<Response>;
 };
 
@@ -56,8 +50,7 @@ function publicPage(c: PublicContext, status: PageStatus, body: Parameters<Publi
   return c.html(<>{body}</>, status, PUBLIC_HEADERS);
 }
 
-// The 200 answer of a public page that loads the L1 bundle (its route calls this; every other page does not): the
-// page links the bundle and its CSP names it, both from L1_SCRIPT. Their 404 and 410 pages stay script-free.
+// Only a page that loads the L1 bundle links it and names it in its CSP (L1_SCRIPT); its 404 and 410 stay script-free.
 function l1Page(c: PublicContext, domain: string, body: Parameters<PublicContext["html"]>[0]) {
   return c.html(<L1Context.Provider value={true}>{body}</L1Context.Provider>, 200, l1Headers(domain));
 }
@@ -82,8 +75,7 @@ function gone(c: PublicContext, site: Site) {
   );
 }
 
-// WEB-6 by a page read's site facts: on another host than the stored domain, its answer is thrown to app.onError, which
-// sends it as it is. Before setup the read has no site, and the page answers 503.
+// WEB-6, by the page read's site facts; before setup the page answers 503.
 function onDomain(c: PublicContext, page: PageAnswer<object>): void {
   if (!("site" in page)) {
     return;
@@ -100,9 +92,7 @@ function withVary(response: Response): Response {
   return copy;
 }
 
-// The shapes of the `/@…` paths Mastodon 4.7.5's account and status routes take (config/routes.rb:160-177), as Rails
-// matches them: a username of `[^@/.]+` (their constraint), any other segment of `[^/.?]+` (Rails' default) and an
-// optional `.format` after the last.
+// Mastodon 4.7.5's account and status routes (config/routes.rb:160-177), as Rails matches them.
 const MASTODON_ACCOUNT_ROUTES: readonly RegExp[] = [
   "@NAME", // accounts#show
   // accounts#show (featured, collections, with_replies, media), following_accounts#index, follower_accounts#index, and
@@ -115,10 +105,9 @@ const MASTODON_ACCOUNT_ROUTES: readonly RegExp[] = [
   (route) => new RegExp(`^/${route.replaceAll("NAME", "[^@/.]+").replaceAll("SEGMENT", "[^/.?]+")}(?:\\.[^/.?]+)?$`),
 );
 
-// Whether Mastodon 4.7.5 answers the request's URL with its web app's shell (Robots): a `/@…` path with a name that
-// none of its account routes takes reaches home#index (config/routes.rb:179), such as a status's tabs,
-// `/@username@domain/…`, or a stored username with a dot (cutover keeps one, profile-bounds.ts presents it). The path
-// is squeezed and loses a trailing `/` first, as Rails' router does.
+// Whether Mastodon 4.7.5 answers the URL with its web app's shell: a `/@…` path none of its account routes takes
+// reaches home#index (config/routes.rb:179). The path is squeezed and loses a trailing `/` first, as Rails' router
+// does.
 function mastodonShell(c: PublicContext): boolean {
   const path = new URL(c.req.url).pathname.replace(/\/{2,}/g, "/").replace(/(.)\/$/, "$1");
   return /^\/@[^/]/.test(path) && !MASTODON_ACCOUNT_ROUTES.some((route) => route.test(path));
@@ -126,7 +115,6 @@ function mastodonShell(c: PublicContext): boolean {
 
 export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  // A page whose first Store call is a page read through pageCall, which decides the host (WEB-6, app/app.ts).
   const pageGet = <P extends string>(path: P, handler: Handler<{ Bindings: Env }, P>) =>
     app.get(path, decidesHost(handler));
   const pageCall = async <F extends (store: StoreStub, build: string) => Promise<PageAnswer<object>>>(
@@ -138,13 +126,10 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     return page;
   };
 
-  // The same request for another path of this app, keeping its headers (Accept, signatures).
   const forward = (c: PublicContext, path: string) =>
     deps.dispatch(new Request(new URL(path, c.req.url), c.req.raw), c.env, c.executionCtx);
 
-  // No page of its own yet: the about page, which oEmbed's provider_url (/) then opens. 302, so a home page can
-  // replace it. It reads no Store and answers on any host: its relative redirect lands on /about, which decides the
-  // host (WEB-6).
+  // 302, so a home page can replace it; its relative redirect lands on /about, which decides the host (WEB-6).
   app.get(
     "/",
     decidesHost(
@@ -174,8 +159,7 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     );
   });
 
-  // The documents the instance endpoints serve (domain/instance.ts), as stored and sanitized at the page's sink; a
-  // /:date matches the stored effective date exactly, as GET /api/v1/instance/terms_of_service/:date.
+  // A /:date matches the stored effective date exactly, as GET /api/v1/instance/terms_of_service/:date.
   const documentPage = async (c: PublicContext, name: "privacy_policy" | "terms_of_service", date?: string) => {
     const page = await pageCall(c, (s, b) => s.webDocument(b, { name }));
     if (page.status === "not_set_up") {
@@ -204,7 +188,6 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
   pageGet("/terms-of-service", (c) => documentPage(c, "terms_of_service"));
   pageGet("/terms-of-service/:date", (c) => documentPage(c, "terms_of_service", c.req.param("date")));
 
-  // A profile tab: HTML only, but for the Posts tab, which serves the actor to an ActivityPub client.
   const profile = async (c: PublicContext, tab: ProfileTab) => {
     const handle = c.req.param("handle") ?? "";
     if (tab.kind === "posts" && wantsActivityPub(c.req.header("accept"))) {
@@ -242,8 +225,7 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     );
   };
 
-  // The actor document: the account first, case-insensitively (the actor endpoint answers only its stored spelling,
-  // and serves a suspended actor redacted).
+  // The account first, case-insensitively: the actor endpoint answers only its stored spelling.
   const profileActor = async (c: PublicContext, handle: string) => {
     const gate = await pageCall(c, (s, b) => s.webSite(b));
     if (gate.status === "not_set_up") {
@@ -265,11 +247,9 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
   pageGet("/:handle{@[^/]+}", (c) => profile(c, { kind: "posts" }));
   pageGet("/:handle{@[^/]+}/with_replies", (c) => profile(c, { kind: "with_replies" }));
   pageGet("/:handle{@[^/]+}/media", (c) => profile(c, { kind: "media" }));
-  // A featured hashtag's URL (Mastodon's short_account_tag_url): the profile's posts with the hashtag. A remote
-  // account's (/@username@domain/tagged/:tag, featured-tags.ts taggedUrl) moves to its profile on its own server.
+  // Mastodon's short_account_tag_url. A remote account's moves to its profile on its own server.
   pageGet("/:handle{@[^/]+}/tagged/:tag", (c) => profile(c, { kind: "tagged", tag: c.req.param("tag") }));
 
-  // A local account's followers and following: HTML only; the collections stay at /ap/users/:u/….
   const follows = async (c: PublicContext, direction: FollowDirection) => {
     const handle = c.req.param("handle") ?? "";
     const cursor = pageCursor(c.req.query("max_id"), c.req.query("min_id"));
@@ -299,7 +279,6 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
   pageGet("/:handle{@[^/]+}/followers", (c) => follows(c, "followers"));
   pageGet("/:handle{@[^/]+}/following", (c) => follows(c, "following"));
 
-  // A local account's Featured tab: its featured hashtags and the accounts it endorses. HTML only.
   pageGet("/:handle{@[^/]+}/featured", async (c) => {
     const cursor = pageCursor(c.req.query("max_id"), c.req.query("min_id"));
     const page = await pageCall(c, (s, b) => s.webFeaturedPage(b, { handle: c.req.param("handle") ?? "", cursor }));
@@ -326,9 +305,7 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     );
   });
 
-  // A local collection's url (Mastodon's CollectionsController#show): its page, as an anonymous viewer reads it, or
-  // for an ActivityPub client its FeaturedCollection, whose endpoint applies R45 again. The collection is the one
-  // platform/collection-address.ts reads from the URL, as a lookup by URL reads it (the route's pattern is the same).
+  // Mastodon's CollectionsController#show; the FeaturedCollection endpoint applies R45 again.
   pageGet("/collections/:id{[0-9]{1,19}}", async (c) => {
     const id = collectionPageId(new URL(c.req.url));
     if (id === null) {
@@ -361,9 +338,7 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     );
   });
 
-  // VIS-4: a status an anonymous viewer may see, or 404 for anything else, alike. Its page is its Replies tab, and its
-  // other tabs are below it, each paged both ways. The Replies tab serves the object to an ActivityPub
-  // client, which reads the status alone; the other tabs are HTML only. A legacy id moves to the same tab.
+  // VIS-4: a status an anonymous viewer may see, or 404 for anything else, alike.
   const status = async (c: PublicContext, kind: StatusTabKind) => {
     const cursor = pageCursor(c.req.query("max_id"), c.req.query("min_id"));
     const activityPub = kind === "replies" && wantsActivityPub(c.req.header("accept"));
@@ -410,9 +385,7 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
   pageGet(`/:handle{@[^/]+}/:id{${STATUS_ID}}/favourites`, (c) => status(c, "favourites"));
   pageGet(`/:handle{@[^/]+}/:id{${STATUS_ID}}/quotes`, (c) => status(c, "quotes"));
 
-  // The status page's status for an iframe (VIS-4, the same read): Mastodon's embed_short_account_status_url, which
-  // the oEmbed HTML names (mastodon/oembed.ts). Anything the status page would not show is the same 404, which, like
-  // every other page, may not be framed.
+  // VIS-4: Mastodon's embed_short_account_status_url, which the oEmbed HTML names.
   pageGet(`/:handle{@[^/]+}/:id{${STATUS_ID}}/embed`, async (c) => {
     const page = await pageCall(c, (s, b) =>
       s.webStatusPage(b, { handle: c.req.param("handle"), id: c.req.param("id"), now: deps.now(), tab: null }),
@@ -432,9 +405,8 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     return c.html(<EmbedPage status={page.value} domain={domain} />, 200, embedHeaders(domain));
   });
 
-  // A hashtag's local public posts: HTML only, for an ActivityPub client too (Mastodon also serves a
-  // collection and RSS here; docs/mastodon-deviations.md). A spelling serves the page of its normalized name when
-  // tagPageName admits it (domain/tag-page-name.ts), which the page names as canonical, without a redirect.
+  // HTML only, also for an ActivityPub client (docs/mastodon-deviations.md). A spelling that tagPageName admits serves
+  // its normalized name's page, named as canonical, without a redirect.
   pageGet("/tags/:name", async (c) => {
     const cursor = pageCursor(c.req.query("max_id"), c.req.query("min_id"));
     const page = await pageCall(c, (s, b) => s.webTagPage(b, { name: c.req.param("name"), cursor, now: deps.now() }));
@@ -459,11 +431,8 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     );
   });
 
-  // The handoff pages: to follow a local account, or open a status, from the viewer's server. One Store call reads the
-  // target as its page does (VIS-4: anything its page would not show, a suspended account included, is the ordinary
-  // 404). Without `server` the page is the dialog's form; a `server` that serverDomain refuses is the same form with
-  // its refusal, 400, the same bytes whatever was given; otherwise a link to that server's /authorize_interaction.
-  // Nothing is fetched, stored or redirected, and no session is read.
+  // VIS-4: one Store call reads the target as its page does. A refused `server` is the same form with its refusal, the
+  // same bytes whatever was given; nothing is fetched, stored or redirected, and no session is read.
   const interact = async (c: PublicContext, id: string | null) => {
     const page = await pageCall(c, (s, b) =>
       s.webInteractTarget(b, { handle: c.req.param("handle") ?? "", id, now: deps.now() }),
@@ -475,7 +444,6 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
     if (page.status === "not_found") {
       return notFound(c, site);
     }
-    // One allowance for the page: the title's name, then the target's row and text.
     const allowance = emojiAllowance();
     const target = page.status === "account" ? accountTarget(page.account, site.domain, allowance) : statusTarget(page);
     const server = c.req.query("server");
@@ -504,8 +472,6 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
   // An API id only: the dialog's form names the status by it, and a legacy id has no handoff of its own.
   pageGet("/:handle{@[^/]+}/:id{[0-9]{1,19}}/interact", (c) => interact(c, c.req.param("id")));
 
-  // The shapes of the public pages that no route above serves: the ordinary 404 page, never the plain
-  // text answer of app.ts.
   const missing = async (c: PublicContext) => {
     const gate = await pageCall(c, (s, b) => s.webSite(b));
     return gate.status === "not_set_up" ? notSetUp(c) : notFound(c, gate.site);

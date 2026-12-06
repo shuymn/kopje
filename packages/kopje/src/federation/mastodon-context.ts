@@ -1,33 +1,21 @@
-// Mastodon's full_context (app/helpers/context_helper.rb: NAMED_CONTEXT_MAP in order, then the merged
-// CONTEXT_EXTENSION_MAP, serialized_context), read from each release tag's source: v4.4.0 to v4.4.30, v4.5.0 to
-// v4.5.23, v4.6.0 to v4.6.13, v4.7.0 to v4.7.7 and v5.0.0. Mastodon 4.4 to 4.7 compacts a signed activity under
-// full_context before it forwards it (ActivityPub::ProcessCollectionService in 4.4 to 4.6, ActivityPub::
-// ProcessActivityService in 4.7; JsonLdHelper#compact), so a Delete another Mastodon forwards carries one release
-// line's named contexts and then one such object (federation/author-proof.ts, the forwarded profiles). Mastodon 5.0
-// forwards a Delete its author sent it as received, and one it got from another server, its LD signature verified, as
-// that compaction without patch_for_forwarding! (process_activity_service.rb:42-75 at v5.0.0, mastodon#41856).
+// Mastodon's full_context (context_helper.rb) at each release tag, v4.4.0 to v4.7.7 and v5.0.0, under which a
+// forwarded Delete is compacted (ID-1).
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const SECURITY = "https://w3id.org/security/v1";
 const CID = "https://www.w3.org/ns/cid/v1";
 const WEBFINGER = "https://purl.archive.org/socialweb/webfinger";
 
-// NAMED_CONTEXT_MAP of each release line, in order: 4.4 and 4.5; 4.6, which adds webfinger; 4.7 and 5.0, which add
-// cid/v1 before it. Every URL is one of Fedify's preloaded contexts. cid/v1's scoped contexts apply only under a
-// `service` key or to a node typed Multikey or JsonWebKey, which no profile body can carry (its keys and types are
-// closed).
+// Every URL is one of Fedify's preloaded contexts. cid/v1's scoped contexts apply only under `service` or to a node
+// typed Multikey or JsonWebKey, which no profile body can carry.
 export const MASTODON_NAMED_CONTEXTS: readonly (readonly string[])[] = [
   [AS, SECURITY],
   [AS, SECURITY, WEBFINGER],
   [AS, SECURITY, CID, WEBFINGER],
 ];
 
-// Every term full_context defines in its extension object, with each definition any release gave it: the union over the
-// tags above (4.6.0 to 4.6.11 and 4.7.0 to 4.7.5 share one object, which adds showFeatured to featureAuthorization to
-// 4.5's terms; 4.6.12, 4.7.6 and 5.0.0 append featuredCollections, mastodon#41728). A term whose definition changed
-// between releases lists each one. test/author-proof.test.ts shows no term is, or aliases, one the decision reads.
-// Each term's last definition is the one 4.7.7's extension object gives it, the release whose reading of an LD-signed
-// body federation/ld-signed-body.ts models (its corpus, test/fixtures/ld-signed/, is Mastodon 4.7.7's).
+// Every definition any release above gave each term; the last is 4.7.7's, the release whose reading of an LD-signed
+// body federation/ld-signed-body.ts models.
 export const MASTODON_CONTEXT_TERMS: Readonly<Record<string, readonly unknown[]>> = {
   manuallyApprovesFollowers: ["as:manuallyApprovesFollowers"],
   sensitive: ["as:sensitive"],
@@ -83,11 +71,9 @@ export const MASTODON_CONTEXT_TERMS: Readonly<Record<string, readonly unknown[]>
   featuredCollections: [{ "@id": "https://w3id.org/fep/7aa9#featuredCollections", "@type": "@id" }],
 };
 
-// The olm extension of Mastodon 3.5.0 to 4.2.29 (context_helper.rb's CONTEXT_EXTENSION_MAP, removed in 4.3.0), which
-// the actor serializer always names, so every LD-signed Update(Person) of those releases defines it inline. Every other
-// definition of the map in 3.5.0 to 4.3.23 is one of MASTODON_CONTEXT_TERMS. Not part of full_context as 4.4 and
-// later write it, so only the reading of what senders write (federation/ld-signed-body.ts, rule 5) admits it;
-// test/ld-signed-vocabulary.test.ts holds both to each release's map (fixtures/ld-signed/context-maps.json).
+// The olm extension of Mastodon 3.5.0 to 4.2.29 (removed in 4.3.0), which the actor serializer always names, so every
+// LD-signed Update(Person) of those releases defines it inline. Not part of full_context; only rule (5) of
+// federation/ld-signed-body.ts admits it.
 export const MASTODON_OLM_TERMS: Readonly<Record<string, readonly unknown[]>> = {
   toot: ["http://joinmastodon.org/ns#"],
   Device: ["toot:Device"],

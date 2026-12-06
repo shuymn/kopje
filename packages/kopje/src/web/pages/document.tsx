@@ -11,16 +11,13 @@ export type DocumentView = {
   title: string;
   site: Site;
   path: string;
-  // The document as stored, sanitized here at the sink (HTML-1).
+  // HTML-1.
   html: string;
-  // The privacy policy's stamp (an instant, shown as its UTC date), or the terms of service's effective date (a
-  // calendar date).
   updatedAt: string | null;
   effectiveDate: string | null;
 };
 
-// /privacy-policy, /terms-of-service and /terms-of-service/:date (Mastodon's paths, config/routes.rb:230-232): the
-// document an instance endpoint serves, with its effective date or the time it was last changed.
+// Mastodon's paths (config/routes.rb:230-232).
 export const DocumentPage: FC<DocumentView> = ({ title, site, path, html, updatedAt, effectiveDate }) => {
   const { m, f } = useUi();
   return (

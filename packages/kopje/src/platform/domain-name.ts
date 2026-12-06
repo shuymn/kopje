@@ -1,6 +1,4 @@
-// Domain names of remote accounts, parsed one way everywhere they are compared or stored: WebFinger subjects and
-// addresses (federation/resolve.ts), the host of an actor id (the fallback domain of an account), address search and
-// lookup, and domain-block matching.
+// Domain names of remote accounts, parsed one way everywhere they are compared or stored.
 
 // A domain from an address or a WebFinger subject: lowercase, IDNA to ASCII (punycode), and only a hostname of at
 // least two labels: no port, userinfo, path, query, trailing dot, IP literal or anything else the URL parser would
@@ -66,9 +64,8 @@ export function hostDomain(uri: string): string {
   return normalizeDomain(host) ?? host;
 }
 
-// `host` without its trailing dots, in one backward scan (RES-2): a regex such as /\.+$/ retries at each dot of an
-// interior run, quadratic in a run as long as an inbound actor id (INBOX_BODY_LIMIT), which the inbox gate reads before
-// verification (instance-domain-blocks.ts actorDomainBlocked).
+// `host` without its trailing dots, in one backward scan (RES-2): a regex such as /\.+$/ is quadratic in an interior
+// run of dots, which an inbound actor id can hold before verification.
 function withoutTrailingDots(host: string): string {
   let end = host.length;
   while (end > 0 && host.charCodeAt(end - 1) === 0x2e) {

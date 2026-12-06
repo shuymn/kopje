@@ -38,8 +38,7 @@ import { retractFollow } from "./retractions";
 import { accountSearchText } from "./search-text";
 import { unfollowRemote } from "./unfollow";
 
-// The account operations that federate or notify: following and its answers, and the profile update. They build on
-// the presenter and reads of accounts.ts, which import none of them.
+// The account operations that federate or notify: following and its answers, and the profile update.
 
 export type CredentialChanges = {
   displayName?: string | undefined;
@@ -53,32 +52,22 @@ export type CredentialChanges = {
   sensitive?: boolean | undefined;
   language?: string | null;
   quotePolicy?: QuotePolicyName;
-  // Replaces every field; lengths and count are validated by the caller.
   fields?: FieldSource[] | undefined;
-  // Replaces every attribution domain; normalized and validated by the caller.
   attributionDomains?: string[];
-  // The image descriptions as sent ('' clears one), validated by the caller (migration 0097_profile_descriptions).
   avatarDescription?: string | undefined;
   headerDescription?: string | undefined;
-  // The display settings, which only the profile update sets.
   showFeatured?: boolean | undefined;
   showMedia?: boolean | undefined;
   showMediaReplies?: boolean | undefined;
 };
 
-// The uploads (completed, unattached, media.ts) a credentials update makes the account's avatar or header.
 export type ProfileImages = Partial<Record<ProfileImage, string>>;
 
-// `account`: the CredentialAccount of update_credentials, or the Profile of the profile update.
 export type CredentialsUpdated<A = CredentialAccount> =
-  // accepting: the update unlocked the account, so the unlock job has pending requests to accept (unlock-accepts.ts).
   | { status: "ok"; account: A; accepting: boolean }
   | { status: "not_found" }
-  // An upload is no longer the viewer's own live upload (swept, deleted or attached since): nothing changed.
   | { status: "upload_gone" };
 
-// In the transaction of a credentials update, after `locked` is applied: relocking clears the job, and unlocking with a
-// pending request starts it. True when a job is (still) running for the account.
 function unlockChanged(db: Db, accountId: string, wasLocked: boolean, locked: boolean | undefined): boolean {
   if (locked === true) {
     db.run("UPDATE local_accounts SET accept_requests_after = NULL WHERE account_id = ?", accountId);
@@ -99,11 +88,7 @@ function unlockChanged(db: Db, accountId: string, wasLocked: boolean, locked: bo
   );
 }
 
-// The changes update_credentials and the profile update apply, in their operation's transaction. Lengths and values
-// are validated by the caller. display_name and the note are plain text: display_name is stored as is (JSON consumers
-// escape it), the note is stored as escaped paragraphs; the descriptions are stored as sent, within their bound
-// (storedProfileDescription). Everything applies, images included, with one Update(Person), or nothing does
-// (Mastodon's single update!). accepting: as CredentialsUpdated's.
+// All or nothing, images included, with one Update(Person), as Mastodon's single `update!` does.
 function applyAccountChanges(
   db: Db,
   accountId: string,
@@ -144,8 +129,7 @@ function applyAccountChanges(
       : changes.bot
         ? "Service"
         : "Person";
-  // An unchanged display name stays as stored (RES-2): read into the Worker and bound again, a legacy value of lone
-  // surrogate bytes would come back as three U+FFFD for each, past its bound.
+  // An unchanged display name stays as stored (RES-2): a legacy lone-surrogate value bound again would pass its bound.
   db.run(
     `UPDATE accounts SET display_name = COALESCE(?, display_name), note = COALESCE(?, note), locked = COALESCE(?, locked),
 			discoverable = COALESCE(?, discoverable), indexable = COALESCE(?, indexable), actor_type = ?, search_text = ?,
@@ -185,11 +169,9 @@ function applyAccountChanges(
     changes.quotePolicy ?? null,
     accountId,
   );
-  // Every save keeps the verification of the values it keeps and asks for a check of the others (Mastodon's
-  // UpdateAccountService#check_links, app/services/update_account_service.rb:30-34; domain/field-links.ts).
+  // As Mastodon's UpdateAccountService#check_links (app/services/update_account_service.rb:30-34).
   armFieldLinks(db, accountId, now);
-  // Every save takes the profile's local emoji again (custom-emojis.ts localEmojiSnapshot), from the stored display
-  // name, note and fields, as Mastodon's Account#emojis reads them (app/models/account.rb:450-451, 486-488).
+  // Mastodon's Account#emojis reads the stored display name, note and fields (app/models/account.rb:450-451, 486-488).
   const profile = db.first<{ display_name: string; note: string; fields: string }>(
     `SELECT a.display_name, a.note, l.fields
 		FROM accounts a INDEXED BY ${ACCOUNTS_ID_INDEX}
@@ -205,15 +187,13 @@ function applyAccountChanges(
           ...fieldSources(profile.fields).flatMap((field) => [field.name, field.value]),
         ];
   db.run("UPDATE accounts SET emojis = ? WHERE id = ?", localEmojiSnapshot(db, texts, ACCOUNT_EMOJIS_BYTES), accountId);
-  // Other servers learn of the change (Update(Person)), only if the published document changed, or if the account
-  // shows or hides its network: the document does not carry that, but a server that receives the Update fetches the
-  // collections again and learns it from them, as Mastodon's ProcessAccountService does.
+  // A hide_collections change also sends Update(Person): the document does not carry it, but Mastodon's
+  // ProcessAccountService fetches the collections again on an Update and learns it from them.
   const hideChanged = hide !== null && hide !== current.hide_collections;
   recordActorUpdate(db, accountId, hideChanged ? null : before, now);
   return { status: "ok", accepting: unlockChanged(db, accountId, current.locked === 1, changes.locked) };
 }
 
-// storeNow: the Store's time, at which the uploads are judged live (media.ts liveMediaSql).
 export type AccountUpdate = {
   changes: CredentialChanges;
   images?: ProfileImages;
@@ -222,7 +202,6 @@ export type AccountUpdate = {
   storeNow: number;
 };
 
-// applyAccountChanges, then the account as `presented` shows it.
 function updated<A>(
   db: Db,
   accountId: string,
@@ -237,8 +216,7 @@ function updated<A>(
   return account === null ? { status: "not_found" } : { status: "ok", account, accepting: applied.accepting };
 }
 
-// update_credentials and the profile update (Api::V1::ProfilesController#update), answered with the CredentialAccount
-// and the Profile. Media-delete operations: replacing an image dooms the upload behind it (MEDIA-2).
+// Replacing an image dooms the upload behind it (MEDIA-2).
 export const updateCredentials = userMediaDeleteOperation.atStoreTime("storeNow")<AccountUpdate, CredentialsUpdated>(
   (db, input, { accountId }) =>
     updated(db, accountId, input, () => credentialAccount(db, accountId, presentFor(input.present, accountId))),
@@ -249,13 +227,11 @@ export const updateProfile = userMediaDeleteOperation.atStoreTime("storeNow")<
   CredentialsUpdated<Profile>
 >((db, input, { accountId }) => updated(db, accountId, input, () => profileOf(db, accountId, input.present)));
 
-// The Profile with the account's first MAX_FEATURED_TAGS featured hashtags in id order (ACCOUNT_FEATURED_SQL, at most
-// that many rows read): Mastodon's association has no order, and creation order is the closest stable one.
+// Mastodon's featured tags association has no order; id order is the closest stable one.
 function profileOf(db: Db, accountId: string, present: PresentInput): Profile | null {
   return presentProfile(db, accountId, accountFeaturedTagsOf(db, accountId, present.origin, MAX_FEATURED_TAGS));
 }
 
-// GET /api/v1/profile.
 export const profile = userReadOperation<{ present: PresentInput }, Profile | null>((db, { present }, { accountId }) =>
   profileOf(db, accountId, present),
 );
@@ -272,15 +248,10 @@ export type FollowInput = {
   now: number;
 };
 
-// pending: the target's move is being resolved (accounts.move_pending, 0125_account_move_pending), answered 503 until
-// the collection sync settles it in a jobs round, which the caller asks for.
 export type FollowResult = RelationshipResult | { status: "invalid"; errors: string[] } | { status: "pending" };
 
-// The validator's error for a new follow or request past the limit, or null while under it. It applies where Mastodon
-// creates a Follow or FollowRequest without bypass_limit: the follow API only. Authorizing a request (local or a remote
-// Accept) and a Move's follower transfer bypass it, as there. The following count is derived from the viewer's accepted
-// follows (the partial index follows_accepted, the viewer's own rows only), not the cached following_count, so a stale
-// cache cannot let a follow through; followers_count, for the ratio, is read from the row.
+// Mastodon's follow limit validator runs only on a create without bypass_limit: the follow API, not an authorization
+// or a Move. Counted from the edges, not the cached following_count, so a stale cache lets no follow through.
 function followLimitError(db: Db, accountId: string): string | null {
   const counts = db.first<{ following_count: number; followers_count: number }>(
     `SELECT (SELECT COUNT(*) FROM follows WHERE account_id = ?1 AND state = 'accepted') AS following_count,
@@ -320,15 +291,8 @@ function followTarget(db: Db, viewerId: string, target: string): TargetRow | nul
   );
 }
 
-// Follows or updates the options of an existing follow. A local unlocked target is followed at once; a locked or
-// remote target gets a pending request (a remote Accept arrives over federation). A local target is notified
-// (follow, or follow_request when locked) in the same transaction; a remote target is sent a Follow (its id kept in
-// follows.uri, which the remote Accept must match) and stays pending until that Accept arrives (VIS-8, VIS-9). As
-// in Mastodon's FollowService, a suspended target is not found, and R21 (a move of the target, a block either way, a
-// domain block of the viewer) forbids the follow before an existing one is read, and a target whose move is being
-// resolved (move_pending) is then held, so R21 can judge it once its move settles. A new follow or request past the
-// follow limit is refused (422); changing the options of an existing one is not, as the validator runs on create only.
-// The follow API and /authorize_interaction's follow (domain/interaction.ts) both run it.
+// VIS-8, VIS-9. R21 is judged before an existing follow is read, and a move_pending target is held until its move
+// settles. As in Mastodon's FollowService, a suspended target is not found and the follow limit applies on create only.
 export function followAccount(db: Db, input: FollowInput, viewerId: string): FollowResult {
   const target = followTarget(db, viewerId, input.target);
   if (target === null || target.available === 0) {
@@ -340,7 +304,6 @@ export function followAccount(db: Db, input: FollowInput, viewerId: string): Fol
   if (target.pending === 1) {
     return { status: "pending" };
   }
-  // undefined keeps the current filter; null or an empty list means every language (no filter).
   const languages =
     input.languages === undefined
       ? undefined
@@ -404,7 +367,6 @@ export const unfollow = userWriteOperation<{ target: string; now: number }, Rela
     if (target === null) {
       return { status: "not_found" };
     }
-    // A remote follow, accepted or still requested, is undone there too (UnfollowService).
     const removed =
       target.domain === null
         ? db.first<{ id: string; uri: string | null }>(
@@ -416,8 +378,7 @@ export const unfollow = userWriteOperation<{ target: string; now: number }, Rela
     if (removed !== undefined) {
       recountFollows(db, viewerId, target);
     }
-    // The follow's notification goes with it, as Mastodon destroys a notification with its activity, also without an
-    // edge; unfollowRemote has already removed it with a remote edge.
+    // Mastodon destroys a notification with its activity; unfollowRemote has already removed it with a remote edge.
     if (target.domain === null || removed === undefined) {
       db.run(END_FOLLOW_NOTIFICATIONS_SQL, target.id, viewerId);
     }
@@ -425,7 +386,6 @@ export const unfollow = userWriteOperation<{ target: string; now: number }, Rela
   },
 );
 
-// The Follow of a new remote follow edge, named after the edge (followUri).
 function remoteFollow(db: Db, viewerId: string, target: TargetRow, edgeId: string) {
   const actorUri = accountRef(db, viewerId).uri;
   const targetUri = accountRef(db, target.id).uri;
@@ -436,9 +396,6 @@ function accountRef(db: Db, id: string): { id: string; uri: string } {
   return { id, uri: db.first<{ uri: string }>("SELECT uri FROM accounts WHERE id = ?", id)?.uri ?? "" };
 }
 
-// Counts are recomputed from the edges in the transaction that changed them, and only when an edge changed. A remote
-// account's counts are the ones its collections report (remote-collections.ts completeCollectionRead) and are left
-// alone.
 function recountFollows(db: Db, viewerId: string, target: Pick<TargetRow, "id" | "domain">): void {
   db.run(
     `UPDATE accounts SET following_count =
@@ -454,11 +411,8 @@ function recountFollows(db: Db, viewerId: string, target: Pick<TargetRow, "id" |
   }
 }
 
-// Authorizes or rejects a pending follow of the viewer. A remote requester gets the Accept or Reject at its personal
-// inbox, named after its Follow (followAnswerActivity). The follow_request notification goes either way, and
-// authorizing writes the follow notification, as Mastodon's controller queues it (follow_requests_controller.rb:16).
-// An unavailable requester (R1, R38) is not found, read in this transaction: a request authorized after its
-// requester's suspension would leave a follower its suspension never severed.
+// An unavailable requester (R1, R38) is not found, read in this transaction. Authorizing writes the follow
+// notification, as Mastodon's controller does (follow_requests_controller.rb:16).
 export const answerFollowRequest = userWriteOperation<
   { account: string; decision: "authorize" | "reject"; now: number },
   RelationshipResult
@@ -477,9 +431,7 @@ export const answerFollowRequest = userWriteOperation<
   return relationshipResult(db, viewerId, requesterId, now);
 });
 
-// The answer to one pending follow of `viewerId` by `requesterId`, as POST /api/v1/follow_requests/:id/authorize and
-// /reject run it, and as the unlock job (unlock-accepts.ts) authorizes each request. An authorized follow takes the
-// acceptance as its time, as Mastodon creates the Follow then (follow_request.rb:33-45); it keeps its id and position.
+// An authorized follow takes the acceptance as its time, as Mastodon creates the Follow then (follow_request.rb:33-45).
 export function answerPendingFollow(
   db: Db,
   viewerId: string,
@@ -504,9 +456,8 @@ export function answerPendingFollow(
       new Date(now).toISOString(),
     );
   } else {
-    // A rejected remote Follow is recorded as retracted (retractFollow), so a redelivery of it does not ask again
-    // (ID-7); a Misskey pair id is not recorded, and its redelivery asks again (the pair limit). If it
-    // cannot be recorded (the requester's retraction cap), nothing changes.
+    // Recorded as retracted so a redelivery does not ask again (ID-7); a Misskey pair id is not, and its redelivery
+    // asks again. If it cannot be recorded (the requester's retraction cap), nothing changes.
     if (request.remote === 1 && request.uri !== null && !retractFollow(db, request.requester_uri, request.uri, now)) {
       return "unavailable";
     }
@@ -532,7 +483,6 @@ export function answerPendingFollow(
       now,
     );
   }
-  // The viewer's followers changed; an authorized local requester also follows one more account now.
   if (decision === "authorize" && request.remote === 0) {
     recountFollows(db, requesterId, { id: viewerId, domain: null });
   } else {

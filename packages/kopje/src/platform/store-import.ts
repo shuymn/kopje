@@ -113,22 +113,20 @@ export function isEmpty(sql: SqlStorage, tables: readonly TableSpec[], bootstrap
   return tables.every((t) => !hasRows(sql, t, bootstrap?.table === t.name ? bootstrap : undefined));
 }
 
-// Link statements are not applied with their chunk. A link changes the size of its row's record, and SQLite rewrites
-// such a record whole, overflow pages included: its cost follows the size of the row it points at, not the bytes of
-// the statement, so a chunk of short links can rewrite many times its own size. A link is checked against its target
-// row and staged in kopje_state under LINK_PREFIX and its statement ordinal (never dumped: not an allowlisted name);
-// applyStagedLinks applies the staged links in steps bounded by the bytes they rewrite.
+// Link statements are staged under LINK_PREFIX rather than applied with their chunk: a link resizes its row's record,
+// which SQLite rewrites whole, so a chunk of short links can rewrite many times its own size. applyStagedLinks applies
+// them in steps bounded by the bytes they rewrite.
 const LINK_PREFIX = "import_link:";
 const LINK_RANGE = `name >= '${LINK_PREFIX}' AND name < 'import_link;'`;
 // A link carries only key values (its deferred columns reference primary keys), so a longer one is refused with its
 // chunk; this bounds what a step holds in memory per link.
 export const MAX_LINK_STATEMENT_BYTES = 64 * 1024;
 
-// The tables of this Store's schema declared AUTOINCREMENT, read from the live schema: SQLite keeps a sqlite_sequence row
-// for these only, so a dump's row naming any other table is refused. SQLite does not report the keyword, so it is read
-// from each CREATE TABLE, comments left out, where the grammar allows it: right after PRIMARY KEY, its order and its
-// conflict clause. A string or a quoted identifier spelling that phrase would be misread; the migrations hold none, and
-// the schema is the Store's own (a dump cannot run DDL).
+// The tables of this Store's schema declared AUTOINCREMENT, read from the live schema: SQLite keeps a sqlite_sequence
+// row for these only, so a dump's row naming any other table is refused. SQLite does not report the keyword, so it is
+// read from each CREATE TABLE, comments left out, where the grammar allows it: right after PRIMARY KEY, its order and
+// its conflict clause. A string or a quoted identifier spelling that phrase would be misread; the migrations hold none,
+// and the schema is the Store's own (a dump cannot run DDL).
 const AUTOINCREMENT = /\bPRIMARY\s+KEY(?:\s+(?:ASC|DESC))?(?:\s+ON\s+CONFLICT\s+\w+)?\s+AUTOINCREMENT\b/i;
 
 export function autoincrementTables(sql: SqlStorage): Set<string> {
@@ -143,10 +141,9 @@ export function autoincrementTables(sql: SqlStorage): Set<string> {
   );
 }
 
-// Executes validated statements. parseStatements matched each against a template of this Store's catalog; the
-// literals are then bound as parameters (bindLiteral), which keeps the statement text short whatever the value size
-// (the platform limits a statement to 100 KB) and keeps every storage class exact. `first` is the ordinal of the
-// first statement in the body, which names the staged links in body order.
+// Executes statements parseStatements matched against this Store's catalog, their literals bound as parameters, which
+// keeps the text short (the platform limits a statement to 100 KB) and every storage class exact. `first` is the
+// ordinal of the first statement in the body, which names the staged links in body order.
 export function applyStatements(sql: SqlStorage, statements: readonly ParsedStatement[], first: number): void {
   const columnLists = new Map<string, string>();
   let sequenced: Set<string> | undefined;
@@ -204,11 +201,9 @@ export function applyStatements(sql: SqlStorage, statements: readonly ParsedStat
   }
 }
 
-// A boost of a boost (a status whose reblog_of_id names a status that has one) is refused at verification: no Kopje
-// writer starts such a chain (an inbound Announce and a conversion boost originals only), and a status deletion or a
-// purge that meets one cannot remove it, so its job parks (RES-6). Checked on each statuses row the checksum scan
-// reads (store-dump.ts checksumStep), once every staged link is applied, so in either link order: one seek of the
-// named status by its key per boost the call scans, so the candidates a call examines are bounded by its scan.
+// A boost of a boost is refused at verification: no Kopje writer starts such a chain, and a deletion or purge that
+// meets one cannot remove it, so its job parks (RES-6). Checked on each statuses row the checksum scan reads, once
+// every staged link is applied: one seek per boost.
 export class BoostChainCheck {
   constructor(private readonly sql: SqlStorage) {}
 
@@ -228,15 +223,11 @@ export class BoostChainCheck {
   };
 }
 
-// A thumbnail link (domain/media-thumbnails.ts, migration 0123_media_thumbnails) the Store's writers never leave, refused
-// at verification (`thumbnail-link-invalid`): a current child (gc_at NULL) whose parent, sought by its key, is missing,
-// of another account, not local (its file token) or not video or audio, which the insert trigger does not check so
-// that a child may come before its parent; and a linked child that is not current but keeps its URL, which only a
-// retirement or a doom leaves cleared, or never completed, which only a completed child is linked as. The parent test
-// is media-thumbnails.ts thumbnailParentSql, written out here (platform does not import domain). A retired child may
-// name a parent the sweep has deleted. Checked on each
-// media_attachments row the checksum scan reads, once every row is in: one seek of the row and one of its parent by
-// key.
+// A thumbnail link the Store's writers never leave, refused at verification: a current child whose parent is missing,
+// of another account, not local or not video or audio (the insert trigger lets a child come before its parent); or a
+// linked child not current but keeping its URL, or never completed. The parent test is media-thumbnails.ts
+// thumbnailParentSql, written out here (platform does not import domain). Checked on each media_attachments row the
+// checksum scan reads, once every row is in.
 export class ThumbnailLinkCheck {
   constructor(private readonly sql: SqlStorage) {}
 
@@ -335,19 +326,13 @@ export function applyStagedLinks(
   return hasStagedLinks(sql);
 }
 
-// The trigger quotes_count_inserted (migration 0033) adds 1 to the quoted status's quotes_count for each accepted quote
-// a chunk inserts, and that statuses row already holds its dumped count: statuses precede quotes in the catalog
-// (quotes.quoted_status_id references statuses), and an import begins only in a Store without quotes. No other write
-// of an import changes a quote's state or quoted status, so the triggers that would move the count again never run.
-// correctQuoteCounts takes the same 1 off again for each accepted quote, before the checksums start, so the dumped
-// value stands. It reads at most maxRows quotes in status_id order after `after`, whatever their state, and stops
-// after the statuses row that brings the bytes it rewrote to maxBytes (one always goes in, as in applyStagedLinks).
-// The walk is pinned to the primary key's index, so it seeks to its cursor under any statistics (a rowid range does
-// not: under singleton statistics SQLite scans the table from its start). The cursor is the key's canonical literal
-// (dump-literals.ts), bound back with its exact storage class and bytes, as scanTable's cursors are; the quoted status
-// is named in SQL through the quote's rowid, read as TEXT and bound back with CAST (DATA-6), so no stored id is
-// decoded. Returns the literal the next step continues after, or QUOTE_COUNTS_DONE once every quote is read. The other
-// triggers that write on an insert leave the dumped rows as they are (docs/dump-format.md, "Bounded work").
+// The trigger quotes_count_inserted adds 1 to the quoted status's quotes_count for each accepted quote a chunk inserts,
+// over a statuses row that already holds its dumped count (statuses precede quotes in the catalog, and an import begins
+// only in a Store without quotes). correctQuoteCounts takes it off again before the checksums start, bounded by maxRows
+// and maxBytes as applyStagedLinks is. The walk is pinned to the primary key's index, so it seeks to its cursor under
+// any statistics (a rowid range scans from the start under singleton statistics). The cursor is the key's canonical
+// literal, bound back exactly, and no stored id is decoded (DATA-6). Returns QUOTE_COUNTS_DONE once every quote is
+// read.
 export function correctQuoteCounts(
   sql: SqlStorage,
   tables: readonly TableSpec[],

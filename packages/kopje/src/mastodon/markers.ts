@@ -2,7 +2,7 @@ import { MARKER_TIMELINES, type MarkerTimeline, type MarkerUpdate } from "../dom
 import { type ApiHandler, authorized, storeCall, userCredential, withParams } from "./context";
 import { validationFailed } from "./errors";
 
-// Timeline markers (Mastodon 4.5's Api::V1::MarkersController); the Store does the work (domain/markers.ts).
+// Mastodon 4.5's Api::V1::MarkersController; the Store does the work (domain/markers.ts).
 
 function isTimeline(name: string): name is MarkerTimeline {
   return (MARKER_TIMELINES as readonly string[]).includes(name);
@@ -17,9 +17,7 @@ export const markers: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(authorized(await storeCall(c, deps, (s, b) => s.getMarkers(b, input))));
 });
 
-// POST /api/v1/markers: home[last_read_id] and notifications[last_read_id]. A timeline is named when it is sent as an
-// object (home[...]), whatever fields it has, an empty JSON object included; only last_read_id is read
-// (resource_params).
+// A timeline is named when it is sent as an object, an empty JSON object included; only last_read_id is read.
 export const saveMarkers: ApiHandler = withParams(async (c, deps, p) => {
   const updates: MarkerUpdate[] = MARKER_TIMELINES.filter((timeline) => p.sentObject(timeline)).map((timeline) => ({
     timeline,

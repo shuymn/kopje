@@ -12,16 +12,13 @@ import { recordNotFound, validationFailed } from "./errors";
 import { pageQuery, pageResponse, unlimitedResponse } from "./pagination";
 import { type Params, parseBoolean } from "./params";
 
-// Lists (Mastodon 4.5's Api::V1::ListsController, Lists::AccountsController and Accounts::ListsController); the Store
-// does the work (domain/lists.ts). A list that is not the viewer's is not found. The list timeline is in timelines.ts.
+// Mastodon 4.5's list controllers; the Store does the work (domain/lists.ts).
 
-// What a create or an update sets: title, replies_policy and exclusive, each when sent (list_params). A blank
-// exclusive is not sent.
+// list_params; a blank exclusive is not sent.
 function listChanges(p: Params): ListChanges {
   return { title: p.get("title"), repliesPolicy: p.get("replies_policy"), exclusive: parseBoolean(p.get("exclusive")) };
 }
 
-// The account ids of account_ids[], blanks (an empty list as a form sends it) left out.
 function accountIds(p: Params): string[] {
   return p.getAll("account_ids").filter((id) => id !== "");
 }
@@ -64,10 +61,8 @@ export const deleteList: ApiHandler = async (c, deps) => {
   return deleted ? c.json({}) : recordNotFound();
 };
 
-// Lists::AccountsController pages 40 accounts by default and at most 80 (pageQuery's defaults); limit=0 answers every
-// member at once, without Link headers (Lists::AccountsController#unlimited?). Kopje's limit=0 answer stops at
-// MAX_LIST_MEMBERS_ANSWERED members and ANSWER_BYTES (8 MiB, RES-3); one cut by the bytes links next to the
-// rest, read by limit=0 with max_id, which Mastodon ignores there (unlimitedResponse).
+// limit=0 answers every member at once (Lists::AccountsController#unlimited?); Kopje's stops at
+// MAX_LIST_MEMBERS_ANSWERED members and ANSWER_BYTES (RES-3), and one cut by the bytes links next to the rest.
 export const listAccounts: ApiHandler = withParams(async (c, deps, p) => {
   const unlimited = p.get("limit") === "0";
   const query = pageQuery(p);

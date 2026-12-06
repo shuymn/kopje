@@ -57,26 +57,18 @@ import {
   tagNameSql,
 } from "./status-bounds";
 
-// hydrate's queries (status-presenter.ts) and R, statusStream's bound on one status's row heap, share these column maps
-// (src/db/columns.ts), so R cannot drift from what is read (RES-3, "Heap at 8 MiB per answer" in docs/threat-model.md).
-// Imports only leaves, so modules that build SQL from these maps at load (status-presenter.ts, trends.ts) can use
-// them whatever the import order.
+// hydrate's queries and R, the bound on one status's row heap, share these maps, so R cannot drift from what is read
+// (RES-3). Imports only leaves, so modules that build SQL at load can use them whatever the import order.
 
-// A status's favourites or boosts count as Mastodon's serializer answers it (status_serializer.rb:95-101, Status
-// #untrusted_favourites_count): a remote status's untrusted count (migration 0114_untrusted_counts) when it stores one,
-// read within its bound (storedCountSql, so a value past it reads as none), else its own count; a local status's own
-// count, whatever an import stored in its untrusted column. Over STATUS_FROM's `s` and its author `au`.
+// status_serializer.rb:95-101 (Status#untrusted_favourites_count); a local status always shows its own, whatever an
+// import stored.
 function shownCountSql(untrusted: string, own: string): string {
   return `CASE WHEN au.domain IS NOT NULL THEN COALESCE(${storedCountSql(untrusted, MAX_UNTRUSTED_COUNT)}, ${own})
 		ELSE ${own} END`;
 }
 
 // in_reply_to_id and in_reply_to_account_id are shown as Mastodon shows them, even when the viewer may not see the
-// parent: they belong to the reply, whose ActivityPub object carries inReplyTo to every recipient anyway, and its
-// author chose to publish them. The parent itself (content, author profile, context entry) stays behind the audience
-// rule. in_reply_to_account_id is the conversation partner carried through self-replies.
-// The text and URLs are bounded as stored (platform/stored-bounds.ts), the content warning, uri and author as read
-// (RES-2; the warning: "Status text as presented").
+// parent: the reply's object carries inReplyTo to every recipient anyway. Stored and read bounds: RES-2.
 export const STATUS_COLUMN_MAP = {
   id: "s.id",
   uri: statusUriSql("s.uri"),
@@ -98,51 +90,38 @@ export const STATUS_COLUMN_MAP = {
   favourites_count: shownCountSql("s.untrusted_favourites_count", "s.favourites_count"),
   quotes_count: "s.quotes_count",
   quote_policy: "s.quote_policy",
-  // A boost shows no emoji of its own (its original's are in `reblog`), whatever its row holds.
+  // A boost shows no emoji of its own, whatever its row holds.
   emojis: "CASE WHEN s.reblog_of_id IS NULL THEN s.emojis END",
   emoji_cache: `CASE WHEN s.reblog_of_id IS NULL THEN ${emojiCacheSql("s.emojis", "au.domain")} END`,
   author_uri: actorUriSql("au.uri"),
   author_username: usernameSql("au.username"),
   author_domain: "au.domain",
-  // The app a local status was posted through (statuses.application_id, migration 0064_status_applications), within
-  // its raw bounds (stored-bounds.ts appNameSql, appWebsiteSql); none for a remote author's, whose key is absent.
   application_name: `CASE WHEN au.domain IS NULL THEN ${appNameSql("ap.name")} END`,
   application_website: `CASE WHEN au.domain IS NULL THEN ${appWebsiteSql("ap.website")} END`,
-  // #1560: whether a domain block's reject_media withholds the author's media (audience.ts presentedMediaRejectedSql):
-  // the status's emoji and the attachments it owns.
   author_media_rejected: fixedNumeric(presentedMediaRejectedSql("au")),
 } as const satisfies ColumnMap;
 
-// Each status's app, by key: a status whose id names no app (none, or one removed) reads none.
 const APPLICATION_JOIN = `LEFT JOIN oauth_clients ap INDEXED BY ${OAUTH_CLIENTS_ID_INDEX} ON ap.id = s.application_id`;
 
-// Each status, its author and its app by key (the indexes named, so statistics older than the Store's growth cannot
-// turn any into a scan: RES-7).
+// RES-7.
 export const STATUS_FROM = `statuses s INDEXED BY ${STATUSES_ID_INDEX}
 	CROSS JOIN accounts au INDEXED BY ${ACCOUNTS_ID_INDEX} ON au.id = s.account_id
 	${APPLICATION_JOIN}`;
 
-// STATUS_FROM over the ids of `keys`, a subquery whose `id` column holds each id once: each status is sought by its
-// key (the index named, so statistics older than the Store's growth cannot turn the read into a scan: RES-7).
+// RES-7.
 export function statusesOfSql(keys: string): string {
   return `(${keys}) g CROSS JOIN statuses s INDEXED BY ${STATUSES_ID_INDEX} ON s.id = g.id
 		CROSS JOIN accounts au INDEXED BY ${ACCOUNTS_ID_INDEX} ON au.id = s.account_id
 		${APPLICATION_JOIN}`;
 }
 
-// Whether the attachment `m` shows its focus: Mastodon's meta holds one only once a focus was given
-// (MediaAttachment#focus=), focus_given 1, whatever its point (an explicit 0,0 included). A row stored before
-// focus_given existed holds 0 there and an omitted focus as 0,0, so its point decides: shown when not 0,0.
+// Mastodon's meta holds a focus only once one was given (MediaAttachment#focus=). A row stored before focus_given
+// existed holds 0 there, so its point decides: shown when not 0,0.
 function focusShownSql(m: string): string {
   return `(${m}.focus_given = 1 OR ${m}.focus_x <> 0 OR ${m}.focus_y <> 0)`;
 }
 
-// The columns presentMedia reads, bounded as stored (platform/stored-bounds.ts), for every query that presents media,
-// over media_attachments as `m`. remote: whether the attachment's account is remote, by key (the index named: RES-7);
-// a file token does not say, as media kept by the cutover may have none. has_file: whether it has a file token, which
-// with remote decides how its original is shown (status-presenter.ts presentedOriginal). cached and cached_preview are
-// NULL here: these answers (an upload, a scheduled post, an edit's snapshot) present no cached copy (presentMedia
-// without an origin); STATUS_MEDIA_COLUMN_MAP reads them.
+// RES-7. A file token does not say whether the attachment is remote: media kept by the cutover may have none.
 export const MEDIA_COLUMN_MAP = {
   id: "m.id",
   type: "m.type",
@@ -150,7 +129,6 @@ export const MEDIA_COLUMN_MAP = {
   preview_url: "m.preview_url",
   description: "m.description",
   meta: "m.meta",
-  // NULL when the attachment shows no focus (focusShownSql).
   focus_x: `CASE WHEN ${focusShownSql("m")} THEN m.focus_x END`,
   focus_y: "m.focus_y",
   blurhash: "m.blurhash",
@@ -158,17 +136,11 @@ export const MEDIA_COLUMN_MAP = {
   has_file: fixedNumeric("m.file_token IS NOT NULL"),
   cached: "NULL",
   cached_preview: "NULL",
-  // A local video or audio upload's current thumbnail, each column as stored (its triggers bound it), one seek of
-  // media_attachments_thumbnail apiece; NULL for any other row (media-thumbnails.ts thumbnailOfSql).
   thumbnail_preview: thumbnailOfSql("m", "preview_url"),
   thumbnail_meta: thumbnailOfSql("m", "meta"),
   thumbnail_blurhash: thumbnailOfSql("m", "blurhash"),
 } as const satisfies ColumnMap;
 
-// #1560: the reject_media verdict of the attachment `m`'s owner (presentedMediaRejectedSql), or NULL when the owner is
-// its status's author, whose verdict the status row already holds (author_media_rejected): ownership is compared by key
-// before any owner is read, so a row Kopje wrote (each remote attachment is its author's,
-// remote-statuses.ts writeMedia) costs one seek and no walk, and an imported row of another owner one walk.
 export function ownerMediaRejectedSql(m: string): string {
   return `CASE WHEN ${m}.account_id = (SELECT os.account_id FROM statuses os INDEXED BY ${STATUSES_ID_INDEX}
 			WHERE os.id = ${m}.status_id)
@@ -177,9 +149,7 @@ export function ownerMediaRejectedSql(m: string): string {
 			WHERE md.id = ${m}.account_id) END`;
 }
 
-// The presenter's media: each attachment with its status and position, which order a status's at most
-// MAX_STATUS_MEDIA attachments in JavaScript (no sort over the chunk's payload in SQLite), and the cached copies of a
-// remote attachment's file and icon (stored-bounds.ts mediaCacheSql), packed, or NULL.
+// Ordered in JavaScript: no sort over the chunk's payload in SQLite.
 export const STATUS_MEDIA_COLUMN_MAP = {
   ...MEDIA_COLUMN_MAP,
   cached: mediaCacheSql("m", "attachment"),
@@ -189,7 +159,6 @@ export const STATUS_MEDIA_COLUMN_MAP = {
   owner_media_rejected: fixedNumeric(ownerMediaRejectedSql("m")),
 } as const satisfies ColumnMap;
 
-// The shown attachments of the status `id`, at most MAX_STATUS_MEDIA, through media_attachments_status.
 export function shownMediaSql(id: string): string {
   return `SELECT y.id FROM media_attachments y WHERE y.status_id = ${id} AND y.shown = 1 ORDER BY y.position
 		LIMIT ${MAX_STATUS_MEDIA}`;
@@ -204,21 +173,16 @@ export const MENTION_COLUMN_MAP = {
   uri: actorUriSql("a.uri"),
 } as const satisfies ColumnMap;
 
-// The accounts the status `j.value` shows as mentions, at most MAX_STATUS_MENTION_ROWS, through status_mentions_shown.
 export const SHOWN_MENTIONS_SQL = `SELECT m.account_id FROM status_mentions m INDEXED BY status_mentions_shown
 	WHERE m.status_id = j.value AND m.silent = 0 ORDER BY m.account_id LIMIT ${MAX_STATUS_MENTION_ROWS}`;
 
 export const TAG_COLUMN_MAP = { status_id: "j.value", name: tagNameSql("t.name") } as const satisfies ColumnMap;
 
-// The hashtags the status `j.value` shows, at most MAX_PRESENTED_TAGS, first by name (status_tags' order).
 export const SHOWN_TAGS_SQL = `t.status_id = j.value AND t.name IN (SELECT n.name FROM (SELECT ${tagNameSql("name")} AS name
 	FROM status_tags WHERE status_id = j.value ORDER BY status_tags.name LIMIT ${MAX_PRESENTED_TAGS}) n
 	WHERE n.name IS NOT NULL)`;
 
-// A status's attached card (status_cards, migrations 0067_status_cards and 0069_card_embeds), each column as read: text
-// only (no JSON function sees a BLOB) within its raw bound, an integer only within its range (storedCountSql), so a
-// row reads at most its bounds whatever was imported; the presenter judges each value again as decoded
-// (stored-bounds.ts presentedCardText, presentedCardUrl, presentedEmbedSrc).
+// A row reads at most its bounds whatever was imported; the presenter judges each value again as decoded.
 const cardText = (column: string, bytes: number) =>
   `CASE WHEN typeof(${column}) = 'text' THEN ${byteBoundSql(column, bytes)} END`;
 export const CARD_COLUMN_MAP = {
@@ -238,27 +202,20 @@ export const CARD_COLUMN_MAP = {
   embed_src: cardText("c.embed_src", CARD_EMBED_SRC_BYTES),
   iframe_width: storedCountSql("c.iframe_width", CARD_DIMENSION_MAX),
   iframe_height: storedCountSql("c.iframe_height", CARD_DIMENSION_MAX),
-  // 0070_card_images: the alt text, and the stored image the card names (SHOWN_CARD_JOIN); image_url and image_id
-  // are never read.
   image_description: cardText("c.image_description", CARD_IMAGE_DESCRIPTION_JSON_BYTES - 2),
   image_token: cardText("i.token", CARD_IMAGE_TOKEN_BYTES),
   image_width: storedCountSql("i.width", CARD_IMAGE_EDGE_MAX),
   image_height: storedCountSql("i.height", CARD_IMAGE_EDGE_MAX),
   blurhash: cardText("i.blurhash", BLURHASH_BYTES),
-  // 0098_card_attribution: the account the card does not credit, by the stored rule (18 digits as TEXT), else NULL.
   unverified_author_account_id: `CASE WHEN NOT (${cardAuthorPastSql("c.unverified_author_account_id")})
 		THEN c.unverified_author_account_id END`,
 } as const satisfies ColumnMap;
 
-// The join of a card and its stored image to `j` (card_images, by its key; none while pending or gone), as `c` and
-// `i`: the presenter's card query and R's term share it.
 export const SHOWN_CARD_JOIN =
   "CROSS JOIN status_cards c LEFT JOIN card_images i ON i.id = c.image_id AND i.stored_at IS NOT NULL";
 
-// The attached card of the status `j.value`, by its key: one row at most.
 export const SHOWN_CARD_SQL = "c.status_id = j.value AND c.fetched_at IS NOT NULL";
 
-// A status's poll as presentPolls (poll-presenter.ts) reads it, and the viewer's own votes in its current generation.
 export const POLL_COLUMN_MAP = {
   status_id: "p.status_id",
   account_id: "s.account_id",
@@ -276,39 +233,30 @@ const POLL_FROM = `polls p INDEXED BY ${POLLS_STATUS_INDEX}
 
 export const OWN_VOTE_COLUMNS = fixedColumns({ poll_id: "v.poll_id", choice: "v.choice" }, { poll_id: 18, choice: 0 });
 
-// The join of `viewer`'s votes in the current generation of the poll `p` (polls p before it), by the vote key's
-// prefix: what presentPolls, R's count and a status search (polls.ts ownVotedSql) read as the viewer's own (R27).
+// R27.
 export function currentVotesSql(viewer: string): string {
   return `poll_votes v INDEXED BY ${POLL_VOTES_KEY_INDEX}
 		ON v.poll_id = p.status_id AND v.generation = p.generation AND v.account_id = ${viewer}`;
 }
 
-// How many votes `viewer` cast in the current generation of the poll of `status`, which presentPolls reads as their
-// own: for R (statusRowBoundSql). A count of the viewer's own votes only (R27).
+// R27.
 function ownVoteCountSql(status: string, viewer: string): string {
   return `(SELECT count(*) FROM polls p INDEXED BY ${POLLS_STATUS_INDEX} CROSS JOIN ${currentVotesSql(viewer)}
 		WHERE p.status_id = ${status})`;
 }
 
-// The filters that name a status (filters.ts filterStatusMatches): a filter's id and the status's.
 export const FILTER_MATCH_COLUMNS = fixedColumns(
   { filter_id: "fs.filter_id", status_id: "fs.status_id" },
   { filter_id: 18, status_id: 18 },
 );
 
-// A viewer flag: its kind (one letter) and the status's id. A status has at most one of each of the five kinds (a
-// viewer keeps one boost of an original: the unique index statuses_account_reblogs_kept, which the flag reads).
 export const VIEWER_FLAG_COLUMNS = fixedColumns(
   { kind: "f.kind", status_id: "f.status_id" },
   { kind: 1, status_id: 18 },
 );
 const VIEWER_FLAGS = 5;
 
-// Every query the presenter runs for a chunk, by the map its result columns come from (test/status-rows.test.ts
-// fails on a query without one, or a column outside it). moved: the authors' moved-to accounts (accounts.ts movedOf);
-// featureApprovals: the viewer's feature_approval answer for those accounts and the authors (featureApprovalReads).
-// adminEmail and localEmails: the OAuth admin's lookup for a local author's, or a local moved-to account's, Owner role
-// (oauthAdmin), once per operation.
+// test/status-rows.test.ts fails on a query without a map, or a column outside it.
 export function hydrateQueries(): Readonly<Record<HydrateQuery, ColumnMap>> {
   return {
     statuses: STATUS_COLUMN_MAP,
@@ -358,26 +306,12 @@ export type HydrateQuery =
   | "localEmails"
   | "instanceDomain";
 
-// Per-row aggregates a hydrate query may sort in a temporary B-tree, by map and column: each sorts within one stored
-// value, at most one row at a time (an actor document's attachment entries, at most 2 MiB fetched and
-// MAX_REMOTE_FIELDS kept; a remote account's verification times, at most REMOTE_VERIFIED_SHOWN; a poll's at most
-// MAX_REMOTE_OPTIONS choices).
 export const PER_ROW_SORTS: readonly { query: HydrateQuery; column: string }[] = [
   { query: "accounts", column: "attachment" },
   { query: "accounts", column: "remote_verified" },
   { query: "polls", column: "options" },
 ];
 
-// The heap of every row read for the status `x.id` (one status row of an item), summed: what each query of
-// hydrateQueries() returns for it, each row by its map (rowHeapSql), or a FixedColumns constant times the rows. Its
-// author's account counts once per status row, though a chunk reads it once, and so does the account it moved to
-// (MOVED_ACCOUNT_COLUMNS), whether or not the author is available. A boost's own attachments, mentions,
-// hashtags, poll, votes and card are not read (hydrate in status-presenter.ts), so they count for another status only;
-// nor are its tagged collections, which a page (`tags` 0) reads for no status: each of a status's references
-// (MAX_TAGGED_COLLECTIONS at most, the triggers' bound) counts with its collection and owner as stored and
-// MAX_STORED_ITEMS item rows, though a chunk reads a collection several statuses tag once and its shown items only,
-// and a status with any reference counts the instance's domain setting once (INSTANCE_DOMAIN_COLUMNS, which the
-// tagged collections' decision reads at most once a chunk, for a remote collection).
 function statusRowTerms(viewer: string, filterRows: string, tags: string): string {
   const cachedImage = CACHED_IMAGE_COLUMNS.rowHeap;
   const movedHeap = MOVED_ACCOUNT_COLUMNS.rowHeap + CACHED_IMAGE_KINDS.length * cachedImage;
@@ -409,9 +343,6 @@ function statusRowTerms(viewer: string, filterRows: string, tags: string): strin
   return balancedSum([
     one(`SELECT ${rowHeapSql(STATUS_COLUMN_MAP)} FROM ${STATUS_FROM} WHERE s.id = x.id`),
     fixed(QUOTE_READ_COLUMNS, "1"),
-    // The author's row, and its moved-to account's at its caps, read with it; and for each remote one the cached
-    // profile images the chunk reads (remote-media.ts cachedImagesOf), one row at its caps for each image URL it shows
-    // (a slot matches only its account's current URL), every kind for the moved-to account.
     one(`SELECT ${rowHeapSql(ACCOUNT_COLUMN_MAP)}
 				+ CASE WHEN a.domain IS NULL OR a.avatar_url IS NULL THEN 0 ELSE ${cachedImage} END
 				+ CASE WHEN a.domain IS NULL OR a.header_url IS NULL THEN 0 ELSE ${cachedImage} END
@@ -423,7 +354,6 @@ function statusRowTerms(viewer: string, filterRows: string, tags: string): strin
     `CASE WHEN ${viewer} IS NULL THEN 0 ELSE ${balancedSum([
       fixed(VIEWER_FLAG_COLUMNS, String(VIEWER_FLAGS)),
       fixed(QUOTE_APPROVAL_COLUMNS, "1"),
-      // The viewer's feature_approval answers for the author and its moved-to account, counted whether it moved.
       fixed(FEATURE_APPROVAL_COLUMNS, "2"),
     ])} END`,
   ]);
@@ -431,15 +361,8 @@ function statusRowTerms(viewer: string, filterRows: string, tags: string): strin
 
 let boundSql: string | undefined;
 
-// R of each status of ?1 (a JSON list of top-level ids, one item each), for the viewer ?2 (NULL: anonymous), ?3 of
-// whose active filters name statuses, ?4 1 unless a page presents them (0: no tagged collection is read, nor counted,
-// and the term's subquery runs no loop): one row per position (`k`, json_each's key) with `bytes`. An item reads at
-// most these status rows: the status, its boosted original, and the quoted status of the status or, for a boost, of
-// its original (a boost has no quote of its own: R35); each counted whether or not the viewer is shown it. Every
-// subquery is a search by key or through the index the presenter's query uses, but M: an item with a local author, or
-// an author moved to a local account, also counts the OAuth admin's lookup whole (OAUTH_ADMIN_HEAP_SQL, a scan of the
-// operator-sized local_accounts, evaluated once per statement and only when such an item is read), which an operation
-// reads at most once, in whichever chunk first shows an available local account.
+// R of each status of ?1, for viewer ?2. The OAuth admin lookup is a scan of the operator-sized local_accounts,
+// evaluated once per statement.
 export function statusRowBoundSql(): string {
   boundSql ??= `WITH t AS (SELECT key AS k, value AS id FROM json_each(?1)),
 		x(k, id) AS (SELECT k, id FROM t

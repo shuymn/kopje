@@ -31,16 +31,14 @@ import { createSnapshotSaver, snapshotKey } from "./snapshot";
 
 const QUOTE_AUTHORIZATION_ROUTE = "/ap/users/:username/quote_authorizations/:authorization_id";
 
-// A local account's collections (FEP-7aa9, D18): the featured_collections Collection, a FeaturedCollection, a
-// FeaturedItem, and a member's FeatureAuthorization. A collection's id holds digits only, so the route never takes
-// /collections/featured or /collections/tags; it may end in an extension, as Mastodon's `(.:format)`. Which collection
-// the FeaturedCollection's route serves is platform/collection-address.ts's, from the raw path.
+// A local account's collections (FEP-7aa9). A collection's id holds digits only, so the route never takes
+// /collections/featured or /collections/tags; it may end in an extension, as Mastodon's `(.:format)`.
 const FEATURED_COLLECTIONS_ROUTE = "/ap/users/:username/featured_collections";
 const COLLECTION_ROUTE = "/ap/users/:username/collections/:id{[0-9]+(?:\\.[^/]*)?}";
 const COLLECTION_ITEM_ROUTE = "/ap/users/:username/collection_items/:id";
 const FEATURE_AUTHORIZATION_ROUTE = "/ap/users/:username/feature_authorizations/:id";
 
-// The federation GETs. All but the collections are always served (app/gate.ts) and kept as snapshots.
+// All but the collections are always served (app/gate.ts) and kept as snapshots.
 export const FEDERATION_GET_ROUTES = [
   "/.well-known/webfinger",
   "/.well-known/nodeinfo",
@@ -63,9 +61,7 @@ export const FEDERATION_GET_ROUTES = [
   "/emojis/:id",
 ];
 
-// The routes whose handler makes the request's one Store read, which also decides setup (domain/federation-reads.ts,
-// SETUP-1): the setup gate passes their GETs and HEADs (app/app.ts). Every other federation GET reads the domain in the
-// gate first.
+// SETUP-1: these handlers make the request's one Store read, which also decides setup (domain/federation-reads.ts).
 export const SELF_GATED_ROUTES: ReadonlySet<string> = new Set([
   "/.well-known/nodeinfo",
   "/nodeinfo/2.0",
@@ -87,8 +83,6 @@ export type FederationRouteDeps = {
   loader: Omit<LoaderDeps, "userAgent">;
 };
 
-// The domain of a route outside SELF_GATED_ROUTES comes from the setup gate (setup-gate.ts), which has already read it
-// from the Store.
 type FederationEnv = { Bindings: Env; Variables: { domain: string } };
 
 const NODEINFO_20 = "http://nodeinfo.diaspora.software/ns/schema/2.0";
@@ -118,16 +112,11 @@ export function federationHandler(deps: FederationRouteDeps): Handler<Federation
   };
 }
 
-// source: what the answer was rendered from, or null when the answer is not kept. Only canonical requests are kept:
-// WebFinger keeps only the acct: URI and the actor URI of the stored username, so the rows stay bounded by the number
-// of actors.
+// source: null when the answer is not kept. Only canonical requests are kept, so the rows stay bounded by the actors.
 type Answer = { response: Response; source: SnapshotSource | null };
 
-// null: setup has not fixed the domain (a self-gated route's read answered not_set_up). A Store refusal propagates to
-// app.onError, which answers the always-served routes from their snapshot. A self-gated route decides the host by the
-// domain of its own read (WEB-6, app/app.ts), before rendering anything.
+// null: setup has not fixed the domain. A self-gated route decides the host by its own read's domain (WEB-6).
 async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url: URL): Promise<Answer | null> {
-  // As mastodon/context.ts storeCall: the answer typed from the RPC, not inferred from the stub's union.
   const read = <F extends (store: StoreStub, build: string) => unknown>(call: F) =>
     callStore(() => Promise.resolve(call(deps.store(c.env), deps.build(c.env))) as Promise<Awaited<ReturnType<F>>>);
   const away = (domain: string): Answer | null => {
@@ -136,7 +125,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
   };
   const route = routePath(c);
   if (SELF_GATED_ROUTES.has(route) && !spelled(route, url)) {
-    // Hono matched the decoded path ('/.well-known/%6eodeinfo'); Fedify answers the raw one (404), from the domain alone.
+    // Hono matched the decoded path ('/.well-known/%6eodeinfo'); Fedify answers the raw one (404).
     const site = await read((s, b) => s.apSite(b));
     return site.status === "ok" ? (away(site.domain) ?? viaFedify(c, deps, site.domain, url)) : null;
   }
@@ -175,7 +164,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
       if (off !== null) {
         return off;
       }
-      // Its ids and links are built from the request URL (federation.ts, the instance actor's outbox).
+      // Fedify builds its ids and links from the request URL.
       const cursor = url.searchParams.get("cursor");
       const canonical = new URL(url.pathname, url);
       if (cursor !== null) {
@@ -245,7 +234,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
   }
 }
 
-// Whether the raw path is one a self-gated route answers itself; any other spelling Hono matches goes to Fedify.
+// Any other spelling Hono matches goes to Fedify.
 function spelled(route: string, url: URL): boolean {
   const path = url.pathname;
   switch (route) {
@@ -268,11 +257,8 @@ function spelled(route: string, url: URL): boolean {
 
 const STAMP = /^\/ap\/users\/([A-Za-z0-9_]{1,64})\/quote_authorizations\/([0-9a-f]{32})$/;
 
-// FEP-044f's QuoteAuthorization of an accepted quote of a local status (Mastodon's QuoteAuthorizationsController,
-// QuoteAuthorizationSerializer), from the request's one read (quotes.ts quoteAuthorizationOf): 404 unless it is the current
-// authorization, never retired, of a public or unlisted status of an available `username`. It names only ids, all of
-// public objects, so it is served unsigned to anyone. no-store: a revoke ends it at once, and no cache may answer 200
-// after that (VIS-28); it is never kept as a snapshot either.
+// FEP-044f's QuoteAuthorization (Mastodon's QuoteAuthorizationsController). It names only ids of public objects, so
+// it is served unsigned to anyone. no-store and never a snapshot: a revoke ends it at once (VIS-28).
 function quoteAuthorization(stamp: QuoteAuthorization | null): Response {
   if (stamp === null) {
     return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -298,9 +284,8 @@ function quoteAuthorization(stamp: QuoteAuthorization | null): Response {
   });
 }
 
-// A collection's documents (domain/collection-documents.ts), from the request's one read: 404 for none. Each answers
-// whoever asks, a fetcher its owner blocks excepted (the keyId of the request's signature, VIS-33), so none is kept as a
-// snapshot. An authorization is never cached: a revocation ends it at once, as a quote stamp's.
+// VIS-33: a fetcher the owner blocks is refused, so none is kept as a snapshot. An authorization is never cached: a
+// revocation ends it at once.
 function collectionDocument(document: string | null, headers: Record<string, string> = {}): Response {
   if (document === null) {
     return new Response("Not Found", { status: 404, headers });
@@ -310,11 +295,8 @@ function collectionDocument(document: string | null, headers: Record<string, str
   });
 }
 
-// CollectionsController#show as Mastodon answers it (platform/collection-address.ts collectionDocumentFormat,
-// rails-format.ts), in its order: a query Rack refuses or an extension the router refuses (400), a Content-Type Rails
-// cannot read (406, ParamsWrapper), a query Rails refuses (400), then an Accept or format Rails cannot read (406), all
-// before the collection is found; then a collection not found (404); then a request it answers with the page moves to
-// the page (#redirect_to_canonical_url), and one it answers with neither representation is refused (406).
+// CollectionsController#show as Mastodon answers it, in Rails' order of refusals (platform/collection-address.ts
+// collectionDocumentFormat, rails-format.ts).
 function collectionAnswer(
   c: Context<FederationEnv>,
   document: string | null,
@@ -355,11 +337,8 @@ const AUTHORIZATION = new RegExp(`^/ap/users/${USERNAME}/feature_authorizations/
 
 const EMOJI = /^\/emojis\/(\d{18})$/;
 
-// A local custom emoji as its Emoji object (Mastodon's EmojisController#show,
-// app/controllers/emojis_controller.rb:8-17; domain/local-emojis.ts localEmojiObjectOf), one primary-key read: any local
-// emoji, disabled ones included. It names only public data, so it is served unsigned to anyone, cached for three
-// minutes as Mastodon's (expires_in 3.minutes, public: true), and never kept as a snapshot. Any other id, or an emoji
-// whose time is not an instant (custom-emojis.ts emojiInstant), answers 404.
+// Mastodon's EmojisController#show (emojis_controller.rb:8-17): any local emoji, disabled ones included, unsigned to
+// anyone, cached for three minutes as Mastodon's (expires_in 3.minutes, public: true), never a snapshot.
 function emojiObject(emoji: EmojiTag | null): Response {
   if (emoji === null) {
     return new Response("Not Found", { status: 404 });
@@ -374,9 +353,8 @@ const EMOJI_CONTEXT = { toot: "http://joinmastodon.org/ns#", Emoji: "toot:Emoji"
 
 const LEGACY_OBJECT = new RegExp(`^/ap/o/${LOCAL_OBJECT_ID_PATTERN}$`);
 
-// /ap/o/<uuid>: a local status's Note (Fedify), else a legacy alias the cutover kept (domain/activities.ts,
-// getLegacyObject). A remote proxy alias moves to the original for any client; an image is a document for ActivityPub
-// clients only, as a Note is. Neither is kept as a snapshot.
+// A remote proxy alias moves to the original for any client; an image is a document for ActivityPub clients only.
+// Neither is kept as a snapshot.
 async function objectOrAlias(c: Context<FederationEnv>, deps: FederationRouteDeps, url: URL): Promise<Answer> {
   const answer = await viaFedify(c, deps, c.get("domain"), url);
   if (answer.response.status !== 404 && answer.response.status !== 406) {
@@ -420,9 +398,8 @@ async function viaFedify(
   if (state.storeError !== null) {
     throw state.storeError;
   }
-  // An actor path counts only once the dispatcher has matched a local actor; /actor and NodeInfo are fixed.
   // Fedify decodes the path and parses the resource its own way, so the raw request must spell the canonical form
-  // exactly: '/ap/users/Ali%63e' or a trailing-slash variant would otherwise each add a row for the same actor.
+  // exactly, or '/ap/users/Ali%63e' and a trailing-slash variant would each add a row for the same actor.
   const canonical =
     url.pathname === "/.well-known/webfinger"
       ? canonicalWebFinger(url, domain, state.resolvedUsername)
@@ -432,9 +409,7 @@ async function viaFedify(
   return { response, source: canonical ? state.source : null };
 }
 
-// One federation GET through Kopje's Fedify dispatchers, on the fixed domain. Shared by the Worker and the cutover's
-// maintenance worker (src/maintenance-worker.ts), so both render actor documents and WebFinger the same way. A Store
-// failure is left in state.storeError for the caller.
+// Shared with the cutover's maintenance worker, so both render actor documents and WebFinger the same way.
 export async function fetchFederation(
   deps: FederationDeps,
   raw: Request,
@@ -443,13 +418,12 @@ export async function fetchFederation(
 ): Promise<{ response: Response; state: FederationState }> {
   const state: FederationState = { resolvedUsername: null, source: null, storeError: null, ticket: null };
   const federation = createKopjeFederation(deps, state, preload);
-  // Fedify builds collection page links from the request URL, so the request is put on the fixed domain first.
+  // Fedify builds collection page links from the request URL.
   const request = new Request(new URL(`${url.pathname}${url.search}`, `https://${deps.domain}`), raw);
   const response = await federation.fetch(request, {
     contextData: state,
     onNotFound: () => new Response("Not Found", { status: 404 }),
     onNotAcceptable: () => new Response("Not Acceptable", { status: 406 }),
-    // Only a page of a hidden followers or following collection is refused.
     onUnauthorized: () => new Response("Forbidden", { status: 403 }),
   });
   return {
@@ -460,12 +434,9 @@ export async function fetchFederation(
 
 const FEATURED = new RegExp(`^/ap/users/${USERNAME}/collections/featured$`);
 
-// The featured collection with each pin served by its uri as the bare string it is. When an item carries its own
-// @context (a public pin's Note), @fedify/vocab 2.4.6 also gives every other item one, writing a uri as
-// {"@context": {"id": "@id"}, "id": uri}, and defines orderedItems with "@type": "@id" in the collection's @context, under
-// which the string means the same IRI. Mastodon's FetchFeaturedCollectionService reads a pin only from a string or a
-// Note (fetch_featured_collection_service.rb process_note_items), as federation/collections.ts readFeatured does, so
-// the object would drop every pin that is not public or unlisted.
+// @fedify/vocab 2.4.6 writes a pin's uri as {"@context": {"id": "@id"}, "id": uri} when another item carries its own
+// @context, and Mastodon's FetchFeaturedCollectionService reads a pin only from a string or a Note
+// (fetch_featured_collection_service.rb process_note_items), so each pin is served as the bare string.
 async function featuredUris(response: Response): Promise<Response> {
   if (response.body === null) {
     return response;

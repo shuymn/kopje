@@ -35,8 +35,7 @@ export async function within<T>(work: () => Promise<T>, end: number, now: () => 
   }
 }
 
-// `within`, whose result arriving at or past `end` is not used either: a Store call of a cron round (federation/
-// field-links.ts, federation/link-cards.ts) that lands late is treated as given up.
+// `within`, whose result arriving at or past `end` is not used either: a late Store call is treated as given up.
 export async function inTime<T>(work: () => Promise<T>, end: number, now: () => number): Promise<T> {
   const result = await within(work, end, now);
   if (now() >= end) {
@@ -45,8 +44,8 @@ export async function inTime<T>(work: () => Promise<T>, end: number, now: () => 
   return result;
 }
 
-// `within`, a call given up kept in `running` until it settles: a cron round whose given-up call still holds memory
-// starts nothing more while one runs (federation/card-images.ts, federation/remote-media.ts, each its own set).
+// `within`, a call given up kept in `running` until it settles, so a round whose given-up call still holds memory
+// starts nothing more while one runs.
 export async function withinKept<T>(
   running: Set<Promise<unknown>>,
   work: () => Promise<T>,

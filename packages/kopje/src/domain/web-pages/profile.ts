@@ -24,8 +24,6 @@ import { anonymous, localUsername, pagePresent, pageRead, type Site } from "./si
 
 export const PROFILE_PAGE_SIZE = 20;
 
-// The profile's tabs: Posts (/@username), Posts and replies (/with_replies), Media (/media), and a featured
-// hashtag's posts (/tagged/:tag).
 export type ProfileTab =
   | { kind: "posts" }
   | { kind: "with_replies" }
@@ -38,9 +36,7 @@ export type ProfilePage =
   | {
       status: "ok";
       account: Account;
-      // The Posts tab's first page: the account's pins, newest pin first, those that fit.
       pins: Status[];
-      // The posts newest first; when the first did not fit beside the account and the pins, none, and its stub.
       statuses: Status[];
       stub: StatusStub | null;
       parents: Record<string, ParentLink>;
@@ -48,13 +44,9 @@ export type ProfilePage =
     }
   | { status: "not_found" }
   | { status: "suspended" }
-  // A remote account's featured hashtag URL: its profile on its own server.
   | { status: "redirect"; location: string };
 
-// The filters of each tab over accountStatuses, as an anonymous viewer reads them (R11, VIS-4): Posts leaves out
-// replies to others and lists the account's boosts whose boost and original an anonymous viewer may see (VIS-6); Posts
-// and replies lists replies and no boosts; Media lists posts with media, replies included; a hashtag's lists its posts
-// with the hashtag, replies included.
+// R11, VIS-4, VIS-6.
 function tabFilters(
   tab: ProfileTab,
 ): Pick<AccountStatusesInput, "onlyMedia" | "excludeReplies" | "excludeReblogs" | "tagged"> {
@@ -70,21 +62,17 @@ function tabFilters(
   }
 }
 
-// A local account's profile tab as Mastodon's web client shows it to a signed-out visitor, newest first, paged both
-// ways by status id. The Posts tab's first page shows the account's pins first, which stay in the list too. A tagged
-// tab whose segment the tagged route does not serve (taggedSegmentServes) is not found. A suspended account is gone (410).
+// As Mastodon's web client shows it to a signed-out visitor. Mastodon answers 410 for a suspended account.
 export const webProfilePage = pageRead<ProfileInput, ProfilePage>((db, input, site) =>
   profilePageWithin(db, input, site, WEB_PAGE_BYTES),
 );
 
-// The read, within `answerBytes` (tests pass less to reach the stub at a small size).
 export function profilePageWithin(db: Db, input: ProfileInput, site: Site, answerBytes: number): ProfilePage {
   const { handle, tab, cursor, now } = input;
   const username = localUsername(handle, site.domain);
   if (username === null) {
     return tab.kind === "tagged" ? remoteTagged(db, handle, site) : { status: "not_found" };
   }
-  // Any tagged segment within the bound it shares with the hashtag page is served (tagged-path.ts).
   if (username === "" || (tab.kind === "tagged" && !taggedSegmentServes(tab.tag))) {
     return { status: "not_found" };
   }
@@ -109,7 +97,6 @@ export function profilePageWithin(db: Db, input: ProfileInput, site: Site, answe
   );
   admitMandatory(budget, account);
   const base = { account: row.id, present: pagePresent(site), excludeDirect: false, ...tabFilters(tab) };
-  // Pins, admitted strictly before the list: at most PIN_LIMIT, a local account's own (status-actions.ts).
   const pins =
     tab.kind === "posts" && cursor === null
       ? (accountStatusesWithin(
@@ -138,9 +125,7 @@ export function profilePageWithin(db: Db, input: ProfileInput, site: Site, answe
   };
 }
 
-// The local account of a page's URL (its profile tabs, its follow lists, its Featured tab), by username in any case
-// through accounts_local_username (RES-7), with its stored id and its presentation on the stored domain: not found, or
-// gone when it is suspended (Mastodon answers 410).
+// RES-7. Mastodon answers 410 for a suspended account.
 export function localPageAccount(db: Db, username: string, site: Site): PageAccount {
   return pageAccount(
     db,
@@ -154,9 +139,6 @@ export function localPageAccount(db: Db, username: string, site: Site): PageAcco
   );
 }
 
-// The account `id` as localPageAccount answers for a local account, read by key: a local collection's owner (web-pages/
-// collection.ts), whose page answers as the owner's profile does. Only a local account owns a local collection, which
-// the collection's read requires (`local = 1`).
 export function pageAccountById(db: Db, id: string, site: Site): PageAccount {
   return pageAccount(
     db,
@@ -183,9 +165,7 @@ function pageAccount(db: Db, row: { id: string; available: number } | undefined,
   return account === undefined ? { status: "not_found" } : { id: row.id, account };
 }
 
-// /@username@domain/tagged/:tag of a remote account (featured-tags.ts taggedUrl, `<id>@handle.invalid` for an
-// invalidated handle, found as lookup finds it): its profile on its own server, while it is available; Kopje shows no
-// remote account's posts by hashtag.
+// Kopje shows no remote account's posts by hashtag.
 function remoteTagged(db: Db, handle: string, site: Site): ProfilePage {
   const [username = "", domain = "", ...rest] = handle.replace(/^@/, "").split("@");
   if (username === "" || domain === "" || rest.length > 0) {

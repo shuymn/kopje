@@ -69,24 +69,14 @@ import {
 } from "./tags";
 import { TREND_LANGUAGES_JSON } from "./trend-languages";
 
-// Trends (migrations 0057_trends and 0071_link_trends), as Mastodon 4.5 works them out (app/models/trends/
-// {tags,statuses,links}.rb): the hashtags, statuses and links that trend, scored every 5 minutes by the cron's round
-// (jobs/scheduled.ts trendsRound) from what the Store holds, listed by GET /api/v1/trends/tags, /statuses and /links
-// (mastodon/trends.ts), and reviewed by the Access admin (app/admin.ts /admin/trends, `kopje-admin trends`). The only
-// module that reads or writes trend_tags, trend_statuses, trend_links, tag_trend_reviews, status_trend_reviews,
-// account_trend_reviews, link_trend_reviews and link_provider_reviews, and a reader of status_cards that writes none
-// (test-node/policy-boundary.test.ts).
-//
-// R41 (docs/visibility.md): a listed status passes trendableStatusSql (audience.ts) and, for a signed-in viewer, the
-// list rule (R8); hashtags count public originals of available accounts only, links public plain originals and their
-// public boosts by available accounts (VIS-12); a listed link shows its qualifying public copy's card. Deviations:
-// MD-5 (docs/mastodon-deviations.md).
+// Trends, as Mastodon 4.5 works them out (app/models/trends/{tags,statuses,links}.rb): R41, VIS-12 and MD-5
+// (docs/visibility.md, docs/mastodon-deviations.md). The only module that reads or writes the trend and trend review
+// tables, and a reader of status_cards that writes none (test-node/policy-boundary.test.ts).
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
-// Paging (Api::V1::Trends::TagsController DEFAULT_TAGS_LIMIT, Api::BaseController DEFAULT_STATUSES_LIMIT; at most twice
-// each, limit_param).
+// Api::V1::Trends::TagsController DEFAULT_TAGS_LIMIT, Api::BaseController DEFAULT_STATUSES_LIMIT; at most twice each.
 export const TREND_TAGS_LIMIT = 10;
 export const TREND_TAGS_MAX_LIMIT = 20;
 export const TREND_STATUSES_LIMIT = 20;
@@ -99,11 +89,7 @@ const TAG_DECAY_THRESHOLD = 1;
 const STATUS_THRESHOLD = 5;
 const STATUS_HALFLIFE_MS = HOUR_MS;
 const STATUS_DECAY_THRESHOLD = 0.3;
-// The round's windows (RES-7, MD-5): the newest TREND_WINDOW public originals with ids from yesterday 00:00 UTC; at
-// most MAX_STATUS_TAGS hashtag rows of each and TREND_TAG_ROWS in all, cut raw before any rule; the
-// TREND_TAG_CANDIDATES hashtags with the most accounts today; the TREND_STATUS_CANDIDATES statuses with the most boosts
-// and favourites, counted up to TREND_OBSERVED_MAX. A trending hashtag's history counts at most its newest
-// TREND_HISTORY_ROWS public statuses of the 7 days.
+// RES-7, MD-5
 export const TREND_WINDOW = 4000;
 export const TREND_TAG_ROWS = 8000;
 export const TREND_TAG_CANDIDATES = 400;
@@ -116,25 +102,20 @@ export const LINK_THRESHOLD = 5;
 const LINK_COOLDOWN_MS = 2 * DAY_MS;
 const LINK_HALFLIFE_MS = 8 * HOUR_MS;
 const LINK_DECAY_THRESHOLD = 1;
-// The round's link windows (RES-7, MD-5): the public boosts read (TREND_LINK_BOOSTS, TREND_LINK_BOOSTS_PER_STATUS of
-// each original), the TREND_LINK_CANDIDATES links with the most accounts today, and the TREND_LINK_COPIES newest
-// public copies of a link its qualifying copy is chosen among. At most TREND_WINDOW + TREND_LINK_BOOSTS contributions
-// make at most TREND_LINK_GROUPS groups of LINK_THRESHOLD accounts today.
+// RES-7, MD-5
 export const TREND_LINK_BOOSTS = 4000;
 export const TREND_LINK_BOOSTS_PER_STATUS = 100;
 export const TREND_LINK_CANDIDATES = 400;
 export const TREND_LINK_COPIES = 8;
 export const TREND_LINK_GROUPS = (TREND_WINDOW + TREND_LINK_BOOSTS) / LINK_THRESHOLD;
-// A link's history (MD-5): its newest LINK_HISTORY_ORIGINALS public copies of the 7 days, at most
-// LINK_HISTORY_BOOSTS_PER_STATUS public boosts of each, LINK_HISTORY_BOOSTS of them in all.
+// MD-5
 export const LINK_HISTORY_ORIGINALS = 200;
 export const LINK_HISTORY_BOOSTS_PER_STATUS = 20;
 export const LINK_HISTORY_BOOSTS = 200;
-// Paging (Api::V1::Trends::LinksController DEFAULT_LINKS_LIMIT, at most twice it).
+// Api::V1::Trends::LinksController DEFAULT_LINKS_LIMIT, at most twice it.
 export const TREND_LINKS_LIMIT = 10;
 export const TREND_LINKS_MAX_LIMIT = 20;
 
-// The id of a time (domain/ids.ts: the milliseconds in the high bits), as TEXT; never a JavaScript number.
 function idOf(ms: number): string {
   return (BigInt(ms) << 16n).toString();
 }
@@ -143,7 +124,7 @@ function day(ms: number): string {
   return iso(ms).slice(0, 10);
 }
 
-// ---- Settings (Mastodon's `trends` and `trendable_by_default`, config/settings.yml:23-24): on, and off by default.
+// ---- Settings (Mastodon's `trends` and `trendable_by_default`, config/settings.yml:23-24).
 
 export type TrendSettings = { trends: boolean; trendable_by_default: boolean };
 
@@ -158,37 +139,26 @@ export function trendSettings(db: Db): TrendSettings {
 
 // ---- Allowance (Tag#trendable?, Status#trendable?, Account#trendable?): judged in the round and on every read.
 
-// Tag.reviewed (Reviewable: reviewed_at set): whether the hashtag named by `name` (an SQL expression of a stored name)
-// has a review, approved or rejected. One primary-key probe; names are compared as stored, in SQL.
+// Tag.reviewed (Reviewable: reviewed_at set).
 export function tagReviewedSql(name: string): string {
   return `EXISTS (SELECT 1 FROM tag_trend_reviews r WHERE r.name = ${name})`;
 }
 
-// Whether the trend_tags row `t` is allowed: its review, else `byDefault` (an expression, 0 or 1).
 function trendAllowedTagSql(t: string, byDefault: string): string {
   return `coalesce((SELECT r.trendable FROM tag_trend_reviews r WHERE r.name = ${t}.name), ${byDefault}) = 1`;
 }
 
-// Whether the trend_statuses row `t` is allowed: the status's review, else its author's, else `byDefault`.
 function trendAllowedStatusSql(t: string, byDefault: string): string {
   return `coalesce((SELECT r.trendable FROM status_trend_reviews r WHERE r.status_id = ${t}.status_id),
 		(SELECT r.trendable FROM account_trend_reviews r WHERE r.account_id = ${t}.account_id), ${byDefault}) = 1`;
 }
 
-// ---- The round (jobs/scheduled.ts, every 5 minutes), in one transaction (RES-6: at most MAX_TREND_TAGS +
-// MAX_TREND_STATUSES rows deleted and as many written).
+// ---- The round, in one transaction (RES-6).
 
-// Strict UTF-8: a stored name whose bytes are not well-formed never trends (it could not be named back by its text).
+// A stored name whose bytes are not well-formed never trends: it could not be named back by its text.
 const STRICT = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-// The row heap (db/sql.ts rowHeapBytes: 64 bytes a row, 32 a value, two a code unit of text) the round's reads take
-// at most, from each column's maximum: the hashtag groups (TREND_TAG_GROUPS, a hex key of 2 × TREND_TAG_NAME_BYTES and
-// three numbers each), the stored ones (a key, two numbers and a time), the stored status ids, the status candidates
-// (two ids, three numbers and a time), the link candidates (a URL of CARD_URL_LIMIT ASCII bytes and two counts), their
-// reviews (two integers), the stored links (a URL, a domain of LINK_DOMAIN_BYTES, two numbers and a time), and the
-// copies the round chooses each shown copy among, TREND_LINK_COPIES for each candidate and stored link
-// (COPY_CHOICE_COLUMNS: an id, the title, description and provider name within their read bounds, a language).
-// test/trends-bounds.test.ts builds those rows and measures them.
+// test/trends-bounds.test.ts builds the round's widest rows and measures them.
 const ROW = (values: number, units: number) => ROW_OBJECT_BYTES + VALUE_BYTES * values + 2 * units;
 const ROUND_ROWS_HEAP =
   TREND_TAG_GROUPS * ROW(4, 2 * TREND_TAG_NAME_BYTES) +
@@ -201,19 +171,13 @@ const ROUND_ROWS_HEAP =
   (TREND_LINK_CANDIDATES + MAX_TREND_LINKS) *
     TREND_LINK_COPIES *
     ROW(5, 18 + CARD_TEXTS.title - 2 + CARD_TEXTS.description - 2 + CARD_TEXTS.provider_name - 2 + CARD_LANGUAGE_BYTES);
-// The RowMeter cap of the round's reads; tests lower it to see the backstop act.
+// Tests lower it to see the backstop act.
 export const TREND_ROW_CAPS = { round: ROUND_ROWS_HEAP };
 
 type TagCandidate = { key: string; today: number; yesterday: number; review: number | null };
 type StoredTag = { key: string; max_score: number; max_score_at: string; review: number | null };
 
-// The hashtags of the window with today's and yesterday's accounts (distinct authors per publication day, R1), every
-// one with TAG_THRESHOLD or more today, the most first (ties by key): at most TREND_TAG_GROUPS, since each takes that
-// many of the TREND_TAG_ROWS raw rows (the LIMIT states the bound). candidateTags keeps the first TREND_TAG_CANDIDATES
-// whose names are representable. Both CTEs are materialized, so the window and the raw rows are cut before any rule is
-// applied: a status's first MAX_STATUS_TAGS rows by name, TREND_TAG_ROWS in all, whatever they hold. Then: public rows,
-// names within the bound and the name rule, published today or yesterday and by `now`, by available authors. The
-// membership read of `x.name` presents nothing.
+// R1. Both CTEs are materialized, so the window and the raw rows are cut before any rule is applied.
 function tagGroups(db: Db, now: number): TagCandidate[] {
   const today = day(now);
   const yesterday = day(now - DAY_MS);
@@ -245,8 +209,7 @@ function tagGroups(db: Db, now: number): TagCandidate[] {
   );
 }
 
-// A decaying trend's options (Trends::Tags and Trends::Links default_options): the accounts today it needs, the time a
-// peak is kept, its half-life, and the decayed score it is listed from.
+// Trends::Tags and Trends::Links default_options
 type Decay = { threshold: number; cooldownMs: number; halfLifeMs: number; decayThreshold: number };
 const TAG_DECAY: Decay = {
   threshold: TAG_THRESHOLD,
@@ -256,10 +219,8 @@ const TAG_DECAY: Decay = {
 };
 
 // Trends::Tags#calculate_scores and Trends::Links#calculate_scores (app/models/trends/tags.rb:96-127,
-// links.rb:104-140): (observed - expected)² / expected from `threshold` accounts today, a new peak kept for
-// `cooldownMs`, halved every `halfLifeMs` from its time; the elapsed time clamped at 0 (an imported future peak decays
-// from now), so the decayed score never passes the peak. Mastodon's score of 0 for a link outside TREND_LANGUAGES
-// (links.rb:126) needs no branch: a link's shown copy is always in one (qualifyingCopySql).
+// links.rb:104-140). Mastodon's score of 0 for a link outside TREND_LANGUAGES (links.rb:126) needs no branch: a link's
+// shown copy is always in one.
 function scoreDecaying(
   observed: number,
   yesterday: number,
@@ -282,14 +243,9 @@ function scoreDecaying(
   return { score: Math.min(decayed, max), max, at };
 }
 
-// A scored row of a decaying trend (hashtags, links): its key as the table compares it, its score, peak and the
-// peak's time, its review (1 allowed, 0 rejected, null none) and whether the table holds it.
 type ScoredRow = { key: string; score: number; max: number; at: string; review: number | null; stored: boolean };
 
-// The rows kept of `scored` (RES-4): those listed (decayed to the decay threshold or more) or with a peak within the
-// cooldown; of them TREND_ALLOWED_ROWS allowed ones (listed rows by score, then the others by their peak's time) and
-// TREND_REVIEW_POOL others (unreviewed before rejected, each by score). Rows not allowed never take an allowed row's
-// place.
+// RES-4. Rows not allowed never take an allowed row's place.
 function keepPools<T extends ScoredRow>(
   scored: readonly T[],
   now: number,
@@ -316,8 +272,6 @@ function keepPools<T extends ScoredRow>(
   return [...allowedPool, ...reviewPool];
 }
 
-// A decaying trend's table: its key column, the SQL of a row's key as kept rows spell it (`keyOf`) and of the stored
-// key from that spelling (`stored`), and the other columns written with each row.
 type TrendTable<T> = {
   name: "trend_tags" | "trend_links";
   keyColumn: string;
@@ -327,8 +281,7 @@ type TrendTable<T> = {
   values: (row: T) => SqlStorageValue[];
 };
 
-// The kept rows written: deletes of the others, then updates of stored keys, then inserts of new keys, so no cap
-// trigger fires (0057_trends, 0071_link_trends); at most MAX_TREND_TAGS (MAX_TREND_LINKS) rows each (RES-6).
+// In this order no cap trigger fires (RES-6).
 function writeTrendRows<T extends ScoredRow>(db: Db, table: TrendTable<T>, kept: readonly T[]): void {
   db.run(
     `DELETE FROM ${table.name} WHERE ${table.keyOf} NOT IN (SELECT value FROM json_each(?1))`,
@@ -369,8 +322,6 @@ const TAG_TABLE: TrendTable<ScoredRow> = {
   values: () => [],
 };
 
-// The TREND_TAG_CANDIDATES groups with the most accounts today whose names are representable (nameOf), so a key that
-// is not well-formed UTF-8 or not in its own normalized form never takes a candidate's place.
 export function candidateTags(db: Db, now: number): TagCandidate[] {
   return tagGroups(db, now)
     .filter((c) => nameOf(c.key) !== null)
@@ -417,15 +368,11 @@ type StatusCandidate = {
   account_review: number | null;
 };
 
-// What the round reads of a trend status, with its reviews.
 const STATUS_COLUMNS = `s.id, s.account_id, min(s.reblogs_count + s.favourites_count, ${TREND_OBSERVED_MAX}) AS observed,
 	${isoTimeSql("s.published_at")} AS published_at,
 	(SELECT v.trendable FROM status_trend_reviews v WHERE v.status_id = s.id) AS status_review,
 	(SELECT v.trendable FROM account_trend_reviews v WHERE v.account_id = s.account_id) AS account_review`;
 
-// The window's TREND_STATUS_CANDIDATES statuses with the most boosts and favourites (TREND_OBSERVED_MAX at most, ties
-// by id), of those with STATUS_THRESHOLD or more, then those trendableStatusSql passes; and the stored rows, scored
-// again, while it passes them.
 function statusCandidates(db: Db, now: number): StatusCandidate[] {
   const window = db.all<StatusCandidate>(
     `SELECT ${STATUS_COLUMNS} FROM (
@@ -450,8 +397,7 @@ function statusCandidates(db: Db, now: number): StatusCandidate[] {
   return [...window, ...stored.filter((c) => !ids.has(c.id))];
 }
 
-// Trends::Statuses#calculate_scores (app/models/trends/statuses.rb:117-142): (observed - 1)² halved every hour of age,
-// the age clamped at 0.
+// Trends::Statuses#calculate_scores (app/models/trends/statuses.rb:117-142).
 function scoreStatus(observed: number, publishedAt: string, now: number): number {
   if (observed < STATUS_THRESHOLD) {
     return 0;
@@ -472,12 +418,8 @@ function roundStatuses(db: Db, now: number, byDefault: boolean): number {
     .filter((c) => c.score >= STATUS_DECAY_THRESHOLD)
     .toSorted((a, b) => b.score - a.score || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   type Scored = (typeof scored)[number];
-  // Each author's maximum (StatusTrend.allowed lists the author's top-scoring rows that are allowed): the rows tied at
-  // it are its top group, met first. Its witness is the first allowed row of the group, else its first unreviewed row,
-  // else its first row. Witnesses fill the pools first, then the other rows of authors whose witness was kept, so the
-  // stored maximum is always the author's real one and an approved maximum is never pushed out by its unreviewed ties;
-  // TREND_STATUSES_PER_AUTHOR rows at most. Each pool takes allowed rows by score; the review pool takes unreviewed
-  // rows before rejected ones, each by score, as the hashtags' does.
+  // StatusTrend.allowed lists each author's top-scoring allowed rows: witnesses fill the pools first, so an approved
+  // maximum is never pushed out by its unreviewed ties.
   const byAuthor = new Map<string, Scored[]>();
   for (const c of scored) {
     byAuthor.set(c.account_id, [...(byAuthor.get(c.account_id) ?? []), c]);
@@ -530,15 +472,8 @@ function roundStatuses(db: Db, now: number, byDefault: boolean): number {
   return kept.length;
 }
 
-// ---- Links (Trends::Links, app/models/trends/links.rb; migration 0071_link_trends)
-//
-// A link is a card's final URL (status_cards.final_url). It is counted from the public originals of the round's
-// window (TREND_WINDOW) whose public copy (status_cards_public_link: public, attached, with a final URL; the triggers
-// hold that membership) names it, with at most TREND_LINK_BOOSTS_PER_STATUS of the public boosts of each since
-// yesterday 00:00 UTC (statuses_public_boosts), TREND_LINK_BOOSTS in all, each cut raw before any rule. A post
-// counts its author, a boost its booster, on its publication day, when the original is plain (no content warning,
-// not sensitive) and both accounts are available (VIS-12). A link is eligible while it has a qualifying copy
-// (trendCopySql); every counted post of an eligible link counts, whatever its own copy looks like.
+// ---- Links (Trends::Links, app/models/trends/links.rb; VIS-12). A link is a card's final URL
+// (status_cards.final_url).
 
 const LINK_DECAY: Decay = {
   threshold: LINK_THRESHOLD,
@@ -547,19 +482,12 @@ const LINK_DECAY: Decay = {
   decayThreshold: LINK_DECAY_THRESHOLD,
 };
 
-// A content warning as the trends read it (trendableStatusSql's): blank by ASCII white space.
 const plainSpoilerSql = (column: string) => `trim(${column}, ' ' || char(9, 10, 11, 12, 13)) = ''`;
 
-// The public copies of the link `u` (an SQL expression of a final URL) by the public link index: the membership the
-// triggers hold, so every id read is a public status's. The link timeline's window reads them too (timelines.ts).
 export const publicCopiesSql = (c: string, u: string) => `${c}.final_url = ${u} AND ${c}.public = 1
 	AND ${c}.fetched_at IS NOT NULL AND ${c}.final_url <> ''`;
 
-// Whether the card row `c` qualifies for the link `u`: it is one of the link's first TREND_LINK_COPIES public copies
-// (raw, by the public link index) and a link card (Mastodon's appropriate_for_trends?: a link, an article, non-blank
-// title, description and provider name, an image) with a stored image, in a language of `langs`
-// (TREND_LANGUAGES_JSON), whose status is a public original of an available author (the live checks: an import's
-// reblog_of_id is linked after its rows). The texts are judged as stored (railsBlankSql over their bytes).
+// Mastodon's appropriate_for_trends?. The live checks cover an import, whose reblog_of_id is linked after its rows.
 function qualifyingCopySql(c: string, u: string, langs: string): string {
   return `${c}.status_id IN (SELECT c2.status_id FROM status_cards c2 INDEXED BY ${CARD_PUBLIC_LINK_INDEX}
 			WHERE ${publicCopiesSql("c2", u)} ORDER BY c2.status_id DESC LIMIT ${TREND_LINK_COPIES})
@@ -572,18 +500,12 @@ function qualifyingCopySql(c: string, u: string, langs: string): string {
 			AND s3.visibility = 'public' AND s3.reblog_of_id IS NULL AND ${availableSql("s3.account_id")})`;
 }
 
-// The qualifying copy of the link `u` in SQL, its status id or NULL: the newest copy qualifyingCopySql passes, the
-// round's prefilter of its candidates and stored links. A link is then kept, and shown, by the newest qualifying copy
-// whose texts also present non-blank as decoded (presentable), so an imported copy whose malformed bytes decode past
-// their bound is passed over for an older one, and a link none of whose copies presents is excluded before the pools.
 export function trendCopySql(u: string, langs: string): string {
   return `(SELECT c3.status_id FROM status_cards c3 WHERE ${qualifyingCopySql("c3", u, langs)}
 		ORDER BY c3.status_id DESC LIMIT 1)`;
 }
 
-// The review that decides a publisher's domain `d` (PreviewCardProvider.matching_domain): the review of the longest
-// suffix of `d` of at least two labels that has one, its `columns` (of `pr`). The walk stops at the first suffix
-// reviewed, so it seeks at most two keys per label (a hostname has at most 127).
+// PreviewCardProvider.matching_domain
 function publisherWalk(d: string, columns: string): string {
   return `WITH RECURSIVE ps(d, dots) AS (SELECT ${d}, length(${d}) - length(replace(${d}, '.', ''))
 			UNION ALL SELECT substr(d, instr(d, '.') + 1), dots - 1 FROM ps
@@ -591,27 +513,21 @@ function publisherWalk(d: string, columns: string): string {
 		SELECT ${columns} FROM ps CROSS JOIN link_provider_reviews pr ON pr.domain = ps.d ORDER BY length(ps.d) DESC LIMIT 1`;
 }
 
-// PreviewCard#trendable? (preview_card.rb:95-108): the link `url`'s own review, else its publisher's (`domain`), else
-// NULL (no trendable_by_default fallback, as Mastodon's). 1 allowed, 0 rejected.
+// PreviewCard#trendable? (preview_card.rb:95-108); no trendable_by_default fallback, as Mastodon's.
 function linkReviewSql(url: string, domain: string): string {
   return `coalesce((SELECT r.trendable FROM link_trend_reviews r WHERE r.url = ${url}), (${publisherWalk(domain, "pr.trendable")}))`;
 }
 
-// Whether the trend_links row `t` is allowed now (judged on every read, as the hashtags' and statuses' are).
 function trendAllowedLinkSql(t: string): string {
   return `coalesce(${linkReviewSql(`${t}.url`, `${t}.domain`)}, 0) = 1`;
 }
 
-// Whether the link `url` (an SQL expression) has a timeline now (Api::V1::Timelines::LinkController#set_preview_card,
-// PreviewCardTrend.allowed): its trend_links row scores LINK_DECAY_THRESHOLD or more and is allowed now. One key seek
-// and the review walk; timelines.ts takes it, and checks the trends setting too (MD-5).
+// Api::V1::Timelines::LinkController#set_preview_card, PreviewCardTrend.allowed (MD-5).
 export function listedTrendLinkSql(url: string): string {
   return `EXISTS (SELECT 1 FROM trend_links t WHERE t.url = ${url} AND t.score >= ${LINK_DECAY_THRESHOLD}
 		AND ${trendAllowedLinkSql("t")})`;
 }
 
-// The domain a link is published under (its URL's hostname as normalizeDomain takes it, within the stored rule), or
-// null: such a link never trends.
 function linkDomain(url: string): string | null {
   try {
     return storedLinkDomain(normalizeDomain(new URL(url).hostname));
@@ -624,18 +540,8 @@ type LinkCandidate = { url: string; today: number; yesterday: number };
 type StoredLink = { url: string; domain: string; max_score: number; max_score_at: string; review: number | null };
 type ScoredLink = ScoredRow & { domain: string; language: string | null };
 
-// The window's links with today's and yesterday's accounts, every one with LINK_THRESHOLD or more today and a
-// qualifying copy (by the SQL rule; roundLinks then requires a presentable one), the most first (ties by URL),
-// TREND_LINK_CANDIDATES at most. Each copy's link is grouped by its representative `rep`, the link's oldest public copy
-// from yesterday on (one seek of the public link index), so no stage joins on a URL and the sorters hold ids. Only ids
-// and trigger-bounded URLs are materialized; times are projected (isoTimeSql) at the row read. SQLite holds at most:
-// `w` TREND_WINDOW ids; `o` as many copies of an id and its representative's (the bound below also counts a URL of
-// CARD_URL_LIMIT bytes each, conservatively); `ob` TREND_LINK_BOOSTS rows of three ids; `g`'s GROUP BY sorter
-// TREND_WINDOW + TREND_LINK_BOOSTS rows of two ids and a 24-byte time, and its two count(DISTINCT) B-trees as many ids
-// each; `q` TREND_LINK_GROUPS rows of a URL, two counts and an id, and the final ORDER BY sorter as many of a URL and
-// two counts. With record and page overhead, all live at once, that is 39,406,256 bytes, within half of a Durable
-// Object's memory (test/trend-links-round.test.ts, "SQLite’s working memory"; workerd reports no SQLite memory
-// high-water, so the bound is derived; docs/threat-model.md RES-7).
+// RES-7. workerd reports no SQLite memory high-water, so SQLite's working memory is bounded by derivation
+// (docs/threat-model.md, test/trend-links-round.test.ts).
 export function linkCandidates(db: Db, now: number): LinkCandidate[] {
   const since = idOf(now - (now % DAY_MS) - DAY_MS);
   const boosts = (outer: string) => `x.reblog_of_id IS NOT NULL AND x.visibility = 'public' AND x.id >= ?1
@@ -694,14 +600,8 @@ const LINK_TABLE: TrendTable<ScoredLink> = {
   values: (t) => [t.domain, t.language],
 };
 
-// The links scored again (Trends::Links#refresh): the candidates with their reviews (one statement), and the stored
-// rows that still have a qualifying copy (a stored link without one is excluded before the pools fill, and the write
-// deletes it); a stored link that is not a candidate scores with nothing observed. Allowed: the link's review, else
-// its publisher's, else not.
+// Trends::Links#refresh
 function roundLinks(db: Db, now: number): number {
-  // The copy each link shows (presentableCopyLanguage, the list's rule), read once per URL; a link without one is
-  // excluded before the pools, its language that copy's. Only the language is kept: the copies' rows are dropped once
-  // the choice is made.
   const shown = new Map<string, { language: string | null } | null>();
   const shownOf = (url: string) => {
     if (!shown.has(url)) {
@@ -771,9 +671,6 @@ function roundLinks(db: Db, now: number): number {
   return kept.length;
 }
 
-// One round at `now`: with trends off, the three trend tables emptied; otherwise the hashtags, then the statuses,
-// scored again from the stored statuses, then the links, each kept within its pools, in one transaction. The reads
-// are metered against TREND_ROW_CAPS.round.
 export const trendsRound = writeOperation<{ now: number }, { tags: number; statuses: number; links: number }>(
   (db, { now }) => {
     const settings = trendSettings(db);
@@ -794,9 +691,6 @@ export const trendsRound = writeOperation<{ now: number }, { tags: number; statu
 
 // ---- The lists (GET /api/v1/trends/tags and /statuses, mastodon/trends.ts)
 
-// The text of a stored name, or null when it is not representable: its bytes are not well-formed UTF-8, or it is not
-// its own normalized form within the name rule (reviewName), so a review or a history by the presented name would name
-// another key. The round never admits such a name and drops a stored row of one (an import's).
 function nameOf(hex: string): string | null {
   let name: string;
   try {
@@ -807,16 +701,14 @@ function nameOf(hex: string): string | null {
   return reviewName(name) === name ? name : null;
 }
 
-// The listed hashtags (score of TAG_DECAY_THRESHOLD or more) that are allowed now, the top TREND_ALLOWED_ROWS by score
-// (ties by name) before the page is cut from them, so the list ends at the same place for every page.
+// Cut from the top TREND_ALLOWED_ROWS, so the list ends at the same place for every page.
 const LISTED_TAGS = `SELECT t.name, t.score FROM trend_tags t INDEXED BY trend_tags_listed
 	WHERE t.score >= ${TAG_DECAY_THRESHOLD} AND ${trendAllowedTagSql("t", "?1")}
 	ORDER BY t.score DESC, t.name LIMIT ${TREND_ALLOWED_ROWS}`;
 
 export type TrendPage<T> = { items: T[]; read: number };
 
-// GET /api/v1/trends/tags (Api::V1::Trends::TagsController): the allowed trending hashtags, the same for everyone,
-// each with its trends history; `read` is the rows the page read toward its limit.
+// Api::V1::Trends::TagsController
 export const trendingTags = optionalUserReadOperation<
   { offset: number; limit: number; now: number; present: PresentInput },
   TrendPage<Tag>
@@ -835,8 +727,7 @@ export const trendingTags = optionalUserReadOperation<
   return { items: presentTags(db, names, viewer.accountId, present, now, TREND_HISTORY_ROWS), read: rows.length };
 });
 
-// The allowed trending statuses: each author's top-scoring rows (StatusTrend.allowed, the maximum taken before
-// allowance), allowed and trendable now, the top TREND_ALLOWED_ROWS by score (ties by id, newest first).
+// StatusTrend.allowed
 const LISTED_STATUSES = `SELECT t.status_id, t.score FROM trend_statuses t CROSS JOIN statuses e ON e.id = t.status_id
 	WHERE t.score = (SELECT max(x.score) FROM trend_statuses x INDEXED BY trend_statuses_account
 			WHERE x.account_id = t.account_id)
@@ -845,10 +736,7 @@ const LISTED_STATUSES = `SELECT t.status_id, t.score FROM trend_statuses t CROSS
 
 export type TrendStatusPage = { items: Status[]; read: number; consumed: number; cut: boolean };
 
-// GET /api/v1/trends/statuses (Api::V1::Trends::StatusesController): of the allowed trending statuses, those the list
-// rule passes for the viewer (R8; R2 with no viewer), `language` first, then by score; within
-// STATUS_ARRAY_ANSWER_BYTES, the first status always admitted (RES-3). `consumed` is how many of the ids read the
-// answer took, so a page cut by its bytes continues after its last status.
+// Api::V1::Trends::StatusesController; R8, R2, RES-3.
 export const trendingStatuses = optionalUserReadOperation<
   { offset: number; limit: number; language: string; now: number; present: PresentInput },
   TrendStatusPage
@@ -885,30 +773,23 @@ export const trendingStatuses = optionalUserReadOperation<
   return { items: admitted.items, read: ids.length, consumed: admitted.consumed, cut: admitted.cut };
 });
 
-// The listed links (score of LINK_DECAY_THRESHOLD or more) allowed now, the top TREND_ALLOWED_ROWS by score (ties by
-// URL) before the page is cut from them.
 const LISTED_LINKS = `SELECT t.url, t.score, t.language FROM trend_links t INDEXED BY ${TREND_LINKS_LISTED_INDEX}
 	WHERE t.score >= ${LINK_DECAY_THRESHOLD} AND ${trendAllowedLinkSql("t")}
 	ORDER BY t.score DESC, t.url LIMIT ${TREND_ALLOWED_ROWS}`;
 
-// A qualifying copy as the presenter reads a card (status-rows.ts CARD_COLUMN_MAP, each column within its bound), its
-// url the final URL (the link's identity): the status's own posted link is not the link that trends.
+// The status's own posted link is not the link that trends.
 const TREND_CARD_COLUMNS = {
   ...CARD_COLUMN_MAP,
   status_id: "c.status_id",
   url: `CASE WHEN typeof(c.final_url) = 'text' THEN ${byteBoundSql("c.final_url", CARD_URL_LIMIT)} END`,
 } as const satisfies ColumnMap;
 
-// A link as listed (REST::Trends::LinkSerializer): its qualifying copy's card, then its history.
+// REST::Trends::LinkSerializer
 export type TrendLink = PreviewCard & { history: TagHistory[] };
 
-// The texts a copy must present non-blank as decoded (presentedCardText) for a link to show it.
 const SHOWN_TEXTS = ["title", "description", "provider_name"] as const;
 type ShownTexts = { [K in (typeof SHOWN_TEXTS)[number]]: string | null };
 
-// The copy the link `url` shows, of its qualifying copies (qualifyingCopySql: at most TREND_LINK_COPIES, newest first,
-// one statement read with `columns` of `c`, and `join`): the first whose title, description and provider name present
-// non-blank as decoded; else none. The round and the list choose by this one rule.
 function presentable<T extends ShownTexts>(db: Db, url: string, columns: ColumnMap, join = ""): T | undefined {
   return db
     .all<T>(
@@ -920,8 +801,6 @@ function presentable<T extends ShownTexts>(db: Db, url: string, columns: ColumnM
     .find((copy) => SHOWN_TEXTS.every((text) => !railsBlank(presentedCardText(copy[text], CARD_TEXTS[text]))));
 }
 
-// What the round reads of each copy to choose (presentable) and store its language: its id, the three texts and its
-// language, each within its read bound (CARD_COLUMN_MAP).
 const COPY_CHOICE_COLUMNS = {
   status_id: "c.status_id",
   title: CARD_COLUMN_MAP.title,
@@ -934,9 +813,8 @@ function presentableCopyLanguage(db: Db, url: string): (ShownTexts & { language:
   return presentable(db, url, COPY_CHOICE_COLUMNS);
 }
 
-// The card the link `url` shows now, by the round's rule over its copies as they are at the read. Copies that changed
-// since the round (a copy deleted or fetched again) may make it another copy than the one whose language the round
-// stored and the list ordered by, until the next round.
+// Copies that changed since the round may make this another copy than the one whose language the round stored, until
+// the next round.
 function presentableCopy(db: Db, url: string): CardRow | undefined {
   return presentable<CardRow>(
     db,
@@ -946,19 +824,13 @@ function presentableCopy(db: Db, url: string): CardRow | undefined {
   );
 }
 
-// The link `url` as listed, or null without a presentable qualifying copy now: its card, for the viewer `viewerId`
-// (missing_attribution: presentCard), and its history.
 function presentTrendLink(db: Db, url: string, origin: string, now: number, viewerId: string | null): TrendLink | null {
   const card = presentableCopy(db, url);
   const presented = presentCard({ visibility: "public" }, card, origin, viewerId);
   return presented === null ? null : { ...presented, history: linkHistory(db, url, now) };
 }
 
-// Seven days of a link's uses and distinct accounts, today (UTC) first, as Mastodon's Trends::History (VIS-12):
-// its newest LINK_HISTORY_ORIGINALS public copies of the 7 days (raw, by the public link index), at most
-// LINK_HISTORY_BOOSTS_PER_STATUS public boosts of each (raw, by the public boost index) and the newest
-// LINK_HISTORY_BOOSTS of those, then the rule: a plain public original of an available author, a boost by an
-// available booster; days from published_at (isoTimeSql). At most 400 contributions and 600 status seeks.
+// Mastodon's Trends::History (VIS-12).
 export function linkHistory(db: Db, url: string, now: number): TagHistory[] {
   const today = now - (now % DAY_MS);
   const since = idOf(today - 6 * DAY_MS);
@@ -993,10 +865,7 @@ export function linkHistory(db: Db, url: string, now: number): TagHistory[] {
   return historyDays(days, today);
 }
 
-// GET /api/v1/trends/links (Api::V1::Trends::LinksController): the allowed trending links, `language` first, then by
-// score, the same for everyone, each its qualifying copy's card (R41, missing_attribution for a signed-in viewer) with
-// its history; `read` is the rows the page read toward its limit, a row without a qualifying copy now among them
-// (skipped).
+// Api::V1::Trends::LinksController; R41.
 export const trendingLinks = optionalUserReadOperation<
   { offset: number; limit: number; language: string; now: number; present: PresentInput },
   TrendPage<TrendLink>
@@ -1016,13 +885,10 @@ export const trendingLinks = optionalUserReadOperation<
 });
 
 // ---- The Access admin (app/admin.ts /admin/trends, `kopje-admin trends`): every read and write checks the admin in
-// its transaction (AUTH-5); each review is logged (moderation-log.ts, Tag, Status and Account targets).
+// its transaction (AUTH-5).
 
 export const ADMIN_TREND_TAGS_LIMIT = 20;
 export const ADMIN_TREND_STATUSES_LIMIT = 40;
-// An admin status's excerpt: the plain text of its content's first EXCERPT_SOURCE bytes, cut at EXCERPT_UNITS code
-// units; a domain shown at most DOMAIN_BYTES bytes (a DNS name is at most 253) and a username USERNAME_LIMIT bytes,
-// each cut on bytes (byteCut).
 const EXCERPT_SOURCE = 4000;
 export const EXCERPT_UNITS = 200;
 
@@ -1080,7 +946,6 @@ function adminTag(db: Db, row: TagReviewRow, name: string, settings: TrendSettin
 const TAG_REVIEW_COLUMNS = `(SELECT r.trendable FROM tag_trend_reviews r WHERE r.name = t.name) AS trendable,
 	(SELECT r.reviewed_at FROM tag_trend_reviews r WHERE r.name = t.name) AS reviewed_at`;
 
-// GET /admin/trends/tags: every listed stored hashtag (score of TAG_DECAY_THRESHOLD or more), allowed or not, by score.
 export const adminTrendTags = readOperation.atStoreTime("now")<
   { authority: ImportAuthority; offset: number; limit: number; now: number; origin: string },
   { ok: true; tags: AdminTrendTag[]; settings: TrendSettings } | TrendRefusal
@@ -1117,8 +982,7 @@ type StatusReviewRow = {
   content: string;
 };
 
-// Every variable field through its bounded projection (RES-3): the stored URL bound, the 24-byte ISO time, a
-// supported language, the username's and the domain's bounds, the content's first EXCERPT_SOURCE bytes.
+// RES-3
 const ADMIN_STATUS_COLUMNS = `t.status_id AS id, ${statusUrlSql("s.url")} AS url, s.account_id,
 	${byteCut(usernameSql("a.username"), USERNAME_LIMIT)} AS username, ${byteCut("a.domain", DOMAIN_BYTES)} AS domain,
 	${isoTimeSql("s.published_at")} AS published_at,
@@ -1153,7 +1017,6 @@ function adminStatusRows(db: Db, where: string, tail: string, ...params: SqlStor
   );
 }
 
-// GET /admin/trends/statuses: every stored status, allowed or not, by score.
 export const adminTrendStatuses = readOperation<
   { authority: ImportAuthority; offset: number; limit: number },
   { ok: true; statuses: AdminTrendStatus[]; settings: TrendSettings } | TrendRefusal
@@ -1173,7 +1036,7 @@ export const adminTrendStatuses = readOperation<
   return { ok: true, statuses: rows.map((row) => adminStatus(row, settings)), settings };
 });
 
-// The name of a hashtag review: a hashtag name (Tag::HASHTAG_NAME_RE), normalized, within the stored name rule.
+// Tag::HASHTAG_NAME_RE
 function reviewName(raw: string): string | null {
   const name = tagName(raw);
   if (name === null || [...name].length > TREND_TAG_NAME_LENGTH) {
@@ -1184,8 +1047,7 @@ function reviewName(raw: string): string | null {
   return bytes <= TREND_TAG_NAME_BYTES && ascii ? name : null;
 }
 
-// POST /admin/trends/tags/:action {name} (Admin::Trends::TagsController#approve, #reject): the hashtag's decision,
-// which takes effect at once; a new one is refused at MAX_TREND_REVIEWS.
+// Admin::Trends::TagsController#approve, #reject
 export const reviewTrendTag = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; name: string; trendable: boolean; now: number; origin: string },
   { ok: true; tag: AdminTrendTag } | TrendRefusal
@@ -1211,8 +1073,7 @@ export const reviewTrendTag = writeOperation.atStoreTime("now")<
   return { ok: true, tag: adminTag(db, row, name, trendSettings(db), origin, now) };
 });
 
-// POST /admin/trends/statuses/:id/:action {author?} (Admin::Trends::StatusesController#approve, #reject): the status's
-// decision, or with `author` its author's (Account#trendable, for every status of theirs without one of its own).
+// Admin::Trends::StatusesController#approve, #reject; Account#trendable.
 export const reviewTrendStatus = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; trendable: boolean; author: boolean; now: number },
   { ok: true; id: string; trendable: boolean; status: AdminTrendStatus | null } | TrendRefusal
@@ -1237,8 +1098,6 @@ export const reviewTrendStatus = writeOperation.atStoreTime("now")<
   return { ok: true, id, trendable, status: row === undefined ? null : adminStatus(row, trendSettings(db)) };
 });
 
-// A local status's hide (statuses.ts deleteStatus): its trend row and its review go at once, so neither a trends list
-// nor the admin's statuses show it while its removal runs. Two rows at most, each by key.
 export function forgetStatusTrend(db: Db, statusId: string): void {
   db.run("DELETE FROM trend_statuses WHERE status_id = ?", statusId);
   db.run("DELETE FROM status_trend_reviews WHERE status_id = ?", statusId);
@@ -1247,7 +1106,7 @@ export function forgetStatusTrend(db: Db, statusId: string): void {
 export const ADMIN_TREND_LINKS_LIMIT = 20;
 export const ADMIN_TREND_PUBLISHERS_LIMIT = 100;
 
-// A publisher's review (PreviewCardProvider): a domain, its decision and its time.
+// PreviewCardProvider
 export type AdminTrendPublisher = { domain: string; trendable: boolean; reviewed_at: string };
 
 export type AdminTrendLink = {
@@ -1269,9 +1128,6 @@ type PublisherRow = { domain: string; trendable: number; reviewed_at: string };
 const publisherOf = (row: PublisherRow | undefined): AdminTrendPublisher | null =>
   row === undefined ? null : { domain: row.domain, trendable: row.trendable === 1, reviewed_at: row.reviewed_at };
 
-// The link `url` as the Access admin sees it: its stored score (0 when it is not stored), domain and language, its
-// presentable qualifying copy's title and provider name ('' without one), its own review and the publisher review that
-// decides its domain. Each value bounded as stored (0071_link_trends' triggers; the card texts by presentedCardText).
 function adminLink(db: Db, row: { url: string; domain: string | null; score: number }, now: number): AdminTrendLink {
   const copy = presentableCopy(db, row.url);
   const own = db.first<{ trendable: number; reviewed_at: string }>(
@@ -1299,7 +1155,6 @@ function adminLink(db: Db, row: { url: string; domain: string | null; score: num
   };
 }
 
-// GET /admin/trends/links: every listed stored link (score of LINK_DECAY_THRESHOLD or more), allowed or not, by score.
 export const adminTrendLinks = readOperation.atStoreTime("now")<
   { authority: ImportAuthority; offset: number; limit: number; now: number },
   { ok: true; links: AdminTrendLink[]; settings: TrendSettings } | TrendRefusal
@@ -1317,7 +1172,6 @@ export const adminTrendLinks = readOperation.atStoreTime("now")<
   return { ok: true, links: rows.map((row) => adminLink(db, row, now)), settings: trendSettings(db) };
 });
 
-// GET /admin/trends/publishers: every publisher review, by domain.
 export const adminTrendPublishers = readOperation<
   { authority: ImportAuthority; offset: number; limit: number },
   { ok: true; publishers: AdminTrendPublisher[] } | TrendRefusal
@@ -1334,7 +1188,6 @@ export const adminTrendPublishers = readOperation<
   return { ok: true, publishers: rows.map((row) => publisherOf(row)!) };
 });
 
-// Each review table's key column, and what its refusal at MAX_TREND_REVIEWS says is kept.
 const REVIEW_TABLES = {
   tag_trend_reviews: { column: "name", kept: "hashtag reviews" },
   status_trend_reviews: { column: "status_id", kept: "reviews of each kind" },
@@ -1343,7 +1196,7 @@ const REVIEW_TABLES = {
   link_provider_reviews: { column: "domain", kept: "reviews of each kind" },
 } as const;
 
-// A review written: upserted, a new key refused at MAX_TREND_REVIEWS, at once (no e-mail, MD-5).
+// MD-5
 function writeReview(
   db: Db,
   table: keyof typeof REVIEW_TABLES,
@@ -1368,11 +1221,8 @@ function writeReview(
 
 const ENCODER = new TextEncoder();
 
-// POST /admin/trends/links/:action {url, publisher?} (Admin::Trends::LinksController#approve, #reject; with
-// `publisher`, Trends::PreviewCardBatch's provider actions): the link's decision, or the decision of its publisher
-// (the review that decides its domain now, else one for its domain), which also deletes the link's own review
-// (preview_card_batch.rb:28-59). A URL past the card URL rule is invalid-link, one with no public attached copy
-// link-not-found (one seek of the public link index).
+// Admin::Trends::LinksController#approve, #reject; Trends::PreviewCardBatch's provider actions
+// (preview_card_batch.rb:28-59).
 export const reviewTrendLink = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; url: string; trendable: boolean; publisher: boolean; now: number },
   { ok: true; link: AdminTrendLink } | TrendRefusal
@@ -1423,9 +1273,7 @@ export const reviewTrendLink = writeOperation.atStoreTime("now")<
   return { ok: true, link: adminLink(db, { url, domain, score: 0, ...stored }, now) };
 });
 
-// POST /admin/trends/publishers/:action {domain} (Admin::Trends::Links::PreviewCardProvidersController#approve,
-// #reject): the publisher's decision, for the domain and its subdomains without a nearer one. The domain as
-// blockedDomain normalizes it, within the stored rule, else invalid-domain.
+// Admin::Trends::Links::PreviewCardProvidersController#approve, #reject
 export const reviewTrendPublisher = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; domain: string; trendable: boolean; now: number },
   { ok: true; publisher: AdminTrendPublisher } | TrendRefusal

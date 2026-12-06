@@ -3,22 +3,13 @@ import type { ImportAuthority } from "../platform/store-admin";
 import type { Admin } from "./auth";
 import { readOperation } from "./operation";
 
-// The moderation log (migration 0029_admin_reports, VIS-29): one row per admin write, written in the write's
-// transaction, so a write is never without its row. The OAuth admin's writes through the Mastodon admin API name its
-// account and the client it acted through, as Mastodon's Admin::ActionLog names the account (AccountableConcern
-// #log_action); the Access admin's recovery operations name the Access identity. Targets are named by type and id,
-// without foreign keys, so a row outlives what it names.
-//
-// The log keeps the newest MODERATION_LOG_KEEP rows: each insert deletes at most MODERATION_LOG_PRUNE of the rows below
-// that window, oldest first, so an insert's work is bounded and the log never grows past the window by more than what
-// earlier inserts left (none: each insert adds one row and may remove ten). It is read only through the Access-gated
-// GET /admin/moderation-log (`kopje-admin moderation-log`), newest first.
+// The moderation log (VIS-29), one row per admin write in its transaction, as Admin::ActionLog. Targets have no foreign
+// keys, so a row outlives what it names. Each insert prunes a bounded number of old rows, so the log stays in its
+// window.
 
 export const MODERATION_LOG_KEEP = 10_000;
 export const MODERATION_LOG_PRUNE = 10;
 
-// Who wrote: the OAuth admin through an admin route, or the Access admin through /admin (checked by the operation,
-// accessAdminRefusal).
 export type ModerationActor = Admin | Extract<ImportAuthority, { kind: "access" }>;
 
 export type ModerationTarget = {
@@ -38,8 +29,7 @@ export type ModerationTarget = {
   id: string;
 };
 
-// Logs one admin write; returns its row's id as decimal TEXT (DATA-6), which is never given twice (0029_admin_reports),
-// so it orders the writes (the report fence, reports.ts resolveSuspensionReports).
+// Never given twice, so it orders the writes (the report fence, reports.ts resolveSuspensionReports; DATA-6).
 export function logAction(
   db: Db,
   actor: ModerationActor,
@@ -85,7 +75,6 @@ export type ModerationLogEntry = {
 const MODERATION_LOG_PAGE = 50;
 const MAX_MODERATION_LOG_PAGE = 200;
 
-// A page of the log, newest first, below `before` (a row id) when given; `next` continues it.
 export const moderationLog = readOperation<
   { before?: string; limit?: number },
   { entries: ModerationLogEntry[]; next: string | null }

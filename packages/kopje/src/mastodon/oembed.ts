@@ -5,10 +5,8 @@ import { rubyToI } from "../platform/ruby-to-i";
 import { type ApiHandler, present, storeCall } from "./context";
 import { recordNotFound } from "./errors";
 
-// oEmbed (Mastodon 4.5's Api::OEmbedController and OEmbedSerializer): a status of this instance as a `rich` embed, an
-// iframe of its embed page (/@username/:id/embed, app/public-pages.tsx) that /assets/embed.js puts in place of the
-// quote. The Store finds the status and applies the status page's rule (domain/web-pages/status.ts, VIS-4); no token is
-// read.
+// Mastodon 4.5's Api::OEmbedController and OEmbedSerializer: a status of this instance as a `rich` embed of its embed
+// page, under the status page's rule (VIS-4).
 
 // OEmbedSerializer::DEFAULT_WIDTH
 const DEFAULT_WIDTH = 400;
@@ -26,8 +24,7 @@ const STYLES = {
   divView: "font-weight: 500;",
 };
 
-// GET /api/oembed: `url` names the status; `maxwidth` and `maxheight` become `width` and `height`.
-// Each is Rails' params[name]: the last value the query gives.
+// Each parameter is Rails' params[name]: the last value the query gives.
 export const oembed: ApiHandler = async (c, deps) => {
   const url = c.req.queries("url")?.at(-1) ?? "";
   const found = await storeCall(c, deps, (s, b) => s.embeddedStatus(b, { url, present: present(c), now: deps.now() }));
@@ -47,15 +44,14 @@ export const oembed: ApiHandler = async (c, deps) => {
     provider_url: `https://${domain}/`,
     cache_age: CACHE_AGE,
     html: embedHtml(status, domain),
-    // OEmbedSerializer#width and #height: Ruby's to_i of the parameter; a blank maxheight (Rails' blank?, U+0085 among
-    // its spaces and U+FEFF not) is no height.
+    // OEmbedSerializer#width and #height: Ruby's to_i; a blank maxheight (Rails' blank?: U+0085 is a space, U+FEFF not)
+    // is no height.
     width: rubyToI(c.req.queries("maxwidth")?.at(-1) ?? String(DEFAULT_WIDTH)),
     height: maxheight === undefined || railsBlank(maxheight) ? null : rubyToI(maxheight),
   });
 };
 
-// OEmbedSerializer#html, with every value escaped. The quote links to the status and names the embed page, which
-// embed.js loads in an iframe; `data-allowed-prefixes` keeps the script to this instance's pages.
+// OEmbedSerializer#html, every value escaped; `data-allowed-prefixes` keeps embed.js to this instance's pages.
 export function embedHtml(status: Status, domain: string): string {
   const root = `https://${domain}/`;
   const path = `@${status.account.username}/${status.id}`;

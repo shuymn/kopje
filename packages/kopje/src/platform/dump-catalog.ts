@@ -16,11 +16,10 @@ export const STATE_TABLE = "kopje_state";
 export const DUMPED_STATE = ["last_local_id", "profile_updates"] as const;
 export const SEQUENCE_TABLE = "sqlite_sequence";
 
-// The local accounts whose avatar or header a cutover conversion changed (`convert --images`): a JSON array of account
-// ids, which publication announces with an Update each and then deletes (domain/actor-update.ts). Only a converted dump
-// holds it, so a Store dumped after publication never does. Publication records them all in one transaction, so the
-// list holds distinct ids and at most MAX_PROFILE_UPDATES of them, far above the local accounts of the single-user or
-// small instance Kopje is for (the converter stops above it: cli/lib/cutover/convert.js).
+// The local accounts whose avatar or header a cutover conversion changed: a JSON array of account ids, which
+// publication announces with an Update each, in one transaction, and then deletes. Only a converted dump holds it.
+// MAX_PROFILE_UPDATES bounds that transaction, far above the local accounts of the small instance Kopje is for; the
+// converter (cli/lib/cutover/convert.js) refuses more.
 export const PROFILE_UPDATES = "profile_updates";
 export const MAX_PROFILE_UPDATES = 100;
 

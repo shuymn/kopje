@@ -13,11 +13,9 @@ import { generateRsaKeyPair, type KeyGen } from "../security/key-wrap";
 import { createKeyring, type RequestSigning, type Signer } from "../security/keyring";
 import { pushRound } from "./push";
 
-// The Worker's side of delivery (domain/deliveries.ts has the Store's). A round claims a bounded batch of due lane
-// heads, POSTs them concurrently, and settles each with the lease token of its claim. The Queue only rings: a
-// doorbell starts a round, and the round rings once more for the earliest work the Store reports due (nextDueAt):
-// at once for a promoted lane head or an intent still expanding, later for a retry or a lease deadline. The cron
-// rings every 5 minutes for anything a lost doorbell left behind. There is no DLQ: what fails for good is a gave_up
+// The Worker's side of delivery (domain/deliveries.ts has the Store's): a round claims a bounded batch of due lane
+// heads, POSTs them concurrently, and rings once more for the earliest work the Store reports due. The Queue only
+// rings, and the cron rings every 5 minutes for anything a lost doorbell left behind; what fails for good is a gave_up
 // row in the Store.
 
 export type DeliveryDeps = {
@@ -25,17 +23,13 @@ export type DeliveryDeps = {
   store: StoreResolver;
   now: () => number;
   fetch: typeof fetch;
-  // The delivery sink's host check (federation/loader.ts resolveDeliveryHost by default).
   resolveHost?: (url: URL) => Promise<HostResolution>;
   timeoutMs?: number;
-  // A fresh lease token per claim.
   leaseToken?: () => string;
-  // Generates the instance actor's key if a Flag needs it before anything else has (default: RSA 4096).
   keygen?: KeyGen;
 };
 
-// settled: each claimed row's completion, or 'dropped' when its confirmation refused it (VIS-30); a row whose
-// confirmation found its lease gone, or did not reach the Store, settles nothing here.
+// 'dropped' when its confirmation refused it (VIS-30).
 export type RoundResult = { claimed: number; settled: (Completion["status"] | "dropped")[]; nextDueAt: number | null };
 
 type Dropped = { status: "dropped"; nextDueAt: number | null };
@@ -58,10 +52,8 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
   const config = readConfig(env);
   const kek = config.ok ? userKek(config.config) : "";
   const keyring = createKeyring(kek);
-  // Each signer's key is unwrapped once for this round and dropped with it (DATA-1). An activity is signed by the
-  // lane's account, its author or the booster forwarding a remote author's Delete; only one recorded as the instance
-  // actor's (a report's Flag) is signed by the instance key (DATA-7), loaded through instanceActorKey, which creates it
-  // if no fetch or /actor request has yet.
+  // Each signer's key is unwrapped once for this round and dropped with it (DATA-1); only an activity recorded as the
+  // instance actor's (a report's Flag) is signed by the instance key (DATA-7).
   const instanceKey = async (actorUri: string): Promise<DeliverySigner> => {
     const key = decodeKey(
       await instanceActorKey((call) => callStore(() => call(store)), build, kek, deps.keygen ?? generateRsaKeyPair),
@@ -93,7 +85,6 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
     }
     return signer;
   };
-  // Every signer is a local actor or the instance actor, on the instance's origin.
   const origin = new URL(Object.values(claim.signers)[0]?.actorUri ?? claim.instanceActor ?? "https://invalid.").origin;
   const post: PostDeps = {
     fetch: deps.fetch,
@@ -106,11 +97,8 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
   const settled = await Promise.all(
     claim.deliveries.map(async (delivery): Promise<Completion | Dropped | null> => {
       let withheld: Dropped | "stale" | "unconfirmed" | null = null;
-      // Key loading counts against the delivery's budget like the DNS check and the POST. After it, and after the
-      // host check, the Store confirms the row under its lease and hands over the body to sign and send (VIS-30,
-      // confirmDelivery): nothing is sent unless it does. The RFC 9421 retry of a POST answered 400 or 401, and the
-      // reference form after a 413 (`form: "reference"`), are confirmed again the same way, and send the body that
-      // confirmation returns. A copy the Store finds without a reference form at that moment keeps the 413.
+      // VIS-30: nothing is sent unless the Store confirms the row under its lease, after the host check; the RFC 9421
+      // retry and the reference form after a 413 are confirmed again the same way.
       let referable = false;
       const confirmed = async (method: keyof RequestSigning, form?: "reference") => {
         const signer = await signerOf(delivery.signer);
@@ -129,7 +117,6 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
               }),
           );
         } catch (error) {
-          // The lease expires and the row is claimed again.
           console.error({ event: "kopje.delivery.confirm.failed", delivery: delivery.id, ...errorFields(error) });
           withheld = "unconfirmed";
           return null;
@@ -141,7 +128,6 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
           withheld = confirmation.status === "stale" ? "stale" : confirmation;
           return null;
         }
-        // A reference's confirmation answers true, and comes after the only read of it (ready).
         referable = confirmation.referable;
         const body = confirmation.body;
         const sign = signer[method];
@@ -180,8 +166,7 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
   if (gaveUp > 0) {
     console.warn({ event: "kopje.delivery.gave_up", count: gaveUp });
   }
-  // Each answer saw the Store at its own moment; the earliest is never later than the work really due. A lost
-  // completion leaves its row leased, which the claim's answer covers.
+  // The earliest answer is never later than the work really due.
   const due = [
     ...completions.map((c) => c.nextDueAt),
     ...(completions.length < settled.length ? [claim.nextDueAt] : []),
@@ -193,9 +178,8 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
   };
 }
 
-// Handles the doorbells of one Queue batch: however many arrived, one round runs (RES-6: work per invocation is one
-// claim), with one round of Web Push beside it (jobs/push.ts). In maintenance nothing is claimed and nothing is
-// counted (RES-5); the cron resumes afterwards.
+// One round however many doorbells arrived (RES-6), with one round of Web Push beside it; in maintenance nothing is
+// claimed or counted (RES-5).
 export async function handleDoorbells(messages: readonly Message[], env: Env, deps: DeliveryDeps): Promise<void> {
   if (envInMaintenance(env)) {
     ackAll(messages);
@@ -217,8 +201,7 @@ export async function handleDoorbells(messages: readonly Message[], env: Env, de
   ackAll(messages);
 }
 
-// A round's nextDueAt, or null when it failed. Leases are already taken or not; either way the cron resumes, so the
-// doorbell is acked: a retry would only repeat it.
+// The doorbell is acked whatever happened: the cron resumes, and a retry would only repeat it.
 async function nextDueOf(round: () => Promise<{ nextDueAt: number | null }>, event: string): Promise<number | null> {
   try {
     return (await round()).nextDueAt;
@@ -236,7 +219,6 @@ function ackAll(messages: readonly Message[]): void {
   }
 }
 
-// The 5-minute cron: sweeps expired given-up rows and rings the doorbell. A no-op in maintenance.
 export async function scheduledDeliveries(env: Env, deps: DeliveryDeps): Promise<void> {
   if (envInMaintenance(env)) {
     return;

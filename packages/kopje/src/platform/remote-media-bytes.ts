@@ -16,8 +16,7 @@ import {
   webpSize,
 } from "./image-bytes";
 
-// The bytes of remote media (NET-3 in docs/threat-model.md), judged without decoding a pixel or transforming
-// anything (NET-3: the Worker decodes no image):
+// The bytes of remote media, judged without decoding a pixel or transforming anything (NET-3):
 //   - verifyRemoteImage: an image's type by its signature (the remote Content-Type is never read), a full walk of its
 //     container, the pixel limit read from its headers, a non-identity orientation refused, and its metadata stripped
 //     losslessly in place, the output checked again by remoteImageMetadata;
@@ -27,10 +26,8 @@ import {
 // Every walk reads lengths and tags only and visits each byte a bounded number of times, so its work is linear in its
 // input (RES-2), and no output is larger than its input.
 
-// The most pixels a remote image may hold, as its headers state them (a GIF's logical screen and each of its frames, an
-// AVIF's every ispe, and the size verifyRemoteImage reads for any type): 16,777,216 (4096×4096), Mastodon's limit
-// through v4.1 and Kopje's own for remote files, which a remote server chose and the media rounds cache within their
-// own budgets. Nothing advertises it, and local uploads have their own (IMAGE_MATRIX_LIMIT, platform/images.ts).
+// The most pixels a remote image may hold, as its headers state them (a GIF's screen and each frame, an AVIF's every
+// ispe): Mastodon's limit through v4.1, Kopje's own for remote files. Local uploads have IMAGE_MATRIX_LIMIT.
 export const REMOTE_IMAGE_MATRIX_LIMIT = 16_777_216;
 
 // How much of a streamed file is read before its category is decided.
@@ -43,11 +40,8 @@ export type RemoteFileKind = "avatar" | "header" | "emoji" | "thumbnail" | "atta
 const KiB = 1024;
 const MiB = 1024 * KiB;
 
-// The largest file and still a kind takes in a category, in bytes (each cap less one: files are less than the cap),
-// or null when it takes none: avatars and headers less than 2 MiB with a still less than 2 MiB, emoji less than 256 KiB
-// with a still less than 256 KiB, thumbnails less than 2 MiB with no still, attachment images less than 16 MiB with a
-// still less than 2 MiB, and video and audio attachments less than 40 MiB, streamed. The fetch keeps within them
-// (federation/remote-file.ts) and the cache reserves their sum before it (domain/remote-media.ts).
+// The largest file and still a kind takes in a category, in bytes (each cap less one: files are less than the cap), or
+// null when it takes none.
 export function remoteFileLimits(
   kind: RemoteFileKind,
   category: RemoteCategory,
@@ -731,12 +725,10 @@ function avifFacts(bytes: Uint8Array): AvifFacts {
   return { width, height, animated: false, end: bytes.length, metadata };
 }
 
-// What a remote image of `type` carries beyond its pixels and colour, as retainedMetadata judges it (MEDIA-3), for
-// every type remote media accepts: JPEG (to EOI), PNG and WebP through retainedMetadata itself, with a WebP's frame
-// data (webpFrameProblem); GIF comments, plain
-// text, application extensions other than looping and data after the trailer; AVIF Exif or mime items, and boxes,
-// items or properties outside its allowlists. A file that cannot be walked, or another type, is 'unreadable' (fail
-// closed).
+// What a remote image of `type` carries beyond its pixels and colour, as retainedMetadata judges it (MEDIA-3): JPEG,
+// PNG and WebP (with its frame data) through retainedMetadata; GIF comments, plain text, application extensions other
+// than looping and data after the trailer; AVIF Exif or mime items and anything outside its allowlists. A file that
+// cannot be walked, or another type, is 'unreadable' (fail closed).
 export function remoteImageMetadata(bytes: Uint8Array, type: string): RetainedMetadata | null {
   switch (type) {
     case "image/jpeg":
@@ -765,11 +757,9 @@ export function remoteImageMetadata(bytes: Uint8Array, type: string): RetainedMe
   }
 }
 
-// Verifies a remote image whose type must be one of `types`, in place: `bytes` is the caller's to give up (the strip
-// moves what it keeps towards the start of the same buffer, and the result is a view of it). Refused: another type
-// ('type'), a file that does not walk ('malformed'), a non-identity orientation, pixels past
-// REMOTE_IMAGE_MATRIX_LIMIT, an AVIF with Exif, mime or foreign items ('metadata'), or an output remoteImageMetadata
-// still flags ('metadata').
+// Verifies a remote image whose type must be one of `types`, in place: `bytes` is the caller's to give up, and the
+// result is a view of it. Refused: another type, a file that does not walk, a non-identity orientation, pixels past
+// REMOTE_IMAGE_MATRIX_LIMIT, or metadata the strip cannot remove or remoteImageMetadata still flags.
 export function verifyRemoteImage(
   bytes: Uint8Array,
   types: readonly ImageType[],
@@ -811,11 +801,9 @@ export function verifyRemoteImage(
   return { ok: true, type, bytes: out, width: facts.width, height: facts.height, animated: facts.animated };
 }
 
-// Images' output of `type` stripped in place as verifyRemoteImage strips a remote image (pngFacts, webpFacts), its Exif
-// dropped whatever its orientation (Images has applied the input's orientation, so a kept tag would rotate the image
-// twice): a view of the same buffer, which the caller owns (ImageCodec's encode), or null when the output does not
-// walk (a byte after its end included) or holds an unknown critical chunk or a frame with metadata, the buffer then
-// partly rewritten and to be refused. No allocation: the strip only moves kept bytes towards the start.
+// Images' output stripped in place as verifyRemoteImage strips a remote image, its Exif dropped whatever its
+// orientation (Images has applied it, so a kept tag would rotate the image twice). null when the output does not walk
+// or holds an unknown critical chunk or a frame with metadata: the buffer is then partly rewritten and to be refused.
 export function stripImageOutput(bytes: Uint8Array, type: "image/png" | "image/webp"): Uint8Array | null {
   const facts = type === "image/png" ? pngFacts(bytes, "drop") : webpFacts(bytes, "drop");
   return "refusal" in facts ? null : bytes.subarray(0, facts.end);

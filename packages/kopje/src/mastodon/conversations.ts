@@ -2,8 +2,7 @@ import { type ApiHandler, authorized, present, storeCall, userCredential, withPa
 import { recordNotFound } from "./errors";
 import { pageQuery, pageResponse } from "./pagination";
 
-// Conversations (Mastodon 4.5's Api::V1::ConversationsController); the Store does the work (domain/conversations.ts).
-// A conversation that is not the viewer's is not found.
+// Mastodon 4.5's Api::V1::ConversationsController; the Store does the work (domain/conversations.ts).
 
 // ConversationsController::LIMIT: 20 by default, and at most twice that (limit_param).
 export const conversations: ApiHandler = withParams(async (c, deps, p) => {

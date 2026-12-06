@@ -9,9 +9,7 @@ import { type ApiContext, type ApiHandler, authorized, storeCall, userCredential
 import { mastodonError, recordNotFound, validationFailed } from "./errors";
 import type { Params } from "./params";
 
-// Filters (Mastodon 4.5's Api::V2::FiltersController, Filters::KeywordsController and Filters::StatusesController, and
-// the v1 layer Api::V1::FiltersController); the Store does the work (domain/filters.ts). A filter, keyword or filter
-// status that is not the viewer's is not found.
+// Mastodon 4.5's v2 filter controllers and the v1 layer; the Store does the work (domain/filters.ts).
 
 function outcome<T>(c: ApiContext, result: FilterOutcome<T>): Response {
   switch (result.status) {
@@ -34,12 +32,11 @@ function deleted(c: ApiContext, done: boolean): Response {
   return done ? c.json({}) : recordNotFound();
 }
 
-// context[] when sent (a form's empty list included), else undefined.
 function context(p: Params): string[] | undefined {
   return p.has("context") ? p.getAll("context") : undefined;
 }
 
-// resource_params of Api::V2::FiltersController: title, expires_in, filter_action, context[] and keywords_attributes.
+// resource_params of Api::V2::FiltersController.
 function filterChanges(p: Params): FilterChanges & { keywords: KeywordAttributes[] } {
   return {
     title: p.get("title"),

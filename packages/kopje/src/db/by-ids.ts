@@ -5,8 +5,6 @@ import type { Db } from "./sql";
 // than the Store's growth scan the table written (RES-7); one statement per row seeks it.
 export type ByIds = { readonly ids: string; readonly each: string };
 
-// Runs `write` over what its selection returns with `params`, each row by its own statement; how many rows the
-// statements changed. The rows written are those an IN over the same selection writes.
 export function writeEach(db: Db, write: ByIds, ...params: SqlStorageValue[]): number {
   let written = 0;
   for (const { id } of db.all<{ id: string }>(write.ids, ...params)) {

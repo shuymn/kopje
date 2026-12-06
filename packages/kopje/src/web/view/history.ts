@@ -3,13 +3,11 @@ import { type SafeHtml, sanitizedWithEmoji } from "../safe-html";
 import { type EmojiAllowance, emojiFields, type Inline } from "./emoji";
 import { type MediaView, mediaView } from "./media";
 
-// A status's edit history as its page shows it. Pure: the read decided which versions fit (domain/web-pages/status.ts).
+// Pure: the read decided which versions fit (domain/web-pages/status.ts).
 
-// `current`: the newest version, the status as it is; `original`: the first version, shown only when no older one
-// was left out; `edited`: any other.
 type VersionLabel = "current" | "edited" | "original";
 
-// One version with its own warning, sensitive flag, media and poll choices. No `lang`: a version records no language.
+// No `lang`: a version records no language.
 export type VersionView = {
   label: VersionLabel;
   at: string;
@@ -22,8 +20,7 @@ export type VersionView = {
 
 export type HistoryView = { versions: VersionView[]; leftOut: number };
 
-// The versions newest first, each with its own emoji snapshot, charged to the page's allowance in document order
-// (the dialog follows the post): its warning, its content, then its choices. Content is sanitized at the sink (HTML-1).
+// Charged to the page's allowance in document order; content is sanitized at the sink (HTML-1).
 export function historyView(history: PageHistory, domain: string, allowance: EmojiAllowance): HistoryView {
   const last = history.versions.length - 1;
   return {

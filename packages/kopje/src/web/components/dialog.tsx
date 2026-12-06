@@ -3,12 +3,9 @@ import type { Child, FC } from "hono/jsx";
 import { useUi } from "../ui";
 import { Icon } from "./icon";
 
-// Dialogs: a modal <dialog>, rendered closed and named by its heading, opened by a button with command="show-modal" and
-// closed by its close button or Esc, with no script (the invoker commands of current browsers; no fallback for older
-// ones, docs/web-pages.md). The browser returns focus to the invoker when it closes. hono/jsx passes `command`,
-// `commandfor` and `closedby` through untyped, so these components are where their values are typed.
+// Dialogs with no script (invoker commands; no fallback for older browsers, docs/web-pages.md). hono/jsx passes
+// `command`, `commandfor` and `closedby` through untyped, so these components are where their values are typed.
 
-// The button that opens the dialog `dialog` (its id).
 export const DialogOpener: FC<{ dialog: string; class?: string; children?: Child }> = ({
   dialog,
   class: className,
@@ -19,10 +16,8 @@ export const DialogOpener: FC<{ dialog: string; class?: string; children?: Child
   </button>
 );
 
-// `focus`: where focus lands when it opens. 'heading' focuses the heading row (tabindex="-1" with autofocus), so
-// the dialog is announced by its name and no control is chosen for the reader; 'content' leaves it to an autofocus
-// inside the children (a form's field). Every dialog also closes on an outside click (closedby="any"): the most it
-// loses is a server's domain typed, and one rule for every dialog matters more (docs/web-pages.md).
+// 'heading' focuses the heading row, so the dialog is announced by its name and no control is chosen for the reader.
+// Every dialog also closes on an outside click (closedby="any"; docs/web-pages.md).
 export const Dialog: FC<{
   id: string;
   title: Child;
@@ -48,11 +43,8 @@ export const Dialog: FC<{
   );
 };
 
-// A post's further actions behind one quiet "Share" button: a popover of buttons, each opening its dialog, with no
-// script. It is a group of buttons, not an ARIA menu (no arrow keys); light dismiss, Esc and Tab work as the popover
-// gives them. The popover follows its trigger, so it is named by it and anchored to it. Its items are hidden once their
-// dialog opens, so the L1 bundle returns focus to the trigger when the dialog closes (src/client/dialogs.ts); without
-// script focus leaves the dialog.
+// A group of buttons, not an ARIA menu. Its items are hidden once their dialog opens, so the L1 bundle returns focus to
+// the trigger when the dialog closes (src/client/dialogs.ts).
 export const ActionsMenu: FC<{ id: string; children?: Child }> = ({ id, children }) => {
   const { m } = useUi();
   return (

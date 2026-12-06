@@ -25,8 +25,8 @@ const DURATION_TEXT_MAX = 52;
 export const DOCUMENT_DURATION_MAX = Number("90060999909939.999999999");
 
 // A Document's duration in seconds, or null for none: a string of DURATION_TEXT_MIN to DURATION_TEXT_MAX characters in
-// the DURATION subset, a day being 86,400 s. The whole seconds sum exactly (at most 90,060,999,909,939, below 2^53), and with the
-// fraction form one decimal string, converted to binary64 once: PT1.14S is Number("1.14"), never 1 + 0.14.
+// the DURATION subset, a day being 86,400 s. The whole seconds sum exactly (below 2^53), and with the fraction form one
+// decimal string, converted to binary64 once: PT1.14S is Number("1.14"), never 1 + 0.14.
 export function documentDuration(value: unknown): number | null {
   if (typeof value !== "string" || value.length < DURATION_TEXT_MIN || value.length > DURATION_TEXT_MAX) {
     return null;

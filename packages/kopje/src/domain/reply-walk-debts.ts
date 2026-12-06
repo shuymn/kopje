@@ -3,31 +3,19 @@ import type { Db } from "../db/sql";
 import { isoTimeSql } from "../platform/stored-bounds";
 import { DISTRIBUTABLE_SQL, removalBegunSql } from "./audience";
 
-// The rows of a context walk's scans and debts (migration 0106_reply_walk_debts; reply-walks.ts runs them). Mastodon
-// 4.7.5's FetchAllRepliesService adds a status's stored replies its collection does not list once the collection is
-// read (fetch_all_replies_service.rb:33-49), all of them at every walk, within 1,000 statuses a walk. A Kopje walk
-// holds WALK_STATUSES, so it examines a node's stored public replies REPLY_SCAN_ROWS at a time, in cyclic id order from
-// where the node's last scan ended (its cursor, shared by every walk), and records what it has no room for as debts of
-// its root, which the root's next walks take first, oldest first: a row debt for a reply a scan could not admit, a
-// collection debt for a collection reading it cut, with the place to go on from. A status holds one debt a depth (the
-// links from the owing root to it), so a status is named by at most WALK_STATUSES debts at any time.
+// A context walk's scans and debts. Mastodon 4.7.5's FetchAllRepliesService adds every stored reply its collection does
+// not list at every walk (fetch_all_replies_service.rb:33-49); a Kopje walk holds WALK_STATUSES, so it scans
+// REPLY_SCAN_ROWS at a time and records what it has no room for as debts of its root.
 
-// Rows of a node's stored public replies one scan examines at most.
 export const REPLY_SCAN_ROWS = 200;
 
-// reply_walk_debts.kind, and reply_walk_nodes.lane.
 export const [ROW_DEBT, COLLECTION_DEBT] = [0, 1];
 export const [ORDINARY, OWED, PATH] = [0, 1, 2];
 
-// A debt's key: the owing walk's epoch (reply_walks.debt_walk), the owing node's seq, the row's place in the scan's
-// window (0 for a collection debt).
 export type DebtKey = { walk: number; seq: number; pos: number };
-// Where a cut reading goes on: the page whose chain it was at (null: the collection's first chain), and the raw
-// position in that chain of the first entry it did not take.
 export type Place = { page: string | null; offset: number };
 export type Debt = { statusId: string; kind: number; place: Place; depth: number; key: DebtKey };
 
-// The epoch of a walk of `rootId` starting now: above every owed_walk the root's debts hold. One index entry.
 export function debtEpoch(db: Db, rootId: string): number {
   const row = db.first<{ owed: number }>(
     `SELECT owed_walk AS owed FROM reply_walk_debts INDEXED BY reply_walk_debts_order WHERE root_id = ?
@@ -37,7 +25,6 @@ export function debtEpoch(db: Db, rootId: string): number {
   return (row?.owed ?? 0) + 1;
 }
 
-// The root's first debt in key order after `after` (its first, with none). One index entry and its row.
 export function nextDebt(db: Db, rootId: string, after: DebtKey | null): Debt | undefined {
   type Row = {
     status_id: string;
@@ -77,8 +64,6 @@ export function nextDebt(db: Db, rootId: string, after: DebtKey | null): Debt | 
       };
 }
 
-// Whether the removal of the status has begun (removalBegunSql: withdrawn, or its account's deletion started), or it is
-// gone: no cursor or debt is written for it. Two key reads.
 export function removalBegun(db: Db, statusId: string): boolean {
   return (
     db.first(
@@ -90,12 +75,7 @@ export function removalBegun(db: Db, statusId: string): boolean {
   );
 }
 
-// Owes the status to the root at `depth` with `key`: a debt of another root at the same status and depth, which can
-// no longer be its ancestor's, is replaced (reply_walk_debts_depth); then a row debt is inserted unless the root owes
-// the status already, which keeps its key, and a collection debt is inserted, or, when the reading cut again resumed
-// from it (its key at or before `resumed`, the last debt the walk considered, for a node it applied), re-keyed with its
-// new place behind every earlier walk's; one owed again otherwise keeps its key and place (a reading from the start).
-// At most one delete and one write.
+// A debt of another root at the same status and depth can no longer be its ancestor's.
 export function owe(
   db: Db,
   rootId: string,
@@ -126,7 +106,6 @@ export function owe(
   );
 }
 
-// Deletes the root's debt of the status if it is of one of `kinds` (a payment, or a drop). One key.
 export function settle(db: Db, rootId: string, statusId: string, kinds: readonly number[]): void {
   db.run(
     `DELETE FROM reply_walk_debts WHERE root_id = ?1 AND status_id = ?2 AND kind IN (${kinds.map(() => "?").join(", ")})`,
@@ -136,10 +115,6 @@ export function settle(db: Db, rootId: string, statusId: string, kinds: readonly
   );
 }
 
-// A scan's window of the stored public replies of the status: at most REPLY_SCAN_ROWS rows of
-// statuses_public_replies, those after its cursor, then, while the allowance lasts, those from its first up to the
-// cursor, each with whether it was published at `waited` or before (a time that is not a stored one: not). Every
-// eligibility test is the caller's, on the rows read.
 type ScanRow = { id: string; uri: string; waited: number };
 export function scanWindow(db: Db, statusId: string, waited: string): ScanRow[] {
   const cursor =
@@ -163,8 +138,6 @@ export function scanWindow(db: Db, statusId: string, waited: string): ScanRow[] 
     : [...rows, ...range("<=", cursor, REPLY_SCAN_ROWS - rows.length)];
 }
 
-// The status's cursor after a scan examined `rows`: the last of them, or none once the scan examined every row the
-// status has (fewer than REPLY_SCAN_ROWS). One write.
 export function moveCursor(db: Db, statusId: string, rows: readonly ScanRow[]): void {
   const last = rows.at(-1);
   if (rows.length < REPLY_SCAN_ROWS || last === undefined) {
@@ -179,8 +152,6 @@ export function moveCursor(db: Db, statusId: string, rows: readonly ScanRow[]): 
   );
 }
 
-// One step of a debt's path, or a scanned row: a stored status's URI, the status its in_reply_to_id links, and whether
-// a walk may record or owe it (a remote original, public or unlisted, whose removal has not begun). Three key reads.
 type PathStep = { uri: string; parent: string | null; recordable: boolean };
 export function pathStep(db: Db, statusId: string): PathStep | undefined {
   const row = db.first<{ uri: string; parent: string | null; recordable: number }>(

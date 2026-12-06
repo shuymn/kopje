@@ -16,10 +16,6 @@ import { readOperation } from "./operation";
 import { noteQuote } from "./quotes";
 import { readWindow, singleWindow, windowJson } from "./windows";
 
-// A local actor's ActivityPub documents the Worker serves: a status's Note (the object endpoint), the outbox and the
-// featured collection. They read each status's quote through quotes.ts (noteQuote), which builds on activities.ts.
-
-// The Note as serialized JSON-LD.
 export const getLocalNote = readOperation<{ uri: string }, string | null>((db, { uri }) => {
   const row = db.first<{ id: string }>(
     `SELECT s.id FROM statuses s INDEXED BY ${STATUSES_URI_INDEX}
@@ -33,17 +29,13 @@ export const getLocalNote = readOperation<{ uri: string }, string | null>((db, {
 
 const OUTBOX_PAGE_SIZE = 20;
 
-// OUTBOX_BYTES (answer-bytes.ts): activities are admitted newest first while they fit, the first whatever its size
-// (one Create of a local status, a unit); a page cut there continues from its last activity.
+// RES-3
 export { OUTBOX_BYTES };
 
-// Items are serialized JSON: RPC types cannot carry `unknown`.
+// Serialized JSON: RPC types cannot carry `unknown`.
 export type OutboxPage = { total: number | null; items: string[]; next: string | null };
 
-// A local actor's outbox, newest first: Create for its statuses, Announce for its boosts (of public or unlisted
-// originals only). before null asks for the count only; otherwise a page of statuses with ids below it. The count is
-// the account's stored statuses_count (presentedCountSql), as Mastodon's OutboxesController gives totalItems
-// (@account.statuses_count): one row, however long the history.
+// Mastodon's OutboxesController gives totalItems from the stored count.
 export const getOutbox = readOperation<{ username: string; before: string | null }, OutboxPage | null>(
   (db, { username, before }) => {
     const owner = db.first<{ id: string; uri: string; statuses_count: number }>(
@@ -61,13 +53,10 @@ export const getOutbox = readOperation<{ username: string; before: string | null
 			LEFT JOIN statuses o INDEXED BY ${STATUSES_ID_INDEX} ON o.id = s.reblog_of_id
 			WHERE s.account_id = ?1 AND ${SERVABLE}
 				AND (s.reblog_of_id IS NULL OR (o.visibility IN ${DISTRIBUTABLE_SQL} AND ${availableSql("o.account_id")}))`;
-    // The count only for the collection itself; a page does not need it.
     if (before === null) {
       return { total: owner.statuses_count, items: [], next: null };
     }
-    // A statuses_account window (windows.ts) below `before`: public and unlisted statuses and boosts of such
-    // originals, then the rule, so unavailable originals cost a window. Statuses an anonymous reader may not see
-    // supply no cursor (docs/visibility.md "Read bounds"). One more than a page tells whether more follow.
+    // docs/visibility.md "Read bounds"
     const size = readWindow(OUTBOX_PAGE_SIZE + 1);
     const window = singleWindow(
       db,
@@ -145,7 +134,6 @@ export const getOutbox = readOperation<{ username: string; before: string | null
       consumed++;
     }
     const last = rows[OUTBOX_PAGE_SIZE - 1];
-    // Cut by bytes, the page continues from its last activity, before the window's continuation.
     const next =
       consumed < Math.min(rows.length, OUTBOX_PAGE_SIZE)
         ? (rows[consumed - 1]?.id ?? null)
@@ -158,14 +146,10 @@ export const getOutbox = readOperation<{ username: string; before: string | null
   },
 );
 
-// A pinned status in the featured collection: the Note (serialized JSON-LD) of a public or unlisted one, else its uri
-// alone (ActivityPub::CollectionsController#set_items: `item.distributable? ? item : uri`).
+// ActivityPub::CollectionsController#set_items: `item.distributable? ? item : uri`.
 export type FeaturedItem = { uri: string; note: string | null };
 
-// A local actor's featured collection (ActivityPub::CollectionsController, `featured`): its pinned statuses, newest pin
-// first (Account#pinned_statuses), all at once (an OrderedCollection without pages). Null for no such actor, or a
-// suspended one, as the outbox answers. The actor is found through the index of local usernames, and its pins through
-// their primary key: at most PIN_LIMIT.
+// ActivityPub::CollectionsController `featured`
 export const getFeatured = readOperation<{ username: string }, FeaturedItem[] | null>((db, { username }) => {
   const owner = db.first<{ id: string }>(
     `SELECT a.id FROM accounts a INDEXED BY accounts_local_username
@@ -184,8 +168,7 @@ export const getFeatured = readOperation<{ username: string }, FeaturedItem[] | 
     owner.id,
     PIN_LIMIT,
   );
-  // The Notes within OUTBOX_BYTES (RES-3), in pin order, the first whatever its size; from the first that does not
-  // fit, each pin is shown by its uri alone, as a pin that is not distributable is, and a receiver fetches it.
+  // RES-3
   let bytes = 0;
   let full = false;
   return rows.map((row) => {

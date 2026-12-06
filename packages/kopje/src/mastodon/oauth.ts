@@ -25,13 +25,8 @@ import { type Params, type ReadOptions, readParams } from "./params";
 const MAX_REDIRECT_URIS = 10;
 const MAX_URI = 2000;
 
-// RES-6: anonymous registration is limited per client IP by the Workers Rate Limiting binding (wrangler.jsonc), before
-// the body is read, as Mastodon throttles its unauthenticated API per IP; the Store bounds what registrations may
-// keep (domain/oauth.ts). The binding counts per Cloudflare location and is eventually consistent, so the limit is
-// approximate; the Store's bound is exact.
-// The application as GET /api/v1/apps/verify_credentials answers it (REST::ApplicationSerializer), and as
-// POST /api/v1/apps answers it (REST::CredentialApplicationSerializer); test-node/mastodon-entities.test.ts compares
-// both with Mastodon's fields.
+// RES-6: anonymous registration is limited per client IP by the Rate Limiting binding before the body is read. The
+// binding is approximate (per location, eventually consistent); the Store's bound is exact.
 // id is the client_id, Kopje's only stable key of an application (docs/mastodon-deviations.md, "Instance and apps").
 type Application = {
   id: string;
@@ -131,7 +126,6 @@ export const registerApp: ApiHandler = async (c, deps) => {
   } satisfies CredentialApplication);
 };
 
-// Any valid token, app tokens included; the application its token was issued to, without its credentials.
 export const verifyApp: ApiHandler = async (c, deps) => {
   const token = credential(c, deps);
   const client = authorized(await storeCall(c, deps, (s, b) => s.appOfCredential(b, token)));
@@ -214,8 +208,6 @@ function requestError(c: ApiContext, p: Params, scalars: readonly string[]): Res
   return null;
 }
 
-// The parameters of /oauth/token, /oauth/revoke or /oauth/introspect, or the error answer to a body that cannot be
-// read or to a request error found by requestError.
 async function oauthParams(
   c: ApiContext,
   scalars: readonly string[],
@@ -251,7 +243,6 @@ function basicCredentials(c: ApiContext): { clientId: string; clientSecret: stri
   }
 }
 
-// client_secret_post or client_secret_basic.
 function clientCredentials(c: ApiContext, p: Params): ClientCredentials | null {
   const basic = basicCredentials(c);
   if (basic !== undefined) {
@@ -350,10 +341,9 @@ export const revokeHandler: ApiHandler = async (c, deps) => {
   return c.json({});
 };
 
-// GET /oauth/token/info (Doorkeeper's TokenInfoController): the token the Authorization header presents, never one
-// of the access_token or bearer_token parameters (tokens never come from URLs, VIS-26). A token that is not valid,
-// a suspended account's included (AUTH-1), is Doorkeeper's invalid_token. resource_owner_id is the account id, a
-// string: Kopje has no separate user id, and ids do not fit a JS number (domain/ids.ts).
+// Doorkeeper's TokenInfoController, from the Authorization header only (VIS-26). A suspended account's token is
+// Doorkeeper's invalid_token here, not AUTH-2's 403 (AUTH-1). resource_owner_id is the account id as a string: ids do
+// not fit a JS number.
 export const tokenInfo: ApiHandler = async (c, deps) => {
   const token = bearerToken(c.req.header("authorization"));
   if (token === undefined) {
@@ -380,11 +370,8 @@ export const tokenInfo: ApiHandler = async (c, deps) => {
   );
 };
 
-// POST /oauth/introspect (RFC 7662, Doorkeeper's TokensController#introspect). Parameters come from the body only: a
-// token or client secret in the query is absent (secrets never come from URLs, VIS-26). The caller is chosen as
-// Doorkeeper chooses it (Client::Credentials.from_request): client credentials whose id is not blank (Basic, then
-// client_id; a Basic header that does not decode names none) first, else the Authorization bearer token, else 400.
-// An inactive token answers {"active":false} alone (RFC 7662 §2.2); a token without expiry has Doorkeeper's exp 0.
+// RFC 7662 and Doorkeeper's TokensController#introspect: body parameters only (VIS-26), the caller chosen as
+// Client::Credentials.from_request chooses it. A token without expiry has Doorkeeper's exp 0.
 export const introspect: ApiHandler = async (c, deps) => {
   const p = await oauthParams(c, INTROSPECT_PARAMS, { bodyOnly: true });
   if (p instanceof Response) {
@@ -451,9 +438,7 @@ const UNAUTHORIZED_INTROSPECTION = () =>
     "Request need to be authorized. Required parameter for authorizing request is missing or invalid.",
   );
 
-// GET and POST /oauth/userinfo (Mastodon's OAuth::UserinfoController; OpenID Connect Core §5.3 asks for both): the
-// claims of the token's account, for a token with the profile scope. The token's account always exists while the
-// token does; without it, the answer is Mastodon's for a token whose user is gone.
+// Mastodon's OAuth::UserinfoController (OpenID Connect Core §5.3 asks for GET and POST).
 export const userinfo: ApiHandler = async (c, deps) => {
   const token = userCredential(c, deps);
   const claims = authorized(
@@ -462,10 +447,8 @@ export const userinfo: ApiHandler = async (c, deps) => {
   return claims === null ? mastodonError(422, "This method requires an authenticated user") : c.json(claims);
 };
 
-// GET /.well-known/oauth-authorization-server (RFC 8414; Mastodon's OAuthMetadataSerializer, fields in its order):
-// what Kopje supports of Mastodon's. The authorization endpoint answers in the query only, so the response modes are
-// query alone (fragment and form_post are accepted and answered in the query: app/authorize.tsx; Mastodon's
-// metadata: docs/mastodon-deviations.md, OAuth).
+// RFC 8414 in Mastodon's OAuthMetadataSerializer order; response modes are query alone (docs/mastodon-deviations.md,
+// OAuth).
 export const authorizationServerMetadata: ApiHandler = (c) => {
   const { origin } = present(c);
   return Promise.resolve(

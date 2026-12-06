@@ -3,9 +3,7 @@ import { Temporal } from "temporal-polyfill";
 
 import { callStore, type StoreStub } from "../platform/store-client";
 
-// Fedify's KvStore backed by the Store's fedify_kv table (domain/fedify-kv.ts): get and list are read operations,
-// set, delete and cas are write operations, one RPC each. Keys and values cross the RPC as JSON text. TTLs become an
-// absolute expires_at from the injected clock.
+// Fedify's KvStore on the Store's fedify_kv table (domain/fedify-kv.ts).
 export class DoKvStore implements KvStore {
   constructor(
     private readonly store: () => StoreStub,

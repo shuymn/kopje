@@ -4,20 +4,10 @@ import type { StoreStub } from "../platform/store-client";
 import { rewrapPkcs8, wrapsAlike } from "../security/key-wrap";
 import { checkKey } from "../security/keyring";
 
-// The KEK rewrap (`kopje-admin keys rewrap`, docs/setup.md "Rotating the KEK"): every local key (the local users and
-// the instance actor, the keys healthReport checks) moves from USER_KEK_PREVIOUS to USER_KEK, the same private key under
-// a new wrapping with a fresh salt. The key pair does not change, so nothing is announced to other servers. One call
-// handles one page of the Store's keys (KEY_PAGE); the CLI follows `next` until `done`.
-//
-// Per key: one that already passes checkKey under USER_KEK is current and left alone, so a rerun after an interruption
-// changes nothing it has done. One that passes under USER_KEK_PREVIOUS is unwrapped and wrapped again here, in the
-// Worker, checked under USER_KEK (unwrap and a signature that verifies against the stored public key), and then written
-// by the Store only if the stored key is still the one that was read. Any other key is reported by owner with a fixed
-// reason and left unchanged. Unwrapped material lives only inside this call; the result carries counts, owners and
-// reason codes only, never a key, a KEK or anything derived from them (DATA-1, DATA-5).
-//
-// There is no fallback in the keyring: from the moment USER_KEK changes until the rewrap has run, every key under the
-// previous KEK fails to sign (docs/setup.md says how to hold outgoing work meanwhile).
+// The KEK rewrap (docs/setup.md, "Rotating the KEK"): each local key moves from USER_KEK_PREVIOUS to USER_KEK, the same
+// key pair under a new wrapping, so nothing is announced. A key already current is left alone, so a rerun changes
+// nothing it has done; a rewrapped key is checked under USER_KEK and written only if the stored key is unchanged.
+// Unwrapped material lives only inside this call (DATA-1, DATA-5).
 
 // unwrap-failed: neither KEK unwraps it; pubkey-mismatch: a KEK unwraps it, but its signature does not verify against
 // the stored public key; changed: the stored key changed after it was read (run the rewrap again); recheck-failed: the
@@ -32,7 +22,6 @@ export type RewrapStep =
       ok: true;
       counts: { rewrapped: number; current: number; failed: number };
       failures: RewrapFailure[];
-      // True when this call handled the last page; otherwise the next call continues after `next`.
       done: boolean;
       next: string | null;
     }
@@ -42,7 +31,6 @@ export type RewrapDeps = {
   build: string;
   store: StoreStub;
   authority: ImportAuthority;
-  // USER_KEK and USER_KEK_PREVIOUS as userKek and previousUserKek read them.
   kek: string;
   previous: string;
 };
@@ -51,7 +39,7 @@ const INSTANCE_ACTOR_OWNER = "(instance actor)";
 
 export async function rewrapKeys(deps: RewrapDeps, input: { after: string | null }): Promise<RewrapStep> {
   const { build, store, authority, kek, previous } = deps;
-  // Compared by what they unwrap, not as strings (wrapsAlike): a KEK the empty KEK can stand in for protects nothing.
+  // Compared by what they unwrap (wrapsAlike): a KEK the empty KEK can stand in for protects nothing.
   if (await wrapsAlike(kek, "")) {
     return { ok: false, code: "kek-empty", message: "set USER_KEK to the new KEK before rewrapping" };
   }

@@ -38,21 +38,12 @@ import {
   windowPage,
 } from "./windows";
 
-// Timelines: newest first, paged by status id (18-digit TEXT, compared as TEXT) or, for
-// bookmarks and favourites, by the edge's INTEGER id. A page reads a candidate window from its cursor (windows.ts,
-// docs/visibility.md "Read bounds") and applies the audience rule to those candidates (statusReads in audience.ts),
-// so its ids are ones the presenter accepts and a range the rule hides costs a window, not its length. A request's own
-// conditions that no index serves (account statuses' only_media, tagged and exclude_replies; a hashtag timeline's
-// local, remote, only_media, all and none) are tested by key on the candidates a walk examined (walkedWindow,
-// passingIds), so a range they reject costs at most CONDITION_WALK entries a page. The feed
-// condition is the visibility list the partial index statuses_feed declares (REACHES_FOLLOWERS_SQL). A page is one
-// answer within STATUS_ANSWER_BYTES (RES-3, admittedPage): cut there, it is Page.cut and continues from its last
-// status.
+// Timelines: newest first, each page a candidate window from its cursor with the audience rule applied to it
+// (docs/visibility.md "Read bounds"), within STATUS_ANSWER_BYTES (RES-3).
 
 const FEED = `s.visibility IN ${REACHES_FOLLOWERS_SQL}`;
 
-// The answer of the home, list, public, hashtag and link timelines to a limit of 0, after their lookups, as
-// Mastodon's feeds read none (Feed#get's Redis LIMIT 0 0, Paginable's LIMIT 0).
+// Mastodon's feeds read none for a limit of 0 (Feed#get's Redis LIMIT 0 0, Paginable's LIMIT 0).
 function emptyPage(): Page<Status> {
   return { items: [], newest: null, oldest: null };
 }
@@ -68,8 +59,7 @@ function statusPage(page: PageQuery): Cursor {
   };
 }
 
-// The cursor as a plain range, with ?2 and ?3 bound by rangeParams: no cursor is '' or ':', below and above every id of
-// digits. A read in an index ending in the column then starts at the cursor, not at the newest.
+// No cursor is '' or ':', below and above every id of digits.
 function rangeSql(column: string): string {
   return `${column} < ?2 AND ${column} > ?3`;
 }
@@ -82,13 +72,11 @@ function rangeParams(cursor: Cursor): [string, string] {
   return [cursor.max ?? ":", cursor.min ?? ""];
 }
 
-// Where a walk (walkedWindow) starts: the cursor's range, as rangeParams binds it.
 function walkStart(cursor: Cursor): { max: string; min: string; ascending: boolean } {
   const [max, min] = rangeParams(cursor);
   return { max, min, ascending: cursor.ascending };
 }
 
-// Parameters numbered from ?`from`, each bound as a term uses it, so a term a request leaves out binds nothing.
 function binder(from: number): { values: SqlStorageValue[]; bind: (value: SqlStorageValue) => string } {
   const values: SqlStorageValue[] = [];
   return {
@@ -100,9 +88,7 @@ function binder(from: number): { values: SqlStorageValue[]; bind: (value: SqlSto
   };
 }
 
-// The ids among `candidates` that pass a request's own `conditions` (over the status `s`; their parameters from ?2),
-// each candidate read by key: the conditions are applied outside the LIMIT of the walk that examined the candidates
-// (walkedWindow), never inside it.
+// Applied outside the LIMIT of the walk that examined the candidates, never inside it.
 function passingIds(
   db: Db,
   candidates: Window["candidates"],
@@ -119,18 +105,13 @@ function passingIds(
   return new Set(rows.map((row) => row.id));
 }
 
-// How a list read admits its presented statuses, in traversal order (RES-3). An API answer is one JSON array of them,
-// admitted with `leading` (answerAdmission); a web page's list shares the page's budget (domain/web-pages/budget.ts).
+// RES-3.
 export type StatusAdmission = (entries: Iterable<Status | undefined>) => Admitted<Status>;
 
 const answerAdmission: StatusAdmission = (entries) => admit(entries, STATUS_ARRAY_ANSWER_BYTES, true);
 
-// A page of statuses and whether a continuation follows it: a row may lie past it (windowPage's `more`), or it was
-// cut by bytes.
 export type StatusList = { page: Page<Status>; more: boolean };
 
-// The page of a window of status ids: the candidates `rule` passes for the viewer, and `and` (over ?1 the viewer, ?2
-// the time, c.o the candidate's stream bits, and `params` from ?4), each a key lookup, presented.
 function windowStatuses(
   db: Db,
   viewer: ViewerContext,
@@ -144,7 +125,6 @@ function windowStatuses(
   return windowStatusesWithin(db, viewer, rule, window, cursor, present, answerAdmission, and, ...params).page;
 }
 
-// windowStatuses, admitted by `admission`.
 function windowStatusesWithin(
   db: Db,
   viewer: ViewerContext,
@@ -186,8 +166,6 @@ function windowStatusesWithin(
   return { page: presented, more: page.more || presented.cut === true };
 }
 
-// A page of statuses (`ids`, newest first, and each one's cursor in `keys`) presented within the answer budget,
-// admitted in traversal order (admittedPage).
 function presentedPage(
   db: Db,
   viewer: ViewerContext,
@@ -214,8 +192,6 @@ function presentedPage(
   );
 }
 
-// The stream bits of home's candidates (Window.o), and what each needs beyond the rule: the viewer's own pass; a
-// followed account's need the follow's options; a followed hashtag's must be a public original.
 const OWN = 1;
 const FOLLOWED_STREAM = 2;
 const TAG_STREAM = 4;
@@ -226,16 +202,10 @@ function streamBitsSql(options: string): string {
 		OR ((json_extract(c.value, '$.o') & ${TAG_STREAM}) <> 0 AND s.visibility = 'public' AND s.reblog_of_id IS NULL))`;
 }
 
-// The reply rule home applies, and a list whose replies_policy is followed (?1 the viewer): a reply to an account the
-// viewer follows (accepted), and any reply of the viewer's own.
 const FOLLOWED_REPLIES_SQL = `s.account_id = ?1 OR EXISTS (SELECT 1 FROM follows hr
 	WHERE hr.account_id = ?1 AND hr.target_account_id = s.in_reply_to_account_id AND hr.state = 'accepted')`;
 
-// The follow's options that home and a list timeline apply to others' statuses, after homeFilterSql (?1 the viewer):
-// a boost needs the follow's show_reblogs; a reply passes when its partner is known and is the author or the viewer, or
-// when `partner` (the feed's own rule) passes; and a follow's languages filter its own posts. A boost row has language
-// NULL, so boosts pass whatever the original's language, as in Mastodon's FeedManager. The viewer's own statuses pass
-// the boost and language terms (nobody follows themselves).
+// A boost row has language NULL, so boosts pass whatever the original's language, as in Mastodon's FeedManager.
 function followOptionsSql(partner: string): string {
   return `(s.reblog_of_id IS NULL OR s.account_id = ?1 OR EXISTS (SELECT 1 FROM follows hf
 			WHERE hf.account_id = ?1 AND hf.target_account_id = s.account_id AND hf.show_reblogs = 1))
@@ -245,27 +215,19 @@ function followOptionsSql(partner: string): string {
 			AND s.language NOT IN (SELECT value FROM json_each(hl.languages)))`;
 }
 
-// Whether the account `x` is a member of one of the viewer's (?1) exclusive lists, pending ones included (Mastodon's
-// FeedManager#crutches_exclusive_list_users): home leaves out their statuses and boosts (filter_from_home's
-// :skip_home), and shows them in those lists only. The viewer's exclusive lists are read once per query (a
-// non-correlated set), and each account's membership of them by its key (list_accounts_account), so neither the
-// members of those lists nor anyone else's lists are read: an imported list may hold accounts the viewer does not
-// follow. Only home applies it: a post notification still follows homeFilterSql (shownSql), as FeedInsertWorker#notify?
-// lets :skip_home through.
+// Mastodon's FeedManager#crutches_exclusive_list_users (filter_from_home's :skip_home). Only home applies it: a post
+// notification lets :skip_home through, as FeedInsertWorker#notify?. Neither the members of those lists nor anyone
+// else's lists are read: an imported list may hold accounts the viewer does not follow.
 function exclusiveMemberSql(x: string): string {
   return `EXISTS (SELECT 1 FROM list_accounts em INDEXED BY list_accounts_account WHERE em.account_id = ${x}
 		AND em.list_id IN (SELECT el.id FROM lists el INDEXED BY lists_account WHERE el.account_id = ?1 AND el.exclusive = 1))`;
 }
 
-// The accounts home shows (?1 the viewer): those the viewer follows (accepted), but for members of their exclusive lists.
 const FOLLOWED = `SELECT hx.target_account_id AS account_id FROM follows hx WHERE hx.account_id = ?1 AND hx.state = 'accepted'
 	AND NOT ${exclusiveMemberSql("hx.target_account_id")}`;
 
-// FOLLOWED for home narrowed to the status ?7 (homeStatus): its author `author` (statusReads' onlyAuthor), if the viewer
-// follows it (accepted) and it is in none of their exclusive lists. The exclusion is read from the viewer's lists
-// (lists_account), each checked through the (list_id, account_id) key, so it reads neither the members of those lists
-// nor the lists of other owners that hold the author. Kopje's writers keep an account within MAX_LISTS lists; no stored
-// bound does, so an imported account's lists are walked here (#1481).
+// Kopje's writers keep an account within MAX_LISTS lists, but no stored bound does, so an imported account's lists
+// are walked here.
 function followedAuthorSql(author: string): string {
   return `SELECT hf.target_account_id AS account_id FROM follows hf
 	WHERE hf.account_id = ?1 AND hf.state = 'accepted'
@@ -274,32 +236,9 @@ function followedAuthorSql(author: string): string {
 			WHERE l.exclusive = 1 AND ${holdingSql("?1", "hf.target_account_id")})`;
 }
 
-// Home (Mastodon's FeedManager#filter_from_home): the viewer's own statuses and those of accounts they follow,
-// public, unlisted and private; direct and limited statuses of their own, and of followed accounts that address
-// them. Boosts from follows with show_reblogs off, replies (of others) unless they are to the author, to the viewer or
-// to an account the viewer follows, and posts outside a follow's languages are left out, and so is what home hides for
-// the viewer's choices (homeFilterSql: blocks, mutes, domain blocks, invisible originals, and a status or boosted
-// original that mentions an account the viewer blocks or mutes; the viewer's own statuses always pass, as in
-// FeedManager#filter_from_home). A reply whose partner is unknown (in_reply_to_account_id NULL: its parent was never
-// stored, or the partner's account was purged) is left out too, so a purge does not bring back a reply home hid. A
-// reply whose parent is deleted keeps its partner. Others' statuses leave home when their author is in one of the
-// viewer's exclusive lists (EXCLUSIVE_MEMBERS); the viewer's own never do.
-// Home also shows the public statuses, not boosts, that carry a hashtag the viewer follows (tag_follows), as Mastodon's
-// FanOutOnWriteService#deliver_to_hashtag_followers! puts a broadcastable status into its followers' home feeds, with
-// homeFilterSql as FeedManager#filter_from_tags? (none of the follow's options or exclusive lists apply to them). As
-// home is a read, they include those posted before the follow, and leave home when it ends.
-// A page reads one merged candidate window (homeWindow) of four kinds of streams, each from the cursor through an
-// index, and then applies the rule, the follow's options and homeFilterSql to its candidates: each followed account's
-// public, unlisted and private statuses (on statuses_feed); the viewer's own statuses; each followed account's direct
-// and limited statuses that mention the viewer, from the viewer's mentions by that account in such statuses
-// (status_mentions.requires_mention); and each followed hashtag's public statuses, from its public hashtag rows
-// (status_tags_public). An account the rule rejects as a whole (unavailable, blocking the viewer, or filtered by them)
-// has no streams. A status in more than one stream is shown once. Mentions by accounts the viewer does not follow, or
-// in public, unlisted and private statuses, are never read, and neither are a hashtag's statuses that are not public.
-// The followed hashtags are capped (MAX_FOLLOWED_TAGS in tags.ts).
-// The request's exclude_* (homeRequestTerms) narrow the same candidates beside the follow's options: the window is the
-// one an unfiltered page reads, so a page they thin is short or empty and, when the window was cut, its Link moves on
-// past the window.
+// Home: Mastodon's FeedManager#filter_from_home, and FanOutOnWriteService#deliver_to_hashtag_followers! with
+// FeedManager#filter_from_tags? for followed hashtags. A reply whose partner is unknown is left out, so a purge does
+// not bring back a reply home hid. As a read, followed hashtags include posts from before the follow.
 export const homeTimeline = userReadOperation<
   { page: PageQuery; present: PresentInput; exclude?: HomeExclusions },
   Page<Status>
@@ -312,14 +251,10 @@ export const homeTimeline = userReadOperation<
   return windowStatuses(db, viewer, "homeFilter", homeWindow(db, viewer, cursor), cursor, present, and);
 });
 
-// The exclude_* of GET /api/v1/timelines/home (Mastodon 5.0's Feed#from_redis), each true when the request asks for it.
+// Mastodon 5.0's Feed#from_redis.
 export type HomeExclusions = { direct?: boolean; reblogs?: boolean; quotes?: boolean; replies?: boolean };
 
-// Home's request conditions on the candidate `s` (a boost's own row), tested by key on the window's candidates: direct
-// statuses, limited kept, as 5.0; boosts; a status that makes a quote (makesQuoteSql, a primary-key probe), a boost of
-// a quote kept, as 5.0; and every reply, where 5.0 keeps a reply whose in_reply_to_id is null or equals the viewer's
-// account id (docs/mastodon-deviations.md, "Paged status lists with request conditions"). None for no exclusion, so the
-// read is the unfiltered one.
+// Where these depart from 5.0 is in docs/mastodon-deviations.md ("Paged status lists with request conditions").
 function homeRequestTerms(exclude: HomeExclusions): string[] {
   return [
     ...(exclude.direct === true ? ["s.visibility <> 'direct'"] : []),
@@ -329,12 +264,8 @@ function homeRequestTerms(exclude: HomeExclusions): string[] {
   ];
 }
 
-// Home's candidate window (mergedWindow; docs/visibility.md "Read bounds"): each stream is one index walk from the
-// cursor that stops at streamWindow(limit), whatever the rule leaves out, and the merge ends at the highest end of a
-// stream that filled, so no candidate below it is passed over. Candidates keep audienceSql; a followed hashtag's are
-// public originals, probed by their key, since status_tags.public can trail the status: a remote status's removal
-// hides the status in one write and takes its hashtags off the index over its batches (inbox.ts deleteStatusBatch),
-// and an imported boost may hold hashtag rows of its own.
+// status_tags.public can trail the status (a removal takes hashtags off the index over its batches, and an imported
+// boost may hold hashtag rows of its own), so a followed hashtag's candidates are probed by their key.
 function homeWindow(db: Db, viewer: UserContext, cursor: Cursor): Window {
   const order = orderOf(cursor);
   const authors = `SELECT fa.account_id FROM (${FOLLOWED}) fa
@@ -372,20 +303,15 @@ function homeWindow(db: Db, viewer: UserContext, cursor: Cursor): Window {
   );
 }
 
-// R33 for `update` and `status.update` on the `user` stream (streaming.ts): home positioned at the status `statusId`,
-// that is the read with max_id just above it and limit 1, narrowed to it (statusReads' `only`): its author's window
-// alone, the exclusive-list exclusion for that author alone, and the followed hashtags among its own. From the cursor
-// just above it, the status is the first candidate of each of its streams, so it is in the positioned read's window
-// whatever the windows' sizes, and the narrowed read returns it exactly when that read does. Each narrowed set is read
-// through an index, so the work does not grow with the viewer's follows, lists, followed hashtags or anyone's statuses.
+// R33 for `update` and `status.update` on the `user` stream: home positioned at the status and narrowed to it, so it
+// returns the status exactly when the positioned read does, and the work does not grow with the viewer's follows,
+// lists, followed hashtags or anyone's statuses.
 export function homeStatus(db: Db, viewer: UserContext, statusId: string) {
   const cursor = positionedAt(statusId);
   return cursor === null ? null : (homeRows(db, viewer, cursor, statusId)[0]?.id ?? null);
 }
 
-// Home's read narrowed to the status `only`, from the cursor positioned at it, its row read ahead (statusReads'
-// `hoisted`: the rule's ten coverage walks over its author and its original's are then resolved within the cursor
-// limit, docs/engineering.md "Queries").
+// The row read ahead (statusReads' `hoisted`, docs/engineering.md "Queries").
 function homeRows(db: Db, viewer: UserContext, cursor: Cursor, only: string) {
   const { accountId, now } = viewer;
   const order = orderOf(cursor);
@@ -397,15 +323,10 @@ function homeRows(db: Db, viewer: UserContext, cursor: Cursor, only: string) {
     db,
     "homeFilter",
     {
-      // A status may come from more than one stream (a followed account's, with a followed hashtag).
       all: false,
       branches: [
-        // The public, unlisted and private statuses of the accounts home shows, on statuses_feed.
         { authors: followedAuthor, where: `${FEED} AND ${rangeSql("s.id")}`, and: options, tail },
-        // The viewer's own, whatever their visibility. No follow's options apply (nobody follows themselves).
         { where: `s.account_id = ?1 AND ${rangeSql("s.id")}`, tail },
-        // Direct and limited statuses of the accounts home shows that address the viewer, from the viewer's mentions
-        // by that account in such statuses (status_mentions_requires_mention).
         {
           authors: followedAuthor,
           from: "status_mentions m INDEXED BY status_mentions_requires_mention CROSS JOIN",
@@ -416,7 +337,6 @@ function homeRows(db: Db, viewer: UserContext, cursor: Cursor, only: string) {
           and: options,
           tail: `ORDER BY m.status_id ${order} LIMIT ?4`,
         },
-        // The public statuses, not boosts, with a hashtag the viewer follows, among the status's own.
         {
           tags: "SELECT value AS name FROM json_each(?6)",
           tag: "t.name",
@@ -438,8 +358,6 @@ function homeRows(db: Db, viewer: UserContext, cursor: Cursor, only: string) {
   );
 }
 
-// The viewer's followed hashtags among the status `only`'s own, each read by its key (tag_follows' (account_id,
-// name)): at most MAX_STATUS_TAGS seeks, however many hashtags the viewer follows. As JSON, for homeRows' TagWindows.
 function followedTagsOf(db: Db, viewerId: string, only: string): string {
   const rows = db.all<{ name: string }>(
     `SELECT f.name FROM status_tags xt CROSS JOIN tag_follows f ON f.account_id = ?1 AND f.name = xt.name
@@ -450,9 +368,7 @@ function followedTagsOf(db: Db, viewerId: string, only: string): string {
   return JSON.stringify(rows.map((row) => row.name));
 }
 
-// The rule a list's replies_policy adds for a reply to someone other than its author or the owner (?1), with the list
-// at `list` (Mastodon's FeedManager#filter_from_list? and the list's crutches_following): followed, an account the
-// owner follows, and any reply of the owner's own; list, a member of the list (pending included); none, nothing more.
+// Mastodon's FeedManager#filter_from_list? and the list's crutches_following.
 function repliesPolicySql(policy: RepliesPolicy, list: string): string {
   switch (policy) {
     case "followed":
@@ -464,13 +380,7 @@ function repliesPolicySql(policy: RepliesPolicy, list: string): string {
   }
 }
 
-// A list's timeline (Mastodon's ListFeed, filled by FanOutOnWriteService#deliver_to_lists and FeedManager#filter with
-// timeline_type :list): the public, unlisted and private statuses and boosts of its active members, the owner (when
-// a member) and the accounts the owner follows (accepted; a member with a pending request contributes nothing until it
-// is accepted). Home's filters apply as filter_from_home applies them to a list (homeFilterSql, and the follow's boosts
-// and languages), with the list's replies_policy deciding which replies to others pass; exclusive does not matter here.
-// As home, a page reads one merged candidate window of each active member's statuses through statuses_feed
-// (listWindow), then applies the rule to it. Null when the list is not the viewer's.
+// Mastodon's ListFeed, filled by FanOutOnWriteService#deliver_to_lists and FeedManager#filter with timeline_type :list.
 export const listTimeline = userReadOperation<
   { id: string; page: PageQuery; present: PresentInput },
   Page<Status> | null
@@ -485,13 +395,10 @@ export const listTimeline = userReadOperation<
   const cursor = statusPage(page);
   const and = followOptionsSql(repliesPolicySql(list.replies_policy, "?4"));
   const window = listWindow(db, viewer, list.id, cursor);
-  // Only the policy `list` reads the list (?4).
   const params = list.replies_policy === "list" ? [list.id] : [];
   return windowStatuses(db, viewer, "homeFilter", window, cursor, present, and, ...params);
 });
 
-// A list's candidate window, as homeWindow's, with a stream per active member; a member the rule rejects as a whole
-// has no stream.
 function listWindow(db: Db, viewer: UserContext, listId: string, cursor: Cursor): Window {
   const order = orderOf(cursor);
   const authors = `SELECT la.account_id FROM list_accounts la WHERE la.list_id = ?6
@@ -517,17 +424,12 @@ function listWindow(db: Db, viewer: UserContext, listId: string, cursor: Cursor)
   );
 }
 
-// R33 for `update` and `status.update` on a `list` stream (streaming.ts): the list `listId` positioned at the status
-// `statusId`, narrowed to it as homeStatus narrows home: the list must be the viewer's (ownList), and its members are
-// cut to the status's author, read through the (list_id, account_id) key, so the work does not grow with the list's
-// members or anyone's statuses. The status, if that read returns it.
+// R33 on a `list` stream, narrowed as homeStatus narrows home.
 export function listStatus(db: Db, viewer: UserContext, listId: string, statusId: string) {
   const list = ownList(db, viewer.accountId, listId);
   return list === undefined ? null : ownListStatus(db, viewer, list, statusId);
 }
 
-// listStatus for a list already found to be the viewer's (ownList), as a delete's capture reads it for the status and
-// each of its boosts.
 export function ownListStatus(
   db: Db,
   viewer: UserContext,
@@ -538,7 +440,6 @@ export function ownListStatus(
   return cursor === null ? null : (listRows(db, viewer, list, cursor, statusId)[0]?.id ?? null);
 }
 
-// A list's read narrowed to the status `only`, from the cursor positioned at it.
 function listRows(
   db: Db,
   viewer: UserContext,
@@ -583,23 +484,16 @@ export type PublicTimelineInput = {
   present: PresentInput;
 };
 
-// Local and remote public statuses that are not boosts, and not replies except to the author's own statuses
-// (Mastodon's PublicFeed). Never unlisted, private, direct or limited. The list rule (listableSql) follows these.
-// `local` and `remote` together select both, as PublicFeed#local_only? and #remote_only? read them (with Mastodon's
-// feed access settings open to everyone, the only setting Kopje has).
+// Mastodon's PublicFeed, with its feed access settings open to everyone, the only setting Kopje has.
 function publicConditions(local: boolean, remote: boolean, onlyMedia: boolean, joined = false): string {
   return [PUBLIC_ORIGINAL_SQL, ...publicRequestTerms(local, remote, onlyMedia, joined)].join(" AND ");
 }
 
-// The base of publicConditions: a public status that is not a boost.
 const PUBLIC_ORIGINAL_SQL = "s.visibility = 'public' AND s.reblog_of_id IS NULL";
 
-// The domain of the author of the status `s`, by its key: a correlated lookup, not a join, so no plan builds a Bloom
-// filter of every account for it (RES-7).
+// A correlated lookup, not a join, so no plan builds a Bloom filter of every account for it (RES-7).
 const AUTHOR_DOMAIN_SQL = `(SELECT pa.domain FROM accounts pa INDEXED BY ${ACCOUNTS_ID_INDEX} WHERE pa.id = s.account_id)`;
 
-// The request's part of publicConditions, over the status `s` (statuses.account_id references accounts, so its author
-// is always there), and with `joined` over its account `pa` as well.
 function publicRequestTerms(local: boolean, remote: boolean, onlyMedia: boolean, joined = false): string[] {
   return [
     ...(local && !remote ? [joined ? "pa.domain IS NULL" : `${AUTHOR_DOMAIN_SQL} IS NULL`] : []),
@@ -608,17 +502,14 @@ function publicRequestTerms(local: boolean, remote: boolean, onlyMedia: boolean,
   ];
 }
 
-// A page reads a window of readWindow(limit) candidates from the cursor (publicConditions and audienceSql, without the
-// rest of the rule), then applies the list rule to them.
 export const publicTimeline = optionalUserReadOperation<PublicTimelineInput, Page<Status>>((db, input, viewer) => {
   if (input.page.limit === 0) {
     return emptyPage();
   }
   const cursor = statusPage(input.page);
   const size = readWindow(cursor.limit);
-  // The local timeline keeps its join to the author, which real statistics enter from the few local accounts
-  // (accounts_domain_username); no index holds the local public statuses, so singleton statistics walk them (#1481).
-  // The others walk statuses_public, each author's domain by its key.
+  // The local timeline keeps its join to the author, which real statistics enter from the few local accounts; no index
+  // holds the local public statuses.
   const local = input.local && !input.remote;
   const window = singleWindow(
     db,
@@ -639,13 +530,9 @@ export const publicTimeline = optionalUserReadOperation<PublicTimelineInput, Pag
   return windowStatuses(db, viewer, "listable", window, cursor, input.present);
 });
 
-// Which public timeline: local, remote or both, and media only (the six `public*` streams).
 export type PublicFeed = { local: boolean; remote: boolean; onlyMedia: boolean };
 
-// R33 for `update` and `status.update` on a `public*` stream (streaming.ts): the public timeline `feed` positioned at
-// the status `statusId`, narrowed to it (statusReads' `only`, a seek of the status by its key), so the work does not
-// grow with anyone's statuses. From the cursor just above it, the status is the window's first candidate, so the
-// narrowed read returns it exactly when the positioned read does.
+// R33 on a `public*` stream, narrowed as homeStatus narrows home.
 export function publicStatus(db: Db, viewer: UserContext, feed: PublicFeed, statusId: string) {
   const cursor = positionedAt(statusId);
   if (cursor === null) {
@@ -670,29 +557,21 @@ export function publicStatus(db: Db, viewer: UserContext, feed: PublicFeed, stat
   return rows[0]?.id ?? null;
 }
 
-// The cursor of a read positioned at the status `statusId` (max_id just above it, limit 1), or null for an id no
-// status has.
 function positionedAt(statusId: string): Cursor | null {
   return /^\d{18}$/.test(statusId) ? statusPage({ maxId: String(BigInt(statusId) + 1n), limit: 1 }) : null;
 }
 
 export type TagTimelineInput = PublicTimelineInput & { tag: string; any: string[]; all: string[]; none: string[] };
 
-// The most names a hashtag timeline reads: the tag and `any`, which the API caps at four as Mastodon's TagFeed does.
-// Each is a term of one compound SELECT, and the Store's SQLite allows five.
+// The tag and `any`, which the API caps at four as Mastodon's TagFeed does. Each is a term of one compound SELECT, and
+// the Store's SQLite allows five.
 const MAX_TAG_TIMELINE_NAMES = 5;
 
-// Public statuses with the tag or any of `any`, all of `all` and none of `none` (Mastodon's TagFeed). Each name is a
-// stream of candidates read from the public rows of status_tags (status_tags.public, through the partial index
-// status_tags_public) in status id order, public originals within the audience: so the read never goes through the
-// tag's unlisted, private, direct or limited statuses. A page merges the names' streams into one window (tagWindow), as
-// home does, testing the request's conditions on the candidates by key when it has any, and applies the list rule to
-// it.
+// Mastodon's TagFeed, read only from the public rows of status_tags.
 export const tagTimeline = optionalUserReadOperation<TagTimelineInput, Page<Status>>((db, input, viewer) =>
   input.page.limit === 0 ? emptyPage() : tagTimelineWithin(db, input, viewer, answerAdmission).page,
 );
 
-// tagTimeline's read, its statuses admitted by `admission`: the API's answer, or a web page's list.
 export function tagTimelineWithin(
   db: Db,
   input: TagTimelineInput,
@@ -711,17 +590,13 @@ export function tagTimelineWithin(
   );
 }
 
-// R33 for `update` and `status.update` on a `hashtag` or `hashtag:local` stream (streaming.ts): the hashtag `tag`'s
-// timeline (local only, or local and remote) positioned at the status `statusId`, narrowed to it: the status's own
-// row of the hashtag, found by its key (status_tags' (status_id, name)), so the work does not grow with the hashtag's
-// statuses. The status, if that read returns it.
+// R33 on a `hashtag` or `hashtag:local` stream, narrowed as homeStatus narrows home.
 export function tagStatus(db: Db, viewer: UserContext, tag: string, local: boolean, statusId: string) {
   const cursor = positionedAt(statusId);
   if (cursor === null) {
     return null;
   }
-  // One name, and no `all` or `none`: ?5 the time, ?6 the name, ?7 the status. The whole composition, the request's
-  // part included, tested on the status by key; the author by its key too (RES-7).
+  // RES-7.
   const read = statusReads(viewer, { viewer: "?1", now: "?5", only: "?7" });
   return (
     read.select(
@@ -752,9 +627,6 @@ function unique(names: string[]): string[] {
   return [...new Set(names.map(normalizeTag))];
 }
 
-// A hashtag timeline's request conditions on the status `s` and its account `pa` (all of `all`, none of `none`, and
-// publicRequestTerms), their parameters bound by `bind`; null for none. The timeline's base, PUBLIC_ORIGINAL_SQL, is
-// not among them.
 function tagRequestSql(
   input: { local: boolean; remote: boolean; onlyMedia: boolean; all: string[]; none: string[] },
   bind: (value: SqlStorageValue) => string,
@@ -779,13 +651,8 @@ function tagRequestSql(
   return terms.length === 0 ? null : terms.join(" AND ");
 }
 
-// A hashtag timeline's candidate window, as homeWindow's, with a stream per name, walked in rounds (walkedWindow) when
-// the request has conditions: a round merges the names' streams at its per-stream LIMIT p (mergedWindow with per p and
-// size names × p, so it is cut exactly when a stream filled), and the conditions are tested on its candidates by key
-// (passingIds). A stream keeps the timeline's base inside its LIMIT, probed by the status's key since
-// status_tags.public can trail the status (homeWindow), and audienceSql. CROSS JOIN and INDEXED BY keep
-// status_tags_public outermost, and the cursor is a plain range (rangeSql), so each stream starts in the index at the
-// cursor, walks it in order and stops at its cap.
+// CROSS JOIN and INDEXED BY keep status_tags_public outermost, so each stream starts in the index at the cursor and
+// stops at its cap.
 function tagWindow(
   db: Db,
   viewer: ViewerContext,
@@ -830,17 +697,11 @@ function tagWindow(
 
 export type LinkTimelineInput = { url: string | null; page: PageQuery; present: PresentInput };
 
-// What the link timeline shows of a link's public copies beyond the list rule (Mastodon's LinkFeed): a public
-// original (publicConditions, local and remote alike; the live checks: an import's reblog_of_id is linked after its
-// rows) by a discoverable author who has not moved (linkFeedAuthorSql).
+// Mastodon's LinkFeed.
 const LINK_FEED_SQL = `${publicConditions(false, false, false)} AND ${linkFeedAuthorSql("s")}`;
 
-// GET /api/v1/timelines/link (Api::V1::Timelines::LinkController): null (404) while trends are off (MD-5), or when the
-// link `url` has no timeline now (listedTrendLinkSql); else the statuses holding a public copy of it (Mastodon's
-// LinkFeed: replies, content warnings and sensitive posts included), under the list rule (R8; R2 with no viewer) and
-// LINK_FEED_SQL. A page reads a window of readWindow(limit) of the link's public copies from the cursor, raw, through
-// status_cards_public_link (each a public status's, by the membership the triggers hold, so unlisted copies never
-// take its place), then applies the rest to them. A limit of 0 answers no statuses once the link is found.
+// Api::V1::Timelines::LinkController: null (404) while trends are off (MD-5); the list rule, R8. Read through
+// status_cards_public_link, so unlisted copies never take a public one's place.
 export const linkTimeline = optionalUserReadOperation<LinkTimelineInput, Page<Status> | null>((db, input, viewer) => {
   if (
     input.url === null ||
@@ -869,12 +730,8 @@ export const linkTimeline = optionalUserReadOperation<LinkTimelineInput, Page<St
 
 export type StatusRepliesInput = { id: string; page: PageQuery; present: PresentInput };
 
-// The direct replies of the status `id` that the list rule passes for the viewer, oldest first (a status page's Replies
-// tab): with no cursor or `min_id`, ascending from the cursor; with `max_id`, descending below it,
-// the page returned newest first as every page is. A page reads a readWindow(limit) window of the status's public and
-// unlisted replies that are not withdrawn from the cursor through statuses_public_replies (migration 0082), and applies
-// the rule to it (availability, domain policy): a private, direct, limited or withdrawn reply is never a candidate, so
-// it never becomes a cursor (RES-7), and a range the rule hides costs a window.
+// A status page's Replies tab. A private, direct, limited or withdrawn reply is never a candidate, so it never becomes
+// a cursor (RES-7).
 export function statusRepliesWithin(
   db: Db,
   input: StatusRepliesInput,
@@ -913,19 +770,12 @@ export type AccountStatusesInput = {
   present: PresentInput;
 };
 
-// An account's statuses as the viewer may see them (Mastodon's Status.permitted_for): nothing when either blocks the
-// other; boosts of accounts the viewer blocks, mutes or domain-blocks, and of originals they may not see, are left
-// out. The account's own statuses are shown even if the viewer mutes it, as on its profile. exclude_replies keeps
-// replies to the account itself (threads); exclude_direct keeps the list-eligible ones (listEligibleSql). pinned=true
-// lists the account's pinned statuses by the same rule (AccountStatusesFilter#pinned_scope), newest pin first
-// (Account#pinned_statuses) and with the other filters; a page asked by min_id is by status id, as Mastodon's
-// paginate_by_min_id reorders it. An account pins at most a few, read through their primary key.
+// Mastodon's Status.permitted_for and AccountStatusesFilter#pinned_scope (newest pin first, Account#pinned_statuses); a
+// page asked by min_id is by status id, as Mastodon's paginate_by_min_id reorders it.
 export const accountStatuses = optionalUserReadOperation<AccountStatusesInput, Page<Status> | null>(
   (db, input, viewer) => accountStatusesWithin(db, input, viewer, answerAdmission)?.page ?? null,
 );
 
-// accountStatuses' read, its statuses admitted by `admission`: the API's answer, or a web page's list.
-// Pinned answers have no continuation (more is false).
 export function accountStatusesWithin(
   db: Db,
   input: AccountStatusesInput,
@@ -937,17 +787,15 @@ export function accountStatusesWithin(
   if (accountId === null) {
     return null;
   }
-  // A `tagged` that normalizes to no name names no hashtag: Mastodon's AccountStatusesFilter#hashtag_scope finds no
-  // Tag and answers Status.none (account_statuses_filter.rb:104-112), so nothing is read and no page follows. A stored
-  // hashtag of no name (only an import holds one) is never sought. The conditions below seek this key.
+  // AccountStatusesFilter#hashtag_scope answers Status.none for a Tag it does not find
+  // (account_statuses_filter.rb:104-112).
   const tagged = input.tagged === null ? null : normalizeTag(input.tagged);
   if (tagged === "") {
     return { page: emptyPage(), more: false };
   }
   const conditions = { ...input, tagged };
   const cursor = statusPage(input.page);
-  // An account the rule hides as a whole from the viewer (unavailable, or blocking them), or that they block, shows
-  // nothing: decided once, so its history is never read. A mute or a domain block does not hide a profile.
+  // Decided once, so a hidden account's history is never read. A mute or a domain block does not hide a profile.
   const author = statusReads(viewer, { viewer: "?1" });
   if (!author.authorShown(db, "visible", { author: "?2", and: `NOT ${blocksSql("?1", "?2")}` }, viewerId, accountId)) {
     return { page: emptyPage(), more: false };
@@ -955,8 +803,7 @@ export function accountStatusesWithin(
   const order = orderOf(cursor);
   const reblogs = input.excludeReblogs ? "AND s.reblog_of_id IS NULL" : "";
   if (input.pinned) {
-    // An account pins at most a few statuses, read through their primary key: no window. ?1 the viewer, ?2 and ?3
-    // the range, ?4 the limit, ?5 the account, ?6 the time, the request's conditions from ?7.
+    // ?1 the viewer, ?2 and ?3 the range, ?4 the limit, ?5 the account, ?6 the time, the request's conditions from ?7.
     const { values, bind } = binder(7);
     const request = accountConditionsSql(conditions, bind);
     const rows = statusReads(viewer, { viewer: "?1", now: "?6" }).select(
@@ -977,20 +824,13 @@ export function accountStatusesWithin(
       now,
       ...values,
     );
-    // Pinned answers carry no paging links (RES-3): a status-id cursor cannot follow pin order, so a link would
-    // repeat or skip pins, and pins are few and fetched in one request. `limit` caps the count, a client's bounds
-    // stay Mastodon's status-id bounds, and the answer budget keeps the pins that fit, in traversal order.
+    // Pinned answers carry no paging links (RES-3): a status-id cursor cannot follow pin order.
     const ids = rows.map((row) => row.id);
     const shared = presentation(db, ids, { ...input.present, viewer });
     const { items } = admission(statusStream(db, shared, ids));
     return { page: { items: cursor.ascending ? items.toReversed() : items, newest: null, oldest: null }, more: false };
   }
-  // A readWindow(limit) window through statuses_account (statuses_account_originals with exclude_reblogs, and
-  // statuses_feed with exclude_direct alone, each index's predicate its own) with audienceSql, walked in rounds
-  // (walkedWindow) when the request has conditions, which are tested on each round's candidates by key (passingIds):
-  // exclude_direct is one of them with exclude_reblogs. Then R2 and R11 over it (availability and filters of boosted
-  // originals). Statuses hidden by their visibility are walked past and never supply a cursor (docs/visibility.md
-  // "Read bounds").
+  // Statuses hidden by their visibility are walked past and never supply a cursor (docs/visibility.md "Read bounds").
   const feed = input.excludeDirect && !input.excludeReblogs;
   const index = input.excludeReblogs ? "statuses_account_originals" : feed ? "statuses_feed" : "statuses_account";
   const kept = feed ? `AND ${listEligibleSql("s")}` : reblogs;
@@ -1030,9 +870,6 @@ export function accountStatusesWithin(
   );
 }
 
-// An account statuses read's request conditions on the status `s` (only_media, tagged, exclude_replies and
-// exclude_direct), their parameters bound by `bind`; null for none. `tagged` is the hashtag's key, already normalized
-// (accountStatusesWithin). The pins' statement and the walk's (passingIds) share them.
 function accountConditionsSql(
   input: Pick<AccountStatusesInput, "onlyMedia" | "tagged" | "excludeReplies" | "excludeDirect">,
   bind: (value: SqlStorageValue) => string,
@@ -1050,20 +887,15 @@ function accountConditionsSql(
   return terms.length === 0 ? null : terms.join(" AND ");
 }
 
-// R11 for a boost on an account's statuses: the viewer may see its original and does not filter its author
-// (AccountStatusesFilter#filtered_reblogs_scope).
+// R11 (AccountStatusesFilter#filtered_reblogs_scope).
 function originalShownSql(viewer: string, now: string): string {
   return `(s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id
 		AND ${visibleSql("o", viewer)} AND NOT ${filteredForSql("o.account_id", viewer, now)}))`;
 }
 
-// The statuses among `ids` that are the account's and that the viewer may see by Mastodon's AccountStatusesFilter
-// (R11), with their uris, by id, read by key: the statuses a local account may report (reports.ts,
-// ReportService#reported_status_ids, app/services/report_service.rb:82). Unlike the profile read, the viewer's own
-// block of the account hides none: AccountStatusesFilter#blocked? (app/lib/account_statuses_filter.rb:106-108) is the
-// account's block of the viewer alone, so a reporter who blocked the account may still name its statuses. Kopje keeps
-// no deleted status (Mastodon's with_discarded), so a deleted one is not found. The OAuth admin is shown a report's
-// statuses only while its reporter may still see them by the same rule (R37): the ids are the presenter's then.
+// The statuses a local account may report (ReportService#reported_status_ids, report_service.rb:82), by R11. The
+// viewer's own block hides none: AccountStatusesFilter#blocked? (account_statuses_filter.rb:106-108) is the account's
+// block of the viewer alone. R37 shows the admin a report's statuses by the same rule.
 export function accountStatusIds(db: Db, viewer: ViewerContext, accountId: string, ids: readonly string[]) {
   if (
     ids.length === 0 ||
@@ -1089,10 +921,6 @@ export function accountStatusIds(db: Db, viewer: ViewerContext, accountId: strin
     .map((row) => ({ id: row.id, uri: row.uri }));
 }
 
-// Bookmarks and favourites, newest first by the edge's id, through the list rule: a status that is no longer
-// visible to the viewer (say, they stopped following a private author) or that they filter is not listed. A page reads
-// a window of readWindow(limit) of the viewer's edges from the cursor (bookmarks_account, favourites_account), then
-// applies the rule to their statuses.
 function edgeList(table: "bookmarks" | "favourites") {
   return userReadOperation<{ page: PageQuery; present: PresentInput }, Page<Status>>(
     (db, { page, present }, _viewer, viewer) => {

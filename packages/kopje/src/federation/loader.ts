@@ -21,40 +21,22 @@ import { publicShapeRefusal } from "../platform/http-url";
 import { jsonTextMalformed } from "../platform/json-bounds";
 import { isActivityPubMediaType, type MediaType, parseMediaType } from "../platform/media-type";
 
-// The document loader every remote fetch goes through, unsigned or signed. Fedify's default allows http, 16 MiB
-// bodies and 10 s per call, so it is replaced. The rules, each from a legacy security fix:
-//   - https only; localhost, single-label and literal-IP hosts are refused, and checkHost refuses names that resolve to
-//     private addresses (Fedify's DNS check by default)
-//   - the body is read bounded at 1 MiB, or a caller's tighter cap (DocumentCaps)
-//   - the whole load, redirects and body included, ends after 5 s
-//   - the origin is judged from the final response.url; a redirect to another origin is refused
-//   - the document's id must have the origin of the URL it was fetched from
-//   - a document is taken only as application/activity+json or ActivityStreams-profiled application/ld+json
-//     (isActivityPubMediaType, GHSA-jhrq-qvrm-qr36); the context loader alone takes plain JSON-LD or JSON, since JSON-LD
-//     contexts are served that way and a context is never trusted as an object
-//   - a host the instance's domain policy covers (refusesHost, R38) is not requested at all
-//   - a signed request answered 400 or 401 (RETRY_STATUSES) is sent once more at once, signed with RFC 9421 by the same
-//     key (Signing.retry), hop by hop: the hop so answered is sent again, and the next hop starts with draft-cavage.
-//     Mastodon 4.7's Request#perform resends the whole request from its first URL instead (docs/mastodon-deviations.md,
-//     "Outbound HTTP signatures"); here each hop stays one this loop has checked. The retry passes the same checks as
-//     any request (shape, policy, DNS) and is charged to the same budget, inside the same load's timeout; the first
-//     answer's body is cancelled unread, and the second is read as any response
-//   - search resolution's loader (createResolveLoader) sends Mastodon's FetchResourceService Accept and hands back a
-//     200 answer of another type unread (OtherAnswer), its HTML body read only on demand, within the same rules
+// The document loader every remote fetch goes through (NET-1, ID-2, ID-8, R38, RES-6). Fedify's default allows http,
+// 16 MiB bodies and 10 s per call, so it is replaced. A document is taken only as application/activity+json or
+// ActivityStreams-profiled application/ld+json (GHSA-jhrq-qvrm-qr36); the context loader alone takes plain JSON-LD or
+// JSON, since contexts are served that way and never trusted as objects. The RFC 9421 retry resends the hop answered
+// 400 or 401, where Mastodon resends from the first URL (docs/mastodon-deviations.md, "Outbound HTTP signatures").
 export const DOCUMENT_BODY_LIMIT = 1024 * 1024;
 export const DOCUMENT_TIMEOUT_MS = 5000;
 export const MAX_REDIRECTS = 5;
 
 type Kind = {
   accept: string;
-  // Whether the parsed Content-Type is acceptable, and the message when it is not.
   accepts: (media: MediaType) => boolean;
   refusal: string;
-  // Whether the document must be a JSON object (see requireObjectRoot).
   objectRoot: boolean;
-  // Whether bytes that are not UTF-8 make a body that does not parse (RES-2): a JSON-LD context's, as Mastodon's
-  // JSON-LD loader refuses them; a document or a WebFinger answer reads each as U+FFFD, where Mastodon keeps the bytes
-  // (docs/mastodon-deviations.md, "Reading inbound activities").
+  // RES-2: a JSON-LD context's non-UTF-8 bytes do not parse, as Mastodon's JSON-LD loader refuses them; elsewhere each
+  // reads as U+FFFD (docs/mastodon-deviations.md, "Reading inbound activities").
   strictUtf8: boolean;
 };
 
@@ -66,8 +48,7 @@ const DOCUMENT: Kind = {
   strictUtf8: false,
 };
 
-// Search resolution's first request and an alternate's (federation/resolve.ts): Mastodon's
-// FetchResourceService::ACCEPT_HEADER (v4.7.5), HTML at a low weight; documents are taken as DOCUMENT takes them.
+// Mastodon's FetchResourceService::ACCEPT_HEADER (v4.7.5).
 export const RESOLVE_ACCEPT =
   'application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/activity+json, text/html;q=0.1';
 const RESOLVE: Kind = { ...DOCUMENT, accept: RESOLVE_ACCEPT };
@@ -81,8 +62,7 @@ const CONTEXT: Kind = {
   strictUtf8: true,
 };
 
-// WebFinger answers (RFC 7033): JRD, as servers serve it. Never trusted as an ActivityPub object; only the actor link
-// is read from it, and that actor is then fetched through the document loader.
+// RFC 7033. Never trusted as an ActivityPub object: only the actor link is read, and that actor is then fetched.
 const WEBFINGER_TYPES = new Set(["application/jrd+json", "application/json"]);
 const WEBFINGER: Kind = {
   accept: "application/jrd+json, application/json",
@@ -92,28 +72,20 @@ const WEBFINGER: Kind = {
   strictUtf8: false,
 };
 
-// A document refused by policy (scheme, host, redirect, type, size, id, root) or unusable as served. Fetching
-// it again would not help.
 export class RefusedFetchError extends FetchError {}
 
-// A document refused only by a caller's tighter caps (DocumentCaps): what it holds is unknown, not refused by the rules
-// above, and fetching it again under the same caps would not help.
+// Refused only by a caller's tighter caps: what it holds is unknown.
 export class CappedFetchError extends RefusedFetchError {}
 
-// A 200 answer read within the rules whose body is no usable document: not JSON, a root that is not an object (ID-8),
-// or an id on another origin (ID-2). Search resolution tells it from the refusals above (federation/resolve.ts).
+// ID-8, ID-2.
 export class UnusableDocumentError extends RefusedFetchError {}
 
-// A timeout or a network failure: fetching again may succeed.
 export class TransientFetchError extends FetchError {}
 
-// The request's fetch budget ran out (count, bytes or deadline). Not a verdict on the document: the same request may
-// fit another time (cached contexts cost nothing), so it is transient and the request is answered 503 and retried.
+// Not a verdict on the document: the same request may fit another time, so it is transient.
 export class BudgetExceededError extends TransientFetchError {}
 
-// Whether a failed load may succeed if tried again: a timeout, a network error, or an HTTP 408, 429 or 5xx. Refusals and
-// other HTTP errors (404, 410, ...) are permanent. An error that is not a FetchError (a Store refusal inside a signer,
-// for one) is treated as transient.
+// An error that is not a FetchError (a Store refusal inside a signer) is treated as transient.
 export function isTransientLoadError(error: unknown): boolean {
   if (error instanceof RefusedFetchError) {
     return false;
@@ -127,8 +99,7 @@ export function isTransientLoadError(error: unknown): boolean {
   return true;
 }
 
-// The load failure behind an error that wraps it (JSON-LD reports a failed context fetch as its own error, with the
-// loader's error as its cause), or undefined if there is none.
+// JSON-LD reports a failed context fetch as its own error, with the loader's error as its cause.
 export function loadFailureOf(error: unknown, depth = 0): FetchError | undefined {
   if (error instanceof FetchError || depth > 8 || typeof error !== "object" || error === null) {
     return error instanceof FetchError ? error : undefined;
@@ -137,8 +108,7 @@ export function loadFailureOf(error: unknown, depth = 0): FetchError | undefined
   return loadFailureOf(cause, depth + 1) ?? loadFailureOf(details?.cause, depth + 1);
 }
 
-// What one inbound request may fetch in all (RES-6): documents, JSON-LD contexts, redirect hops and RFC 9421 retries
-// share one count, one byte allowance and one deadline. Cache hits and preloaded contexts cost nothing.
+// RES-6. Cache hits and preloaded contexts cost nothing.
 export type FetchBudget = { fetches: number; bytes: number; deadline: number };
 
 export const REQUEST_MAX_FETCHES = 8;
@@ -149,10 +119,7 @@ export function requestBudget(now: number): FetchBudget {
   return { fetches: REQUEST_MAX_FETCHES, bytes: REQUEST_MAX_BYTES, deadline: now + REQUEST_DEADLINE_MS };
 }
 
-// The most requests one mention address costs on its plain path (federation/resolve.ts createAddressResolver): its
-// WebFinger, the actor, and a split-domain account's two confirming WebFingers (test/mention-resolution-store-calls.test.ts
-// measures it). A post's or an edit's resolution of unknown mention addresses spends one budget for at most
-// MENTION_ADDRESSES_PER_POST of them (RES-6).
+// A mention address's plain path: its WebFinger, the actor, and a split-domain account's two confirming WebFingers.
 const ADDRESS_MAX_FETCHES = 4;
 
 export function mentionBudget(now: number): FetchBudget {
@@ -168,54 +135,34 @@ export type LoaderDeps = {
   checkHost?: (url: URL) => Promise<void>;
   userAgent: string;
   timeoutMs?: number;
-  // Shared by every loader of one request; none means only the per-load limits apply.
   budget?: FetchBudget;
-  // The instance's domain policy (instance-domain-blocks.ts fetchRefused), asked before each request: true refuses the
-  // host (a normalized domain) before any request. The answer may come from the Store answer that decided the fetch,
-  // for its first request only (federation.ts refusesHost). Advisory: the Store's writes decide what is stored.
+  // Advisory: the Store's writes decide what is stored.
   refusesHost?: (host: string) => Promise<boolean>;
-  // A caller's own refusal of a document read within the rules (RES-2's JSON bounds, federation.ts withinBounds), run
-  // as part of reading its answer, so that its error carries the answer's status (answeredStatus).
+  // Run as part of reading the answer, so that its error carries the answer's status (answeredStatus).
   checkDocument?: (remote: RemoteDocument) => RemoteDocument;
 } & DocumentCaps;
 
-// Tighter per-document caps than the loader's own, for a caller whose documents must fit a round's budget together
-// (federation/collections.ts NETWORK_CAPS): a body past `documentBytes` (UTF-8 bytes as served, checked before it is
-// parsed), or a redirect past `maxRedirects`, is refused with CappedFetchError. None means DOCUMENT_BODY_LIMIT and
-// MAX_REDIRECTS.
 export type DocumentCaps = { documentBytes?: number; maxRedirects?: number };
 
 export type RequestSigner = (request: Request) => Promise<Request>;
 
-// How a loader signs: `sign` signs every request; `retry`, when given, signs the one more send of a request answered
-// with one of RETRY_STATUSES. Each signs an unsigned request.
 export type Signing = { sign: RequestSigner; retry?: RequestSigner | undefined };
 
-// Mastodon 4.7 sends a signed request answered with one of these once more with an RFC 9421 signature (request.rb
-// Request#perform); so does the delivery sink, and the loader for each redirect hop.
+// Mastodon 4.7's Request#perform (request.rb).
 export const RETRY_STATUSES: ReadonlySet<number> = new Set([400, 401]);
 
 export const dnsCheckHost = (url: URL): Promise<void> => validatePublicUrl(url.href);
 
-// What a delivery's host check found (resolveDeliveryHost): `public`, at least one IP address and every one public;
-// `private`, a non-public one; `none`, no IP address in the answer; `error`, the lookup failed, with its error's code
-// (null when it has none).
 export type HostResolution =
   | { kind: "public" }
   | { kind: "private" }
   | { kind: "none" }
   | { kind: "error"; code: string | null };
 
-// The delivery sink's host check (NET-3): the lookup Fedify's validatePublicUrl makes (node:dns/promises lookup with
-// all: true, looked up on each call, as Fedify does, so a test can stub it), keeping its result instead of the UrlError
-// Fedify 2.4.5 throws: its validateLookupAddresses throws the same UrlError (reason "dns", no cause, no code) for an
-// empty answer and a CNAME-only one, and one with the lookup's error as its cause for a lookup that threw, so neither a
-// message nor a missing code tells a confirmed no-address from a resolver failure. Non-IP entries are ignored, as
-// Fedify ignores workerd's CNAME rows (cloudflare/workerd#6886), and every IP address is judged by Fedify's
-// isValidPublicIPv4Address and isValidPublicIPv6Address, so the check stays fail-closed: only `public` lets the POST
-// go, and it is never `public` for a lookup validatePublicUrl refuses (test-node/delivery-host-resolution.test.ts). An
-// IP literal or localhost is judged without a lookup, as Fedify judges them (the sink's assertPublicShape refuses
-// them first).
+// NET-3: the lookup Fedify's validatePublicUrl makes, keeping its result: Fedify 2.4.5 throws the same UrlError for an
+// empty answer, a CNAME-only one and a failed lookup, so nothing tells a confirmed no-address from a resolver failure.
+// Non-IP entries are ignored, as Fedify ignores workerd's CNAME rows (cloudflare/workerd#6886); only `public` lets the
+// POST go.
 export async function resolveDeliveryHost(url: URL): Promise<HostResolution> {
   const literal = url.hostname.startsWith("[") && url.hostname.endsWith("]");
   const hostname = literal ? url.hostname.slice(1, -1) : url.hostname;
@@ -251,14 +198,13 @@ function publicAddress(address: string, family: number): boolean {
   return family === 4 ? isValidPublicIPv4Address(address) : isValidPublicIPv6Address(address);
 }
 
-// The loader of documents trusted as ActivityPub objects or keys (Fedify's document loaders).
 export function createSafeLoader(deps: LoaderDeps, signing?: Signing): DocumentLoader {
   return createLoader(deps, DOCUMENT, signing);
 }
 
-// ID-8: an ActivityPub document must be a JSON object. JSON-LD reads a string root as the URL of the real document and
-// fetches it with the context loader, which takes plain JSON, so an uploaded file could become an object or a key.
-// Applied in the loader and again around caches, whose hits do not pass through the loader.
+// ID-8: JSON-LD reads a string root as the URL of the real document and fetches it with the context loader, which
+// takes plain JSON, so an uploaded file could become an object or a key. Applied again around caches, whose hits do
+// not pass through the loader.
 export function requireObjectRoot(loader: DocumentLoader): DocumentLoader {
   return async (url, options) => assertObjectRoot(await loader(url, options));
 }
@@ -271,19 +217,17 @@ function assertObjectRoot(remote: RemoteDocument): RemoteDocument {
   return remote;
 }
 
-// The loader of JSON-LD contexts (Fedify's context loader), which are never trusted as objects.
 export function createContextLoader(deps: LoaderDeps): DocumentLoader {
   return createLoader(deps, CONTEXT);
 }
 
-// The loader of WebFinger documents (search resolution of user@domain), unsigned, with NET-1's rules and the budget.
 export function createWebFingerLoader(deps: LoaderDeps): DocumentLoader {
   return createLoader(deps, WEBFINGER);
 }
 
 function createLoader(deps: LoaderDeps, kind: Kind, signing?: Signing): DocumentLoader {
   return async (url, options) => {
-    // A signal aborted before the call never fires 'abort' again, so it is checked up front.
+    // A signal aborted before the call never fires 'abort' again.
     options?.signal?.throwIfAborted();
     if (url in preloadedContexts) {
       return { contextUrl: null, document: preloadedContexts[url], documentUrl: url };
@@ -302,18 +246,13 @@ function checked(deps: LoaderDeps, remote: RemoteDocument): RemoteDocument {
   return deps.checkDocument === undefined ? remote : deps.checkDocument(remote);
 }
 
-// The status of the answer whose reading threw `error` (load marks it, `answered`): any but 200, or a 200 refused for its
-// type, its size (the document's cap or the request's remaining bytes, RES-6), its root or its id. Null for a request
-// that got no answer: refused before it was sent (NET-1, the domain policy, the request's fetches or deadline), a
-// network error, a timeout, or a redirect refused. Search resolution reads it as Mastodon's
-// FetchResourceService#response_code (federation/resolve.ts), set before the body is read within its limit.
+// Null for a request that got no answer. Search resolution reads it as Mastodon's FetchResourceService#response_code.
 const answered = new WeakMap<object, number>();
 
 export function answeredStatus(error: unknown): number | null {
   return typeof error === "object" && error !== null ? (answered.get(error) ?? null) : null;
 }
 
-// `run` under the load's timeout and the request's deadline, given up at either or at an abort of `outer`.
 async function withinDeadline<T>(
   deps: LoaderDeps,
   target: URL,
@@ -337,7 +276,6 @@ async function withinDeadline<T>(
     controller.signal.addEventListener("abort", () => reject(controller.signal.reason as Error), { once: true });
   });
   const running = run(controller.signal);
-  // After a timeout the abandoned run may still reject; that rejection is not this call's result.
   running.catch(() => {});
   try {
     // The race makes the deadline hold even if a fetch or a body read ignores the signal.
@@ -348,9 +286,6 @@ async function withinDeadline<T>(
   }
 }
 
-// The hops of one load from `target`, the last answer handed to `read`; `follow` false hands a redirect over as any
-// answer. An error `read` throws is marked with that answer's status (answeredStatus), unless the load was given up
-// (its timeout or deadline).
 async function load<T>(
   deps: LoaderDeps,
   kind: Kind,
@@ -393,13 +328,8 @@ async function load<T>(
   }
 }
 
-// What search resolution's request answered (federation/resolve.ts): an ActivityPub document, read as the document
-// loader reads one, or a 200 answer of any other type (OtherAnswer).
 export type ResolveAnswer = { kind: "document"; remote: RemoteDocument } | OtherAnswer;
 
-// A 200 answer that is not an ActivityPub document, its body unread: its Link header as the runtime joins its fields
-// (null without one), and `page`, for a text/html answer (its media type's essence: parameters stripped, ASCII
-// lowercase), which reads the body whole (readPage). `discard` cancels the body unread; it is a no-op once read.
 export type OtherAnswer = {
   kind: "other";
   link: string | null;
@@ -407,11 +337,8 @@ export type OtherAnswer = {
   discard: () => void;
 };
 
-// Search resolution's loader: the document loader's rules under RESOLVE_ACCEPT, as Mastodon's FetchResourceService
-// requests (v4.7.5). The first request (`terminal` false) follows redirects as any document fetch (same origin, at most
-// MAX_REDIRECTS) and hands back a 200 answer of another type unread; a terminal one, an alternate's, follows none and
-// takes only a 200 answer (Mastodon's `follow: false` and `response.code != 200`): any other status, a redirect's
-// included, is refused with that status.
+// As Mastodon's FetchResourceService requests (v4.7.5): a terminal request, an alternate's, follows no redirect and
+// takes only a 200 answer (`follow: false` and `response.code != 200`).
 export function createResolveLoader(
   deps: LoaderDeps,
   signing?: Signing,
@@ -452,10 +379,7 @@ function otherAnswer(response: Response, media: MediaType | null, final: URL, de
   };
 }
 
-// The body of a text/html answer, read whole as Mastodon's body_with_limit reads it: refused past DOCUMENT_BODY_LIMIT
-// by its Content-Length before any byte is read or as it is read, and past the request's bytes (RES-6), which it is
-// charged to; decoded and its charset chosen as the web-page sink does (platform/html-body.ts readHtmlBody: an encoding
-// workerd does not decode is refused); within a timeout of its own (the load's) and the request's deadline.
+// As Mastodon's body_with_limit reads it; decoded as the web-page sink does (platform/html-body.ts readHtmlBody).
 async function readPage(response: Response, media: MediaType, final: URL, deps: LoaderDeps): Promise<HtmlBody> {
   const limit = Math.min(DOCUMENT_BODY_LIMIT, deps.budget?.bytes ?? DOCUMENT_BODY_LIMIT);
   const tooLarge = () =>
@@ -490,7 +414,6 @@ async function readPage(response: Response, media: MediaType, final: URL, deps: 
   return html;
 }
 
-// A status the caller does not take (any but 200), as Fedify reads one: the status and headers kept, not the body.
 function statusError(response: Response, final: URL): FetchError {
   return new FetchError(
     final,
@@ -499,9 +422,8 @@ function statusError(response: Response, final: URL): FetchError {
   );
 }
 
-// One request to `current`. The policy is asked before every request, a redirect's and a retry's included, and no
-// answer outlives an awaited response (a prepared verdict serves only a request with none before it): a block that
-// commits while a response is awaited stops the next request.
+// A prepared verdict serves only a request with none before it, so a block that commits while a response is awaited
+// stops the next request.
 async function send(
   deps: LoaderDeps,
   kind: Kind,
@@ -545,10 +467,8 @@ async function readDocument(
     await response.body?.cancel();
     throw new RefusedFetchError(final, `Refused document redirected to ${final.origin}`);
   }
-  // A document, a WebFinger answer or a JSON-LD context is taken only from a 200, as Mastodon 4.7.5 takes each
-  // (fetch_resource_service.rb:47, json_ld_helper.rb:284 and :396, webfinger.rb:72 and :89): another 2xx is a failed
-  // fetch of its status. Keep the status for Fedify (it treats 404 and 410 differently from transient failures), not
-  // the body.
+  // Only a 200, as Mastodon 4.7.5 takes each (fetch_resource_service.rb:47, json_ld_helper.rb:284 and :396,
+  // webfinger.rb:72 and :89). Fedify treats 404 and 410 differently from transient failures, so the status is kept.
   if (response.status !== 200) {
     await response.body?.cancel();
     throw statusError(response, final);
@@ -558,7 +478,6 @@ async function readDocument(
     await response.body?.cancel();
     throw new RefusedFetchError(final, `${kind.refusal}: ${response.headers.get("content-type") ?? "none"}`);
   }
-  // Overflow is judged against the effective cap: below it, the request's bytes ran out.
   const limit = Math.min(cap, budget?.bytes ?? cap);
   const body = await readBoundedBody(response, limit);
   if (body === "too-large") {
@@ -571,11 +490,8 @@ async function readDocument(
   if (budget !== undefined) {
     budget.bytes -= body.byteLength;
   }
-  // Fedify parses the bounded bytes, and records a JSON-LD context given in a Link header as the answer's contextUrl (an
-  // actor or key document is read without it, remote-actor.ts actorProjection).
-  // Fedify's alternate-document links are not followed: only JSON types reach this point (search resolution follows
-  // Mastodon's alternates itself, federation/resolve.ts). Fedify compares the Content-Type case-sensitively, so it is
-  // given the parsed essence.
+  // Fedify's alternate-document links are not followed: only JSON types reach this point. Fedify compares the
+  // Content-Type case-sensitively, so it is given the parsed essence.
   const headers = new Headers(response.headers);
   headers.set("content-type", media.essence);
   let remote: RemoteDocument;
@@ -586,10 +502,7 @@ async function readDocument(
   } catch (error) {
     throw error instanceof FetchError ? error : new UnusableDocumentError(final, "Document is not valid JSON");
   }
-  // RES-2: a string token holding an unpaired surrogate (a key or a value, one a later duplicate key replaced included)
-  // makes the body JSON that does not parse (json-bounds.ts; docs/mastodon-deviations.md), and so do bytes that are not
-  // UTF-8 where the kind says so (strictUtf8). Judged on the bytes and the text, before anything reads the document,
-  // or hands it on.
+  // RES-2: an unpaired surrogate in a string token makes the body unparsable (docs/mastodon-deviations.md).
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: kind.strictUtf8, ignoreBOM: false }).decode(body);
@@ -599,10 +512,8 @@ async function readDocument(
   if (jsonTextMalformed(text)) {
     throw new UnusableDocumentError(final, "Document is not valid JSON");
   }
-  // A cheap pre-filter only: it sees the literal id and @id, not a JSON-LD alias of @id. The identity that counts is
-  // the parsed object's id, which Fedify's consumers compare with this documentUrl (fetchKey for signature keys,
-  // lookupObject's crossOrigin check for objects; test/remote-identity.test.ts). Code that parses fetched documents
-  // itself must make the same check.
+  // A cheap pre-filter: it sees the literal id and @id, not a JSON-LD alias of @id. Code that parses fetched documents
+  // itself must compare the parsed object's id with the documentUrl, as Fedify's consumers do.
   const id = documentId(remote.document);
   if (id !== undefined && originOf(id) !== final.origin) {
     throw new UnusableDocumentError(final, `Document id ${id} is not on ${final.origin}`);
@@ -637,8 +548,7 @@ async function assertFetchable(url: URL, checkHost: (url: URL) => Promise<void>)
   }
 }
 
-// NET-1's rules that need no lookup (publicShapeRefusal), as a refused fetch. Shared by every outbound sink (NET-3); the
-// DNS check (checkHost) runs after it.
+// NET-1's rules that need no lookup, shared by every outbound sink (NET-3).
 export function assertPublicShape(url: URL): void {
   const refusal = publicShapeRefusal(url);
   if (refusal !== null) {

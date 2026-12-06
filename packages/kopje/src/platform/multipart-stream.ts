@@ -1,20 +1,15 @@
-// A multipart/form-data body read as a stream (#1828 PR4-4, the media upload route): part by part, each part's head
-// judged by the runtime's own form parser (so a name and a file are read exactly as `Request#formData` reads them, the
-// parser today's whole-body path uses), its body either buffered (a text field) or handed on in chunks (the one file
-// part a video or audio upload streams to R2). Nothing is held beyond the part being read: a part's body is handed on
-// up to the delimiter, keeping back only the bytes that may begin it.
-//
-// Every byte pulled from the body is counted (`pulled`), and each pull is refused past the reader's ceiling (`limit`),
-// which the caller moves as the request goes on (the prefix bound before the sniff, the upload's cap after it). Until
-// `replay` is asked for, every raw chunk pulled is also kept, so a request handed back to the whole-body path is read
-// there byte for byte as sent: the chunks kept, then the rest of the body.
+// A multipart/form-data body read as a stream, for the media upload route: each part's head is judged by the runtime's
+// own form parser (so a name and a file are read exactly as `Request#formData` reads them), and its body buffered (a
+// text field) or handed on in chunks (the file a video or audio upload streams to R2). Nothing is held beyond the part
+// being read and the bytes that may begin the delimiter.
+// Until `replay` is asked for, every raw chunk pulled is kept, so a request handed back to the whole-body path is read
+// there byte for byte as sent.
 
 const CR = 13;
 const LF = 10;
 const DASH = 45;
 
-// The most bytes of one part's head (its header lines), as a file part's head is bounded on the whole-body path
-// (params.ts FILE_PART_SLACK).
+// As a file part's head is bounded on the whole-body path (params.ts FILE_PART_SLACK).
 const PART_HEAD_LIMIT = 16 * 1024;
 
 // The body was refused: past its ceiling (`limit`), or not a multipart body this reader can follow (`malformed`).
@@ -30,8 +25,8 @@ export type PartHead = { name: string | null; file: boolean; bytes: Uint8Array }
 
 // A Content-Type the AV streaming path takes: `multipart/form-data` (any case), then `;`-separated parameters, each
 // `token=token` or `token="..."` with neither `\` nor `"` inside the quotes, whitespace only around a `;` and at the
-// ends. Within this form workerd's MIME parser (the image path's) and this one read the same parameters, so the reader
-// splits the body at the boundary workerd would; any other header takes the whole-body path, which reads it as before.
+// ends. In this form workerd's MIME parser and this one read the same parameters, so the reader splits the body at the
+// boundary workerd would; any other header takes the whole-body path.
 const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 const QUOTED = '"[\\t\\x20\\x21\\x23-\\x5b\\x5d-\\x7e]*"';
 const PARAMETER = `(${TOKEN})=(${TOKEN}|${QUOTED})`;
@@ -105,7 +100,6 @@ export class MultipartStream {
   // LF, `--` and the boundary: workerd's form parser takes a delimiter at an LF, a CR before it being the delimiter's
   // (form-data.c++), so a part's body ends before that CR, and a CR alone is data.
   readonly #delimiter: Uint8Array;
-  // Unconsumed bytes.
   #buf: Uint8Array = new Uint8Array(0);
   #done = false;
   #kept: Uint8Array[] | null = [];
@@ -124,12 +118,10 @@ export class MultipartStream {
     this.guard = guard;
   }
 
-  // The bytes held unconsumed.
   get buffered(): number {
     return this.#buf.byteLength;
   }
 
-  // The bytes pulled from the body so far.
   get pulled(): number {
     return this.#pulled;
   }

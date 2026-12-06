@@ -1,8 +1,7 @@
-// The languages a status may trend in, which the presenter also reads (status-presenter.ts). Imports nothing.
+// Imports nothing; the presenter also reads it (status-presenter.ts).
 
-// SUPPORTED_LOCALES of Mastodon's LanguagesHelper (app/helpers/languages_helper.rb:4-226): ISO_639_1 (184 keys),
-// ISO_639_1_REGIONAL (4) and ISO_639_3 (22), the languages a status may trend in (valid_locale?). Not the list of
-// GET /api/v1/instance/languages, nor the Accept-Language preference.
+// SUPPORTED_LOCALES of Mastodon's LanguagesHelper (app/helpers/languages_helper.rb, valid_locale?): not GET
+// /api/v1/instance/languages' list, nor the Accept-Language preference.
 export const TREND_LANGUAGES: ReadonlySet<string> = new Set([
   ..."aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo".split(
     " ",
@@ -21,5 +20,4 @@ export const TREND_LANGUAGES: ReadonlySet<string> = new Set([
   ..."ast chr ckb cnr csb gsw jbo kab ldn lfn moh nds pdc sco sma smj szl tok vai xal zba zgh".split(" "),
 ]);
 
-// The parameter value trendableStatusSql's `langs` takes.
 export const TREND_LANGUAGES_JSON = JSON.stringify([...TREND_LANGUAGES]);

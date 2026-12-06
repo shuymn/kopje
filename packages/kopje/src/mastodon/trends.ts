@@ -18,15 +18,13 @@ import {
 import { LANGUAGES } from "./languages";
 import { limitParam, linkCarriesLimit, offsetParam, type Params } from "./params";
 
-// Trends (Mastodon 4.5's Api::V1::Trends::TagsController, StatusesController and LinksController; domain/trends.ts):
-// the allowed trending hashtags, statuses and links, paged by offset.
+// Mastodon 4.5's trends controllers (domain/trends.ts), paged by offset.
 
 // What Accept-Language is read of (RES-2), in code units.
 const ACCEPT_LANGUAGE_UNITS = 1024;
 const ISO_639_1 = new Set(LANGUAGES.map((l) => l.code));
 
-// The preferred language of `header` (Accept-Language): the tag of the highest q-value (the earlier on a tie) whose
-// primary subtag is an ISO 639-1 code, as that code; `en` when there is none (Mastodon's default locale).
+// The tag of the highest q-value whose primary subtag is an ISO 639-1 code; `en` when none (Mastodon's default locale).
 export function preferredLanguage(header: string | undefined): string {
   const ranked = (header ?? "")
     .slice(0, ACCEPT_LANGUAGE_UNITS)
@@ -43,9 +41,7 @@ export function preferredLanguage(header: string | undefined): string {
   return ranked[0]?.code ?? "en";
 }
 
-// The Link header of an offset page (Api::V1::Trends::*Controller#next_path, #prev_path; pagination_params keeps
-// `limit` only when sent and not nil, linkCarriesLimit): next at `next` when given, prev at offset - limit when offset
-// is past limit, both at the canonical route.
+// Api::V1::Trends::*Controller#next_path and #prev_path, at the canonical route.
 function offsetLink(c: ApiContext, p: Params, route: string, offset: number, limit: number, next: number | null) {
   const url = (at: number) => {
     const target = new URL(route, c.req.url);
@@ -64,8 +60,6 @@ function offsetLink(c: ApiContext, p: Params, route: string, offset: number, lim
   }
 }
 
-// GET /api/v1/trends/tags and GET /api/v1/trends (its alias), and GET /api/v1/admin/trends/tags past the admin gate
-// (mastodon/admin.ts).
 export const trendTags: ApiHandler = withParams(async (c, deps, p) => {
   const credential = optionalTokenCredential(c, deps);
   const offset = offsetParam(p);
@@ -78,8 +72,7 @@ export const trendTags: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(page.items);
 });
 
-// GET /api/v1/trends/statuses, and GET /api/v1/admin/trends/statuses as trendTags. A page cut by its bytes continues
-// after its last status (offset + consumed), so following next reaches every status once.
+// A page cut by its bytes continues after its last status, so following next reaches every status once.
 export const trendStatuses: ApiHandler = withParams(async (c, deps, p) => {
   const credential = optionalTokenCredential(c, deps);
   const offset = offsetParam(p);
@@ -94,8 +87,6 @@ export const trendStatuses: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(page.items);
 });
 
-// GET /api/v1/trends/links, and GET /api/v1/admin/trends/links as trendTags: the allowed trending links, the
-// Accept-Language language first.
 export const trendLinks: ApiHandler = withParams(async (c, deps, p) => {
   const credential = optionalTokenCredential(c, deps);
   const offset = offsetParam(p);

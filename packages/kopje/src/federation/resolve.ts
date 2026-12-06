@@ -41,30 +41,14 @@ import {
 import { type FetchedActor, fetchActor } from "./remote-actor";
 import { ACTOR_TYPES, CONVERTED_TYPES, idOf, parseRemoteStatus, STATUS_TYPES } from "./remote-status";
 
-// Search resolution (GET /api/v2/search?resolve=true, and GET /api/v1/accounts/search?resolve=true for addresses):
-// a URL or a user@domain address is fetched through the safe loader (NET-1), signed by the instance actor and never
-// served from the signed-document cache (NET-4), within one request's fetch budget (RES-6), and parsed as inbound
-// documents are (ID-2, ID-8, RES-2). The Store then stores it with inbound validation
-// and answers only what the viewer may see (resolveSearch). Only authenticated requests get here (resolveQuery in
-// mastodon/search.ts checks the token first).
-//
-// As Mastodon's ResolveURLService and ResolveAccountService, with these differences: a URL that answers 200 with
-// another type is followed to its alternate as FetchResourceService follows it (alternateOf: the Link header's, then a
-// text/html page's first <link rel="alternate">, whose differences docs/mastodon-deviations.md lists under Search),
-// and an actor is stored under the handle its document claims once WebFinger confirms it for the actor
-// (confirmHandle), never under the address searched for. An actor's state is read from the Store before its document
-// is fetched (a URL naming an actor, directly or through an alternate, is fetched again after that read,
-// actorAfterRevision), and the document is stored only while its revision holds (ID-1, domain/remote-actors.ts
-// DocumentRevision): the probe, an alternate's fetch and the WebFinger that confirms the claim can delay the store
-// past a newer one. A URL is first read as a stored actor's id, before any probe: such a URL is resolved as that actor,
-// so a 410 at it deletes the actor under the revision read before the fetch (ID-1, actor-gone.ts); a 410 at the probe
-// or at an alternate deletes nothing, having no revision read before it.
-//
-// Posting, scheduling and editing resolve the unknown mention addresses of their text through the same resolveAddress
-// (createAddressResolver, domain/mention-addresses.ts), and keep only an address's own account.
+// Search resolution (resolve=true) and the resolution of unknown mention addresses: NET-1, NET-4, RES-6, ID-2, ID-8,
+// RES-2; the Store answers only what the viewer may see. As Mastodon's ResolveURLService and ResolveAccountService,
+// with the departures listed in docs/mastodon-deviations.md, Search.
+//   - An actor is stored under the handle its document claims once WebFinger confirms it, never the address searched.
+//   - ID-1: an actor's state is read before its document is fetched, and the document is stored only while its
+//     revision holds; a 410 at a probe or an alternate deletes nothing, having no revision read before it.
 
-// requestJobs: asks for a jobs round (a gone actor's purge, actor-gone.ts); absent, cron runs it. budget: the request's
-// fetch budget (RES-6) at its start; absent, requestBudget's (a test passes one with prior use).
+// requestJobs: absent, cron runs the jobs. budget: absent, requestBudget's.
 export type ResolverDeps = {
   build: (env: Env) => string;
   store: StoreResolver;
@@ -75,9 +59,8 @@ export type ResolverDeps = {
   budget?: (now: number) => FetchBudget;
 };
 
-// start: what the Store's resolution gate answered before any network work (domain/inbox.ts resolutionGate), its
-// preparation serving the first request (its verdict) and every signed fetch (its signer); absent (the interaction
-// look-up), the domain is read here and the loaders read their signer and verdicts themselves.
+// start: what the Store's resolution gate answered before any network work; absent, the domain is read here and the
+// loaders read their signer and verdicts themselves.
 export type Resolver = (env: Env, query: string, start?: ResolutionStart) => Promise<Resolved>;
 
 const NONE: Resolved = { kind: "none", last: null };
@@ -114,7 +97,7 @@ export function createResolver(deps: ResolverDeps): Resolver {
       budget,
       start?.prefetch?.signer,
     );
-    // The verdict that comes with the state serves the actor's fetch, the next request, alone (refusesHost).
+    // The verdict that comes with the state serves the actor's fetch, the next request, alone.
     const stateOf = async (uri: string) => {
       const read = await callStore(() => store().actorState(build, { uri }));
       state.ticket = read.ticket;
@@ -137,9 +120,6 @@ export function createResolver(deps: ResolverDeps): Resolver {
   };
 }
 
-// The loaders, the Store read of an actor's state, this instance's domain, what a gone actor's document does
-// (actor-gone.ts), the request's fetch budget (RES-6), whose deadline bounds a page's scan, and the stored handle a
-// document's claim is compared with before its confirmation is skipped (confirmedInput; null: it is confirmed).
 type Resolving = RemoteLoaders & {
   resolve: ResolveLoader;
   stateOf: (uri: string) => Promise<ActorState>;
@@ -149,10 +129,8 @@ type Resolving = RemoteLoaders & {
   keptHandle: (state: ActorState) => Handle | null;
 };
 
-// An actor's document, fetched after its state was read (`read`, when the caller read it already) with a memo of its
-// own (afterRevisionRead): the request's loader may already hold a response for that URL fetched before the read (the
-// URL's own probe), which must not be stored under it; the refetch costs one more fetch of the budget (RES-6). `last`,
-// when given, records the answer to the actor's own fetch (recorded).
+// The request's loader may already hold a response for the URL fetched before the state read (the URL's own probe),
+// which must not be stored under it, so this fetch has a memo of its own (afterRevisionRead).
 async function actorAfterRevision(
   loaders: Resolving,
   uri: string,
@@ -168,8 +146,6 @@ async function actorAfterRevision(
   return { fetched: await fetchActor(uri, loader, loaders.context), state };
 }
 
-// A document fetched after its actor's state was read, with its claim confirmed (confirmedInput); null when the actor
-// cannot be stored: no usable document, or a new actor whose claim WebFinger did not confirm.
 async function storable(
   loaders: Resolving,
   fetched: FetchedActor,
@@ -184,7 +160,6 @@ async function storable(
     : { actor: checked.input, revision: state.revision };
 }
 
-// A local address or URL is answered from stored data (storeResolved's lookup by uri).
 async function resolveWith(loaders: Resolving, query: string): Promise<Resolved> {
   const target = resolutionTarget(query, loaders.domain);
   switch (target?.kind) {
@@ -199,9 +174,6 @@ async function resolveWith(loaders: Resolving, query: string): Promise<Resolved>
   }
 }
 
-// An actor, under the handle WebFinger confirmed for it, and its revision before the fetch (`read`, when the caller
-// read its state already). A 410 at its URI deletes a stored actor under that revision (actor-gone.ts). `last`, when
-// given, records the answer to the actor's fetch.
 async function resolveAccount(
   loaders: Resolving,
   uri: string,
@@ -218,9 +190,7 @@ async function resolveAccount(
 
 type WebFinger = { subject: string | null; self: string | null };
 
-// A WebFinger (RFC 7033) answer for acct:username@host: its subject and the actor its self link names; 'transient'
-// when another try may answer (isTransientLoadError: a network error, a timeout, a 5xx, the fetch budget or deadline);
-// 'refused' for any other failure (404 or 410, any other refusal, or a document that cannot be read).
+// RFC 7033. 'transient' when another try may answer; 'refused' for any other failure.
 async function webfingerAt(
   loaders: Pick<RemoteLoaders, "webfinger">,
   username: string,
@@ -248,8 +218,6 @@ async function webfingerAt(
   return { subject: typeof subject === "string" ? subject : null, self: self?.href ?? null };
 }
 
-// The username and domain of a WebFinger subject: acct:<username>@<domain>, exactly one @ and no empty part, with
-// the domain normalized (normalizeDomain); null otherwise.
 function splitAcct(subject: string | null): { username: string; domain: string } | null {
   const parts = (subject ?? "").replace(/^acct:/, "").split("@");
   if (parts.length !== 2) {
@@ -260,25 +228,16 @@ function splitAcct(subject: string | null): { username: string; domain: string }
   return username === "" || domain === null ? null : { username, domain };
 }
 
-// The outcome of confirming a claimed handle (confirmHandle): the handle confirmed, in the spelling of the subject that
-// confirmed it; refused (the claim is not this actor's, or an answer refused it); or transient (another try may
-// answer).
 export type Confirmation = { kind: "confirmed"; handle: Handle } | { kind: "refused" } | { kind: "transient" };
 
-// Whether two handles are one address: the username case-insensitively, the normalized domain exactly.
 function sameHandle(a: Handle, b: Handle): boolean {
   return a.username.toLowerCase() === b.username.toLowerCase() && a.domain === b.domain;
 }
 
-// D3, Mastodon 4.7.5's ActivityPub::ProcessAccountService#check_webfinger!: the handle an actor document claims
-// (remote-actor.ts claimedHandle) is the actor's only when WebFinger at that address names this actor id. WebFinger
-// acct:<claim>, unsigned, through the request's webfinger loader (its fetch budget and deadline, RES-6): a subject
-// equal to the claim (sameHandle) whose self link is exactly the actor id confirms the claim; another subject is
-// followed once, and must answer with an equal subject and the same self link, confirming that answer's subject. The
-// username confirmed passes isRemoteUsername (Mastodon's USERNAME_ONLY_RE). A claim or a subject on this instance's
-// domain is refused without a fetch: no remote actor holds a local address (ID-3). The self equalities and the second
-// subject's equality are what keep an actor from taking a handle on a domain it does not control: that domain's
-// WebFinger must name this actor id. At most two WebFinger loads.
+// Mastodon 4.7.5's ActivityPub::ProcessAccountService#check_webfinger!: the claimed handle is the actor's only when
+// WebFinger at that address names this actor id; another subject is followed once and must answer the same. That
+// domain's WebFinger naming this actor id is what keeps an actor from taking a handle on a domain it does not control.
+// ID-3: a claim or subject on this instance's domain is refused without a fetch.
 async function confirmHandle(
   loaders: Pick<RemoteLoaders, "webfinger">,
   uri: string,
@@ -315,11 +274,8 @@ async function confirmHandle(
     : { kind: "refused" };
 }
 
-// D4: a document about to be stored, with its claim confirmed unless it equals the stored handle (the username exactly,
-// the domain equal), as ProcessAccountService skips check_webfinger! for an unchanged handle. stored: the actor's
-// stored handle as read before the fetch (actorState), null when it has no row. The outcome: 'kept' (not looked up),
-// or confirmHandle's. Only a confirmed handle is set in the input; the Store keeps a stored row's handle otherwise, and
-// stores no new actor without one (domain/remote-actors.ts acceptedHandle), so a wrong skip can only keep a handle.
+// As ProcessAccountService skips check_webfinger! for an unchanged handle. The Store keeps a stored row's handle unless
+// one is confirmed and stores no new actor without one, so a wrong skip can only keep a handle.
 export async function confirmedInput(
   loaders: Pick<RemoteLoaders, "webfinger">,
   input: RemoteActorInput,
@@ -336,24 +292,16 @@ export async function confirmedInput(
   };
 }
 
-// An address: the actor its WebFinger names, found by its actor id. It is stored under the handle its document claims
-// and WebFinger confirms (confirmHandle), never under the address searched for.
 async function resolveAddress(loaders: Resolving, username: string, domain: string): Promise<Resolved> {
   const found = await webfingerAt(loaders, username, domain);
   const href = typeof found === "string" ? null : found.self;
   return href === null ? NONE : resolveAccount(loaders, href);
 }
 
-// The unknown mention addresses of a post, a scheduled post or an edit (domain/mention-addresses.ts), from what the
-// Store's mention gate answered (`start`): each, in order, resolved as search resolves an address (resolveAddress,
-// NET-1, NET-4, ID-1), its own account kept (isOwnAccount). All share one budget (mentionBudget, RES-6) and one
-// instance-actor signer (sharedFetchSigner, DATA-7: the gate's preparation, a rejection prepared again at the next
-// fetch); each has its own loaders and state, so only the first spends the gate's verdict (VIS-30) and a Store refusal
-// is recorded against the address that met it. No address starts once the fetches, the bytes or the deadline are spent.
-// Two differences from search: an actor whose stored handle is another address is confirmed again even when its claim
-// is that handle, so an account that moved to the typed address is found under it; and a 410 at the actor deletes
-// nothing (its address stays text). A failure drops its address; a Store refusal also stops the rest. It never throws:
-// the write decides the request.
+// Resolved as search resolves an address (NET-1, NET-4, ID-1), sharing one budget (RES-6) and one instance-actor
+// signer (DATA-7); only the first address spends the gate's verdict (VIS-30). Unlike search, an actor whose stored
+// handle is another address is confirmed again, so an account that moved to the typed address is found under it, and
+// a 410 deletes nothing. It never throws: the write decides the request.
 export function createAddressResolver(deps: ResolverDeps): AddressResolver {
   return async (env, start) => {
     const build = deps.build(env);
@@ -419,13 +367,10 @@ export function createAddressResolver(deps: ResolverDeps): AddressResolver {
   };
 }
 
-// The status of the last answer a URL's own fetches received, null while none did: Mastodon's
-// FetchResourceService#response_code (fetch_resource_service.rb:47), which process_url_from_db reads.
+// Mastodon's FetchResourceService#response_code (fetch_resource_service.rb:47), which process_url_from_db reads.
 type LastAnswer = { status: number | null };
 
-// One of the URL's own fetches, its answer recorded in `last`: a taken answer (a document, or another 200) as 200, a
-// refused one as its own status (loader.ts answeredStatus); a request that got no answer leaves `last` as it was, as a
-// raised error leaves Mastodon's response_code.
+// A request that got no answer leaves `last` as it was, as a raised error leaves Mastodon's response_code.
 async function recorded<T>(last: LastAnswer, request: Promise<T>): Promise<T> {
   try {
     const answer = await request;
@@ -437,13 +382,8 @@ async function recorded<T>(last: LastAnswer, request: Promise<T>): Promise<T> {
   }
 }
 
-// A URL: an actor, a status with its author (the author has the status's origin, as for inbound objects), or a
-// collection. A stored remote actor's id is resolved as that actor, under the revision read here before any fetch
-// (ID-1); any other URL is probed (probeUrl). Nothing resolved carries the last answer of the URL's own fetches
-// (`last`), as Mastodon's response_code sees them: the stored actor's fetch, or the probe, the document's id and the
-// alternates. WebFinger, the JSON-LD contexts and a fetched status's author are not: Mastodon reaches them only after a
-// document was taken, after which nothing stored is looked up. storeResolved answers stored data by it
-// (resolve_url_service.rb:38-63).
+// ID-1: a stored remote actor's id is resolved as that actor, under the revision read before any fetch. `last` covers
+// only the URL's own fetches, as Mastodon's response_code sees them (resolve_url_service.rb:38-63).
 async function resolveUrl(loaders: Resolving, url: string): Promise<Resolved> {
   const last: LastAnswer = { status: null };
   const stored = await loaders.stateOf(url);
@@ -457,10 +397,8 @@ async function resolveUrl(loaders: Resolving, url: string): Promise<Resolved> {
   return resolved.kind === "none" ? { kind: "none", last: last.status } : resolved;
 }
 
-// A URL that names no stored actor, probed: a 200 answer that is not ActivityPub is followed to the document its
-// alternate names (alternateOf), and a document is taken as ownDocument takes it. A FeaturedCollection of the
-// ActivityStreams context is read as an embedded one is (ActivityPub::FetchRemoteFeaturedCollectionService on the
-// probe's body), for the Store to apply when it stores its owner; nothing more is fetched for it.
+// A FeaturedCollection is read as an embedded one (ActivityPub::FetchRemoteFeaturedCollectionService on the probe's
+// body); nothing more is fetched for it.
 async function probeUrl(loaders: Resolving, url: string): Promise<Resolved> {
   let document: unknown;
   try {
@@ -494,11 +432,8 @@ async function probeUrl(loaders: Resolving, url: string): Promise<Resolved> {
   return author === null ? NONE : { kind: "status", status, author: author.actor, revision: author.revision };
 }
 
-// The probe's document, as FetchResourceService#process_response takes it (v4.7.5, fetch_resource_service.rb:54-59):
-// as served when its id is the URL searched and the URL that answered, after any redirect; otherwise, when Mastodon
-// takes it (takes), only as its id answers, fetched once, terminal (fetchAlternate), so a document another URL serves,
-// directly or through a redirect, never stands for the status its id names (storeResolved would apply it to that
-// status). An actor's is taken as served: resolveAccount fetches its id again after reading its state.
+// FetchResourceService#process_response (v4.7.5, fetch_resource_service.rb:54-59): a document another URL serves never
+// stands for the status its id names. An actor's is taken as served: resolveAccount fetches its id again.
 async function ownDocument(loaders: Resolving, url: string, remote: RemoteDocument): Promise<unknown> {
   const { document, documentUrl } = remote;
   if (typeof document !== "object" || document === null || typeIs((document as { type?: unknown }).type, ACTOR_TYPES)) {
@@ -511,7 +446,7 @@ async function ownDocument(loaders: Resolving, url: string, remote: RemoteDocume
   return id === null || !takes(document) ? undefined : fetchAlternate(loaders, id);
 }
 
-// The types Mastodon's ACTIVITY_STREAM_LINK_TYPES names, in the order process_link_headers tries them.
+// Mastodon's ACTIVITY_STREAM_LINK_TYPES, in the order process_link_headers tries them.
 const ALTERNATE_TYPES = [
   "application/activity+json",
   'application/ld+json; profile="https://www.w3.org/ns/activitystreams"',
@@ -519,17 +454,12 @@ const ALTERNATE_TYPES = [
 
 const ACTIVITYSTREAMS = "https://www.w3.org/ns/activitystreams";
 
-// The types FetchResourceService#process_response takes (FetchRemoteActorService::SUPPORTED_TYPES, and expected_type?:
-// Create's supported and converted types and FeaturedCollection).
+// FetchRemoteActorService::SUPPORTED_TYPES, and expected_type?: Create's supported and converted types and
+// FeaturedCollection.
 const TAKEN_TYPES = [...ACTOR_TYPES, ...STATUS_TYPES, ...CONVERTED_TYPES, "FeaturedCollection"];
 
-// The document a 200 answer that is not ActivityPub names, as FetchResourceService#process_response follows it
-// (v4.7.5): `process_link_headers(response) || process_html(response)`. The Link header's alternate (headerAlternate)
-// first; when it ends in a nil answer, the page's (a text/html answer's first matching <link>, scanAlternate), whose
-// body is read only then. Each alternate is fetched once, terminal (fetchAlternate). Undefined when neither yields a
-// document; a raised failure (a transport error, the deadline, the budget, NET-1, the domain policy, a body past
-// DOCUMENT_BODY_LIMIT, an href that is not an absolute http(s) URL) throws, ending the resolution with nothing. The
-// body is cancelled when it is not read.
+// FetchResourceService#process_response (v4.7.5): `process_link_headers(response) || process_html(response)`. A raised
+// failure throws, ending the resolution with nothing.
 async function alternateOf(loaders: Resolving, answer: OtherAnswer): Promise<object | undefined> {
   try {
     const header = headerAlternate(answer.link);
@@ -554,9 +484,7 @@ async function alternateOf(loaders: Resolving, answer: OtherAnswer): Promise<obj
   }
 }
 
-// The two find_link calls of process_link_headers: the first link whose parameters include rel exactly "alternate"
-// and type exactly application/activity+json, else the first with the ld+json profile type; null without one, or when
-// the value is past the parser's bounds (platform/link-header.ts).
+// The two find_link calls of process_link_headers.
 function headerAlternate(value: string | null): string | null {
   const links = value === null ? null : parseLinkHeader(value);
   for (const type of ALTERNATE_TYPES) {
@@ -572,19 +500,13 @@ function headerAlternate(value: string | null): string | null {
   return null;
 }
 
-// A signal that aborts at the request's deadline (RES-6).
 function deadlineSignal(budget: FetchBudget): AbortSignal {
   return AbortSignal.timeout(Math.max(0, budget.deadline - Date.now()));
 }
 
-// One alternate, fetched as Mastodon's process(href, terminal: true): the loader's rules (NET-1, ID-2, the domain
-// policy, the request's budget), Mastodon's Accept, no redirect, a 200 answer only. Its document when it is
-// ActivityPub, of a context and type Mastodon takes, and its id is the href literally and the URL fetched (Mastodon's
-// `json['id'] != @url || json['id'] != response.uri.to_s`); undefined for Mastodon's nil answers (another status, a
-// redirect, another type, a body that is not a usable document, another context, type or id), on which a header
-// alternate falls back to the page's as process_link_headers' nil does; a raised failure throws, an href
-// that is not an absolute https URL included (the loader refuses it before any request, NET-1). No second hop, and a
-// 410 is a nil answer: nothing is deleted or started.
+// Mastodon's process(href, terminal: true): no redirect, a 200 answer only, its id the href literally and the URL
+// fetched (`json['id'] != @url || json['id'] != response.uri.to_s`). undefined for Mastodon's nil answers, on which a
+// header alternate falls back to the page's; a 410 is a nil answer.
 async function fetchAlternate(loaders: Resolving, href: string): Promise<object | undefined> {
   let answer: ResolveAnswer;
   try {
@@ -606,8 +528,7 @@ async function fetchAlternate(loaders: Resolving, href: string): Promise<object 
   return takes(document) && (document as { id?: unknown }).id === href && documentUrl === href ? document : undefined;
 }
 
-// Whether Mastodon takes a document (fetch_resource_service.rb:54): of the ActivityStreams context, and of a type it
-// takes (TAKEN_TYPES).
+// fetch_resource_service.rb:54.
 function takes(document: object): boolean {
   const record = document as { "@context"?: unknown; type?: unknown };
   const context = record["@context"];
@@ -617,9 +538,6 @@ function takes(document: object): boolean {
   return supported && typeIs(record.type, TAKEN_TYPES);
 }
 
-// Whether a failed alternate fetch is one of Mastodon's nil answers rather than a raised failure: a status other than
-// 200, a redirect's included (FetchError with the response), or a body that is no usable document
-// (UnusableDocumentError).
 function isNilAnswer(error: unknown): boolean {
   if (error instanceof UnusableDocumentError) {
     return true;

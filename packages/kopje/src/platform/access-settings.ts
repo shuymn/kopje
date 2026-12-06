@@ -21,12 +21,9 @@ export function readAccessSettings(sql: SqlStorage): AccessSettings {
   return settingsFromRows(readBootstrapRows(sql));
 }
 
-// The Store's configuration: everything the config operation sets. That is the Access rows above (who administers
-// the Store), plus domain (actor ids derive from it; domain/setup.ts reads it) and access_aud (the /oauth/authorize
-// application; domain/oauth.ts ACCESS_AUD). Configuration is not data: it does not make the Store non-empty for an
-// import, an import moves it aside (so the admin keeps authenticating while imported rows land) and afterwards puts
-// back exactly these rows (an imported value never replaces them, an absent name stays absent), and a reset keeps
-// it. Only the config operation and /setup (its bootstrap, then the admin's Access reconcile: domain/setup.ts) change it.
+// The Store's configuration: the Access rows above, domain and access_aud. Configuration is not data: it does not make
+// the Store non-empty for an import, an import sets it aside and puts back exactly these rows, and a reset keeps it.
+// Only the config operation and /setup change it.
 export const CONFIG_KEYS: readonly string[] = ["domain", "access_aud", ...Object.values(ACCESS_SETTINGS)];
 
 export const BOOTSTRAP = { table: "instance_settings", column: "name", values: CONFIG_KEYS } as const;
@@ -96,12 +93,11 @@ export function accessRefusal(settings: AccessSettings, authority: AdminIdentity
   return adminRefusal(settings, authority);
 }
 
-// The admin policy: the admin's email by the sign-in's rule (sameLoginEmail: ASCII case only, AUTH-9), or, for a token
-// without email, the admin CLI's service token client id. The Worker applies it when it authenticates a request, and
-// the Store again, against its saved configuration, inside the transaction that writes, for the operations that receive
-// the authority (configuration, import and the others that take it): an admin revoked meanwhile cannot finish such a
-// write. `/admin/maintenance` writes on the Worker's decision alone. The Worker also requires the empty or absent sub
-// of a service token (app/admin.ts), which the Store does not see.
+// The admin policy: the admin's email by the sign-in's rule (sameLoginEmail, AUTH-9), or, for a token without email,
+// the admin CLI's service token client id. The Worker applies it, and the Store again inside the transaction that
+// writes for the operations that receive the authority, so an admin revoked meanwhile cannot finish such a write.
+// `/admin/maintenance` writes on the Worker's decision alone. The Worker also requires a service token's empty or
+// absent sub, which the Store does not see.
 export function adminRefusal(settings: AccessSettings, identity: AdminIdentity): string | null {
   if (identity.email !== null) {
     const admin = settings.adminEmail !== null && sameLoginEmail(identity.email, settings.adminEmail);

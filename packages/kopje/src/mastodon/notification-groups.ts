@@ -14,17 +14,13 @@ import { supportedTypes } from "./notifications";
 import { feedPageQuery, linkHeader, pageQuery, pageResponse } from "./pagination";
 import { limitParam, type Params, parseBoolean } from "./params";
 
-// Grouped notifications (Mastodon 4.5's /api/v2/notifications) and the unread counts of /api/v1 and /api/v2; the Store
-// does the work (domain/notification-groups.ts).
+// Mastodon 4.5's grouped notifications and the unread counts; the Store does the work (domain/notification-groups.ts).
 
-// types[] and exclude_types[] as Mastodon permits them (`types: []`): a scalar is dropped, and an empty value is kept,
-// so `types[]=` matches no type (Notification.select_types: `types.map(&:to_sym) & TYPES`).
+// Mastodon permits `types: []`: a scalar is dropped, and `types[]=` matches no type (Notification.select_types).
 const types = (p: Params, name: string) => p.list(name) ?? [];
 
-// include_filtered (truthy_param?, Rails' boolean casting): filtered notifications too.
 const includeFiltered = (p: Params) => parseBoolean(p.get("include_filtered")) === true;
 
-// grouped_types[]: null when not sent (every groupable type), else the types sent.
 const groupedTypes = (p: Params) => (p.has("grouped_types") ? p.getAll("grouped_types") : null);
 
 // Api::BaseController#limit_param(DEFAULT_NOTIFICATIONS_COUNT_LIMIT, MAX_NOTIFICATIONS_COUNT_LIMIT).
@@ -32,8 +28,7 @@ function unreadLimit(p: Params): number {
   return limitParam(p, DEFAULT_UNREAD_LIMIT, MAX_UNREAD_LIMIT);
 }
 
-// GET /api/v2/notifications: types[], exclude_types[], grouped_types[], include_filtered, expand_accounts,
-// supported_types and the page (40 groups by default, at most 80). Mastodon's v2 reads no account_id.
+// Mastodon's v2 reads no account_id.
 export const listGroupedNotifications: ApiHandler = withParams(async (c, deps, p) => {
   const expand = p.get("expand_accounts");
   if (expand !== undefined && expand !== "full" && expand !== "partial_avatars") {
@@ -63,7 +58,6 @@ export const listGroupedNotifications: ApiHandler = withParams(async (c, deps, p
       }),
     ),
   );
-  // Both links whenever the page found a group: as a full page, so next is offered.
   const link = linkHeader(c.req.url, { newest: prev, oldest: next, count: page.limit }, page.limit);
   if (link !== undefined) {
     c.header("Link", link);
@@ -79,7 +73,6 @@ export const getNotificationGroup: ApiHandler = withParams(async (c, deps, p) =>
   return group === null ? recordNotFound() : c.json(group);
 });
 
-// GET /api/v2/notifications/:group_key/accounts: 40 by default, at most 80, by max_id and since_id.
 export const notificationGroupAccounts: ApiHandler = withParams(async (c, deps, p) => {
   const groupKey = c.req.param("group_key") ?? "";
   const { minId: _ignored, ...page } = pageQuery(p);
@@ -99,8 +92,6 @@ export const dismissNotificationGroup: ApiHandler = async (c, deps) => {
   return c.json({});
 };
 
-// GET /api/v1/notifications/unread_count: types[], exclude_types[], account_id, include_filtered and limit (100 by
-// default, at most 1,000).
 export const unreadCount: ApiHandler = withParams(async (c, deps, p) => {
   const accountId = p.get("account_id");
   const credential = userCredential(c, deps);
@@ -117,8 +108,6 @@ export const unreadCount: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(authorized(await storeCall(c, deps, (s, b) => s.unreadNotificationCount(b, input))));
 });
 
-// GET /api/v2/notifications/unread_count: types[], exclude_types[], grouped_types[], include_filtered and limit (100
-// by default, at most 1,000).
 export const unreadGroupCount: ApiHandler = withParams(async (c, deps, p) => {
   const credential = userCredential(c, deps);
   const input = {
