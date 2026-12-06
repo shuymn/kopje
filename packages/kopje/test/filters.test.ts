@@ -426,7 +426,7 @@ describe("filters API", () => {
     expect(await getJson(h, `/api/v2/filters/${filter.id}/statuses`, alice.token)).toEqual({ status: 200, body: [] });
   });
 
-  // A whole_word sent as an empty string or null is read as not sent: a new keyword is whole-word, an existing one keeps
+  // A whole_word sent as an empty string or null reads as not sent: a new keyword is whole-word, an existing one keeps
   // its own, where Mastodon's NOT NULL column refuses the nil it casts (500, docs/mastodon-deviations.md "Filters").
   // Whitespace is not blank to ActiveModel's Boolean cast: it is true, in Mastodon and in Kopje.
   it.each([
