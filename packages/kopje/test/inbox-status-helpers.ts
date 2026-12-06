@@ -11,9 +11,6 @@ import { fixtureKeyGen, LEGACY_EMPTY_KEK, seedLocalAccount } from "./federation-
 import { completeSetup, migratedStore } from "./helpers";
 import { LOCAL, MISSKEY, RemoteWeb, type SignOptions, signedInit, type TestActor } from "./inbox-helpers";
 
-// Fixtures for inbound statuses: an app with two local accounts (alice and dave, with keys and tokens) over a synthetic
-// remote web, Mastodon- and Misskey-shaped objects, and the activities about them.
-
 export const AS = "https://www.w3.org/ns/activitystreams";
 export const PUBLIC = `${AS}#Public`;
 export const ALICE = "111111111111111111";
@@ -22,8 +19,7 @@ export const DAVE = "222222222222222222";
 export const DAVE_URI = `${LOCAL}/ap/users/dave`;
 export const OTHER = "https://other.example";
 
-// The account search of each endpoint that resolves an address (AccountSearchService, which both reach): its path for
-// the given parameters, the accounts of its answer, and its answer when nothing is found.
+// The account search of each endpoint that resolves an address (AccountSearchService).
 export type Acct = { id: string; acct: string };
 export const ACCOUNT_SEARCHES = [
   {
@@ -56,7 +52,6 @@ export async function token(store: StoreStub, accountId: string): Promise<string
   return value;
 }
 
-// clock: the app's time (NOW unless a test moves it); requests are signed at it.
 export async function setup(clock: { now: number } = { now: NOW }) {
   const store = await migratedStore();
   await completeSetup(store);
@@ -239,7 +234,6 @@ export const statusRow = async (store: StoreStub, uri: string) =>
   )[0];
 export const notifications = (store: StoreStub) =>
   sql<{ account_id: string; type: string }>(store, "SELECT account_id, type FROM notifications ORDER BY id");
-// The outcome of processInbox (status and reason) for `activity` signed by `actor` at NOW.
 export async function receive(t: Setup, actor: TestActor, activity: unknown, mode: "live" | "replay" = "live") {
   const init = await signedInit(actor, "/inbox", activity);
   const request = {
@@ -259,7 +253,6 @@ export async function receive(t: Setup, actor: TestActor, activity: unknown, mod
 
 export type Forward = { id: string; account_id: string; body: string; staged: string | null; superseded: number };
 
-// The forwards of `uri` recorded (FORWARD_SUBJECT), in id order.
 export function forwards(store: StoreStub, uri: string): Promise<Forward[]> {
   return sql<Forward>(
     store,
@@ -272,7 +265,6 @@ export function forwards(store: StoreStub, uri: string): Promise<Forward[]> {
 export const accountId = async (store: StoreStub, uri: string) =>
   (await sql<{ id: string }>(store, "SELECT id FROM accounts WHERE uri = ?", uri))[0]?.id;
 
-// The remote actor is stored (by a Follow of dave) and followed by alice, so its public posts concern this instance.
 export async function followed(t: Setup, actor: TestActor, follower = ALICE): Promise<string> {
   await t.post(actor, {
     "@context": AS,
@@ -302,8 +294,6 @@ export async function localStatus(t: Setup, body: Record<string, unknown>, as: "
   return await response.json<{ id: string; uri: string }>();
 }
 
-// `count` live retractions of the actor, by default MAX_RETRACTIONS_PER_ACTOR (fillers of its origin, expiring in a
-// day).
 export async function retractionsAtCap(
   t: Pick<Setup, "store">,
   actor: Pick<TestActor, "uri">,

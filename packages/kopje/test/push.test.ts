@@ -6,8 +6,7 @@ import { runStoreJobs } from "./helpers";
 import { newClient, VAPID } from "./push-helpers";
 import { community, type User } from "./status-helpers";
 
-// /api/v1/push/subscription (Mastodon 4.5): the subscription of the request's own token (PUSH-1), the push scope,
-// NET-3 at registration (PUSH-2), and the client keys. Sending is in test/push-send.test.ts.
+// /api/v1/push/subscription (Mastodon 4.5): PUSH-1, PUSH-2, NET-3.
 
 const PATH = "/api/v1/push/subscription";
 const ENDPOINT = "https://push.example/send/abc";
@@ -77,7 +76,6 @@ describe("push subscription endpoints", () => {
       status: 422,
       body: { error: "Validation failed: Policy is not included in the list" },
     });
-    // Deleting nothing still answers {}.
     expect(await call(h, alice, "DELETE")).toEqual({ status: 200, body: {} });
   });
 
@@ -149,7 +147,6 @@ describe("push subscription endpoints", () => {
       expect((await call(h, other, "DELETE")).status).toBe(200);
     }
     expect((await call(h, alice, "GET")).body).toMatchObject({ alerts: { mention: true }, policy: "all" });
-    // The id in a request selects nothing: only the token does.
     const own = await call(h, bob, "POST", { subscription: await subscription(), id: "1" });
     expect(own.body.id).not.toBe((await call(h, alice, "GET")).body.id);
     expect(await sql(h.store, "SELECT count(*) AS n FROM push_subscriptions")).toEqual([{ n: 2 }]);
@@ -166,7 +163,6 @@ describe("push subscription endpoints", () => {
     expect(await call(h, alice, "DELETE")).toEqual(forbidden);
     const anonymous = await h.request(PATH);
     expect(anonymous.status).toBe(401);
-    // A bad token is answered as unauthenticated before its parameters are looked at.
     expect(await call(h, "nope", "POST", {})).toEqual({ status: 401, body: { error: "The access token is invalid" } });
   });
 
@@ -250,7 +246,6 @@ describe("push subscription endpoints", () => {
     expect(revoked.status).toBe(200);
     expect(await count()).toBe(1);
     await h.store.suspendAccount(h.env.CF_VERSION_METADATA.id, { accountId: h.users.alice.id, now: NOW });
-    // The tokens job deletes the subscription with its token (domain/suspension.ts).
     await runStoreJobs(h.store, h.env.CF_VERSION_METADATA.id, { now: NOW });
     expect(await count()).toBe(0);
   });

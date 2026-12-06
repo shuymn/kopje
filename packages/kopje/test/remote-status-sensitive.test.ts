@@ -112,8 +112,6 @@ describe("a remote status's sensitive", () => {
     expect((await t.api<{ sensitive: boolean }>(`/api/v1/statuses/${row.id}`)).body.sensitive).toBe(true);
   });
 
-  // The other paths reach parseRemoteStatus through a fetch (fetchRemoteStatus): a Create given by id, and a boost of
-  // an unknown original.
   it('stores no status fetched with sensitive "": a Create given by id, a boost of it', async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -174,10 +172,8 @@ describe("a remote status's sensitive", () => {
     expect(await statusRow(t.store, question.id)).toEqual(stored);
   });
 
-  // The watermark's boundary (docs/mastodon-deviations.md, "Retractions and edits of remote statuses"): for a status
-  // never edited, an `updated` equal to its `published` is the stored version, so the Update is implicit here and its
-  // poll applies, where Mastodon (edited_at nil) takes it as an explicit edit and refuses it whole; an earlier one
-  // changes nothing here.
+  // For a never-edited status an `updated` equal to `published` is implicit here, where Mastodon takes it as an
+  // explicit edit and refuses it whole (docs/mastodon-deviations.md, "Retractions and edits of remote statuses").
   it('applies the poll of an Update whose updated is a never-edited status\'s published, with sensitive ""', async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");

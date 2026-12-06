@@ -1,6 +1,5 @@
-// WebP images built in workerd for the card image suites, with libwebp's own encoder from the pinned @jsquash/webp, and
-// its decoder for the tests' stand-in of Images' RGBA output (test/images-binding.ts localRgba, which the media suites
-// use too). A devDependency the Worker never bundles: only test files import this module.
+// libwebp's encoder and decoder from the pinned @jsquash/webp (the decoder backs test/images-binding.ts localRgba). A
+// devDependency the Worker never bundles: only test files import this module.
 import webpDecoderFactory from "@jsquash/webp/codec/dec/webp_dec.js";
 import webpDecoderWasm from "@jsquash/webp/codec/dec/webp_dec.wasm";
 import webpEncoderFactory from "@jsquash/webp/codec/enc/webp_enc.js";
@@ -27,7 +26,7 @@ function instantiate<T>(factory: unknown, wasm: WebAssembly.Module): Promise<T> 
 let encoder: Promise<Encoder> | null = null;
 let decoder: Promise<Decoder> | null = null;
 
-// Deterministic noise (or one colour), so a lossy encoder cannot shrink the image to nothing.
+// So a lossy encoder cannot shrink the image to nothing.
 export function rgba(width: number, height: number, fill: "noise" | "flat" = "noise"): Uint8ClampedArray {
   const data = new Uint8ClampedArray(width * height * 4);
   let seed = 0x9e3779b9;
@@ -62,7 +61,6 @@ export async function encodeWebp(
   return new Uint8Array(result);
 }
 
-// The RGBA of a WebP fixture or output; throws when libwebp cannot decode it.
 export async function decodeFixture(bytes: Uint8Array): Promise<Rgba> {
   decoder ??= instantiate<Decoder>(webpDecoderFactory, webpDecoderWasm);
   const result = (await decoder).decode(bytes);
@@ -72,8 +70,7 @@ export async function decodeFixture(bytes: Uint8Array): Promise<Rgba> {
   return { data: new Uint8ClampedArray(result.data), width: result.width, height: result.height };
 }
 
-// An animated WebP of `width` x `height` with two frames, noise then one colour: an animation whose own pixels are
-// not those of a stand-in's frames.
+// An animation whose own pixels are not those of a stand-in's frames.
 export async function twoFrameWebp(width: number, height: number): Promise<Uint8Array> {
   return animatedWebp([await encodeWebp(width, height), await encodeWebp(width, height, { fill: "flat" })], {
     width,

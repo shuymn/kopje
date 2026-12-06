@@ -34,10 +34,10 @@ const MANIFEST_FILE = "manifest.json";
 // With --images: the originals of the mapped images, under the media id the R2 key originals/<id> needs.
 const ORIGINALS_OUT = "originals";
 
-// What a stop code means, for the manifest. Messages are fixed text; details are counts, levels and digests.
 // The header's source of a dump convertExport writes, whose createdAt is the conversion's base time.
 const CONVERT_BUILD = "kopje-admin convert";
 
+// What a stop code means, for the manifest: fixed text; details are counts, levels and digests.
 const MESSAGES = /** @type {Record<string, string>} */ ({
   "base-time-required":
     "the dump is not one convert wrote; pass the conversion's --base-time (its manifest's baseTime) to check it",
@@ -114,8 +114,8 @@ function prepareOutput(outDir, names = [DUMP_FILE, MANIFEST_FILE]) {
 }
 
 /**
- * Writes a file under a fresh temporary name (created exclusively, so no existing file or link is followed, mode
- * 0600), then publishes it under its name with link(2), which refuses an existing name, and removes the temporary name.
+ * Created exclusively under a temporary name (no existing file or link is followed, mode 0600), then published with
+ * link(2), which refuses an existing name.
  * @param {string} outDir
  * @param {string} name
  * @param {(path: string) => void} write writes the whole file to the path it gets, creating it exclusively
@@ -160,7 +160,6 @@ function writeExclusive(path, data) {
  */
 
 /**
- * The mapping images-export wrote, for the instance the export is of.
  * @param {string} dir
  * @param {string} domain
  */
@@ -368,8 +367,7 @@ function conversionBaseTime(text, baseTime) {
 }
 
 /**
- * Checks a Kopje dump (the converted one, or a dump of the Store after the import) against expectations computed
- * independently from the legacy export. baseTime: the conversion's --base-time, required for a dump of the Store.
+ * baseTime: the conversion's --base-time, required for a dump of the Store.
  * @param {Omit<SourceOptions, "baseTime"> & { dumpPath: string, baseTime?: number | undefined }} options
  * @returns {Promise<{ ok: boolean, report: Record<string, unknown> }>}
  */

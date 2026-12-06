@@ -19,17 +19,13 @@ import { LEGACY } from "./federation-helpers";
 import { observedSql } from "./read-helpers";
 import { community } from "./status-helpers";
 
-// Attribution domains as presented (CredentialAccount's source, the actor endpoint, the Update): read within
-// ATTRIBUTION_DOMAINS_BYTES stored bytes (attributionDomainsSql) and presented as at most MAX_ATTRIBUTION_DOMAINS
-// strings that pass withinAttributionDomainBound. Migration 0024's CHECK holds only the column's shape, so an import
-// may hold anything that is a JSON array.
+// Migration 0024's CHECK holds only the column's shape, so an import may hold any JSON array.
 
 const ORIGIN = "https://kopje.test";
 
 async function setup() {
   const h = await community(["alice"]);
   const alice = h.users.alice;
-  // A key the actor endpoint can publish.
   await sql(h.store, "UPDATE local_accounts SET pubkey = ?", LEGACY.pubkey);
   const store = async (value: string | ArrayBuffer) =>
     sql(
@@ -51,15 +47,14 @@ async function setup() {
   return { h, alice, store, source, actor };
 }
 
-// A JSON array of `domains`, `spaces` spaces after its bracket (json_valid passes them).
+// json_valid passes the spaces.
 const arrayOf = (domains: readonly string[], spaces = 0) => `[${" ".repeat(spaces)}${JSON.stringify(domains).slice(1)}`;
-// MAX_ATTRIBUTION_DOMAINS entries of ATTRIBUTION_DOMAIN_BYTES ASCII bytes each.
 const FULL = Array.from({ length: MAX_ATTRIBUTION_DOMAINS }, (_, i) => `d${i}.`.padEnd(ATTRIBUTION_DOMAIN_BYTES, "a"));
 
 describe("attribution domains as presented", () => {
   it("presents an oversized import as [], and reads no more of it than its bound", async () => {
     const { h, alice, source, actor } = await setup();
-    // One element of 1 MiB, which 0024's CHECK passes (workerd's SQLite stores no value past 2 MB).
+    // One element of 1 MiB (workerd's SQLite stores no value past 2 MB).
     await sql(
       h.store,
       "UPDATE local_accounts SET attribution_domains = json_array(hex(zeroblob(524288))) WHERE account_id = ?",
@@ -73,7 +68,6 @@ describe("attribution domains as presented", () => {
     expect(stored?.bytes).toBe(1024 * 1024 + 4);
     expect(await source()).toEqual([]);
     expect(await actor()).not.toHaveProperty("attributionDomains");
-    // What each reader takes out of SQLite: the projection's '[]', never the stored value.
     const read = await runInDurableObject(h.store, (_instance, state) => {
       const values: unknown[] = [];
       const db = new Db(
@@ -95,7 +89,6 @@ describe("attribution domains as presented", () => {
         documents: [document, update?.activity.object as Record<string, unknown> | undefined],
       };
     });
-    // credentialAccount's local row, localActorOf's, actorDocument's and moderationUpdate's actor rows.
     expect(read.values).toEqual(["[]", "[]", "[]", "[]"]);
     expect(read.presented).toEqual([[], []]);
     for (const document of read.documents) {
@@ -107,8 +100,6 @@ describe("attribution domains as presented", () => {
   it("presents a list at its bound whole, and none one byte past it", async () => {
     const { store, source, actor } = await setup();
     expect(utf8Length(arrayOf(FULL))).toBe(ATTRIBUTION_DOMAINS_JSON_MAX);
-    // ATTRIBUTION_DOMAINS_JSON_MAX, then ATTRIBUTION_DOMAINS_BYTES stored bytes: presented whole, as JSON of
-    // ATTRIBUTION_DOMAINS_JSON_MAX.
     for (const spaces of [0, 1]) {
       await store(arrayOf(FULL, spaces));
       expect(utf8Length(arrayOf(FULL, spaces))).toBe(ATTRIBUTION_DOMAINS_JSON_MAX + spaces);
@@ -118,7 +109,6 @@ describe("attribution domains as presented", () => {
       expect((await actor()).attributionDomains).toEqual(FULL);
     }
     expect(ATTRIBUTION_DOMAINS_JSON_MAX + 1).toBe(ATTRIBUTION_DOMAINS_BYTES);
-    // One stored byte past ATTRIBUTION_DOMAINS_BYTES: read as '[]'.
     await store(arrayOf(FULL, 2));
     expect(await source()).toEqual([]);
     expect(await actor()).not.toHaveProperty("attributionDomains");
@@ -135,8 +125,7 @@ describe("attribution domains as presented", () => {
     const { store, source } = await setup();
     const encoder = new TextEncoder();
     const raw = (n: number) => new Uint8Array(n).fill(0x80);
-    // A JSON array whose strings are given as bytes: an entry of lone continuation bytes, which decode to one U+FFFD
-    // each (three UTF-8 bytes).
+    // Lone continuation bytes decode to one U+FFFD each (three UTF-8 bytes).
     const bytesOf = (parts: readonly (string | Uint8Array)[]) => {
       const chunks = parts.map((part) => (typeof part === "string" ? encoder.encode(part) : part));
       const all = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0));

@@ -1,16 +1,6 @@
-// Loads a legacy Wildebeest D1 export into a local SQLite database and bridges it to the last legacy migration
-// (0039), without ever touching the legacy D1:
-//
-//   1. the level is the d1_migrations prefix of the canonical legacy migrations (cli/legacy-migrations, a frozen copy
-//      of legacy Wildebeest's 0000 to 0039), and the export's schema must match the canonical schema at that level
-//      (columns by name; see compareColumns for the one variance accepted);
-//   2. the rows are loaded, by column name, into a database built from the canonical migrations up to that level, so
-//      the bridge always starts from the canonical schema whatever the column order of the export;
-//   3. the remaining canonical migrations are applied locally. Any migration that removes rows (0007, 0017, 0021,
-//      0034 and 0038 can) is reported with its counts, and the bridge stops unless deletions are accepted.
-//
-// SQLite's randomblob() and random() are replaced by a fixed deterministic stream, so the bridge gives the same result
-// on every run (0010, 0019 and 0020 generate values with them).
+// Loads a legacy Wildebeest D1 export into a local SQLite database and bridges it to the last legacy migration (0039)
+// with the frozen canonical migrations in cli/legacy-migrations (docs/cutover.md, "Steps"). randomblob() and random()
+// draw from a fixed stream, so the bridge is reproducible (0010, 0019 and 0020 use them).
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -41,9 +31,8 @@ export function legacyMigrations() {
     .map((f) => ({ name: f.slice(0, -".sql".length), sql: readFileSync(`${MIGRATIONS_DIR}${f}`, "utf8") }));
 }
 
-// Levels a live legacy instance can be at (the supported range of the cutover). T1 is shuymn's Wildebeest fork
-// (0.1.0), T2 the cloudflare/wildebeest line (0.0.1, at most 0010). Below 0011 both lines have the same schema, so they are reported
-// together.
+// Levels a live legacy instance can be at: T1 is the shuymn/wildebeest fork (0.1.0), T2 the cloudflare/wildebeest
+// line (0.0.1, at most 0010). Below 0011 both have the same schema, so they are reported together.
 /** @param {number} level */
 function supportedLevel(level) {
   return level <= 10 || level === 18 || level === 23 || level === 35 || level === 39;
@@ -133,11 +122,8 @@ function columnsOfTable(db, table) {
 }
 
 /**
- * Compares an exported table's columns with the canonical ones by name, not position: a legacy D1 can hold a column
- * that an earlier form of a migration dropped and that was added back with ALTER TABLE ADD COLUMN, so it sits later in
- * the table and is nullable (docs/cutover.md). Every name must match, with the same type, default, primary key
- * position and generated kind. NOT NULL may be missing from an exported column only; such a column is returned, and
- * every row loaded into it must still satisfy the canonical constraint.
+ * By name, not position: a column an earlier form of a migration dropped can come back later in the table, nullable
+ * (docs/cutover.md). NOT NULL may be missing from an exported column only.
  * @param {Column[]} canonical
  * @param {Column[]} exported
  * @returns {string[] | null} the columns that are nullable in the export only, or null when the columns differ
@@ -251,9 +237,8 @@ function jsonOrInvalid(text) {
 }
 
 /**
- * Reads the export (files of `wrangler d1 export --table`, or one file of them concatenated) and returns the bridged
- * database. Each source is read twice, one at a time (schema first, then rows), so only one file is in memory at once.
- * The database holds the legacy data in plaintext: it lives in memory unless `path` names a file.
+ * Each source is read twice (schema, then rows), so one file is in memory at a time. The database holds legacy data in
+ * plaintext: it lives in memory unless `path` names a file.
  * @param {{ texts: Iterable<string | (() => string)>, acceptDeletions?: boolean, baseTime?: number, path?: string }} options
  * @returns {{ db: DatabaseSync, report: LegacyReport, originalActorIds: Map<string, string>, source: SourceAddressing }}
  */
@@ -280,8 +265,8 @@ function load(sources, acceptDeletions, baseTime, path) {
   const migrations = legacyMigrations();
 
   // Pass 1: the export's table definitions (collected, not run), its d1_migrations rows and its sequence counter.
-  // Bookkeeping tables (d1_migrations, sqlite_*, D1's _cf_* and d1_kv) never get the export's DDL: their rows are read by name into
-  // a fixed schema of the converter's own.
+  // Bookkeeping tables (d1_migrations, sqlite_*, D1's _cf_* and d1_kv) never get the export's DDL: their rows are read
+  // by name into a fixed schema of the converter's own.
   /** @type {Map<string, string>} */
   const definitions = new Map();
   /** @type {Set<string>} */
@@ -418,7 +403,7 @@ function load(sources, acceptDeletions, baseTime, path) {
       differing: differing.map(digestOf),
     });
   }
-  // Only the schema: rows that migrations up to the level wrote (0010's client, 0011's preferences) come from the export.
+  // Only the schema: rows migrations up to the level wrote (0010's client, 0011's preferences) come from the export.
   for (const table of canonical.keys()) {
     db.exec(`DELETE FROM ${quoteIdentifier(table)}`);
   }
@@ -523,11 +508,9 @@ function load(sources, acceptDeletions, baseTime, path) {
     }
   }
 
-  // Addressing as exported, before any bridge migration fills a default (0002 gives every outbox row Public, which
-  // 0016 turns into its `to`). An object's addressing is its own JSON; an outbox row has addressing only from the level
-  // that wrote it: to/cc from 0016, a single target from 0002, none before.
-  // Legacy authorizes with the object's stored author (objects.original_actor_id) and that actor's followers
-  // collection, which 0021 may later rewrite from attributedTo; both are captured as exported too.
+  // Addressing as exported, before a bridge migration fills a default (0002 gives every outbox row Public, which 0016
+  // turns into its `to`): to/cc from 0016, a single target from 0002, none before. The stored author and its followers
+  // collection, which 0021 may rewrite, are captured as exported too.
   /** @type {SourceAddressing} */
   const source = {
     objects: new Map(),
@@ -588,7 +571,6 @@ function load(sources, acceptDeletions, baseTime, path) {
     source.outboxByPair.set(`${String(row.actor_id)}\n${String(row.object_id)}`, addressing);
   }
 
-  // Bridge to 0039, one migration at a time, counting the rows each one removes.
   /** @type {{ migration: string, table: string, rows: number }[]} */
   const deletions = [];
   const pending = migrations.slice(level + 1);
@@ -636,7 +618,6 @@ function load(sources, acceptDeletions, baseTime, path) {
 }
 
 /**
- * The canonical legacy schema at a level, in a fresh database (fixtures and tests build exports from it).
  * @param {number} level
  * @param {string} [path]
  */

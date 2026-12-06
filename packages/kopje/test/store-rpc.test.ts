@@ -26,12 +26,10 @@ describe("the Store's RPC registry", () => {
 
   it("runs the entry's operation over RPC, on the Store it is called on, with the caller's build", async () => {
     const store = await migratedStore();
-    // Without an input, with one, and with the Store's clock filled.
     expect(await store.instanceDomain(BUILD)).toBeNull();
     await store.kvSet(BUILD, { key: KEY, value: '"v"', expiresAt: null });
     expect(await store.kvGet(BUILD, { key: KEY, now: Date.now() })).toBe('"v"');
     expect(await store.createAnnouncement(BUILD, { authority: ACCESS, ...ANNOUNCEMENT })).toMatchObject({ ok: false });
-    // The build reaches the kernel's gate.
     expect(toStoreUnavailable(await rejectionOf(store.instanceDomain("0.0.0-other")))?.reason).toBe("version-mismatch");
   });
 
@@ -47,7 +45,6 @@ describe("the Store's RPC registry", () => {
         `Store RPC ${name} is both a registry entry and a method`,
       );
     }
-    // A name of its own is defined.
     defineRpc(Target.prototype, { derived: kvGet }, run);
     expect(Object.hasOwn(Target.prototype, "derived")).toBe(true);
   });

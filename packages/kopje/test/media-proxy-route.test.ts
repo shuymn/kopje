@@ -4,13 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { countingStore, harness, offline } from "./app-helpers";
 import { completeSetup, migratedStore } from "./helpers";
 
-// GET and HEAD /media_proxy/<id>/<style> (#1560, web/media.ts serveMediaProxy): the URLs a withheld attachment is
-// presented with answer the plain 404 on any host, with no Store, R2 or network read; full maintenance answers 503, as
-// for every media route.
-
 const PATHS = ["/media_proxy/111111111111111111/original", "/media_proxy/111111111111111111/small", "/media_proxy/x/y"];
 
-// A media bucket that fails the test on any read.
 const untouchableBucket = (reads: string[]) =>
   new Proxy(env.MEDIA, {
     get: (_target, name) => {
@@ -84,7 +79,6 @@ describe("/media_proxy", () => {
       fetched: [],
       global: 0,
     });
-    // The guarded branch ran: an ordinary API read on the same harness reads the Store.
     const { request } = harness(counting.stub);
     expect((await request("/api/v1/instance")).status).toBe(200);
     expect(counting.calls.length).toBeGreaterThan(0);

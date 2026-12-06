@@ -21,9 +21,7 @@ import { ALICE, AS, mastodonNote, token } from "./inbox-status-helpers";
 import { attr, parseHtml, query } from "./web-dom";
 import { postForm, signIn } from "./web-helpers";
 
-// Search resolution of a URL whose page is HTML (federation/resolve.ts alternateOf, D13 of #1585): the Link header's
-// alternate, then the page's <link rel="alternate">, as Mastodon 4.7.5's FetchResourceService follows them. The remote
-// web is the loader's fake fetch: crafted answers by URL, and RemoteWeb's served documents behind them.
+// Mastodon 4.7.5's FetchResourceService: the Link header's alternate, then the page's <link rel="alternate">.
 
 const PAGE = "https://blog.example/post";
 const LD_TYPE = 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"';
@@ -31,7 +29,7 @@ const PRIVATE = "https://internal.example";
 
 type Route = (request: Request) => Response | Promise<Response>;
 
-// A body that records whether it was read and whether it was cancelled (pulled only on a read: high-water mark 0).
+// Pulled only on a read: high-water mark 0.
 function watchedBody(text: string | Uint8Array) {
   const bytes = typeof text === "string" ? new TextEncoder().encode(text) : text;
   const seen = { pulled: false, cancelled: false };
@@ -73,8 +71,7 @@ afterEach(async () => {
   await Promise.allSettled(settling.splice(0));
 });
 
-// The loader's fake fetch: crafted answers in `routes`, RemoteWeb's served documents behind them, every request kept;
-// the DNS check refuses internal.example (a private address, NET-1).
+// NET-1: the DNS check refuses internal.example.
 function remote(loaderExtra: { timeoutMs?: number } = {}) {
   const web = new RemoteWeb();
   const routes = new Map<string, Route>();
@@ -91,7 +88,6 @@ function remote(loaderExtra: { timeoutMs?: number } = {}) {
   return { web, routes, requests, loader, fetched: () => requests.map((request) => request.url) };
 }
 
-// alice's app over remote(): bob and his notes on mastodon.example; the Store's calls counted.
 async function world(loaderExtra: { timeoutMs?: number } = {}) {
   const store = await migratedStore();
   await completeSetup(store);
@@ -113,7 +109,6 @@ async function world(loaderExtra: { timeoutMs?: number } = {}) {
     expect(response.status).toBe(200);
     return response.json<{ accounts: { acct: string }[]; statuses: { uri: string }[] }>();
   };
-  // A resolver of its own, with the request's budget at `budget` when it starts.
   const resolver = (budget: FetchBudget) =>
     createResolver({
       build: () => BUILD,
@@ -128,7 +123,6 @@ async function world(loaderExtra: { timeoutMs?: number } = {}) {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-// The note `search` found, by uri, or none.
 async function foundUri(t: World, q: string): Promise<string | null> {
   const body = await t.search(q);
   return body.statuses[0]?.uri ?? null;
@@ -140,7 +134,7 @@ describe("resolve through a Link header alternate (T10.1, T10.3, T10.4)", () => 
     const note = t.note();
     t.routes.set(PAGE, () => html(page(), { link: `<${note.id}>; rel="alternate"; type="application/activity+json"` }));
     expect(await foundUri(t, PAGE)).toBe(note.id);
-    // The author, fetched after its state read, and the WebFinger that confirms its handle (NET-4).
+    // NET-4.
     expect(t.fetched()).toEqual([PAGE, note.id, t.bob.uri, webfingerUrl("bob", "mastodon.example")]);
 
     const profile = "https://blog.example/about";
@@ -160,7 +154,7 @@ describe("resolve through a Link header alternate (T10.1, T10.3, T10.4)", () => 
       }),
     );
     expect(await foundUri(t, PAGE)).toBe(second.id);
-    // The ld+json one alone, its quoted profile escaped as a quoted-string.
+    // Its quoted profile escaped as a quoted-string.
     t.routes.set(`${PAGE}/ld`, () =>
       html(page(), { link: `<${first.id}>; rel=alternate; type="${LD_TYPE.replaceAll('"', '\\"')}"` }),
     );
@@ -184,7 +178,7 @@ describe("resolve through a Link header alternate (T10.1, T10.3, T10.4)", () => 
         link: `<${inHeader.id}>; rel="alternate nofollow"; type="application/activity+json"`,
       }),
     );
-    // The header's is no alternate (rel compared whole, as link_header's find_link), so the page's is taken.
+    // rel compared whole, as link_header's find_link.
     expect(await foundUri(t, PAGE)).toBe(inPage.id);
     expect(t.fetched()).not.toContain(inHeader.id);
   });
@@ -212,7 +206,7 @@ describe("resolve through the page's <link> alternate (T10.2, T10.5, T10.6, T10.
     t.routes.set(`${MASTODON}/page`, () => html(page(linkTag(relative))));
     expect(await foundUri(t, PAGE)).toBeNull();
     expect(await foundUri(t, `${MASTODON}/page`)).toBeNull();
-    // A relative header href is raised in Mastodon (an invalid request), so a valid page alternate is not tried.
+    // Mastodon raises on a relative header href (an invalid request), so a valid page alternate is not tried.
     t.routes.set(`${PAGE}/h`, () =>
       html(page(linkTag(note.id)), { link: `<${relative}>; rel="alternate"; type="application/activity+json"` }),
     );
@@ -290,7 +284,6 @@ describe("the alternate's own rules (T10.9, T10.12, T10.13)", () => {
     );
     expect(await foundUri(t, PAGE)).toBeNull();
     expect(t.fetched()).toEqual([PAGE]);
-    // bob stored, then named by a page whose alternate (his URI) answers 410: nothing is resolved or deleted.
     expect((await t.search(t.bob.uri)).accounts).toHaveLength(1);
     t.routes.set(t.bob.uri, () => new Response("Gone", { status: 410 }));
     t.routes.set(`${PAGE}/gone`, () => html(page(linkTag(t.bob.uri))));
@@ -342,7 +335,7 @@ describe("the bounds of the header and the page (T10.10, T10.11, T10.14, T10.15)
     const t = await world();
     const note = t.note();
     const big = page(linkTag(note.id)) + " ".repeat(DOCUMENT_BODY_LIMIT);
-    // A Content-Length past the limit is refused before any byte is read, whatever the body holds.
+    // Refused before any byte is read, whatever the body holds.
     const declared = watchedBody(page(linkTag(note.id)));
     t.routes.set(PAGE, () => html(declared.stream, { "content-length": String(DOCUMENT_BODY_LIMIT + 1) }));
     t.routes.set(`${PAGE}/2`, () => html(watchedBody(big).stream));
@@ -352,14 +345,12 @@ describe("the bounds of the header and the page (T10.10, T10.11, T10.14, T10.15)
     expect(declared.seen).toEqual({ pulled: false, cancelled: true });
     expect(await foundUri(t, `${PAGE}/2`)).toBeNull();
     expect(t.fetched()).toEqual([PAGE, `${PAGE}/2`]);
-    // At exactly DOCUMENT_BODY_LIMIT bytes the page is read and its alternate followed.
     expect(await foundUri(t, `${PAGE}/3`)).toBe(note.id);
   });
 
   it("charges the page and every alternate to the request's budget (RES-6)", async () => {
     const t = await world();
     const note = t.note();
-    // What resolved, with the budget given; the request never spends more than it was given.
     const resolve = async (given: Partial<FetchBudget>, url = PAGE): Promise<Resolved["kind"]> => {
       const budget = {
         fetches: REQUEST_MAX_FETCHES,
@@ -373,19 +364,16 @@ describe("the bounds of the header and the page (T10.10, T10.11, T10.14, T10.15)
       return kind;
     };
     t.routes.set(PAGE, () => html(page(linkTag(note.id))));
-    // (a) Seven fetches spent: the page is the eighth, the alternate would be the ninth. Four left: the page, the
-    // alternate, the author and the WebFinger that confirms its handle (NET-4).
+    // Seven fetches spent: the page is the eighth; four left fit the page, the alternate, the author and its WebFinger
+    // (NET-4).
     expect(await resolve({ fetches: 1 })).toBe("none");
     expect(t.fetched()).toEqual([PAGE]);
     expect(await resolve({ fetches: 4 })).toBe("status");
-    // (b) Fewer bytes left than the page holds (a 600 KiB page, 500 KiB left): nothing, where the alternate and the
-    // author would fit.
     const padded = page(linkTag(note.id)).padEnd(600 * 1024, " ");
     t.routes.set(`${PAGE}/b`, () => html(padded));
     expect(await resolve({ bytes: 500 * 1024 }, `${PAGE}/b`)).toBe("none");
     expect(await resolve({ bytes: 700 * 1024 }, `${PAGE}/b`)).toBe("status");
-    // (c) A header alternate of nearly 1 MiB that is no JSON (a nil answer), then a 1 MiB page: the page alternate is
-    // refused for the bytes left (the departure of D13); with a small header alternate it resolves.
+    // The departure: a page alternate is refused for the bytes left after a large header alternate.
     const junk = (bytes: number) => () => new Response("x".repeat(bytes), { headers: { "content-type": AP } });
     t.routes.set("https://blog.example/junk-big", junk(DOCUMENT_BODY_LIMIT - 512));
     t.routes.set("https://blog.example/junk-small", junk(512));
@@ -433,7 +421,6 @@ describe("the page scan's time witness (NET-3, RES-6)", () => {
       const resolved = await t.resolver(budget)(t.h.env, PAGE);
       expect(Date.now() - started).toBeLessThan(REQUEST_DEADLINE_MS);
       expect(resolved.kind).toBe(outcome);
-      // The page was read whole and charged (the alternate and its author too when it resolved).
       expect(REQUEST_MAX_BYTES - budget.bytes).toBeGreaterThanOrEqual(bytes);
       if (outcome === "none") {
         expect(REQUEST_MAX_BYTES - budget.bytes).toBe(bytes);
@@ -449,8 +436,6 @@ describe("a header alternate and a page alternate together (T10.17)", () => {
     () =>
       Response.json(body, { ...init, headers: { "content-type": AP } });
 
-  // A page whose Link header names `headerUrl` (answered by `header`, else as served) and whose <link> names another
-  // note: what search resolved, and whether the page's body was read or cancelled.
   async function mixed(header: Route | null, headerUrl: string | null = ALT) {
     const t = await world({ timeoutMs: 300 });
     await blockDomain(t.store, "blocked.example");
@@ -538,15 +523,13 @@ describe("the interaction page (T10.16)", () => {
   });
 });
 
-// An actor reached through an alternate is the actor a direct URL reaches (resolveUrl → resolveAccount): its state read,
-// its refetch after it and its handle's confirmation (NET-4), all within the request's one fetch budget (RES-6).
+// NET-4, RES-6: as a direct URL reaches it (resolveUrl → resolveAccount), within the request's one fetch budget.
 describe("verified handles through an alternate (NET-4, RES-6)", () => {
   type Row = { username: string; domain: string; display_name: string };
   const row = (t: World, uri: string) =>
     sql<Row>(t.store, "SELECT username, domain, display_name FROM accounts WHERE uri = ?", uri);
 
   it("stores an actor an alternate names under its handle only as a direct URL would", async () => {
-    // A world of its own per search: the actor's URI searched directly, or a page whose alternate is that URI.
     const outcome = async (via: "direct" | "alternate", prepare: (t: World) => Promise<string>) => {
       const t = await world();
       const uri = await prepare(t);
@@ -555,7 +538,6 @@ describe("verified handles through an alternate (NET-4, RES-6)", () => {
       const accts = (await t.search(via === "direct" ? uri : PAGE)).accounts.map((account) => account.acct);
       return { uri, accts, row: await row(t, uri), fetched: t.fetched().slice(from) };
     };
-    // A new actor claiming a handle whose WebFinger names another actor (the handle's owner): nothing is stored.
     const claimant = async (t: World) => {
       const carol = await mastodonActor(t.web, "carol", { key: 2, extra: { webfinger: "carol@victim.example" } });
       serveWebFinger(
@@ -566,8 +548,6 @@ describe("verified handles through an alternate (NET-4, RES-6)", () => {
       );
       return carol.uri;
     };
-    // A stored actor (bob@mastodon.example) whose document now claims a handle nothing confirms (no WebFinger answer
-    // there) and a new name: the name is stored, the handle kept.
     const renamed = async (t: World) => {
       expect((await t.search(t.bob.uri)).accounts.map((account) => account.acct)).toEqual(["bob@mastodon.example"]);
       t.web.serve(t.bob.uri, { ...t.bob.document, name: "Robert", webfinger: "robert@victim.example" });
@@ -584,8 +564,7 @@ describe("verified handles through an alternate (NET-4, RES-6)", () => {
     ] as const) {
       const direct = await outcome("direct", prepare);
       const alternate = await outcome("alternate", prepare);
-      // Each fetched the actor after its state read and looked its claim up (the confirmation ran); the alternate's
-      // actor was fetched twice, as a probe's is: once as the alternate, once after the state read.
+      // The alternate's actor was fetched twice, as a probe's is.
       expect(direct.fetched.slice(-2)).toEqual([direct.uri, claim]);
       expect(alternate.fetched).toEqual([PAGE, alternate.uri, alternate.uri, claim]);
       for (const seen of [direct, alternate]) {
@@ -596,11 +575,7 @@ describe("verified handles through an alternate (NET-4, RES-6)", () => {
   });
 
   it("stops at the request's budget when the alternates and the confirmation need more", async () => {
-    // PAGE answers after `hops` same-origin redirects, its Link header naming a header alternate that answers 404 (a
-    // nil answer) and its <link> the actor. The actor claims <name>@alias.example, whose WebFinger names
-    // <name>@mastodon.example, which names the actor: confirmed through another subject, two WebFinger loads. The
-    // requests: the hops and the page, the header alternate, the page alternate, the refetch after the actor's state
-    // read, two WebFinger answers; 8 with two hops, 9 with three.
+    // Confirmed through another subject, two WebFinger loads: 8 requests with two hops, 9 with three.
     const run = async (hops: number, stored: boolean) => {
       const t = await world();
       const name = stored ? "robert" : "dave";
@@ -632,13 +607,11 @@ describe("verified handles through an alternate (NET-4, RES-6)", () => {
       return { accts, row: await row(t, uri), fetched, second: webfingerUrl(name, "mastodon.example"), name };
     };
     for (const stored of [false, true]) {
-      // Within the budget: the second subject confirms, and the handle is taken.
       const within = await run(2, stored);
       expect(within.fetched).toHaveLength(REQUEST_MAX_FETCHES);
       expect(within.fetched.at(-1)).toBe(within.second);
       expect(within.accts).toEqual([`${within.name}@mastodon.example`]);
-      // One hop more: the second WebFinger would be the ninth request and is never sent. A transient failure: a new
-      // actor is not stored, a stored one keeps its handle and takes the rest of its document.
+      // The second WebFinger would be the ninth request and is never sent: a transient failure.
       const past = await run(3, stored);
       expect(past.fetched).toHaveLength(REQUEST_MAX_FETCHES);
       expect(past.fetched.at(-1)).toBe(webfingerUrl(past.name, "alias.example"));
@@ -649,10 +622,8 @@ describe("verified handles through an alternate (NET-4, RES-6)", () => {
   });
 });
 
-// A resolution that ends with nothing carries the status of the last answer the URL's own fetches received (resolve.ts
-// resolveUrl), which storeResolved answers stored data by: Mastodon's process_url_from_db reads the last fetch's
-// response code (fetch_resource_service.rb:47) and answers a stored status only after a 401, 403 or 404
-// (resolve_url_service.rb:44), so a 410 answers nothing.
+// Mastodon's process_url_from_db reads the last fetch's response code (fetch_resource_service.rb:47) and answers a
+// stored status only after a 401, 403 or 404 (resolve_url_service.rb:44).
 describe("a resolution's last answer", () => {
   const ALT = "https://blog.example/alt";
   const answer = (status: number) => () => new Response("", { status });
@@ -668,7 +639,7 @@ describe("a resolution's last answer", () => {
     expect(await resolve(t)).toEqual({ kind: "none", last: 410 });
     t.routes.set(PAGE, answer(404));
     expect(await resolve(t)).toEqual({ kind: "none", last: 404 });
-    // The note's own origin serves it at another URL (the loader refuses an id on another origin).
+    // The loader refuses an id on another origin.
     const note = t.note();
     const other = `${new URL(note.id).origin}/other`;
     t.routes.set(other, () => Response.json({ "@context": AS, ...note }, { headers: { "content-type": AP } }));
@@ -677,7 +648,6 @@ describe("a resolution's last answer", () => {
     expect(t.fetched().slice(-2)).toEqual([other, note.id]);
   });
 
-  // The header alternate answers 410; the page alternate's answer comes last.
   it.each<[string, Route, number]>([
     ["404", answer(404), 404],
     ["an HTML 200", () => html(page()), 200],

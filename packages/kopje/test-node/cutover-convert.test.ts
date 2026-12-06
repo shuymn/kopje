@@ -240,7 +240,7 @@ describe("convert and verify-conversion", () => {
       { required: 1, marked: 1, n: expect.any(Number) },
     ]);
     // An unset discoverable: false for a local account, as legacy had it, and for a remote one, as the Worker reads an
-    // actor that omits it (#1747), whose indexable is false too; a local account's indexable is left unset.
+    // actor that omits it, whose indexable is false too; a local account's indexable is left unset.
     expect(value("SELECT discoverable FROM accounts WHERE uri LIKE '%/users/alice'")).toBe(1);
     expect(value("SELECT discoverable FROM accounts WHERE uri LIKE '%/users/Bob'")).toBe(0);
     expect(value("SELECT count(*) FROM accounts WHERE domain IS NOT NULL")).toBeGreaterThan(0);
@@ -688,8 +688,8 @@ describe("a legacy object without an internal id", () => {
 
 describe("a focalPoint in legacy media (#1767)", () => {
   // Legacy kept every object whole, so a focalPoint can be in any media source (an attachment, of an earlier version
-  // too, an unattached image, an avatar). The conversion carries none (#1778): every row holds 0, 0 and focus_given 0,
-  // no version shows a focus, and the check FAILs on any.
+  // too, an unattached image, an avatar). The conversion carries none: every row holds 0, 0 and focus_given 0, no
+  // version shows a focus, and the check FAILs on any.
   it("is not carried, and the check FAILs on any focus a row or a version holds", async () => {
     const exportPath = await exportOf({ level: 39, focalPoints: true });
     const { ok, dumpPath } = await convert(exportPath);
@@ -728,7 +728,7 @@ describe("a focalPoint in legacy media (#1767)", () => {
 // The history reads a version's snapshot with SQLite's JSON functions (editMediaSql in src/domain/status-bounds.ts
 // takes `value -> '$.meta'`), which read some forms otherwise than a JSON parser does, so the check takes a snapshot only
 // as the conversion writes it (JSON.stringify of attachments holding the conversion's keys) and FAILs `edits` on any
-// other (#1767).
+// other.
 describe("a version's snapshot in a form the conversion does not write", () => {
   const focus = '{"focus":{"x":0.5,"y":-0.25}}';
   // The earlier version of r0's note, which shows three attachments, each with no meta.
@@ -990,9 +990,8 @@ describe("remote actors whose ids spell the host otherwise", () => {
       },
     ]);
     // The operator's query for domains an earlier converter kept (docs/cutover.md, Verification) finds none here. Once
-    // each spelled row holds the domain an earlier converter wrote, it finds exactly the rows with a port or trailing
-    // dots: the id's host whole (before #1725), or the host without one trailing dot (before #1734); a domain confirmed
-    // on another host is not listed.
+    // each spelled row holds the domain an earlier converter wrote (the id's host whole, or without one trailing dot),
+    // it finds exactly the rows with a port or trailing dots; a domain confirmed on another host is not listed.
     const listed = () =>
       db
         .prepare(convertedDomainsQuery())
@@ -1026,8 +1025,8 @@ describe("remote actors whose ids spell the host otherwise", () => {
     db.prepare("UPDATE accounts SET domain = 'nice.example' WHERE uri = 'https://example.com.../u/d'").run();
     expect(listed()).toEqual(["https://example.com../u/c"]);
     db.close();
-    // A stored domain that keeps all but one of the id's trailing dots, as the converter wrote it before #1734, is
-    // reported: the check reads the stored column as it is.
+    // A stored domain that keeps all but one of the id's trailing dots, as an earlier converter wrote it, is reported:
+    // the check reads the stored column as it is.
     const dotted = await verifyWith(
       exportPath,
       await tampered(dumpPath, "UPDATE accounts SET domain = 'example.com..' WHERE uri = 'https://example.com.../u/d'"),
@@ -1120,7 +1119,7 @@ describe("the expected threads", () => {
   });
 });
 
-// #1747: a remote actor's manuallyApprovesFollowers, discoverable and indexable are converted as the Worker reads them
+// A remote actor's manuallyApprovesFollowers, discoverable and indexable are converted as the Worker reads them
 // (src/federation/remote-actor.ts remoteActorInput): Rails' boolean cast of `value || false`
 // (test/fixtures/actor-booleans.json), an empty string giving no discoverable and a false locked and indexable, as for
 // a new account. The independent check casts them on its own (cli/lib/cutover/verify-expect.js).

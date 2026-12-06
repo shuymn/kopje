@@ -10,13 +10,10 @@ import { bearer, json, sql } from "./api-helpers";
 import { WIDEST_NOTE } from "./note-fills";
 import { community, remoteAccount, seedStatus } from "./status-helpers";
 
-// RES-3: an Account's display name and note as an import may hold them, in malformed UTF-8 that passes the triggers of
-// 0048_stored_bounds and decodes past their bounds. Three units, which are not interchangeable for such bytes: the
-// stored bytes read (SQL octet_length of the projected value), and the presented JSON (UTF-8 of the answer), where one
-// stored byte decodes to a U+FFFD of three.
+// RES-3: malformed UTF-8 that passes 0048_stored_bounds' triggers: one stored byte decodes to a U+FFFD of three.
 
-// 0xFF (a lead byte, when `lead`) and `continuation` bytes of 0x80: one character to SQLite's length and substr with
-// the lead, `continuation` characters without; each byte decodes to one U+FFFD.
+// 0xFF and `continuation` bytes of 0x80: one character to SQLite's length and substr with the lead, `continuation`
+// characters without.
 function malformed(lead: boolean, continuation: number): ArrayBuffer {
   const bytes = new Uint8Array(continuation + (lead ? 1 : 0)).fill(0x80);
   if (lead) {
@@ -25,8 +22,7 @@ function malformed(lead: boolean, continuation: number): ArrayBuffer {
   return bytes.buffer;
 }
 
-// A display name of 1 MiB that 0048's character cut (displayNameSql, 2,048) passes whole, and a note of 65,534 bytes
-// that its JSON bound (noteSql, BIO_JSON_BYTES) passes: json_quote copies the bytes as they are.
+// json_quote copies malformed bytes as they are.
 const NAME_BYTES = 1_048_576;
 const NOTE_BYTES = 65_534;
 const W = "𠀀";
@@ -44,7 +40,6 @@ async function setup() {
     expect(response.status).toBe(200);
     return response.json<T>();
   };
-  // The Account of `id` as its own read, a status's author and (the local one) verify_credentials show it.
   const presented = async (id: string) => {
     const account = await get<{ display_name: string; note: string }>(`/api/v1/accounts/${id}`);
     const status = await get<{ account: { display_name: string; note: string } }>(`/api/v1/statuses/${statuses[id]}`);
@@ -52,7 +47,6 @@ async function setup() {
   };
   const credential = () =>
     get<{ display_name: string; note: string; source: { note: string } }>("/api/v1/accounts/verify_credentials");
-  // What the Account's read takes of the display name out of SQLite, in stored bytes.
   const readBytes = async (id: string) => {
     const [row] = await sql<{ read: number; stored: number }>(
       h.store,
@@ -68,7 +62,6 @@ async function setup() {
 describe("an Account's display name and note (RES-3)", () => {
   it("presents a malformed import within its bounds", async () => {
     const { h, remote, local, presented, credential, readBytes } = await setup();
-    // An import as a dump holds it: the trigger accounts_bounds_update passes both values.
     await sql(
       h.store,
       "UPDATE accounts SET display_name = CAST(? AS TEXT), note = CAST(? AS TEXT) WHERE id IN (?, ?)",
@@ -79,11 +72,8 @@ describe("an Account's display name and note (RES-3)", () => {
     );
     const name = "\uFFFD".repeat(DISPLAY_NAME_LIMIT);
     for (const id of [remote, local]) {
-      // Stored whole, and read as its first DISPLAY_NAME_READ_BYTES (8,192), which decode to 8,192 U+FFFD.
       expect(await readBytes(id)).toEqual({ read: DISPLAY_NAME_READ_BYTES, stored: NAME_BYTES });
       for (const account of await presented(id)) {
-        // 2,048 U+FFFD, 6,146 JSON bytes, where the whole value presented 3,145,730; the note '', where it presented
-        // 196,604.
         expect(account.display_name).toBe(name);
         expect(utf8Length(JSON.stringify(account.display_name))).toBe(6_146);
         expect(account.note).toBe("");
@@ -95,8 +85,7 @@ describe("an Account's display name and note (RES-3)", () => {
 
   it("presents a writer's display name and a note at the JSON bound whole", async () => {
     const { h, remote, local, presented, credential, readBytes } = await setup();
-    // 2,048 four-byte characters (8,192 bytes): the most a writer stores (storedDisplayName). A note whose JSON string
-    // (json_quote, as noteSql measures it) is exactly BIO_JSON_BYTES: U+0001 escapes to six bytes.
+    // U+0001 escapes to six bytes in json_quote.
     const name = W.repeat(DISPLAY_NAME_LIMIT);
     const note = `<p>${"\u0001".repeat(10_000)}${"x".repeat(5_527)}</p>`;
     await sql(h.store, "UPDATE accounts SET display_name = ?, note = ? WHERE id IN (?, ?)", name, note, remote, local);
@@ -117,10 +106,7 @@ describe("an Account's display name and note (RES-3)", () => {
     expect(own.source.note).toHaveLength(15_527);
   });
 
-  // The writer's worst note (E5 of #1606): MAX_RAW_LENGTH code units, each at most six bytes once stored as HTML and
-  // quoted as JSON (`"` as `&quot;`, a control character as \u00XX), with <p></p> and json_quote's quotes around them.
-  // Within BIO_JSON_BYTES, which migration 0048's trigger and noteSql enforce, so a note the writer stores is presented
-  // whole. The witness is the widest note noteLength counts as MAX_NOTE (test/note-fills.ts).
+  // The witness is the widest note noteLength counts as MAX_NOTE (test/note-fills.ts).
   it("a counted note stays within the note's stored bound", async () => {
     const { h, local } = await setup();
     const worst = 6 * MAX_RAW_LENGTH + 9;

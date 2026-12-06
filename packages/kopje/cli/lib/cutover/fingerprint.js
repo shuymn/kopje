@@ -1,18 +1,7 @@
-// `kopje-admin fingerprint`: the check that the legacy D1 stopped changing, on top of the write barrier of the cutover
-// (docs/cutover-runbook.md, step 5). It compares two exports of the database taken some time apart; equal fingerprints
-// say that nothing in the database changed between them, and the second export is the one converted.
-//
-// A fingerprint is computed from an export, offline, by the converter's own strict reader (sql-script.js; nothing in
-// the export runs). Every row is hashed whole, with its table, every column name and every value exactly as exported
-// (its type included), so a row's identity (its key) is bound to all of its values: a change of any value, a value
-// moved between rows, a row added or removed all change it. A table's fingerprint is the SHA-256 of its rows' hashes
-// in sorted order, so it does not depend on the order of the export. sqlite_sequence is a table like any other, which
-// pins the notification counter (actor_notifications) the converter carries over.
-//
-// The output holds table names, row counts and digests only (DATA-16). Computing the same hash on D1 with SQL is not
-// practical: D1 has no hash function, and a hash over whole values in SQL runs at about 1 MB/s for 2 KB rows and 0.3
-// MB/s for 8 KB rows on a workstation (node:sqlite, a recursive CTE over the characters), growing with the square of
-// the row size, far past D1's query time limit for a real database.
+// `kopje-admin fingerprint` (docs/cutover-runbook.md, step 5): equal fingerprints of two exports say the legacy D1
+// stopped changing. Every row is hashed whole (table, column names, typed values), and a table's digest is over its
+// sorted row hashes. The output holds names, counts and digests only (DATA-16). It is computed offline because D1 has
+// no hash function, and hashing whole values in SQL runs far past D1's query time limit.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -140,10 +129,8 @@ export function fingerprintExport(exportPath) {
       }
     }
   }
-  // actor_notifications is AUTOINCREMENT: once it has had a row, sqlite_sequence holds its high-water mark, which the
-  // converter must carry over, even after every notification was deleted. So an export with the notifications table
-  // must carry sqlite_sequence itself: its rows, or its file (sqlite_sequence.sql, empty when nothing was ever
-  // allocated). Without it, "never allocated" and "counter omitted" cannot be told apart.
+  // actor_notifications is AUTOINCREMENT, so its high-water mark must carry over even with no row left: an export
+  // with that table must carry sqlite_sequence (its rows, or an empty sqlite_sequence.sql when nothing was allocated).
   const sequenceExported = hashes.has(SEQUENCE_TABLE) || files.some((file) => basename(file) === "sqlite_sequence.sql");
   const notifications = hashes.get(NOTIFICATIONS);
   if (notifications !== undefined && !sequenceExported) {
@@ -196,8 +183,6 @@ export function parseFingerprint(value) {
 }
 
 /**
- * The converter's manifest, checked to be a complete conversion record: a converted run with a count for every
- * exported table.
  * @param {unknown} value
  * @returns {{ rowsLoaded: Record<string, number>, notificationSequence: string | null }}
  */
@@ -229,8 +214,6 @@ export function parseManifest(value) {
 const UNCOUNTED = new Set([SEQUENCE_TABLE, "d1_migrations"]);
 
 /**
- * PASS only when both fingerprints hold the same tables with the same rows. With a manifest, the export it converted
- * must also have exactly the fingerprinted tables and row counts, and the same notification high-water mark.
  * @param {Fingerprint} first
  * @param {Fingerprint} second
  * @param {{ rowsLoaded: Record<string, number>, notificationSequence: string | null }} [manifest]
@@ -248,8 +231,8 @@ export function compareFingerprints(first, second, manifest) {
   /** @type {string[]} */
   const exportDiffers = [];
   if (manifest !== undefined) {
-    // The exact key set, by membership: the manifest lists exactly the export's counted tables (bookkeeping tables
-    // are left out of the export's side only, so a manifest that lists one differs), and then each count matches.
+    // The manifest lists exactly the export's counted tables (one listing a bookkeeping table differs), each count
+    // matching.
     const expected = new Set(Object.keys(second.tables).filter((name) => !UNCOUNTED.has(name)));
     const listed = new Set(Object.keys(manifest.rowsLoaded));
     for (const name of listed) {
@@ -277,8 +260,6 @@ export function compareFingerprints(first, second, manifest) {
 }
 
 /**
- * The sqlite_sequence export file from the answer of SEQUENCE_SQL (`wrangler d1 execute --json`), for a D1 whose
- * sqlite_sequence cannot be exported with --table. Only names and integers are accepted.
  * @param {unknown} value
  */
 export function sequenceFile(value) {

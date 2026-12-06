@@ -19,12 +19,7 @@ import { type SqlRow, observedSql } from "./read-helpers";
 import { uriOf, world } from "./remote-suspension-helpers";
 import { remoteAccount } from "./status-helpers";
 
-// #1779: the follow handler and the block handler's two branches keep a stored edge's id in SQL. They compare it with
-// the new id by bytes, count it against the retraction cap and copy its retraction from the row, for every stored form
-// (NULL, TEXT, malformed TEXT an import stored, a BLOB); the pair seek reads it into the Worker only within
-// ACTIVITY_ID_LIMIT raw bytes, and a longer one is read whole once, only to classify it with main's own rules (its
-// origin, a Misskey pair id). Every valid stored id keeps main's outcome; a malformed one is counted and recorded as its
-// stored bytes (ID-7; engineering.md, "Imported TEXT").
+// ID-7; engineering.md, "Imported TEXT".
 
 const REMOTE = "https://remote.example";
 const OTHER = "https://other.example";
@@ -35,7 +30,6 @@ const bytesOf = (text: string) => ENCODER.encode(text).length;
 
 type Table = "follows" | "blocks";
 
-// r (on `domain`) and alice (local).
 async function setup(domain = "remote.example") {
   const w = await world();
   const store = w.h.store;
@@ -47,7 +41,6 @@ type T = Awaited<ReturnType<typeof setup>>;
 let sequence = 0;
 const nextId = (t: T, kind: string) => `${new URL(t.rUri).origin}/${kind}/new-${++sequence}`;
 
-// r's edge to alice in `table`, its uri the SQL expression `uri`.
 const edge = (t: T, table: Table, uri: string, state: "accepted" | "pending" = "accepted") =>
   sql(
     t.store,
@@ -58,7 +51,6 @@ const edge = (t: T, table: Table, uri: string, state: "accepted" | "pending" = "
     t.alice,
   );
 
-// alice's follow of r, which an accepted Block ends (unfollowRemote).
 const aliceFollows = (t: T) =>
   sql(
     t.store,
@@ -68,7 +60,6 @@ const aliceFollows = (t: T) =>
     `${t.aliceUri}#follows/1`,
   );
 
-// r's retraction of the SQL expression `uri`, expiring at `expiresAt`.
 const tombstone = (t: T, uri: string, expiresAt = LATER) =>
   sql(
     t.store,
@@ -77,8 +68,6 @@ const tombstone = (t: T, uri: string, expiresAt = LATER) =>
     expiresAt,
   );
 
-// The cap reached: MAX_RETRACTIONS_PER_ACTOR live retractions of r expiring at LATER, `tomb` (an SQL expression) one
-// of them.
 async function atCap(t: T, tomb?: string): Promise<void> {
   await retractionsAtCap(t, { uri: t.rUri }, MAX_RETRACTIONS_PER_ACTOR - (tomb === undefined ? 0 : 1));
   if (tomb !== undefined) {
@@ -86,7 +75,6 @@ async function atCap(t: T, tomb?: string): Promise<void> {
   }
 }
 
-// r's retractions, the fillers left out: each target's bytes (hex, or its size past 20,000 bytes) and expiry.
 const retractions = (t: T) =>
   sql<{ target: string; expires_at: number }>(
     t.store,
@@ -103,7 +91,6 @@ const edgeUri = async (t: T, table: Table) =>
   (await sql<{ hex: string | null }>(t.store, `SELECT hex(uri) AS hex FROM ${table} WHERE account_id = ?`, t.r))[0]
     ?.hex;
 
-// What a refused activity must leave as it was.
 async function state(t: T) {
   return {
     follows: await sql(t.store, "SELECT id, account_id, target_account_id, state, hex(uri) AS uri FROM follows"),
@@ -113,8 +100,6 @@ async function state(t: T) {
   };
 }
 
-// An activity of r's through the Store's receive, observed: its result, the uri column of every pair seek (its UTF-8
-// bytes, or null) in order, and how many whole-value seeks ran, with their position among the statements.
 type Observed = {
   result: Pick<ReceiveResult, "applied" | "reason">;
   seeks: (number | null)[];
@@ -153,32 +138,28 @@ function observedReceive(t: T, activity: InboundActivity): Promise<Observed> {
 const followOf = (t: T, id: string): InboundActivity => ({ type: "Follow", id, object: t.aliceUri });
 const blockOf = (t: T, id: string): InboundActivity => ({ type: "Block", id, object: t.aliceUri });
 
-// An id of `bytes` UTF-8 bytes: `head` padded with `pad`.
 function padded(head: string, bytes: number, pad = "a", tail = ""): string {
   const id = `${head}${pad.repeat((bytes - bytesOf(head) - bytesOf(tail)) / bytesOf(pad))}${tail}`;
   expect(bytesOf(id)).toBe(bytes);
   return id;
 }
 
-// Stored ids, as SQL expressions.
 const MALFORMED = `'${REMOTE}/edges/malformed' || CAST(X'80' AS TEXT)`;
 const DECODED = textLiteral(`${REMOTE}/edges/malformed\u{FFFD}`);
-// Of r's origin, past ACTIVITY_ID_LIMIT bytes, with its malformed byte after byte 4,096.
+// Its malformed byte is after byte 4,096.
 const LONG_MALFORMED = `${textLiteral(padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 100))} || CAST(X'80' AS TEXT)`;
 const LONG_DECODED = textLiteral(`${padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 100)}\u{FFFD}`);
 const VALID = textLiteral(`${REMOTE}/edges/old`);
 const LONG = padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 1);
 const LONG_OTHER = padded(`${OTHER}/edges/`, ACTIVITY_ID_LIMIT + 1);
 const LONG_PAIR = padded(`${REMOTE}/follows/a/b?`, ACTIVITY_ID_LIMIT + 1);
-// Ids whose classification needs the whole value, past byte 4,096. Two end in a percent-encoded dot segment, `/%2e`,
-// split at byte 4,096 after `%2` or after `%`: their first 4,096 bytes look like a pair id, and the whole path is not
-// one. The third's host, 0a.example.test, continues past byte 4,096, where its first 4,096 bytes name host 0.
+// Their classification needs the whole value: two split `/%2e` at byte 4,096, so their first 4,096 bytes look like a
+// pair id; the third's host continues past byte 4,096.
 const DOT_SPLIT_AFTER_PCT2 = `${padded(`${REMOTE}/follows/`, ACTIVITY_ID_LIMIT, "p", "/%2")}e`;
 const DOT_SPLIT_AFTER_PCT = `${padded(`${REMOTE}/follows/`, ACTIVITY_ID_LIMIT, "p", "/%")}2e`;
 const HOST_PAST_BOUND = `https://${"u".repeat(4086)}@0a.example.test/edge`;
 
 describe("a Follow from a follower whose edge has another id (#1779)", () => {
-  // T2: a malformed id is recorded as its stored bytes, for an accepted follow and a request.
   it.each([
     ["accepted", "follow-reaccepted"],
     ["pending", "follow-request-updated"],
@@ -193,7 +174,6 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     expect(await retractions(t)).toEqual([{ target: stored, expires_at: RENEWED }]);
   });
 
-  // T3: compared by bytes, so the U+FFFD spelling of a malformed id is a new generation.
   it("takes the U+FFFD spelling of a malformed edge id for a new generation", async () => {
     const t = await setup();
     await edge(t, "follows", MALFORMED);
@@ -206,9 +186,7 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     expect(await retractions(t)).toEqual([{ target: stored, expires_at: RENEWED }]);
   });
 
-  // T4: the pair seek returns a stored id only within ACTIVITY_ID_LIMIT raw bytes, not characters: two-byte characters
-  // of exactly 4,096 bytes come back; 4,098 bytes do not, before the whole-value seek runs. Both are recorded, as on
-  // main.
+  // ACTIVITY_ID_LIMIT counts raw bytes, not characters.
   it.each([
     [ACTIVITY_ID_LIMIT, ACTIVITY_ID_LIMIT, 0],
     [ACTIVITY_ID_LIMIT + 2, null, 1],
@@ -227,8 +205,6 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     expect(await retractions(t)).toEqual([{ target: await hexOf(t, textLiteral(old)), expires_at: RENEWED }]);
   });
 
-  // T5: a stored id past the bound keeps main's outcome: read whole once, to classify it, and counted and recorded from
-  // the row.
   it("records a long id of r's origin, read whole once", async () => {
     const t = await setup();
     await edge(t, "follows", textLiteral(LONG));
@@ -283,7 +259,6 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     );
   });
 
-  // T6: the cap, counted on the stored bytes.
   it.each([
     ["(i) a malformed id with an exact-bytes tombstone", MALFORMED, MALFORMED, "follow-reaccepted"],
     ["(ii) a malformed id with a tombstone of its decoded spelling", MALFORMED, DECODED, "retraction-cap"],
@@ -315,8 +290,7 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     }
   });
 
-  // (vi): an expired tombstone counts as missing, also when the pre-dispatch sweep leaves it (behind SWEEP_BATCH
-  // earlier expired rows).
+  // The sweep leaves it behind SWEEP_BATCH earlier expired rows.
   it("at the cap, (vi) an id of r's origin with an expired tombstone the sweep left: retraction-cap", async () => {
     const t = await setup();
     await edge(t, "follows", VALID);
@@ -340,7 +314,6 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     ]);
   });
 
-  // (ix): a BLOB of the new id's bytes is not the new id.
   it("at the cap, (ix) a BLOB of the new id's bytes: a new generation, not recorded", async () => {
     const t = await setup();
     const n = nextId(t, "follows");
@@ -356,7 +329,6 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
 });
 
 describe("a Block from a blocker whose block has another id (#1779)", () => {
-  // T7: as the follow, with no pair exemption, and another origin or a BLOB refused.
   it.each([
     ["a malformed id, with room", MALFORMED, false, undefined, "block-updated", MALFORMED],
     ["a malformed id, its exact bytes' tombstone", MALFORMED, true, MALFORMED, "block-updated", MALFORMED],
@@ -417,7 +389,6 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
     expect(await retractions(t)).toEqual([{ target: await hexOf(t, MALFORMED), expires_at: RENEWED }]);
   });
 
-  // A BLOB of the new id's own bytes is not that id, and cannot be recorded: retraction-cap, as on main.
   it("refuses a block stored as a BLOB of the new id's bytes", async () => {
     const t = await setup();
     const n = nextId(t, "blocks");
@@ -430,7 +401,6 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
     expect(await state(t)).toEqual(before);
   });
 
-  // The existing-block seek reads a long id only as its form, and the id is read whole once, to classify it.
   it("records a long block id of r's origin, read whole once", async () => {
     const t = await setup();
     await edge(t, "blocks", textLiteral(LONG));
@@ -458,8 +428,6 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
 });
 
 describe("a Block that ends the blocker's accepted follow (#1779)", () => {
-  // T8: as the follow, with pair ids of any origin exempt, another origin or a BLOB refused, and the Reject naming the
-  // id as read.
   it.each([
     ["a malformed id, with room", MALFORMED, false, undefined, "blocked", MALFORMED],
     ["a malformed id, its exact bytes' tombstone", MALFORMED, true, MALFORMED, "blocked", MALFORMED],
@@ -557,8 +525,7 @@ describe("a Block that ends the blocker's accepted follow (#1779)", () => {
     ).toEqual([["Reject", LONG]]);
   });
 
-  // The Reject would carry the id: one whose JSON form is past the inbox body bound, which no inbound Follow could
-  // have carried (only an import's), is refused before any write. One that a Follow could have carried applies.
+  // No inbound Follow could have carried such an id; only an import's.
   it("refuses an imported id whose JSON form is past the inbox body bound, writing nothing", async () => {
     const t = await setup();
     const huge = `'${REMOTE}/edges/' || replace(hex(zeroblob(200000)), '00', char(1)) || CAST(X'80' AS TEXT)`;
@@ -585,8 +552,6 @@ describe("a Block that ends the blocker's accepted follow (#1779)", () => {
     expect(await retractions(t)).toEqual([{ target: "bytes:1000029", expires_at: RENEWED }]);
   });
 
-  // The size check's boundary: an ASCII id whose JSON form is exactly INBOX_BODY_LIMIT bytes applies; one byte more is
-  // refused with nothing written.
   it.each([
     [INBOX_BODY_LIMIT, "blocked"],
     [INBOX_BODY_LIMIT + 1, "id-past-bound"],
@@ -610,8 +575,6 @@ describe("a Block that ends the blocker's accepted follow (#1779)", () => {
   });
 });
 
-// T9: the generation fence of a long id: F renewed under N is recorded, so neither a typed nor an untyped Undo of F
-// reaches N. The same as main.
 describe("the generation fence of a long stored Follow id (#1779)", () => {
   const undo = async (t: T, id: string, typed: boolean): Promise<ReceiveResult> => {
     const body = {

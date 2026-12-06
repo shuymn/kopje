@@ -7,12 +7,8 @@ import { CONDITION_WALK, mergedWindow, type Window } from "../src/domain/windows
 import { migratedStore } from "./helpers";
 import { runs } from "./policy-world";
 
-// mergedWindow (src/domain/windows.ts), which reads the streams in one pass and bounds its rows in the Worker,
-// returns the Window main's statement and its post-processing returned, copied here literally (MAIN_WINDOW), over the
-// same streams. The streams are given as rows (id, k, o) bound as JSON, each stream's ids in cursor order and at most
-// `per` of them, `o` constant within a stream, as mergedWindow's contracts require of its callers. Each case below is
-// one a wrong bound, an exclusive bound, a sum of repeated bits, a cut without the bound, or a window without its
-// streams' edges would answer differently.
+// mergedWindow (src/domain/windows.ts) returns the Window main's statement and its post-processing returned
+// (MAIN_WINDOW, copied literally) over the same streams.
 
 type Stream = { k: string; o: number; ids: readonly string[] };
 type Query = { ascending: boolean; per: number; size: number };
@@ -43,14 +39,12 @@ function MAIN_WINDOW(
 
 const id = (n: number) => `1${String(n).padStart(17, "0")}`;
 
-// A stream of the ids `ns` (numbers), in the cursor order of `ascending`.
 function stream(k: string, o: number, ns: readonly number[], ascending: boolean): Stream {
   return { k, o, ids: ns.toSorted((a, b) => (ascending ? a - b : b - a)).map(id) };
 }
 
 const json = (streams: readonly Stream[]) => JSON.stringify(streams.flatMap((s) => s.ids.map((i) => [i, s.k, s.o])));
 
-// Both windows over each world, in one Store.
 async function windows(worlds: readonly { streams: readonly Stream[]; query: Query }[]) {
   const store = await migratedStore();
   return runInDurableObject(store, (_instance, state) => {

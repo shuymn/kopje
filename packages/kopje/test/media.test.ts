@@ -65,8 +65,6 @@ import { encodeWebp } from "./webp-fixtures";
 
 const HOUR = 60 * 60 * 1000;
 
-// An update through `send` takes a description of MAX_MEDIA_DESCRIPTION_LENGTH four-byte code points, stored whole,
-// and refuses one code point more, leaving it as it was; then restores `kept`.
 async function described(
   h: { store: Parameters<typeof sql>[0] },
   send: (token: string, body: Record<string, unknown>) => Promise<Response>,
@@ -98,8 +96,6 @@ async function users(names: readonly string[] = ["alice", "bob"], codec = new Te
 
 type ServedNote = { id: string; attachment: unknown[]; "@context": [string, Record<string, unknown>] };
 
-// A status's Note as the object endpoint, the outbox's first page (its Create's context, with the object) and the
-// featured collection (once alice pins it) serve it.
 async function servedNotes(
   h: Awaited<ReturnType<typeof users>>,
   status: Status,
@@ -154,8 +150,7 @@ async function stored(keys: string[]): Promise<string[]> {
   return present;
 }
 
-// The Store's clock starts at the harness's NOW: media uploaded here is judged live at the Store's time
-// (media.ts liveMediaSql).
+// The Store's clock starts at the harness's NOW: media is judged live at the Store's time (media.ts liveMediaSql).
 beforeEach(() => {
   storeClock(NOW);
 });
@@ -199,7 +194,6 @@ describe("POST /api/v2/media", () => {
     const body = new Uint8Array(await served.arrayBuffer());
     expect(retainedMetadata(body, "image/webp")).toBeNull();
     expect(body).not.toEqual(bytes(JPEG_WITH_GPS));
-    // The original is stored as uploaded, under its id, and no URL reaches it.
     const original = await env.MEDIA.get(`originals/${media.id}`);
     expect(new Uint8Array(await (original as R2ObjectBody).arrayBuffer())).toEqual(bytes(JPEG_WITH_GPS));
     expect(await row(h, media.id)).toMatchObject({ processed: 1, status_id: null });
@@ -210,7 +204,6 @@ describe("POST /api/v2/media", () => {
     const wide = await uploaded(h, h.users.alice, mediaForm(bytes(WIDE_PNG), {}, "wide.png", "image/png"));
     expect(wide.meta).toMatchObject({ original: { width: 3840, height: 960 }, small: { width: 640, height: 160 } });
     expect(wide.url).toMatch(/\/full\.png$/);
-    // A FULL_EDGE square bounds the long edge whichever way the image turns; meta takes the size Images served.
     expect(h.codec.encodeCalls).toEqual([
       { width: 3840, height: 3840, format: "image/png" },
       { width: 640, height: 160, format: "image/png", still: true },
@@ -242,7 +235,6 @@ describe("POST /api/v2/media", () => {
     const [doomed] = await sql<{ id: string }>(h.store, "SELECT id FROM media_attachments");
     expect(doomed).toBeDefined();
     const id = (doomed as { id: string }).id;
-    // Neither the original nor a file reached R2, the row cannot be read or attached, and the sweep removes it.
     expect(await stored(await keysOf(h, id))).toEqual([]);
     expect((await getJson(h, `/api/v1/media/${id}`, h.users.alice.token)).status).toBe(404);
     const attach = await h.request("/api/v1/statuses", bearer(h.users.alice.token, json({ media_ids: [id] })));
@@ -253,7 +245,6 @@ describe("POST /api/v2/media", () => {
 
   it("a failed upload deletes its own keys only, never its incoming/ input (#1828 plan 1.1)", async () => {
     const h = await users();
-    // The input key of the reservation exists when the transformation fails (an AV route's input, a stray object).
     h.codec.encode = async () => {
       const [reserved] = await sql<{ id: string }>(h.store, "SELECT id FROM media_attachments");
       await env.MEDIA.put(`incoming/${(reserved as { id: string }).id}`, "input");
@@ -264,7 +255,6 @@ describe("POST /api/v2/media", () => {
     const [doomed] = await sql<{ id: string }>(h.store, "SELECT id FROM media_attachments");
     const id = (doomed as { id: string }).id;
     expect(await env.MEDIA.head(`incoming/${id}`)).not.toBeNull();
-    // The sweep, which holds the row's authority, deletes it with the row.
     expect(await sweep(h, NOW)).toBe(1);
     expect(await env.MEDIA.head(`incoming/${id}`)).toBeNull();
   });
@@ -295,13 +285,11 @@ describe("POST /api/v2/media", () => {
 
   it("refuses an output that does not walk, and deletes what it wrote (MEDIA-3)", async () => {
     const h = await users();
-    // A plain PNG whose only defect is a byte after IEND: the strip refuses it rather than keep what follows the image.
     h.codec.encodeResult = new Uint8Array([...bytes(PNG_PLAIN), 0]);
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const response = await upload(h, h.users.alice, mediaForm(bytes(WIDE_PNG), {}, "a.png", "image/png"));
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "Error processing uploaded media" });
-    // The strip's refusal, not the metadata check's.
     expect(errors.mock.calls).toContainEqual([
       { event: "kopje.media.transform_failed", detail: "output is malformed" },
     ]);
@@ -474,7 +462,6 @@ describe("POST /api/v2/media", () => {
     const at = await uploaded(h, h.users.alice, mediaForm(await pngOf(7680, 4320), {}, "at.png", "image/png"));
     expect(at.meta).toMatchObject({ original: { width: 3840, height: 2160 }, small: { width: 640, height: 360 } });
     expect(h.codec.encodeCalls[0]).toEqual({ width: 3840, height: 3840, format: "image/png" });
-    // A real PNG one column past it: refused from the one info(), with no output.
     const past = await users();
     const response = await upload(
       past,
@@ -503,8 +490,6 @@ describe("POST /api/v2/media", () => {
     expect(h.codec.calls).toBe(0);
   });
 
-  // MediaAttachment::MAX_DESCRIPTION_LENGTH in code points: one of four-byte code points is kept whole, and one code
-  // point more is refused before anything is transformed or written.
   it(`takes a description of ${MAX_MEDIA_DESCRIPTION_LENGTH} code points and refuses a longer one`, async () => {
     const h = await users();
     const longest = "\u{1F600}".repeat(MAX_MEDIA_DESCRIPTION_LENGTH);
@@ -521,7 +506,6 @@ describe("POST /api/v2/media", () => {
     );
     expect([response.status, await response.json()]).toEqual([422, DESCRIPTION_TOO_LONG]);
     expect(h.codec.calls).toBe(calls);
-    // The refused upload's reservation is abandoned, with nothing written to it.
     expect(
       await sql(h.store, "SELECT length(description) AS n, url = '' AS abandoned FROM media_attachments ORDER BY id"),
     ).toEqual([
@@ -530,8 +514,6 @@ describe("POST /api/v2/media", () => {
     ]);
   });
 
-  // Every description too long gets the description's message, whatever its plane or length: the upload form's field
-  // bound leaves the description to its own rule.
   it.each(["v1", "v2"] as const)("refuses every description too long with its message on %s", async (version) => {
     const h = await users();
     for (const description of OVERLONG_DESCRIPTIONS) {
@@ -572,7 +554,6 @@ describe("POST /api/v2/media", () => {
     const response = await upload(h, alice, mediaForm(bytes(PNG_PLAIN), {}, "a.png", "image/png"));
     expect(response.status).toBe(429);
     expect(h.codec.calls).toBe(calls);
-    // Another account has its own budget, and the window moves on.
     expect((await upload(h, bob, mediaForm(bytes(PNG_PLAIN), {}, "a.png", "image/png"))).status).toBe(200);
     h.now.mockReturnValue(NOW + 31 * 60 * 1000);
     expect((await upload(h, alice, mediaForm(bytes(PNG_PLAIN), {}, "a.png", "image/png"))).status).toBe(200);
@@ -631,7 +612,6 @@ describe("POST /api/v2/media", () => {
     expect(refused.status).toBe(429);
     expect(await refused.json()).toEqual({ error: "This server's media processing budget for the month is used up" });
     expect(h.codec.calls).toBe(calls);
-    // A new month starts a new budget.
     h.now.mockReturnValue(Date.parse("2026-11-01T00:00:00.000Z"));
     expect((await upload(h, h.users.bob, mediaForm(bytes(PNG_PLAIN), {}, "a.png", "image/png"))).status).toBe(200);
   });
@@ -652,21 +632,18 @@ describe("GET and PUT /api/v1/media/:id", () => {
     const updated = await put(alice.token, { description: "described", focus: "-0.25,0.75" });
     expect(await updated.json()).toMatchObject({ description: "described", meta: { focus: { x: -0.25, y: 0.75 } } });
     await described(h, put, alice.token, media.id, "described");
-    // A multipart update's description is judged by the same rule.
     const multipart = await h.request(
       `/api/v1/media/${media.id}`,
       bearer(alice.token, { method: "PUT", body: multipartForm([["description", OVERLONG_DESCRIPTIONS[1]!]]) }),
     );
     expect([multipart.status, await multipart.json()]).toEqual([422, DESCRIPTION_TOO_LONG]);
 
-    // bob cannot attach it; alice can, after which it is no longer read or updated through /media.
     expect(await posting(h, bob.token, { status: "x", media_ids: [media.id] })).toEqual(mediaNotFound(media.id));
     expect(await sql(h.store, "SELECT id FROM statuses")).toEqual([]);
     const status = await post(h, alice, { status: "with media", media_ids: [media.id] });
     expect(status.media_attachments).toMatchObject([{ id: media.id, description: "described" }]);
     expect((await getJson(h, `/api/v1/media/${media.id}`, alice.token)).status).toBe(404);
     expect((await put(alice.token, { description: "later" })).status).toBe(404);
-    // Attached media cannot be moved to another status either.
     expect(await posting(h, alice.token, { status: "other", media_ids: [media.id] })).toEqual(mediaNotFound(media.id));
     expect(await sql(h.store, "SELECT id FROM statuses")).toEqual([{ id: status.id }]);
   });
@@ -684,7 +661,6 @@ describe("GET and PUT /api/v1/media/:id", () => {
     const overlong = { description: OVERLONG_DESCRIPTIONS[1]! };
     const thumbnail = { thumbnail: "x" };
     const notFound = { error: "Record not found" };
-    // The checks run on the uploader's own unattached media, and not on anyone else's.
     expect(await update(alice.token, overlong)).toEqual(["PUT", 422, DESCRIPTION_TOO_LONG]);
     expect(await update(alice.token, thumbnail)).toEqual(["PUT", 422, { error: THUMBNAIL_MUST_BE_BLANK }]);
     expect(await update(bob.token, overlong)).toEqual(["PUT", 404, notFound]);
@@ -736,7 +712,6 @@ describe("the focus of an image (#1767)", () => {
       focusOf((await getJson<Attachment>(h, `/api/v1/media/${id}`, alice.token)).body);
     expect([await shown(none.id), await shown(centre.id)]).toEqual([undefined, { x: 0, y: 0 }]);
 
-    // An update without a focus, or with one blank to Rails or null, leaves it as it is: none stays none.
     const put = async (id: string, body: Record<string, unknown>) =>
       focusOf(
         await (await h.request(`/api/v1/media/${id}`, bearer(alice.token, json(body, { method: "PUT" })))).json(),
@@ -752,7 +727,6 @@ describe("the focus of an image (#1767)", () => {
     expect(focusOf(await multipart.json())).toEqual({ x: 0, y: 0 });
     expect(await put(set.id, { focus: "0,0" })).toEqual({ x: 0, y: 0 });
 
-    // A status shows each as its attachment does, and so does its read.
     const plain = await uploaded(h, alice, png());
     const status = (await post(h, alice, { status: "x", media_ids: [plain.id, centre.id, set.id] })) as Status & Shown;
     const expected = [undefined, { x: 0, y: 0 }, { x: 0, y: 0 }];
@@ -882,7 +856,6 @@ describe("PATCH and DELETE /api/v1/media/:id", () => {
     expect(await stored(keys)).toEqual(keys);
     expect(await row(h, media.id)).toMatchObject({ status_id: status.id });
 
-    // Deleting the status keeps the media for a redraft; deleting the media then removes it at once.
     await h.request(`/api/v1/statuses/${status.id}`, bearer(alice.token, { method: "DELETE" }));
     expect((await destroy()).status).toBe(200);
     expect(await stored(keys)).toEqual([]);
@@ -927,14 +900,11 @@ describe("media an edit drops", () => {
     ]);
     expect(history.body[0]?.media_attachments[1]?.url).toBe(drop.url);
     expect((await h.request(pathOf(drop.url))).status).toBe(200);
-    // The status shows only what it shows now, in the API and in the Update.
     expect((await getJson<Status>(h, `/api/v1/statuses/${status.id}`, bob.token)).body.media_attachments).toMatchObject(
       [{ id: kept.id }],
     );
-    // The activity the edit recorded (an Update, or the Create of the current version still pending) carries it.
     const latest = (await outbound(h.store)).at(-1)?.activity.object as { attachment: { url: string }[] };
     expect(latest.attachment.map((a) => a.url)).toEqual([kept.url]);
-    // It is the status's: neither shown, updated nor deleted as an upload.
     expect((await h.request(`/api/v1/media/${drop.id}`, bearer(alice.token))).status).toBe(404);
     const destroy = await h.request(`/api/v1/media/${drop.id}`, bearer(alice.token, { method: "DELETE" }));
     expect([destroy.status, await destroy.json()]).toEqual([
@@ -956,7 +926,6 @@ describe("media an edit drops", () => {
     });
     expect(scheduled).toEqual(mediaNotFound(drop.id));
     expect(await sql(h.store, "SELECT id FROM scheduled_statuses")).toEqual([]);
-    // An edit of another status cannot take it: the edit target is a status made without it.
     const other = await post(h, alice, { status: "other" });
     const otherEdit = await h.request(
       `/api/v1/statuses/${other.id}`,
@@ -984,8 +953,6 @@ describe("media an edit drops", () => {
       );
       expect(deleted.status).toBe(200);
       expect((await deleted.json<Status>()).media_attachments).toMatchObject([{ id: kept.id }]);
-      // The answer's media is detached at once, the media the edit dropped by the status's job, with the same
-      // deadline (MEDIA-1).
       expect(await sql(h.store, "SELECT id FROM media_attachments WHERE status_id IS NOT NULL")).toEqual([
         { id: drop.id },
       ]);
@@ -996,8 +963,6 @@ describe("media an edit drops", () => {
         expect(await sweep(h, NOW + 23 * HOUR)).toBe(0);
         expect(await stored(keys)).toEqual(keys);
       }
-      // With delete_media the sweep after the answer took the media it doomed; the media its job doomed goes with the
-      // next sweep.
       expect(await sweep(h, NOW + 25 * HOUR)).toBe(deleteMedia ? 1 : 2);
       expect(await stored(keys)).toEqual([]);
       expect(await row(h, drop.id)).toBeUndefined();
@@ -1011,8 +976,6 @@ describe("media the cutover kept", () => {
     const h = await users();
     const { alice } = h.users;
     const status = await post(h, alice, { status: "edited" });
-    // A row migration 0015_media_shown did not link to a status: unattached and processed, of the author, with a
-    // file token and no gc_at. The earlier version naming it is written after the Store was migrated.
     const id = "100000000000000088";
     const token = "E".repeat(43);
     const url = `https://kopje.test/media/${token}/full.png`;
@@ -1062,8 +1025,6 @@ describe("explicit deletion", () => {
       await uploaded(h, alice, mediaForm(bytes(JPEG_WITH_GPS))),
     ];
     const status = await post(h, alice, { status: "x", media_ids: [viaStatus.id] });
-    // The Store commits the deletions at a later time than the requests below carry (the harness clock stays at
-    // NOW). They are called directly, so no sweep removes the rows before those requests run.
     const later = NOW + 60_000;
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "write", now: later } as const;
     for (const id of [deleted.id, held.id]) {
@@ -1098,7 +1059,6 @@ describe("explicit deletion", () => {
         "SELECT id FROM media_attachments WHERE status_id IS NOT NULL OR scheduled_status_id IS NOT NULL",
       ),
     ).toEqual([]);
-    // The sweep then deletes all three.
     expect(await sweep(h, NOW)).toBe(3);
   });
 });
@@ -1133,7 +1093,6 @@ describe("GET /media/:token/:file", () => {
     await env.MEDIA.put(`files/${token}/small`, "<svg/>", { httpMetadata: { contentType: "image/svg+xml" } });
     expect((await h.request(`/media/${token}/full.jpg`)).status).toBe(404);
     expect((await h.request(`/media/${token}/small.webp`)).status).toBe(404);
-    // A served type under the wrong extension is refused too.
     await env.MEDIA.put(`files/${token}/full`, bytes(WIDE_PNG), { httpMetadata: { contentType: "image/png" } });
     expect((await h.request(`/media/${token}/full.jpg`)).status).toBe(404);
     const png = await h.request(`/media/${token}/full.png`);
@@ -1141,7 +1100,7 @@ describe("GET /media/:token/:file", () => {
     expect(png.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
   });
 
-  // P14, MEDIA-4, WEB-5: the processor's output, written to R2 here as PR4's upload will write it.
+  // MEDIA-4, WEB-5: the processor's output, written to R2 here.
   it("serves ranges of a local video", async () => {
     const h = await users();
     const token = "V".repeat(43);
@@ -1166,14 +1125,11 @@ describe("GET /media/:token/:file", () => {
     const etag = whole.headers.get("etag") ?? "";
     expect(etag).not.toBe("");
 
-    // HEAD from the object's head: the length, no body.
     const head = await h.request(url, { method: "HEAD" });
     expect(head.status).toBe(200);
     expect(Object.fromEntries(head.headers)).toMatchObject({ ...fixed, "content-length": String(size), etag });
     expect((await head.arrayBuffer()).byteLength).toBe(0);
 
-    // One satisfiable and one unsatisfiable range; the remote route's tests cover the other spellings through the same
-    // serveObject.
     for (const [range, status, contentRange, from, to] of [
       ["bytes=0-99", 206, `bytes 0-99/${size}`, 0, 100],
       [`bytes=${size}-`, 416, `bytes */${size}`, 0, 0],
@@ -1200,7 +1156,6 @@ describe("GET /media/:token/:file", () => {
       expect(response.status, `${range} ${tag}`).toBe(status);
     }
 
-    // Only as full, and only under its own type's extension.
     await env.MEDIA.put(`files/${token}/small`, video, { httpMetadata: { contentType: "video/mp4" } });
     for (const path of [`/media/${token}/small.mp4`, `/media/${token}/small.mp3`, `/media/${token}/full.mp3`]) {
       for (const method of ["GET", "HEAD"]) {
@@ -1209,14 +1164,12 @@ describe("GET /media/:token/:file", () => {
         expect(response.headers.get("content-type"), path).not.toMatch(/^video\//);
       }
     }
-    // A stored type the extension does not name is refused, whatever its metadata says.
     await env.MEDIA.put(`files/${token}/full`, "<script>alert(1)</script>", {
       httpMetadata: { contentType: "text/html" },
     });
     expect((await h.request(url)).status).toBe(404);
     expect((await h.request(url, { headers: { range: `bytes=${size}-` } })).status).toBe(404);
 
-    // MP3 as audio/mpeg.
     await env.MEDIA.put(`files/${token}/full`, audio, { httpMetadata: { contentType: "audio/mpeg" } });
     const mp3 = await h.request(`/media/${token}/full.mp3`, { headers: { range: "bytes=0-3" } });
     expect(mp3.status).toBe(206);
@@ -1256,12 +1209,10 @@ describe("media lifecycle", () => {
     await h.request(`/api/v1/statuses/${status.id}`, bearer(alice.token, { method: "DELETE" }));
     expect(await sweep(h, NOW + 23 * HOUR)).toBe(0);
     expect(await stored(keys)).toEqual(keys);
-    // The redraft is made at that time, on both clocks.
     clocksAt(h, NOW + 23 * HOUR);
     const redraft = await post(h, alice, { status: "again", media_ids: [media.id] });
     expect(redraft.media_attachments).toMatchObject([{ id: media.id }]);
 
-    // Deleted again, it is detached again; after a day it can no longer be attached and is swept.
     await h.request(`/api/v1/statuses/${redraft.id}`, bearer(alice.token, { method: "DELETE" }));
     expect(await row(h, media.id)).toMatchObject({ status_id: null });
     expect(await sweep(h, NOW + 23 * HOUR + 25 * HOUR)).toBe(1);
@@ -1303,9 +1254,7 @@ describe("media lifecycle", () => {
     expect(await row(h, media.id)).toBeUndefined();
   });
 
-  // C4.1, C4.6, C4.7 (#1565): an image's size and its focus, as MediaAttachmentSerializer writes them, in the Create and
-  // in every surface that serves the Note, with the focalPoint term as a list; Kopje's parser reads back the focus and
-  // each edge.
+  // An image's size and focus as MediaAttachmentSerializer writes them, with the focalPoint term as a list.
   it("presents media in statuses with meta, and publishes its type, size and focus in the Note", async () => {
     const h = await users();
     const { alice } = h.users;
@@ -1338,24 +1287,20 @@ describe("media lifecycle", () => {
       expect(note?.["@context"][1]).toMatchObject(TERM);
     }
     const [served] = notes;
-    // Kopje's parser (federation/remote-status.ts mediaOf) reads back the same focus and each edge.
     expect(parseRemoteStatus(served)?.media).toEqual([
       expect.objectContaining({ focus: { x: 0.5, y: -0.25 }, width, height }),
     ]);
   });
 });
 
-// C4.2, C4.3, C4.4 (#1565): the facts of a local attachment's Document, whatever its type, on rows as a conversion or
-// an import leaves them, read again by the object endpoint (activities.ts statusFacts): the focus exactly when REST
-// shows one (status-rows.ts focusShownSql), each dimension on its own as a Document dimension, the duration where it
-// is one, and the focalPoint term only when a Document the Note emits carries one.
+// The facts of a local attachment's Document on rows as a conversion or an import leaves them (activities.ts
+// statusFacts).
 describe("the media facts of a local status's Note (#1565)", () => {
   const AP = { headers: { accept: "application/activity+json" } };
   const TERM = { "@container": "@list", "@id": "toot:focalPoint" };
   type Served = { attachment: Record<string, unknown>[]; "@context": [string, Record<string, unknown>] };
   let next = 0;
 
-  // A status of alice's with one attachment for each of `rows`, written in SQL after it is posted as images.
   async function noteWith(
     h: Awaited<ReturnType<typeof users>>,
     rows: { type: string; meta: string | null; focus: [number, number, 0 | 1]; url?: string }[],
@@ -1434,7 +1379,6 @@ describe("the media facts of a local status's Note (#1565)", () => {
           ...(point === null ? {} : { focalPoint: point }),
         })),
       );
-      // No Document has a blurhash, so the focalPoint term brings toot.
       expect(served["@context"][1]).not.toHaveProperty("blurhash");
       expect(served["@context"][1]).toMatchObject({ toot: "http://joinmastodon.org/ns#", focalPoint: TERM });
     },
@@ -1457,14 +1401,11 @@ describe("the media facts of a local status's Note (#1565)", () => {
 
   it("leaves out each fact a stored meta does not hold as one, and never fails the Note", async () => {
     const h = await users(["alice"]);
-    // A meta past MEDIA_META_BYTES holding a valid original, as only a write past the bound's trigger stores it.
     await sql(h.store, "DROP TRIGGER media_attachments_bounds_update");
     const oversized = JSON.stringify({
       original: { width: 640, height: 480 },
       x: "x".repeat(MEDIA_META_BYTES),
     });
-    // The other shapes a meta may hold (NULL, not an object, an edge of another kind) are documentFacts' own cases
-    // (activities.test.ts); these show the byte bound in SQL and each edge on its own through the endpoint.
     const metas = [
       oversized,
       ...[1.5, 100_001].map((width) => JSON.stringify({ original: { width, height: 480 } })),
@@ -1488,8 +1429,7 @@ describe("the media facts of a local status's Note (#1565)", () => {
   });
 });
 
-// The blurhash of a local upload (platform/images.ts processImage): its preview's, stored, presented and published in
-// the Note's Document with Mastodon's toot:blurhash term; any failure of the RGBA output keeps the upload without one.
+// Any failure of the RGBA output keeps the upload without a blurhash.
 describe("the blurhash of a local upload", () => {
   const formats = (codec: TestCodec) => codec.outputs.map((call) => call.options.format);
 
@@ -1529,7 +1469,6 @@ describe("the blurhash of a local upload", () => {
     async (stall) => {
       const h = await users();
       h.codec.stallRgba = stall;
-      // Once the preview is made, the clock stands just past RGBA_MIN_CALL_MS before the RGBA output's end.
       const late = NOW + 15 * 60 * 1000 - UPLOAD_SAVE_RESERVE_MS - RGBA_MIN_CALL_MS - 300;
       const encode = h.codec.encode.bind(h.codec);
       h.codec.encode = async (input, options) => {
@@ -1555,9 +1494,6 @@ describe("the blurhash of a local upload", () => {
     async (stall) => {
       const h = await users();
       h.codec.stallRgba = stall;
-      // Once the preview is made, a minute after the reservation, the clock's first readings are each RGBA_CALL_MS -
-      // 300 ms later: the RGBA guard has 300 ms of its cap left, where it stays, with the save reserve thirteen
-      // minutes away.
       const encode = h.codec.encode.bind(h.codec);
       h.codec.encode = async (input, options) => {
         const output = await encode(input, options);
@@ -1628,8 +1564,6 @@ describe("the blurhash of a local upload", () => {
     }
     expect(documents(none)).toEqual([expect.not.objectContaining({ blurhash: expect.anything() })]);
     expect(contextOf(none)).not.toHaveProperty("blurhash");
-    // The object endpoint, the outbox and the featured collection read the Note again through Fedify, which serves the
-    // JSON-LD it read: each keeps the blurhash and the term.
     const TERM = { toot: "http://joinmastodon.org/ns#", blurhash: "toot:blurhash" };
     const expected = [
       expect.objectContaining({ url: hashed.url, blurhash: hashed.blurhash }),
@@ -1642,10 +1576,8 @@ describe("the blurhash of a local upload", () => {
   });
 });
 
-// #1828 plan Q1, the Store's side: on the active path (avCandidate, passed by the media upload route alone with the
-// processor bound and a positive upload budget, and a passed normalize probe for its build) a reservation is not
-// refused for the Images budgets: it counts the attempt and names the budget an image would be refused for, the
-// account's share first. Otherwise, and for every route of this release, it is today's reservation.
+// The active path's reservation, the Store's side: not refused for the Images budgets, it counts the attempt and
+// names the budget an image would be refused for.
 describe("the active path's reservation (Q1)", () => {
   const month = new Date(NOW).toISOString().slice(0, 7);
 
@@ -1748,8 +1680,7 @@ describe("the active path's reservation (Q1)", () => {
   });
 });
 
-// An ordinary image reservation is never a candidate, so its start does not read the restore marker (#1828 plan
-// section 3, "PR4-1"): an unreadable marker leaves image uploads as they were.
+// An ordinary image reservation is never a candidate, so its start does not read the restore marker.
 describe("an unreadable restore marker", () => {
   it("uploads an ordinary image when the PITR marker is unreadable", async () => {
     const h = await users();
@@ -1763,8 +1694,6 @@ describe("an unreadable restore marker", () => {
     }
   });
 
-  // With the processor bound and a budget, but its probe absent or failed, uploads are inactive and an image reserves
-  // as before: no AV candidate whose start reads the marker (#1828 PR4-4 code review r1 M4).
   it.each(["absent", "fail"] as const)(
     "uploads an ordinary image with the probe %s and the marker unreadable",
     async (probe) => {
@@ -1801,8 +1730,8 @@ describe("an unreadable restore marker", () => {
   );
 });
 
-// The upload route with video and audio active (#1828 PR4-4, mastodon/media-av.ts): the first `file` part's signature
-// chooses the path, image signatures first; the image path answers as before.
+// The upload route with video and audio active (mastodon/media-av.ts): the first `file` part's signature chooses
+// the path.
 describe("the upload route with video and audio active (P1, Q1, C2-M6)", () => {
   const month = new Date(NOW).toISOString().slice(0, 7);
   const png = () => new File([bytes(PNG_PLAIN)], "a.png", { type: "image/png" });
@@ -1822,7 +1751,6 @@ describe("the upload route with video and audio active (P1, Q1, C2-M6)", () => {
       ]);
     }
     expect(w.gate.calls).not.toContain("takeAvSlot");
-    // The guard: the same route takes a video down the AV branch (S1, 202).
     const response = await upload(w.h, w.h.users.alice, multipartForm([["file", video()]]));
     expect(response.status).toBe(202);
     expect(w.gate.calls).toContain("takeAvSlot");
@@ -1842,7 +1770,6 @@ describe("the upload route with video and audio active (P1, Q1, C2-M6)", () => {
     ["instance", "This server's media processing budget for the month is used up", { instance: "4000", account: "0" }],
   ])("answers an image the %s budget's 429 after the sniff, its attempt counted", async (_, error, spent) => {
     const w = await routeWorld();
-    // The month's Images transformations, spent for the account or the instance.
     if (spent.instance === "4000") {
       await sql(w.store, "INSERT INTO kopje_state (name, value) VALUES (?, '4000')", `images_transforms:${month}`);
     } else {
@@ -1912,7 +1839,6 @@ describe("the upload route with video and audio active (P1, Q1, C2-M6)", () => {
       body: avatar,
       headers: { authorization: `Bearer ${w.h.users.alice.token}` },
     });
-    // Refused by its bytes before anything is reserved, as before #1828.
     expect([response.status, await response.json()]).toMatchObject([
       422,
       { error: "Validation failed: Avatar content type is invalid, Avatar is invalid" },

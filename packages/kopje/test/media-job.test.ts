@@ -13,11 +13,9 @@ import { fakeControl, jobOf, multipartLog, putInput, stillPng, uploadDeps } from
 import { avWorld, clock, held, HOUR, started } from "./media-processing-helpers";
 import { encodeWebp } from "./webp-fixtures";
 
-// The work deadline, the transfer's start, cut and end, and the preview's cut (transferCut, previewCut), for one job.
 type Cuts = { still: number; reply: number; transfer: number; transferEnd: number; preview: number };
 
-// runUpload (jobs/media-jobs.ts, the PR4 plan's 1.3 D3-D7) through the production Store and the media bucket, the
-// container answering as container/server/main.go does.
+// The container answers as container/server/main.go does.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -60,7 +58,6 @@ describe("runUpload (P12)", () => {
     const files = await objects(up.id, up.token);
     expect(files).toMatchObject({ original: true, full: true });
     expect(files.small?.customMetadata).toMatchObject({ width: "320", height: "180" });
-    // The stop comes after the still was read and before any write.
     expect(fake.calls.indexOf("stop")).toBeGreaterThan(fake.calls.indexOf("GET /normalize/still"));
     expect(new Uint8Array(await (await env.MEDIA.get(fileKey(up.token, "full")))!.arrayBuffer())).toEqual(output);
   });
@@ -82,7 +79,6 @@ describe("runUpload (P12)", () => {
     expect((await held(w.store, long.id)).row).toMatchObject({ state: "failed", failure: "verifier" });
     expect(log.filter((entry) => entry.startsWith("abort:")).toSorted()).toEqual(["abort:full", "abort:original"]);
     expect(log.filter((entry) => entry.startsWith("complete:"))).toEqual([]);
-    // Both multipart uploads stay uncompleted.
     expect(await objects(long.id, long.token)).toMatchObject({ original: false, full: false, small: null });
   });
 
@@ -101,8 +97,7 @@ describe("runUpload (P12)", () => {
   });
 
   async function refusedMp3(): Promise<{ output: Uint8Array; durationMs: string }> {
-    // The last byte of the last frame's audio changed: frame data is not parsed, so only the Xing frame's music CRC,
-    // checked once the stream has ended, refuses it (PR3's case).
+    // Frame data is not parsed, so only the Xing frame's music CRC, checked once the stream has ended, refuses it.
     const { bytes: output, durationMs } = await timedFixture("mp3.mp3", "audio/mpeg");
     output[output.length - 1]! ^= 0xff;
     return { output, durationMs: String(durationMs) };
@@ -174,7 +169,7 @@ describe("runUpload (P12)", () => {
     const output = await new Response(made.stream()).bytes();
     const { bucket, log } = multipartLog({ failPart: true });
     const fake = fakeControl({ output, durationMs: "10000" }, { open: true });
-    // The reader's own cancel() is passed on to the body but never settles: the runner does not wait on it.
+    // The reader's own cancel() never settles: the runner does not wait on it.
     const cancel = Object.getOwnPropertyDescriptor(ReadableStreamDefaultReader.prototype, "cancel")!.value as (
       this: ReadableStreamDefaultReader,
       reason?: unknown,
@@ -196,8 +191,6 @@ describe("runUpload (P12)", () => {
     expect(log.filter((entry) => entry.startsWith("abort:")).toSorted()).toEqual(["abort:full", "abort:original"]);
   });
 
-  // r4 LOW: the container's body is the job's until the verifier reads it; an exit before then cancels it, and a
-  // successful reply that arrives at its cut is cancelled when it does.
   it("cancels the container's body when the first multipart creation rejects", async () => {
     const w = await avWorld();
     const up = await started(w);
@@ -235,7 +228,7 @@ describe("runUpload (P12)", () => {
     const fake = fakeControl({ output, durationMs: String(await durationMs("r1-silent.mp4")), truncateAt: 1000 });
     await runUpload(uploadDeps(w, fake.control, { bucket }), await jobOf(w, up));
     expect(log.filter((entry) => entry.startsWith("abort:")).toSorted()).toEqual(["abort:full", "abort:original"]);
-    // DATA-5: by the upload's id and a fixed variant, never by the key (full's holds the file token).
+    // DATA-5: full's key holds the file token.
     const aborted = logged.filter((entry) => entry.event === "kopje.media.job.abort_failed");
     expect(aborted.map((entry) => entry.variant)).toEqual(expect.arrayContaining(["full", "original"]));
     expect(aborted).toHaveLength(2);
@@ -313,8 +306,7 @@ describe("the upload's still (G2-3, C2-M4)", () => {
     };
   }
 
-  // r4 M4 (Codex): the still is optional, so an early error of it (a gateway's reply, a body cut short, a still
-  // breaking its contract) is as one held to its cut: the verified video completes with the default poster.
+  // The still is optional: an early error of it is as one held to its cut.
   it.each([
     ["a still answered 502", { stillFailure: { status: 502 } }],
     ["a still cut short of its Content-Length", { stillLength: "short" as const }],
@@ -401,8 +393,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
     expect(fake.calls).not.toContain("GET /normalize/still");
   });
 
-  // In execution order: the output's transfer from the reply's headers, until the deadline less what the final writes
-  // keep; then the still and its preview from the transfer's end, T_PREVIEW from it but never past the transfer's cut.
   async function blurhashWith(options: {
     replyAt?: (cut: { still: number }) => number;
     transferMs?: number;
@@ -443,9 +433,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
     expect((await blurhashWith({ stillAt: (at) => at.preview - 2000 })).blurhash).toBe("");
   });
 
-  // One job through the runner with controlled I/O: the reply's headers at `replyAt` (from the work deadline S and the
-  // job's deadline D), the body taking `transferMs`, Images healthy or held to its guard's cut, and R2's completes
-  // taking `completeMs`.
   async function timed(options: {
     replyAt: (at: { still: number; deadline: number }) => number;
     transferMs: number;
@@ -460,7 +447,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
     const reply = options.replyAt({ still: allocation.cuts.still, deadline: allocation.deadline });
     const codec = new TestCodec();
     if (options.images === "held") {
-      // Images answers nothing until its guard's cut on the faked clock.
       codec.encode = async (_bytes, encode) => {
         for (;;) {
           await encode.guard!(() => Promise.resolve());
@@ -469,7 +455,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
       };
     }
     if (options.images === "late") {
-      // The output's info() answers once the faked clock is past the preview's cut, before the guard's timer fires.
       const info = codec.info.bind(codec);
       codec.info = async (bytes) => {
         const answer = await info(bytes);
@@ -478,7 +463,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
       };
     }
     if (options.images === "late-rgba") {
-      // The RGBA output answers once the faked clock is past the preview's cut, before its guard's timer fires.
       const encode = codec.encode.bind(codec);
       codec.encode = (bytes, encoding) =>
         encoding.format !== "rgba"
@@ -512,7 +496,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
     };
   }
 
-  // The budget's rule (r3 M1): backwards from the deadline, the transfer cut at D − T_FINISH, the preview optional.
   it.each([
     {
       name: "fast transfer, Images held to its cut, original's complete 1.5 s (r2): S6 with the poster",
@@ -544,8 +527,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
       expected: { completed: true },
     },
     {
-      // The transfer near its 9 s share: the preview has its 3 s (not skipped), leaving 4.15 s, and final writes of
-      // 3.8 s + 0.4 s exceed T_FINISH: both files land, S6 comes 50 ms past the deadline, and K4 records `deadline`.
       name: "8.9 s transfer at the edge, Images held, final writes 3.8 s + 0.4 s (r3 edge): deadline",
       replyAt: (at: { still: number }) => at.still - 50,
       transferMs: 8900,
@@ -554,8 +535,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
       expected: { completed: false, failure: "deadline" },
     },
     {
-      // The transfer ends 4.55 s before the deadline: 0.55 s is left for the preview, under T_PREVIEW_MIN, so it is
-      // skipped (no still asked for, no charge) and the upload completes with its poster.
       name: "11.5 s transfer from 50 ms before the work deadline (r3 skip): S6 with the poster, no still asked for",
       replyAt: (at: { still: number }) => at.still - 50,
       transferMs: 11_500,
@@ -563,7 +542,7 @@ describe("the upload's still (G2-3, C2-M4)", () => {
       expected: { completed: true, blurhash: null, stillAsked: false },
     },
     {
-      // LOW (r3): Images' answer settling past the preview's cut is not used, as race() does with the Store's.
+      // As race() does with the Store's.
       name: "Images' info() answering after the preview's cut (r3 LOW): S6 with the poster, no preview",
       replyAt: (at: { still: number }) => at.still - 50,
       transferMs: 0,
@@ -571,7 +550,6 @@ describe("the upload's still (G2-3, C2-M4)", () => {
       expected: { completed: true, previewed: false },
     },
     {
-      // LOW (r4): the RGBA output settling past the preview's cut leaves the checked WebP without a blurhash.
       name: "Images' RGBA answering after the preview's cut (r4 LOW): S6 with the WebP, no blurhash",
       replyAt: (at: { still: number }) => at.still - 50,
       transferMs: 0,
@@ -585,7 +563,7 @@ describe("the upload's still (G2-3, C2-M4)", () => {
   });
 });
 
-// The Store's clock (and this isolate's Date) set `ms` past the real time, which R2 stamps an object's upload with.
+// R2 stamps an object's upload with the real time.
 function pastRealTime(ms: number): void {
   vi.useRealTimers();
   const real = Date.now();
@@ -616,7 +594,6 @@ describe("incomingOrphans (G14, W3)", () => {
       w.store,
       "SELECT value FROM kopje_state WHERE name = 'media_incoming_sweep'",
     );
-    // One page held every key: the checkpoint wraps to the start.
     expect(JSON.parse(state?.value ?? "{}")).toMatchObject({ cursor: "" });
   });
 
@@ -640,7 +617,6 @@ describe("incomingOrphans (G14, W3)", () => {
     const orphan = incomingKey("300000000000009996");
     await env.MEDIA.put(orphan, "x");
     const asked: R2ListOptions[] = [];
-    // R2 answers each page as truncated at "page-2" until `last`.
     let last = false;
     let failDelete = false;
     const bucket = {

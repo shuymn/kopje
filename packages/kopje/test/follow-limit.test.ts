@@ -4,8 +4,7 @@ import { FOLLOW_LIMIT, followLimit } from "../src/domain/accounts";
 import { type ApiHarness, seedFollows, sql } from "./api-helpers";
 import { act, community, follow, outbound, remoteAccount, type User } from "./status-helpers";
 
-// Mastodon's FollowLimitValidator on the follow API: a local account follows up to 7,500 accounts, past that up to 1.1
-// times its followers; a new follow or request past it is refused with 422, and authorizing a request is not limited.
+// Mastodon's FollowLimitValidator: 7,500, past that 1.1 times the followers; authorizing a request is not limited.
 
 const FOLLOWING = { direction: "following", domain: "many.example", base: 700_000_000_000_000_000 } as const;
 const FOLLOWERS = { direction: "followers", domain: "fans.example", base: 710_000_000_000_000_000 } as const;
@@ -42,12 +41,11 @@ describe("the follow limit", () => {
     const remote = await remoteAccount(h.store, "far");
     await seedFollows(h.store, alice.id, 7_499, FOLLOWING);
 
-    // The last follow under the limit is made.
     expect(await followResponse(h, alice, bob.id)).toMatchObject({ status: 200, body: { following: true } });
     expect(await followingCount(h, alice.id)).toBe(7_500);
 
     const refused = { status: 422, body: { error: "Validation failed: You cannot follow more than 7500 people" } };
-    // A local follow, a request of a locked account and a remote request (FollowRequest has the validator too).
+    // Mastodon's FollowRequest has the validator too.
     for (const target of [carol.id, dave.id, remote]) {
       expect(await followResponse(h, alice, target)).toEqual(refused);
       expect(await edges(h, alice.id, target)).toEqual([]);
@@ -123,7 +121,6 @@ describe("the follow limit", () => {
     expect(authorized.status).toBe(200);
     expect(await edges(h, alice.id, bob.id)).toEqual([{ state: "accepted" }]);
     expect(await followingCount(h, alice.id)).toBe(7_501);
-    // The authorized follow counts toward the limit after it.
     expect(await followResponse(h, alice, carol.id)).toMatchObject({ status: 422 });
   });
 });

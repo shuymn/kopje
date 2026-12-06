@@ -26,11 +26,8 @@ import { atStoreTime, bytes, r2Keys, TestCodec } from "./media-helpers";
 import { passProbe } from "./media-processing-helpers";
 import { ACCESS, copyConfig, dumpViaRpc, importViaRpc, memoryIO } from "./ops-helpers";
 
-// Local custom emoji (migration 0055_local_custom_emojis, domain/local-emojis.ts, mastodon/emoji-upload.ts): the
-// Access admin's upload and changes (AUTH-5), the image limits in their units (MEDIA-3, MEDIA-4, RES-1), the atomic
-// promotion (MEDIA-2) and the failure paths.
+// Local custom emoji (domain/local-emojis.ts, mastodon/emoji-upload.ts): AUTH-5, MEDIA-2, MEDIA-3, MEDIA-4, RES-1.
 
-// A codec whose encodes return the given outputs in turn (full, then small), each checked as processImage checks it.
 class OutputCodec extends TestCodec {
   constructor(private readonly given: Uint8Array[]) {
     super();
@@ -71,7 +68,6 @@ describe("emoji upload", () => {
     const { store, adminId } = await emojiStore();
     const codec = new TestCodec();
     const emoji = await added(store, "blobcat", { body: { category: "  Cats  " }, codec });
-    // The full image and the preview, and no RGBA: an emoji has no blurhash, and is charged two.
     expect(codec.outputs.map((call) => call.options.format)).toEqual(["image/png", "image/png"]);
     expect(emoji).toEqual({
       id: expect.stringMatching(/^\d{18}$/),
@@ -268,7 +264,6 @@ describe("emoji upload", () => {
       ["disable", first.id],
       ["create", second.id],
     ]);
-    // The replaced emoji's image is kept, as every disabled emoji's.
     expect(await mediaRow(store, first.id)).toMatchObject({ processed: 1, gc_at: null });
   });
 
@@ -290,7 +285,6 @@ describe("emoji upload", () => {
   });
 });
 
-// The Store with one method's calls passed through `wrap`.
 function intercept(
   store: StoreStub,
   name: string,
@@ -382,7 +376,6 @@ describe("emoji completion", () => {
 
   it("lets one of two concurrent adds of a shortcode win; the other is abandoned", async () => {
     const { store } = await emojiStore();
-    // The first add holds after its reservation while the second completes.
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -552,7 +545,6 @@ describe("POST /admin/emojis", () => {
 describe("emoji query plans at saturation, with stale statistics", () => {
   it("reads each production query through its index, with no temporary B-tree", async () => {
     const { store, adminId } = await emojiStore();
-    // Statistics taken while the table was empty, then MAX_ENABLED_EMOJIS enabled rows and as many disabled.
     await sql(store, "ANALYZE");
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec(
@@ -655,7 +647,6 @@ describe("emoji dump and import", () => {
       status: "ok",
       value: [{ shortcode: "kept", url: kept.url, static_url: kept.url, visible_in_picker: true }],
     });
-    // The same dump with the image's recorded width past 1,024 fails its chunk with the trigger's message.
     const wide = text.replace(/"original":\{"width":16,/, '"original":{"width":1025,');
     expect(wide).not.toBe(text);
     const other = await migratedStore();
@@ -746,7 +737,6 @@ describe("emoji restore and rebuild", () => {
     const target = await migratedStore();
     await copyConfig(store, target);
     expect((await importViaRpc(target, text)).report).toMatchObject({ ok: true, problems: [] });
-    // A backup holds the originals only: the served files are gone until the rebuild makes them.
     const tokens = [on, off].map((emoji) => new URL(emoji.url).pathname.split("/")[2]!);
     await env.MEDIA.delete(tokens.flatMap((token) => [`files/${token}/full`, `files/${token}/small`]));
     const step = await rebuildMedia(
@@ -782,7 +772,6 @@ describe("emoji abandon under the rebuild lease", () => {
     const atGate = new Promise<void>((resolve) => {
       reached = resolve;
     });
-    // The upload holds before its completion, then the Store answers neither completion.
     const gated = intercept(store, "completeEmoji", async () => {
       reached();
       await held;
@@ -791,7 +780,6 @@ describe("emoji abandon under the rebuild lease", () => {
     const token = "f".repeat(43);
     const upload = addEmoji(gated, "leased", { token });
     await atGate;
-    // Meanwhile the Store enters settled maintenance and a rebuild takes its lease.
     await sql(
       store,
       "INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('maintenance', ?)",
@@ -800,8 +788,6 @@ describe("emoji abandon under the rebuild lease", () => {
     expect(
       await store.mediaRebuildLease(BUILD, { authority: ACCESS, holder: "rebuild", release: false }),
     ).toMatchObject({ status: "ok" });
-    // The maintenance flag gone (as by hand), so only the lease refuses the abandon (as media-rebuild.test.ts's
-    // "refuses leaving maintenance and every media-deleting write while the lease is live").
     await sql(store, "DELETE FROM kopje_state WHERE name = 'maintenance'");
     release();
     await expect(upload).rejects.toThrow("completion lost");
@@ -812,7 +798,6 @@ describe("emoji abandon under the rebuild lease", () => {
     );
     const refused = await rejectionOf(store.abandonEmoji(BUILD, { authority: ACCESS, id: reservation!.id, token }));
     expect(toStoreUnavailable(refused)?.reason).toBe("rebuild-in-progress");
-    // The abandon was refused under the lease: the reservation and its files stay.
     const [row] = await sql<{ id: string; processed: number }>(
       store,
       "SELECT id, processed FROM media_attachments WHERE file_token = ?",
@@ -820,9 +805,7 @@ describe("emoji abandon under the rebuild lease", () => {
     );
     expect(row?.processed).toBe(0);
     expect(await r2Keys(`files/${token}/`)).toEqual([`files/${token}/full`, `files/${token}/small`]);
-    // Once the lease and maintenance end, the sweep takes the reservation and reconciliation its keys.
     await store.mediaRebuildLease(BUILD, { authority: ACCESS, holder: "rebuild", release: true });
-    // Both clocks move on: the sweep and reconciliation take a row only once the Store's clock has passed too.
     const later = Date.now() + 2 * 60 * 60 * 1000;
     const deps = { build: () => BUILD, store: () => store, now: () => Date.now() };
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -839,8 +822,7 @@ describe("emoji abandon under the rebuild lease", () => {
   });
 });
 
-// P17 (MEDIA-5): with video and audio uploads active, an emoji stays image-only: a video is refused before anything is
-// reserved, as before.
+// MEDIA-5: with video and audio uploads active, an emoji stays image-only.
 describe("an emoji while video and audio uploads are active", () => {
   it("refuses a video as an invalid image, reserving nothing", async () => {
     const { store } = await emojiStore();
@@ -853,12 +835,7 @@ describe("an emoji while video and audio uploads are active", () => {
   });
 });
 
-// #1843 item 2 (MEDIA-2): the route starts its batch of three puts only while its own elapsed time since the reading it
-// takes right before reserveEmoji is below WRITE_WINDOW_MS, whatever the Store's clock is off by (d, the Worker's clock
-// less the Store's) or the reservation took (q, from the reading to the Store's stamp). The Store's completion limit,
-// its created_at plus WRITE_WINDOW_MS, is unchanged. Each clock is set by phase: at the end of inspectImage (the
-// Worker's at `inspect` past the start), as the Store stamps the reservation (q later), and at the end of
-// processImage (the Worker's at the reading plus `elapsed`).
+// MEDIA-2: the route starts its puts only while its own elapsed time is below WRITE_WINDOW_MS, whatever d and q.
 describe("an emoji upload's write start, on the route's clock", () => {
   const SECOND = 1000;
   const MINUTE = 60 * SECOND;

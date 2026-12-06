@@ -15,10 +15,8 @@ import {
 import { walkExactness } from "../domain-walk-workerd";
 import { migratedStore } from "../helpers";
 
-// The domain-block walk (audience.ts ruledSql) and the actor host it keys an account by (uriHostSql) on the previous
-// runtime, whose SQLite (3.53.4) counts a stray continuation byte as a character of its own where 3.54.1 groups it
-// with the byte before (test/domain-walk-reference.ts): the same properties as test/domain-suffix-walk.test.ts and
-// test-node/domain-walk-exactness.test.ts.
+// The previous runtime's SQLite (3.53.4) counts a stray continuation byte as a character of its own where 3.54.1 groups
+// it with the byte before (test/domain-walk-reference.ts).
 
 const BOUND = { labels: MAX_BLOCK_LABELS, bytes: DNS_NAME_UTF8_BYTES };
 

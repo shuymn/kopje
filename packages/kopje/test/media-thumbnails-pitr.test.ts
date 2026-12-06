@@ -14,16 +14,13 @@ import { avWorld, type AvWorld, bookmark, clock, completed, restore, type Up } f
 import { imageChild, sweep, updateThumbnail } from "./media-thumbnail-helpers";
 import { ACCESS } from "./ops-helpers";
 
-// D26, G6-4p (#1828 PR6 T13p): a replaced thumbnail keeps its original for the point-in-time window, so a restore to a
-// bookmark at which it was current gets it back: its original byte for byte, its served files (released by the sweep)
-// remade by media-rebuild, and the restored parent shows it again. The restore is the Store's tables put back as the
-// bookmark held them and the marker written (media-processing-helpers.ts bookmark, restore).
+// A replaced thumbnail keeps its original for the point-in-time window; media-rebuild remakes its served files.
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-// An image upload's original and served files in R2, the original a real image media-rebuild can decode.
+// The original is a real image media-rebuild can decode.
 async function stored(up: Up, original: Uint8Array): Promise<void> {
   await env.MEDIA.put(originalKey(up.id), original);
   for (const variant of ["full", "small"] as const) {
@@ -35,7 +32,6 @@ async function served(w: AvWorld, up: Up): Promise<number> {
   return (await w.h.request(`/media/${up.token}/small.webp`)).status;
 }
 
-// The parent as its owner is shown it.
 async function shown(w: AvWorld, id: string) {
   const answer = await w.store.getMedia(BUILD, { credential: w.alice, id });
   return answer.status === "ok" ? answer.value : answer;
@@ -52,8 +48,7 @@ describe("a point-in-time restore of a replaced thumbnail (T13p)", () => {
     const taken = await bookmark(w.store);
     const bookmarkAt = Date.now();
 
-    // B replaces A, and the sweep (its release included) runs within the window, a minute after the bookmark (the
-    // parent stays unattached, which its owner sees for DETACHED_GRACE_MS).
+    // The sweep runs within the window; the parent stays unattached, which its owner sees for DETACHED_GRACE_MS.
     const b = await imageChild(w);
     await stored(b, original);
     expect(await updateThumbnail(w, parent, b)).toMatchObject({ status: "ok" });
@@ -61,7 +56,6 @@ describe("a point-in-time restore of a replaced thumbnail (T13p)", () => {
     await sweep(w.store);
     expect(await served(w, a)).toBe(404);
 
-    // The restore, within PITR_WINDOW_MS of the bookmark.
     expect(Date.now() - bookmarkAt).toBeLessThan(PITR_WINDOW_MS);
     await restore(w.store, taken, Date.now());
     const kept = await env.MEDIA.get(originalKey(a.id));
@@ -69,7 +63,6 @@ describe("a point-in-time restore of a replaced thumbnail (T13p)", () => {
     expect(new Uint8Array(await kept!.arrayBuffer())).toEqual(original);
     expect(await served(w, a)).toBe(404);
 
-    // media-rebuild, in the Store's settled maintenance, once the restore has settled.
     clock(Date.now() + REBUILD_SETTLE_MS + 1000);
     const team = await adminTeam();
     await setTeamAccess(w.store, team);

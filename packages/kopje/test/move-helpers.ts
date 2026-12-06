@@ -8,10 +8,6 @@ import { mastodonActor, type TestActor } from "./inbox-helpers";
 import { accountId, AS, followed, OTHER, type Setup } from "./inbox-status-helpers";
 import type { QueueSim } from "./queue-sim";
 
-// The fixtures of the moved-account suites (#1561): test/collection-move.test.ts, test/collection-move-fetch.test.ts,
-// test/sync-doorbells.test.ts, test/forward-delete.test.ts and test/account-moved.test.ts.
-
-// The destination a pending Bob's document names, on another server.
 export const DEST = `${OTHER}/users/dest`;
 
 export type MoveState = { moved: string | null; pending: number; revision: number };
@@ -26,9 +22,7 @@ export function moveState(t: Setup, uri: string): Promise<MoveState | undefined>
   ).then((rows) => rows[0]);
 }
 
-// Bob, stored (followed by alice, who signs his collections) with a document whose movedTo names DEST unless the
-// caller names another; and the destination served. By default Bob's collections answer 404, so his other parts read
-// through at once.
+// By default Bob's collections answer 404, so his other parts read through at once.
 export async function pendingBob(
   t: Setup,
   options: { movedTo?: string; extra?: Record<string, unknown> } = {},
@@ -42,7 +36,6 @@ export async function pendingBob(
   return { bob, bobId, dest };
 }
 
-// Every sync due run, the clock moved past each backoff, until none is left (at most `calls` calls).
 export async function syncUntilDone(t: Setup, calls = 10): Promise<void> {
   let now = NOW;
   for (let call = 0; call < calls; call++) {
@@ -66,7 +59,6 @@ export function moveActivity(source: TestActor, target: string, n = 1): Record<s
   };
 }
 
-// A fresh document of `actor` stored through its Update, as any refresh stores it.
 export async function updated(
   t: Pick<Setup, "web" | "post">,
   actor: TestActor,
@@ -91,6 +83,5 @@ export function withoutCollections(document: Record<string, unknown>): Record<st
   return Object.fromEntries(Object.entries(document).filter(([key]) => !COLLECTIONS.has(key)));
 }
 
-// Whether the Worker asked the Queue for a jobs round.
 export const jobsRung = (queue: QueueSim) =>
   queue.pending.some((message) => (message.body as { kind?: string }).kind === "inbound-jobs");

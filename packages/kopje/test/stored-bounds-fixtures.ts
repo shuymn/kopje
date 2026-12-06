@@ -26,16 +26,13 @@ const ASTRAL = "\u{1F600}";
 function json(bytes: number): string {
   return `${"\u0001".repeat(1000)}${ASTRAL}${"a".repeat(bytes - 2 - 6000 - 4)}`;
 }
-// A URL of exactly `bytes` UTF-8 bytes.
 const url = (bytes: number) => "https://remote.example/".padEnd(bytes, "x");
-// A JSON object of exactly `bytes` UTF-8 bytes.
 const meta = (bytes: number) => `{"a":"${"x".repeat(bytes - 8)}"}`;
 const options = (count: number, points: number) =>
   JSON.stringify(Array.from({ length: count }, () => ASTRAL.repeat(points)));
 
 export type Bounded = { table: string; column: string; at: string; past: string[] };
 
-// Each covered column, its value at the bound, and values one past it.
 export const BOUNDED: Bounded[] = [
   { table: "statuses", column: "content", at: json(CONTENT_JSON_BYTES), past: [json(CONTENT_JSON_BYTES + 1)] },
   { table: "statuses", column: "spoiler_text", at: json(SPOILER_JSON_BYTES), past: [json(SPOILER_JSON_BYTES + 1)] },
@@ -75,7 +72,6 @@ export const BOUNDED: Bounded[] = [
   },
 ];
 
-// The JSON-bounded columns, as table and column.
 export const JSON_BOUNDED = Object.entries(STORED_COLUMNS).flatMap(([table, columns]) =>
   columns.filter((c) => c.jsonBytes !== undefined).map((c) => ({ table, column: c.column })),
 );
@@ -91,7 +87,6 @@ export const COLUMNS_0048: Covered = {
   ),
 };
 
-// SQL that counts the rows of `table` whose covered columns are not all fixed points of their projections.
 export function movedCountSql(table: string, covered: Covered = STORED_COLUMNS): string {
   const columns = covered[table] ?? [];
   return `SELECT count(*) AS n FROM ${table} WHERE ${columns
@@ -102,22 +97,18 @@ export function movedCountSql(table: string, covered: Covered = STORED_COLUMNS):
 // The bytes of `value` as SQLite stores it, in hex, and NULL for NULL: values compare by bytes, not as decoded text.
 const bytesSql = (value: string) => `CASE WHEN (${value}) IS NOT NULL THEN hex(CAST((${value}) AS BLOB)) END`;
 
-// What a rewrite to `covered`'s projections stores for each covered column of `table` (its projection, or '' for a
-// media URL), by rowid, as bytes.
 export function storedSql(table: string, covered: Covered = STORED_COLUMNS): string {
   const columns = covered[table] ?? [];
   const values = columns.map((c) => `${bytesSql((c.stored ?? c.projection)(c.column))} AS ${c.column}`);
   return `SELECT rowid AS r, ${values.join(", ")} FROM ${table} ORDER BY rowid`;
 }
 
-// The covered columns of `table` as stored, by rowid, as bytes.
 export function columnsSql(table: string): string {
   const columns = STORED_COLUMNS[table] ?? [];
   return `SELECT rowid AS r, ${columns.map((c) => `${bytesSql(c.column)} AS ${c.column}`).join(", ")} FROM ${table}
 		ORDER BY rowid`;
 }
 
-// The covered columns of `table` as text, by rowid.
 export function textSql(table: string): string {
   const columns = STORED_COLUMNS[table] ?? [];
   return `SELECT rowid AS r, ${columns.map((c) => c.column).join(", ")} FROM ${table} ORDER BY rowid`;
@@ -148,20 +139,16 @@ export function valuesOf(table: string, variant: Variant): Record<string, string
   return values;
 }
 
-// The further values past a bound, each in a row of its own.
 export const FURTHER_PAST: { table: string; column: string; value: string }[] = BOUNDED.flatMap((b) =>
   b.past.slice(1).map((value) => ({ table: b.table, column: b.column, value })),
 );
 
-// The first account and status of seedBounded, which own its other rows.
 export const ACCOUNT = "100000000000000001";
 export const STATUS = "200000000000000001";
 
 export const TABLES = ["accounts", "statuses", "media_attachments", "status_edits"];
 const PREFIX: Record<string, string> = { accounts: "1", statuses: "2", media_attachments: "3" };
 
-// Inserts rows with the given covered values, numbered in each table from 1: the first account and status own the
-// rest. Returns the row's key (its id, or its rowid for status_edits).
 export function inserter(sql: SqlStorage) {
   const counts = new Map<string, number>();
   return (table: string, values: Record<string, string>): SqlStorageValue => {
@@ -199,7 +186,6 @@ export function inserter(sql: SqlStorage) {
   };
 }
 
-// The rows of every covered table in each variant, and one row of each further value past a bound.
 export function seedBounded(sql: SqlStorage) {
   const insert = inserter(sql);
   for (const table of TABLES) {

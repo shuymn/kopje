@@ -1,10 +1,8 @@
 import { env } from "cloudflare:workers";
 import { beforeAll } from "vitest";
 
-// Setup of every suite of the kopje project (vitest.config.ts). The suites run without isolation, so the media bucket
-// of a worker outlives each suite it runs, and tests keep fixed keys within a suite (a fixture's ids and tokens, keys
-// such as `files/WWW…`). Each suite starts on an empty bucket, as it did isolated; the Store needs nothing, since every
-// test has one of its own name (test/helpers.ts).
+// The suites run without isolation, so the media bucket of a worker outlives each suite: each suite starts on an empty
+// bucket, as it did isolated; every test has a Store of its own name (test/helpers.ts).
 beforeAll(async () => {
   let cursor: string | undefined;
   do {

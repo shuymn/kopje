@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fullMessage, type Problem, validationBody, validationDetails } from "../src/mastodon/errors";
 
-// ValidationErrorFormatter (app/lib/validation_error_formatter.rb) and ActiveModel's full_message, as Mastodon 4.7.5
-// answers them: the base body below is an unsaved Account's on M1 (`errors.add(:base, :invalid, message: ...)`).
+// Mastodon 4.7.5's ValidationErrorFormatter and ActiveModel's full_message; the base body is an unsaved Account's.
 describe("validation details", () => {
   const expired: Problem = { attribute: "base", type: "invalid", description: "The upload expired" };
   const M1_BASE =
@@ -16,7 +15,7 @@ describe("validation details", () => {
     const nested = validationDetails([expired], "nested");
     expect(nested.status).toBe(422);
     expect(await nested.text()).toBe(`{"error":${M1_BASE}}`);
-    // Humanized as Rails humanizes an attribute name; a type that is a message keeps its space when upcased.
+    // Rails humanizes the attribute name; a type that is a message keeps its space when upcased.
     expect(
       [
         { attribute: "avatar_content_type", type: "invalid", description: "is invalid" },

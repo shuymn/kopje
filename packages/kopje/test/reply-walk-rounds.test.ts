@@ -56,8 +56,8 @@ import {
 } from "./reply-walk-helpers";
 import { generationRequests, NETWORK_READ } from "./sync-generation-helpers";
 
-// Walks of remote replies collections end to end (federation/replies.ts, domain/reply-walks.ts): the replies family's
-// job rounds over Mastodon-shaped threads served by a synthetic remote web. The Store's clock is the faked Date.
+// Walks of remote replies collections end to end (federation/replies.ts, domain/reply-walks.ts). The Store's clock
+// is the faked Date.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -71,8 +71,6 @@ afterEach(() => {
 const OTHER_ORIGIN = "https://other.example";
 const INSTANCE_KEY = `${LOCAL}/actor#main-key`;
 
-// The root author on mastodon.example and bob on other.example, neither known to the instance before the root's
-// Create stores the root author.
 async function world() {
   const t = await setup();
   const root = await mastodonActor(t.web, "root");
@@ -80,8 +78,6 @@ async function world() {
   return { t, root, bob };
 }
 
-// The root `note` listing `items` in its embedded first page (none further), stored by its delivered Create, and a
-// walk of it started; returns the root's id.
 async function walkOf(t: Setup, root: TestActor, note: Note, items: unknown[]) {
   serveNote(t.web, withReplies(t.web, note, items as string[]));
   const id = await storedRoot(t, root, note);
@@ -119,11 +115,9 @@ describe("a walk of a Mastodon thread", () => {
       pages: 2,
     });
     expect(await walkNodes(t.store, rootId)).toEqual([]);
-    // bob, unknown, was fetched and stored with his reply (the Announce original's author step).
     expect(await accountId(t.store, bob.uri)).toBeDefined();
     expect(t.web.fetched).toContain(bob.uri);
-    // DATA-7: every fetch of the walk signed as the instance actor but the WebFinger lookup confirming bob's handle,
-    // unsigned as every WebFinger request; nothing of this instance's origin requested.
+    // DATA-7: every fetch signed as the instance actor but WebFinger, which is unsigned.
     const walked = t.web.fetched.slice(signed).map((url, i) => [url, t.web.signers[signed + i]]);
     expect(walked.filter(([, signer]) => signer !== INSTANCE_KEY)).toEqual([[webfingerOf(BOB_HANDLE), "unsigned"]]);
     expect(t.web.fetched.filter((url) => url.startsWith(LOCAL))).toEqual([]);
@@ -145,7 +139,6 @@ describe("a walk of a Mastodon thread", () => {
 
   it("stores no reply by an unknown author whose handle WebFinger refuses, and finishes the walk", async () => {
     const { t, root, bob } = await world();
-    // bob's handle names another actor.
     serveWebFinger(t.web, BOB_HANDLE, BOB_HANDLE, `${OTHER_ORIGIN}/users/carol`);
     const note = mastodonNote(root);
     const answer = reply(t.web, bob, note.id);
@@ -180,11 +173,9 @@ describe("a walk of a Mastodon thread", () => {
   });
 });
 
-// A walk's author whose own URI answers 410 (federation/actor-gone.ts): a stored one is deleted under the revision its
-// need read, as by its Delete, before the step; a 404, a redirected 410, a 410 fetched before another store of the
-// author committed, and a 410 of an author never stored delete nothing.
+// An author whose own URI answers 410 (federation/actor-gone.ts) is deleted under the revision its need read; nothing
+// else deletes.
 describe("a walk's author whose URI answers 410", () => {
-  // bob, stored stale unless `known` is false, replies to the root; a walk of the root, started.
   async function bobReplying(known = true) {
     const { t, root, bob } = await world();
     if (known) {
@@ -223,7 +214,6 @@ describe("a walk's author whose URI answers 410", () => {
 
   it("deletes a stored author whose own URI answers 410, stores none of its replies, and asks for a round", async () => {
     const { t, bob, answer, id, round } = await bobReplying();
-    // More statuses of bob's than one purge batch removes, so the deletion is still running after the round.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -264,7 +254,6 @@ describe("a walk's author whose URI answers 410", () => {
     const walked = round();
     try {
       await held.reached;
-      // bob's server answers again, and bob's Update(Person) stores his document under a new revision.
       t.web.serve(bob.uri, bob.document);
       const update = {
         "@context": AS,
@@ -292,8 +281,7 @@ describe("a walk's author whose URI answers 410", () => {
   });
 });
 
-// ID-2: a node is stored and its collection read only when its parent is a valid node of the walk and its stored row
-// links to that node's status. Each case has a reply that is stored beside it (G), so the walk did read the root.
+// ID-2: a node is stored and its collection read only when its parent is a valid node and its stored row links to it.
 describe("stores only the thread", () => {
   it("stores no self-parent, no two-node cycle, no reply of a rejected node or of no node; reads none of their collections", async () => {
     const { t, root, bob } = await world();
@@ -317,7 +305,6 @@ describe("stores only the thread", () => {
     expect(await storedOf(t.store, [g.id])).toEqual([g.id]);
     const others = [self, a, b, rejected, underRejected, ...children].map((n) => n.id);
     expect(await storedOf(t.store, others)).toEqual([]);
-    // Their collections and their listed children were never requested.
     for (const parent of [self, a, b, rejected]) {
       expect(t.web.fetched.filter((url) => url.startsWith(`${parent.id}/replies`))).toEqual([]);
     }
@@ -384,8 +371,6 @@ describe("stores only the thread", () => {
     for (const status of [elsewhere, inside]) {
       expect(await t.post(bob, create(bob, status))).toBe(202);
     }
-    // Their documents now name the other parent, an edit with a newer version; each lists a reply of its own by its
-    // collection.
     const childOfElsewhere = reply(t.web, bob, elsewhere.id);
     const childOfInside = reply(t.web, bob, inside.id);
     for (const [status, parent, child] of [
@@ -409,8 +394,6 @@ describe("stores only the thread", () => {
     expect(await storedOf(t.store, [childOfInside.id, childOfElsewhere.id])).toEqual([childOfInside.id]);
     expect(t.web.fetched).not.toContain(`${elsewhere.id}/replies`);
     expect(t.web.fetched).toContain(`${inside.id}/replies`);
-    // inside, linked under the root, takes the edit (#1607 D11) and keeps its stored parent; elsewhere, ended on its
-    // stored parent, is not updated.
     expect(await statusRow(t.store, inside.id)).toMatchObject({
       content: "<p>edited</p>",
       edited_at: expect.any(String),
@@ -440,7 +423,6 @@ describe("stores only the thread", () => {
       (await statusRow(t.store, a.id))?.in_reply_to_id,
       (await statusRow(t.store, b.id))?.in_reply_to_id,
     ]).toEqual([bId, aId]);
-    // Fetched, each names the root.
     for (const status of [a, b]) {
       serveNote(t.web, { ...status, inReplyTo: note.id, replies: `${status.id}/replies` });
     }
@@ -525,7 +507,6 @@ describe("origins", () => {
     await walkRounds(t);
     expect(await storedOf(t.store, [g.id, h.id, nested.id, hidden.id])).toEqual([g.id, h.id, nested.id]);
     expect(t.web.fetched.filter((url) => ![MASTODON_ORIGIN, OTHER_ORIGIN].includes(new URL(url).origin))).toEqual([]);
-    // Nodes: the root, g, h, nested; pages: g's page only.
     expect(await walkRow(t.store, id)).toMatchObject({ nodes: 4, pages: 1, result_count: 3 });
   });
 
@@ -565,7 +546,6 @@ describe("failures", () => {
     const { id } = await walkOf(t, root, note, [failing, missing, html, g.id]);
     await walkRounds(t);
     expect(await storedOf(t.store, [g.id])).toEqual([g.id]);
-    // A failure that may pass is retried once at the end of the walk; the others end at once.
     expect([fetches(t, failing), fetches(t, missing), fetches(t, html)]).toEqual([NODE_ATTEMPTS, 1, 1]);
     expect(await walkRow(t.store, id)).toMatchObject({ finished_at: NOW, result_count: 1 });
   });
@@ -585,7 +565,6 @@ describe("failures", () => {
   });
 });
 
-// The Store with completeReplyStep failing as a dropped round does (the Store refusing), for the steps `drop` picks.
 function droppingStore(store: StoreStub, drop: (input: { step: { uri: string } }) => boolean): StoreStub {
   return new Proxy(store, {
     get: (target, name) => {
@@ -615,7 +594,6 @@ describe("charges", () => {
       await expect(walkReplies(t.env, deps)).rejects.toThrow(StoreUnavailableError);
       expect(fetches(t, x.id)).toBe(round);
       expect((await walkNodes(t.store, id)).find((node) => node.uri === x.id)?.attempts).toBe(round);
-      // Within the lease nothing is claimed; after it the walk is claimed again.
       expect(await walkReplies(t.env, deps)).toBe(false);
       vi.setSystemTime(Date.now() + REPLY_WALK_LEASE_MS + 1);
     }
@@ -637,10 +615,8 @@ describe("charges", () => {
     expect(1 + 1 + others.length + 1).toBe(REPLY_STEPS_PER_WALK);
     const counting = countingStore(t.store);
     const deps = inboxDeps(() => counting.stub, t.web.loader);
-    // The walk is due again after the round: its nodes' scans (#1607 D12) are left.
     expect(await walkReplies(t.env, deps)).toBe(true);
     const completions = counting.records.filter((record) => record.name === "completeReplyStep");
-    // The turn's eighth step (P) is told no more and hands out nothing; X, returned, keeps one attempt.
     const last = completions[REPLY_STEPS_PER_WALK - 1]!;
     expect((last.args[1] as { step: { uri: string }; more: boolean }).step.uri).toBe(p.id);
     expect((last.args[1] as { more: boolean }).more).toBe(false);
@@ -673,7 +649,6 @@ describe("charges", () => {
       ),
     ).toBe(true);
     const completions = counting.calls.filter((name) => name === "completeReplyStep").length;
-    // Each walk's turn: its root and seven replies (the first reply also needs bob, fetched in the same step).
     expect(completions).toBe(REPLY_WALKS_PER_ROUND * REPLY_STEPS_PER_WALK + 1);
     expect(t.web.fetched.length - before).toBeLessThanOrEqual(
       REPLY_WALKS_PER_ROUND * REPLY_STEPS_PER_WALK * REQUEST_MAX_FETCHES,
@@ -702,7 +677,6 @@ describe("concurrency", () => {
     vi.setSystemTime(NOW + REPLY_WALK_LEASE_MS + 1);
     const current = walkReplies(t.env, deps);
     await second.reached;
-    // The first round's step completes under a claim the walk no longer holds: nothing changes.
     first.release();
     await late;
     expect(await storedOf(t.store, [x.id])).toEqual([]);
@@ -737,8 +711,7 @@ const HOUR = 60 * 60 * 1000;
 
 describe("notifications", () => {
   it("notifies a walk-stored reply's tagged local account and its author's subscriber only within the real-time window", async () => {
-    // The root author's own replies (a reply to another account notifies no subscriber, as Mastodon's
-    // FeedInsertWorker#notify?); dave subscribes to the author.
+    // The root author's own replies (Mastodon's FeedInsertWorker#notify?); dave subscribes to the author.
     const { t, root } = await world();
     await followed(t, root, DAVE);
     await sql(t.store, "UPDATE follows SET notify = 1 WHERE account_id = ?", DAVE);
@@ -765,8 +738,7 @@ describe("notifications", () => {
   });
 });
 
-// The job rounds of every Worker family (walks, collection syncs, quote verifications), until two in a row find none
-// due (work one family's round leaves is due for another's in the next).
+// Work one family's round leaves is due for another's in the next.
 async function allRounds(t: Setup): Promise<void> {
   const deps = inboxDeps(() => t.store, t.web.loader);
   for (let round = 0, idle = 0; idle < 2; round++) {
@@ -778,7 +750,6 @@ async function allRounds(t: Setup): Promise<void> {
   }
 }
 
-// `author`'s Note quoting `target` by `quoted`, under a valid stamp of `quoted`, with `extra`, served.
 function quotingServed(t: Setup, author: TestActor, target: string, quoted: TestActor, extra = {}): Note {
   const stamp = `${quoted.uri}/quote_authorizations/${nextId()}`;
   const note = quoting(author, target, stamp, extra);
@@ -817,7 +788,6 @@ describe("discovery a walk leads to (RES-6)", () => {
       const note = mastodonNote(root);
       const w = quotingServed(t, bob, b.id, carol!, { inReplyTo: note.id });
       if (delivered) {
-        // The same reply delivered: a root's budget, so its quoted status's quote is verified too.
         await followed(t, bob, DAVE);
         expect(await t.post(bob, create(bob, w))).toBe(202);
       } else {
@@ -896,7 +866,6 @@ describe("discovery a walk leads to (RES-6)", () => {
         const w = quotingServed(t, bob, p[0]!.id, a[0]!, { inReplyTo: note.id });
         await walkOf(t, root, note, [w.id]);
         await allRounds(t);
-        // P₀ stored by the walk's reply's verification at 0 hops; A₀'s sync finds it and promotes nothing.
         expect(await quoteOf(t, p[0]!.id)).toEqual({ state: "pending", hops: 0 });
         expect(requested(t, a[1]!)).toBe(false);
         expect(requested(t, a[2]!)).toBe(false);
@@ -907,10 +876,8 @@ describe("discovery a walk leads to (RES-6)", () => {
 
 describe("a walk's ceilings of follow-on work (RES-6)", () => {
   it("repeated stale-author applications under a walk", { timeout: 180_000 }, async () => {
-    // The walk's reply W, by bob (new), quotes Q by A (new, stable), under a valid stamp. Every fetch of a featured
-    // collection lists MAX_REMOTE_PINS statuses it did not list before. Each quote round is dropped after its author
-    // stage while Q's work has fewer than QUOTE_AUTHOR_FETCHES author documents (the Store having committed it), and
-    // the clock moves past ACCOUNT_STALE_MS (and so QUOTE_LEASE_MS) before each next claim: A is stale again.
+    // Each quote round is dropped after its author stage while Q's work has fewer than QUOTE_AUTHOR_FETCHES author
+    // documents, and the clock moves past ACCOUNT_STALE_MS before each next claim: A is stale again.
     expect(ACCOUNT_STALE_MS).toBeGreaterThan(QUOTE_LEASE_MS);
     const { t, root, bob } = await world();
     const a = await mastodonActor(t.web, "a", { origin: "https://a.example", key: 20 });
@@ -978,17 +945,13 @@ describe("a walk's ceilings of follow-on work (RES-6)", () => {
       }
       at += ACCOUNT_STALE_MS + 1;
     }
-    // Q's work applied A's document QUOTE_AUTHOR_FETCHES times, each a sync generation of MAX_REMOTE_PINS new pins;
-    // bob, stored with W, brought one; then nothing more.
     expect(t.web.fetched.filter((url) => url === a.uri)).toHaveLength(QUOTE_AUTHOR_FETCHES);
     expect(Object.fromEntries(generations)).toEqual({ [bob.uri]: 1, [a.uri]: QUOTE_AUTHOR_FETCHES });
     expect(await storedOf(t.store, pins)).toHaveLength((1 + QUOTE_AUTHOR_FETCHES) * MAX_REMOTE_PINS);
     expect(await quoteOf(t, w.id)).toEqual({ state: "accepted", hops: QUOTE_HOPS - 1 });
     expect(await quoteOf(t, q.id)).toBeUndefined();
-    // The walk's ceilings from that per-reply figure: each of WALK_STATUSES nodes stores at most one author and one
-    // reply, whose one quote applies at most QUOTE_AUTHOR_FETCHES author documents; each author document's sync may
-    // store one destination of a pending move, whose own generation doubles them (RES-6, each at most the requests of
-    // one generation: sync-generation-helpers.ts).
+    // The walk's ceilings from that per-reply figure (RES-6): each node stores at most one author and one reply, whose
+    // quote applies at most QUOTE_AUTHOR_FETCHES documents (sync-generation-helpers.ts).
     const documents = WALK_STATUSES * (1 + QUOTE_AUTHOR_FETCHES);
     const syncs = documents * 2;
     const { perGeneration } = generationRequests(NETWORK_READ);
@@ -1048,8 +1011,6 @@ describe("the jobs round", () => {
 });
 
 describe("reading a collection: raw entries, skips and reading again (RepliesRead)", () => {
-  // Entries that are no status id: a number, an object without id, a data: URI, and an http(s) URI one past
-  // STATUS_URI_LIMIT, in turn.
   const NOT_IDS: unknown[] = [
     5,
     { type: "Note" },
@@ -1058,7 +1019,6 @@ describe("reading a collection: raw entries, skips and reading again (RepliesRea
   ];
   const notIds = (count: number) => Array.from({ length: count }, (_, i) => NOT_IDS[i % NOT_IDS.length]);
 
-  // A chain of pages, the first with `id`, each embedding the next as `next`; the last names `next` by URI, if given.
   function chain(id: string, pages: unknown[][], next?: string): Record<string, unknown> {
     const page = (index: number): Record<string, unknown> => ({
       type: "CollectionPage",
@@ -1069,8 +1029,6 @@ describe("reading a collection: raw entries, skips and reading again (RepliesRea
     return page(0);
   }
 
-  // The root `note` of root, its replies collection naming by URI a first page that holds the chain `pages`; returns
-  // the first page's URI. The root is stored and its walk started.
   async function pagedWalk(t: Setup, root: TestActor, note: Note, pages: unknown[][], next?: string) {
     const collection = `${note.id}/replies`;
     const first = `${collection}?page=true`;
@@ -1082,8 +1040,6 @@ describe("reading a collection: raw entries, skips and reading again (RepliesRea
     return { id, first };
   }
 
-  // The replies family's rounds over a counting Store until none reports a walk due: each step's first completion (the
-  // one without an author), in order.
   async function countedRounds(t: Setup, loader = t.web.loader): Promise<ReplyStepInput[]> {
     const counting = countingStore(t.store);
     const deps = inboxDeps(() => counting.stub, loader);
@@ -1098,7 +1054,6 @@ describe("reading a collection: raw entries, skips and reading again (RepliesRea
 
   const readsOf = (inputs: readonly ReplyStepInput[], uri: string) =>
     inputs.filter((input) => input.step.uri === uri).map(({ step }) => ({ stage: step.stage, skip: step.skip }));
-  // A step as handed out, without its number (the Store-only steps of the walk's scans left out by countedRounds).
   const placeOf = ({ step }: ReplyStepInput) => ({
     uri: step.uri,
     stage: step.stage,
@@ -1228,7 +1183,6 @@ describe("reading a collection: raw entries, skips and reading again (RepliesRea
     expect(fetches(t, x.id)).toBe(2);
     expect(await storedOf(t.store, [x.id, u.id])).toEqual([x.id, u.id]);
     expect((await statusRow(t.store, u.id))?.in_reply_to_id).toBe((await statusRow(t.store, x.id))?.id);
-    // X and U are the walk's only statuses created: the replies step stored nothing.
     expect((await walkRow(t.store, id))?.result_count).toBe(2);
   });
 
@@ -1248,7 +1202,6 @@ describe("reading a collection: raw entries, skips and reading again (RepliesRea
       first: { type: "CollectionPage", partOf: collection, items: entries },
     });
     await walkOf(t, root, note, [x.id]);
-    // X's second fetch (its replies step) names its replies by URI.
     let fetched = 0;
     const loader = {
       ...t.web.loader,

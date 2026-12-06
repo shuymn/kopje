@@ -209,7 +209,7 @@ class FakeStore {
 
   handle(method: string, call: unknown[]): unknown {
     this.#restart();
-    // A write carries its operation's id first, refused unless it is the Store's current one (A8).
+    // A write carries its operation's id first, refused unless it is the Store's current one.
     let args = call;
     if (FENCED.has(method)) {
       if (call[0] !== this.state.op) {

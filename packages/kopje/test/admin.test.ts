@@ -116,7 +116,6 @@ describe("import token", () => {
     const begin = await request("/admin/import/begin", withToken({ method: "POST", body: JSON.stringify({ header }) }));
     expect(begin.status).toBe(200);
     expect(await begin.json()).toMatchObject({ progress: { mode: "token", lastSeq: 0 } });
-    // Once the import has begun, IMPORT_TOKEN no longer opens anything; its session continues it.
     expect((await request("/admin/version", withToken())).status).toBe(403);
   });
 
@@ -140,8 +139,6 @@ describe("import token", () => {
 
     const configured = adminHarness(await configuredStore(), team, { IMPORT_TOKEN });
     expect((await configured.request("/admin/import/progress", withToken())).status).toBe(403);
-    // With data but no admin access the Store is still in bootstrap (the token may configure it), but an import
-    // needs an empty Store.
     const withData = await migratedStore();
     await seedStore(withData, 0);
     const used = adminHarness(withData, team, { IMPORT_TOKEN });
@@ -178,7 +175,6 @@ describe("admin endpoints", () => {
     expect(capacity.databaseSize).toBeGreaterThan(0);
     expect(capacity.tables).toContainEqual({ name: "statuses", rows: 3 });
     expect(capacity.tables).toContainEqual({ name: "mutes", rows: 1 });
-    // The AUTOINCREMENT counters of the seeded notifications and mutes.
     expect(capacity.tables).toContainEqual({ name: "sqlite_sequence", rows: 2 });
     expect(capacity.tables.some((t) => t.name.startsWith("_cf_"))).toBe(false);
     expect(await (await as(adminClaims(), "/admin/spool")).json()).toEqual({
@@ -237,7 +233,6 @@ describe("admin endpoints", () => {
     expect(await again.json()).toMatchObject({ code: "dump-finished" });
   });
 
-  // A reset now always names an import, so a serving Store (no import) has nothing a reset could apply to.
   it("needs confirmation and an import id to reset, and refuses to reset a serving Store", async () => {
     const store = await configuredStore();
     await seedStore(store, 0);
@@ -259,7 +254,6 @@ describe("admin endpoints", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, done: true });
 
-    // Held with the last file unapplied: the hold is cleared and the upgrade scheduled.
     await recordStoreAlarms(store);
     await runInDurableObject(store, (_instance, state) => {
       const sql = state.storage.sql;
@@ -276,7 +270,6 @@ describe("admin endpoints", () => {
     expect(await scheduled.json()).toEqual({ ok: true, done: false });
     expect(await store.health(BUILD)).toMatchObject({ hold: null, upgrading: true });
 
-    // Diverged: a file the code does not know.
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec(
         "INSERT INTO kopje_migrations (name, checksum, applied_at) VALUES ('9999_unknown', 'x', 0)",
@@ -379,7 +372,6 @@ describe("import bootstrap over Access", () => {
     const teamAccess = { ...ACCESS, teamDomain: team.teamDomain };
     expect(await target.importChunk(BUILD, teamAccess, progress.id, 1, chunks[0]!)).toMatchObject({ ok: true });
 
-    // Reset keeps the Access settings, so the admin can still sign in and import again.
     const reset = await post(adminClaims(), "/admin/import/reset", { confirm: true, id: progress.id });
     expect(reset.status).toBe(200);
     expect(await reset.json()).toMatchObject({ done: true });
@@ -396,7 +388,6 @@ describe("import bootstrap over Access", () => {
     expect((await post(adminClaims(), "/admin/import/finish", { id: again.progress.id, trailer })).status).toBe(200);
     const verified = await post(adminClaims(), "/admin/import/verify", { id: again.progress.id });
     expect(await verified.json()).toMatchObject({ done: true, report: { ok: true } });
-    // The dump had no Access settings; the bootstrap ones are kept, and the admin API still works.
     expect((await as(adminClaims(), "/admin/version")).status).toBe(200);
     expect(await target.setupState(BUILD)).toEqual({ complete: true });
   });

@@ -7,16 +7,8 @@ import { migratedStore } from "./helpers";
 import { HIGH, LOW, seedViewerBetween, VIEWER } from "./plan-accounts";
 import { expectBeside, expectGrowth, PlanWitness, type Run, STATISTICS, type Statistics } from "./plan-witness";
 
-// RES-7 witness of featured tag suggestions beside main's statement (test/plan-witness.ts), under the plan audit's
-// singleton statistics and after ANALYZE, taken once every population exists. The rewrite keeps main's shape and adds
-// what Mastodon 4.7.5 asks (the window's id bound, the kept originals, HAVING), so main's statement runs with the
-// three parameters it takes. Each population grows apart, counted by its own predicate: the viewer's statuses older
-// than a year (which main's window reads and the rewrite's leaves out), the viewer's statuses of the year past the
-// 1,000 of the window (its own key), and the statuses of the accounts on either side of the viewer's key. Old
-// statuses carry no hashtag, so both read the same hashtags: the rewrite returns main's rows, reads no more than main
-// with either statistics, and reads no more as any population grows. Import-shaped rows: two spellings of one name on
-// one status, a name with a NUL inside, and counts tied across names. Every other statement the operation makes is
-// allowed literally; any further statement fails the witness.
+// RES-7: featured tag suggestions beside main's statement (test/plan-witness.ts); the rewrite adds what Mastodon 4.7.5
+// asks (the window's id bound, kept originals, HAVING) and returns main's rows, reading no more as rows grow.
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -43,10 +35,8 @@ const WITNESS = new PlanWitness(
 type Shape = { recent: number; old: number; others: number };
 const BASE: Shape = { recent: 60, old: 40, others: 40 };
 
-// An id of `ms`, its low bits telling the accounts apart.
 const idAt = (ms: number, low: number) => ((BigInt(ms) << 16n) + BigInt(low)).toString();
 
-// `count` statuses of `account`, a minute apart back from `from`, the i-th newest carrying `names(i)`.
 function statuses(sql: SqlStorage, account: string, count: number, from: number, names: (i: number) => string[]) {
   for (let i = 0; i < count; i++) {
     const id = idAt(from - i * MINUTE, Number(account.slice(0, 1)));

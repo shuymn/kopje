@@ -13,12 +13,8 @@ import { storeReceive } from "./inbox-store-helpers";
 import { runs } from "./policy-world";
 import { community, remoteAccount } from "./status-helpers";
 
-// Model-based checks of the follow lifecycle between the local account L and the remote account R (ID-7, NET-2,
-// VIS-13 in docs/threat-model.md). Generated sequences of R's server's actions, L's API actions and Kopje's delivery
-// steps run through the Store and the API; after every step the Store's projection and each answer must equal the
-// policy's (test/follow-model.ts), and once everything has settled Kopje's edges and blocks must equal those of the
-// peer, a Mastodon v4.7.5 model fed the bytes Kopje confirmed, except where an accepted risk names
-// the generation that differs (`exceptions`).
+// Model-based checks of the follow lifecycle between L and R (ID-7, NET-2, VIS-13) against test/follow-model.ts's
+// policy after every step and its Mastodon v4.7.5 peer once settled, but where an accepted risk names it.
 
 const ORIGIN = "https://remote.example";
 const OK: DeliveryOutcome = { kind: "delivered", status: 202 };
@@ -124,27 +120,20 @@ async function setup() {
     r,
     lUri,
     rUri,
-    // docs/visibility.md (audienceTargets): an activity without `to` goes to its recipient's shared inbox, else its
-    // personal inbox.
+    // docs/visibility.md (audienceTargets): an activity without `to` goes to the shared inbox, else the personal one.
     rInbox: rAccount!.shared_inbox_url ?? rAccount!.inbox_url,
     clock: NOW,
     step: 0,
     policy: new Policy(lUri, rUri),
     peer: new Peer(ORIGIN, rUri, lUri),
     attempts: [] as Attempt[],
-    // R's messages Kopje has received, the step each of R's Follows first reached Kopje, and the step an Undo of each
-    // of them first did.
     delivered: [] as Inbound[],
     receivedAt: new Map<string, number>(),
     undoReceivedAt: new Map<string, number>(),
-    // R's generations an older Follow of R's reached Kopje after (its deliveries are independent jobs), and those a
-    // typed Undo of an older generation ended there by the pair.
     olderFollowAfter: new Set<string>(),
     olderUndoAfter: new Set<string>(),
-    // L's newest follow and block ids.
     lastFollow: null as string | null,
     lastBlock: null as string | null,
-    // The id each intent was first sent under (by its policy seq), and the intent each such id belongs to.
     activityIds: new Map<number, string>(),
     intentOfId: new Map<string, Intent>(),
     trace: [] as string[],
@@ -156,7 +145,6 @@ async function setup() {
 
 type World = Awaited<ReturnType<typeof setup>>;
 
-// The Store's state for the pair, read in one Durable Object callback.
 async function project(w: World) {
   return runInDurableObject(w.store, (_instance, state) => {
     const q = <T extends Record<string, SqlStorageValue>>(query: string, ...params: SqlStorageValue[]) =>
@@ -216,7 +204,6 @@ async function project(w: World) {
         state: row.state,
         token: row.token,
       })),
-      // Intents with nothing left to deliver, and targets not yet written as rows: neither may linger.
       unrowed: q<{ type: string }>(
         `SELECT json_extract(body, '$.activity.type') AS type FROM outbound_activities o
 				WHERE account_id = ? AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.activity_id = o.id)`,
@@ -263,7 +250,6 @@ async function check(w: World, answer: { actual: unknown; predicted: unknown } |
     expect(answer.actual, context).toEqual(answer.predicted);
   }
   const actual = await project(w);
-  // A profile Update addressed to nobody is recorded with no row (L had no follower then); it carries no relationship.
   actual.unrowed = actual.unrowed.filter((type) => type !== "Update");
   expect(actual, context).toEqual(expected(w));
 }
@@ -277,7 +263,6 @@ async function api(w: World, path: string, init: RequestInit = json({})): Promis
   return (await w.h.request(path, bearer(w.l.token, init))).status;
 }
 
-// R's message through Kopje's inbox, as the Worker hands a verified activity to the Store.
 async function deliverToKopje(w: World, activity: Inbound, label: string): Promise<void> {
   log(
     w,
@@ -288,7 +273,6 @@ async function deliverToKopje(w: World, activity: Inbound, label: string): Promi
   const order = w.peer.generations;
   const result = await storeReceive(w.store, w.rUri, activity, w.clock);
   const predicted = w.policy.receive(activity, w.clock);
-  // Only an older Follow that took over as the next generation (a renewal applied) arms the exception.
   if (
     activity.type === "Follow" &&
     predicted.applied &&
@@ -447,7 +431,6 @@ function peerAction(w: World, a: Action): boolean {
   }
 }
 
-// The activity a delivery row carries, as its type and ref (the identity the projection compares).
 async function rowIdentity(w: World, delivery: string) {
   const row = (
     await sql<{ type: string; id: string; object: string }>(
@@ -508,9 +491,7 @@ async function claim(w: World): Promise<Attempt | null> {
   return attempt;
 }
 
-// The parts of a body the peer acts on: its type, its actor, the id of a Follow or Block, and its object with the
-// fields an embedded Follow or Block carries. Every id goes through activityIdentity; a Follow's or a Block's is then
-// compared exactly, while an answer's, an Undo's or an Update's own id is Kopje's to choose, so only its identity is.
+// An answer's, an Undo's or an Update's own id is Kopje's to choose, so only its identity is compared.
 function bodyShape(w: World, body: Body, intent: Intent | null) {
   const identity = activityIdentity(w, body.id, intent);
   const own = (body.type === "Follow" || body.type === "Block") && identity.startsWith("intent ") ? body.id : identity;
@@ -523,9 +504,7 @@ function bodyShape(w: World, body: Body, intent: Intent | null) {
   return { type: body.type, id: own, actor: body.actor, object };
 }
 
-// ID-7: an activity Kopje sends keeps its id across its attempts (a retry, a POST again after its lease), no two
-// activities share one (but the same answer to a pair-shaped Follow id in each generation, its id deriving from it,
-// ID-7), and each is on L's origin. The identity is the policy's intent while the id holds to that.
+// ID-7: an activity keeps its id across its attempts, no two share one, and each is on L's origin.
 function activityIdentity(w: World, id: string, intent: Intent | null): string {
   if (intent === null) {
     return id;
@@ -554,7 +533,6 @@ function activityIdentity(w: World, id: string, intent: Intent | null): string {
   return `intent ${intent.seq}`;
 }
 
-// The body the policy's intent stands for, in bodyShape's terms.
 function predictedShape(w: World, intent: Intent) {
   const base = { type: intent.type, actor: w.lUri };
   const own = `intent ${intent.seq}`;
@@ -689,7 +667,6 @@ async function act(w: World, a: Action): Promise<void> {
     case "claim":
       await claim(w);
       return;
-    // The usual path in one action: a claim whose row is confirmed, reaches R's server and is completed.
     case "send": {
       const attempt = await claim(w);
       if (attempt !== null) {
@@ -701,7 +678,6 @@ async function act(w: World, a: Action): Promise<void> {
       }
       return;
     }
-    // R's server processes what it received and sends what it queued, each in order.
     case "drainPeer":
       while (w.peer.inbox.length > 0) {
         peerProcess(w, 0);
@@ -725,7 +701,6 @@ async function act(w: World, a: Action): Promise<void> {
       return;
     }
     case "complete": {
-      // A delivered outcome needs a transmission that reached R's server; a failure may come at any phase.
       const attempts = open(w, ["claimed", "confirmed", "transmitted"]);
       if (attempts.length > 0) {
         const attempt = attempts[a.i % attempts.length]!;
@@ -742,8 +717,6 @@ async function act(w: World, a: Action): Promise<void> {
   }
 }
 
-// Finishes every open attempt, delivers and processes everything on both sides, runs the peer's jobs and Kopje's
-// unlock rounds, advancing the clock to the next retry or lease expiry when nothing is due, until all is quiet.
 async function settle(w: World): Promise<void> {
   for (let round = 0; round < SETTLE_STEPS; round++) {
     for (const attempt of open(w, ["claimed", "confirmed", "transmitted"])) {
@@ -788,7 +761,6 @@ async function settle(w: World): Promise<void> {
       }
       continue;
     }
-    // Nothing is due: the clock moves to the head's retry or the end of its lease.
     const due = head.kind === "pending" ? head.dueAt : head.until;
     if (due > w.clock) {
       w.clock = due;
@@ -797,10 +769,6 @@ async function settle(w: World): Promise<void> {
   }
   throw new Error(`settlement did not finish in ${SETTLE_STEPS} rounds\n${w.trace.join("\n")}`);
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Quiescence: Kopje against the peer
-// ---------------------------------------------------------------------------------------------------------------
 
 type Exception =
   | "net2-answer"
@@ -814,8 +782,6 @@ type Exception =
 const peerState = (edge: { state: string; uri: string } | null) =>
   edge === null ? null : { state: edge.state === "pending" ? "requested" : edge.state, uri: edge.uri };
 
-// The difference allowed on R's follow of L, if one is: each names R's newest generation g, the identified events
-// that produced it, and the one difference it allows.
 function rlException(w: World, kopje: { state: string; uri: string } | null): Exception {
   const peer = w.peer;
   const g = peer.lastRGeneration;
@@ -831,26 +797,19 @@ function rlException(w: World, kopje: { state: string; uri: string } | null): Ex
   if (keptReject(race)) {
     return "kept-reject";
   }
-  // The accepted risk of a block and unblock racing a new Follow: L's Block reached R's server after R sent g, and
-  // dropped the request there (block.rb:16), while Kopje, unblocked already, took g.
+  // The accepted risk of a block and unblock racing a new Follow (block.rb:16).
   if (peer.events.blockDroppedRequest.has(g) && mine?.uri === g && theirs === null) {
     return "block-race";
   }
-  // The accepted risk of R's Follows reaching Kopje out of order: an older Follow after g takes over as the next
-  // generation, as Mastodon's fast-forward does (follow.rb:11-29), so the older one's Undo ends the follow at Kopje
-  // while R's server holds g. Kopje holds anything but g; R's server holds g.
+  // The accepted risk of R's Follows out of order, as Mastodon's fast-forward (follow.rb:11-29).
   if (w.olderFollowAfter.has(g) && mine?.uri !== g && theirs?.uri === g) {
     return "reordered-follows";
   }
-  // The accepted risk of a typed Undo whose undone id has no live retraction (docs/threat-model.md): R's Undo of an
-  // older generation reached Kopje after g, and a typed Undo ends the pair's follow whatever its id, as Mastodon's
-  // does (undo.rb:89-101), so it ended g at Kopje while R's server holds g.
+  // The accepted risk of a typed Undo whose undone id has no live retraction (undo.rb:89-101).
   if (w.olderUndoAfter.has(g) && mine?.uri !== g && theirs?.uri === g) {
     return "reordered-undo";
   }
-  // The accepted risk of a refused refollow: R's server dropped its accepted follow g for a refollow (RefollowWorker,
-  // which sends no Undo) and FollowService refused the replacement, since R blocks L (follow_service.rb:56-58). Kopje
-  // holds g accepted; R's server holds nothing.
+  // The accepted risk of a refused refollow (RefollowWorker, follow_service.rb:56-58).
   if (peer.events.refusedRefollow.has(g) && mine?.uri === g && mine.state === "accepted" && theirs === null) {
     return "refused-refollow";
   }
@@ -867,32 +826,24 @@ function lrExceptionOf(
     return null;
   }
   const peer = w.peer;
-  // The accepted risk of at-least-once delivery: u was POSTed again after its lease (its completion lost), and the
-  // repeat reached R's server after the Undo that removed u there (each body is its own job), so Mastodon recreates
-  // the follow (follow.rb:31-37); Kopje has ended it. Kopje holds nothing; R's server holds u.
+  // The accepted risk of at-least-once delivery: a repeat after the Undo recreates the follow (follow.rb:31-37).
   const reached = w.attempts.filter((a) => a.intent.type === "Follow" && a.intent.ref === u && a.reached).length;
   if (reached >= 2 && peer.events.replayAfterUndo.has(u) && kopje === null && peer.lr?.uri === u) {
     return "at-least-once-follow";
   }
-  // The accepted risk of an older Undo processed after a newer Follow: R's server processed L's Undo of an earlier
-  // follow after u (each body is its own job), and Mastodon's Undo matches by the account pair (undo.rb:89-101), so it
-  // ended u there. Kopje holds u; R's server holds nothing.
+  // The accepted risk of an older Undo processed after a newer Follow (undo.rb:89-101 matches by the pair).
   const endedBy = peer.events.undoEnded.follow;
   if (kopje?.uri === u && peer.lr === null && endedBy !== null && endedBy !== u) {
     return "undo-after-newer-follow";
   }
-  // The same race the other way: u's Undo was processed before u, while an earlier follow stood, and ended that one
-  // by the pair, so nothing suppresses u, which then recreates the follow. Kopje holds nothing; R's server holds u.
+  // The same race the other way: u's Undo processed before u ended an earlier follow, so u recreates the follow.
   if (kopje === null && peer.lr?.uri === u && peer.events.undoNamedOther.follow.has(u)) {
     return "undo-matched-older-follow";
   }
   return null;
 }
 
-// The differences allowed on L's block of R, named by L's newest block id b: the same races for blocks, as Mastodon's
-// Undo of a Block matches by the account pair (undo.rb:116-126). An older Undo processed after b ended b at R's
-// server (Kopje holds b; R's server nothing), or b's Undo, processed before b, ended an earlier block, so b then
-// applied there (Kopje holds nothing; R's server holds b).
+// The same races for blocks, as Mastodon's Undo of a Block matches by the pair (undo.rb:116-126).
 function lBlockExceptionOf(
   w: World,
   kopje: string | null,
@@ -985,11 +936,7 @@ describe("follow lifecycle: Kopje against its policy and a Mastodon peer", () =>
   }, 600_000);
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// The inbound family alone (policy only, not Mastodon realism): Follow generations and their replays, typed and
-// untyped Undo of Follows and Blocks (a typed one naming L, no object, a URN or a local IRI of no account), Blocks with
-// new ids, with L's lock and its answers, checked after every step.
-// ---------------------------------------------------------------------------------------------------------------
+// The inbound family alone (policy only, not Mastodon realism).
 
 const FOLLOWS = ["f1", "f2", "f3"].map((s) => `${ORIGIN}/follows/${s}`);
 const BLOCKS = ["b1", "b2"].map((s) => `${ORIGIN}/blocks/${s}`);
@@ -1018,7 +965,6 @@ const inboundArb: fc.Arbitrary<InboundAction> = fc.oneof(
     arbitrary: fc.constantFrom({ k: "authorize" as const }, { k: "reject" as const }, { k: "removeFollower" as const }),
     weight: 2,
   },
-  // L's follow of R, R's Accept of it, and R's Undo of that Accept (#1775), naming L's latest Follow or another id.
   {
     arbitrary: fc.constantFrom({ k: "follow" as const }, { k: "follow" as const }, { k: "unfollow" as const }),
     weight: 2,
@@ -1070,8 +1016,6 @@ async function inbound(w: World, a: InboundAction): Promise<void> {
 }
 
 describe("follow lifecycle: R's inbound activities against the policy", () => {
-  // #1775: R's Undo of its Accept of L's Follow turns L's follow back into a request (every step checked against the
-  // policy), and the Accept delivered again accepts it again; an Undo naming another Follow id changes nothing.
   it("an Undo of R's Accept of L's Follow makes it a request, and the Accept again accepts it", async () => {
     const w = await setup();
     await inbound(w, { k: "follow" });
@@ -1098,8 +1042,6 @@ describe("follow lifecycle: R's inbound activities against the policy", () => {
   }, 300_000);
 });
 
-// Answers naming a Misskey pair id (`/follows/<a>/<b>`, which names every generation of the pair) or no Follow id, as
-// fixed sequences through the inbound harness (every step checked against the policy).
 describe("follow lifecycle: pair-shaped and unnamed answers against the policy", () => {
   const PAIR = `${ORIGIN}/follows/r/alice`;
   const [F1, F2] = FOLLOWS;
@@ -1113,10 +1055,7 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
     expect(lane(w)).toEqual([["Accept", F1]]);
   });
 
-  // NET-2 tests the pair shape only within 4,096 bytes: past it the Reject names another generation, and is kept. The
-  // inbox ignores a Follow whose id is past ACTIVITY_ID_LIMIT (#1781), so the longer one is a follow an earlier release
-  // stored: a follow under another id whose stored id is then rewritten, as the policy's (its Accept goes with the next
-  // Follow, as every Accept does).
+  // NET-2 tests the pair shape only within 4,096 bytes; a longer id is one an earlier release stored.
   it.each([
     [PAIR_SHAPE_BYTES, false],
     [PAIR_SHAPE_BYTES + 1, true],
@@ -1151,8 +1090,7 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
     expect(lane(w)).toEqual([["Accept", F2]]);
   });
 
-  // ID-7: a typed pair Undo ends the pair's follow whatever its id, records that id (never the pair id) and cancels
-  // every answer of the pair; the pair id then follows again.
+  // ID-7.
   it("a typed pair Undo ends the follow of another id", async () => {
     const w = await setup();
     await inbound(w, { k: "inFollow", id: F1! });
@@ -1164,8 +1102,6 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
     expect(w.policy.rl).toEqual({ state: "accepted", uri: PAIR });
   });
 
-  // An id-only pair Undo of a stored request names its pair through the edge, and cancels every answer of the pair:
-  // the Reject of the earlier request f1 too.
   it("an id-only pair Undo of a stored request cancels the pair's answers", async () => {
     const w = await setup();
     await inbound(w, { k: "lock", locked: true });
@@ -1178,8 +1114,7 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
     expect(lane(w)).toEqual([]);
   });
 
-  // ID-7: the pair id is never recorded as retracted, so it follows again after its Undo, and its answer, whose id
-  // derives from it, is recorded and sent again under the same id.
+  // ID-7.
   it("a pair id answered in two generations sends its Accept twice under one id", async () => {
     const w = await setup();
     for (let cycle = 0; cycle < 2; cycle++) {
@@ -1193,7 +1128,6 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
     expect(new Set(accepts.map((a) => a.intent.seq)).size).toBe(2);
   });
 
-  // Only the same answer reuses a pair id's answer id: its Accept and its Reject are two activities.
   it("a pair id's Accept and Reject have different ids", async () => {
     const w = await setup();
     await inbound(w, { k: "inFollow", id: PAIR });
@@ -1223,8 +1157,6 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
 
 const at = (i: number) => ({ i });
 
-// Each transition the property counts, and each accepted race, by a fixed sequence through the same harness (every
-// step checked against the policy, and the settled pair against the peer).
 describe("follow lifecycle transitions", () => {
   it("a renewal: R's server follows again (RefollowWorker) and Kopje accepts the new generation", async () => {
     const w = await run([
@@ -1253,7 +1185,7 @@ describe("follow lifecycle transitions", () => {
     expect(w.stats["undone answer cancelled"]).toBeUndefined();
   });
 
-  // NET-2: an Undo of a Follow cancels the answers of the generation it undoes.
+  // NET-2.
   it("an Undo cancels the answer still waiting for the generation it undoes", async () => {
     const w = await run([
       { k: "lock", locked: true },
@@ -1267,7 +1199,7 @@ describe("follow lifecycle transitions", () => {
     expect(w.attempts.some((a) => a.intent.type === "Accept")).toBe(false);
   });
 
-  // ID-7: a retried Undo keeps its id (checked at each confirmation, as are the other activities' distinct ids).
+  // ID-7.
   it("a retried Undo keeps its id", async () => {
     const w = await run([
       { k: "follow" },
@@ -1388,8 +1320,6 @@ describe("follow lifecycle transitions", () => {
     expect(w.stats[`remote Block, ${name}`]).toBe(1);
   });
 
-  // The accepted risk of at-least-once delivery: L's Follow is POSTed again after its lease expired, and R's server
-  // processes the second copy after the Undo that came between (each body is its own job), recreating the follow.
   it("a replay after a matched Undo at the peer recreates the follow there", async () => {
     const w = await run([
       { k: "follow" },
@@ -1410,9 +1340,7 @@ describe("follow lifecycle transitions", () => {
     expect((await project(w)).lr).toBeNull();
   });
 
-  // Mastodon's BlockService has no guard for a block R already holds: blocking again runs its cleanup, which now
-  // undoes R's follow that began when L authorized the request the first Block kept, and sends the Block again
-  // under its id.
+  // Mastodon's BlockService has no guard for a block R already holds: blocking again runs its cleanup again.
   it("R's server blocks again: its cleanup runs again and the Block is resent under its id", async () => {
     const w = await run([
       { k: "lock", locked: true },
@@ -1436,9 +1364,7 @@ describe("follow lifecycle transitions", () => {
 });
 
 describe("follow lifecycle accepted races", () => {
-  // L blocks R and unblocks at once; R's Follow reaches Kopje after the unblock but before R's server processed the
-  // Block. Kopje accepts it and sends Block, its Undo and the Accept in lane order; Mastodon's Block handler drops R's
-  // request (block.rb:16), so the Accept finds nothing (accept.rb:23-28).
+  // Mastodon's Block handler drops R's request (block.rb:16), so the Accept finds nothing (accept.rb:23-28).
   it("a block and unblock racing a new Follow", async () => {
     const w = await run([{ k: "block" }, { k: "unblock" }, { k: "peerFollow" }, { k: "deliver", ...at(0) }]);
     expect(w.stats["exception block-race"]).toBe(1);
@@ -1446,8 +1372,7 @@ describe("follow lifecycle accepted races", () => {
     expect(w.peer.rl).toBeNull();
   });
 
-  // NET-2: L's Accept of R's first request, confirmed before R's new Follow reached Kopje, is applied at R's server to
-  // the new request by the account pair (accept.rb:23), while Kopje waits for L's decision on it.
+  // NET-2: applied at R's server to the new request by the account pair (accept.rb:23).
   it("an answer in flight applied to the next generation", async () => {
     const w = await run([
       { k: "lock", locked: true },
@@ -1469,8 +1394,7 @@ describe("follow lifecycle accepted races", () => {
     expect(w.peer.rl?.state).toBe("accepted");
   });
 
-  // R follows, undoes it and follows again; Kopje gets the second Follow first, then the first, which it takes as the
-  // next generation as Mastodon's fast-forward does (follow.rb:11-29), and then the first's Undo ends the follow.
+  // Kopje takes the first as the next generation, as Mastodon's fast-forward does (follow.rb:11-29).
   it("R's Follows reaching Kopje out of order", async () => {
     const w = await run([
       { k: "peerFollow" },
@@ -1484,9 +1408,7 @@ describe("follow lifecycle accepted races", () => {
     expect(w.peer.rl?.state).toBe("accepted");
   });
 
-  // The older Follow arrives after its own Undo, which recorded it as retracted (ID-7): it is ignored and takes nothing
-  // over. The Undo, typed and reaching Kopje after the newer Follow, ended the newer follow by the pair (#1773), as
-  // Mastodon's would: the accepted risk of a typed Undo whose undone id has no live retraction.
+  // ID-7; the accepted risk of a typed Undo whose undone id has no live retraction.
   it("R's older Follow ignored after its Undo, which ended the newer follow by the pair", async () => {
     const w = await run([
       { k: "peerFollow" },
@@ -1504,8 +1426,7 @@ describe("follow lifecycle accepted races", () => {
     expect(w.peer.rl).not.toBeNull();
   });
 
-  // L's lane delivers in order, but R's server processes each body as its own job, and Mastodon's typed Undo of a
-  // Follow or a Block matches by the account pair (undo.rb:89-101, 116-126), not by the id it names.
+  // R's server processes each body as its own job, and a typed Undo matches by the pair (undo.rb:89-101, 116-126).
   const cycle = (on: "follow" | "block", off: "unfollow" | "unblock"): Action[] => [
     { k: on },
     { k: "send" },
@@ -1523,8 +1444,7 @@ describe("follow lifecycle accepted races", () => {
     expect(w.peer.lr).toBeNull();
   });
 
-  // The newer Undo, processed before its Follow while the earlier follow stood, ends that one instead of being
-  // cached (activity.rb:98-104), so the newer Follow then applies; no Follow was POSTed twice.
+  // The newer Undo, processed before its Follow, ends the earlier follow instead of being cached (activity.rb:98-104).
   it("L's newer Undo processed before its Follow at R's server", async () => {
     const w = await run([
       ...cycle("follow", "unfollow"),
@@ -1559,9 +1479,8 @@ describe("follow lifecycle accepted races", () => {
   });
 });
 
-// R's Block of L while R's own follow of L stands or waits (VIS-13, docs/visibility.md R21), as Mastodon handles it on
-// both sides: BlockService keeps the blocker's request at R's server (block_service.rb:26-30), and the receiver's Block
-// handler keeps it too and ends an accepted follow with a Reject (block.rb:14-16, unfollow_service.rb:35-36).
+// R's Block of L while R's own follow of L stands or waits (VIS-13, R21): BlockService keeps the blocker's request
+// (block_service.rb:26-30), and the Block handler ends an accepted follow with a Reject (block.rb:14-16).
 describe("follow lifecycle: the blocker's own follow", () => {
   it("a remote Block keeps the blocker's pending request", async () => {
     const w = await run([{ k: "lock", locked: true }, { k: "peerFollow" }, { k: "deliver", i: 0 }, { k: "peerBlock" }]);
@@ -1569,9 +1488,7 @@ describe("follow lifecycle: the blocker's own follow", () => {
     expect((await project(w)).rl).toEqual({ state: "pending", uri: w.peer.lastRGeneration });
   });
 
-  // Kopje accepted R's Follow, whose request R's Block kept at R's server: the Block ends the follow with one Reject
-  // that withdraws it, and the Accept still waiting is superseded and never sent (NET-2), so R's server drops the
-  // request (reject.rb) and both sides end with nothing.
+  // NET-2: the Accept still waiting is superseded and never sent, so R's server drops the request (reject.rb).
   it("a remote Block ends the blocker's accepted follow with one withdrawing Reject", async () => {
     const w = await run([{ k: "peerFollow" }, { k: "peerBlock" }]);
     const sent = w.attempts.filter((a) => a.body !== null).map((a) => a.intent.type);
@@ -1581,9 +1498,7 @@ describe("follow lifecycle: the blocker's own follow", () => {
     expect((await project(w)).rl).toBeNull();
   });
 
-  // R's Follow reaches Kopje after R's Block (Mastodon's deliveries are independent jobs) and is taken as any other,
-  // as Mastodon's Follow handler refuses only a follower the target blocks (follow.rb:18); no notification of it is
-  // written (docs/mastodon-deviations.md).
+  // Mastodon's Follow handler refuses only a follower the target blocks (follow.rb:18); docs/mastodon-deviations.md.
   it("a Follow that arrives after its follower's Block is taken", async () => {
     const w = await run([{ k: "peerFollow" }, { k: "peerBlock" }, { k: "deliver", i: 1 }]);
     expect(w.trace).toContain("  -> followed");
@@ -1593,10 +1508,8 @@ describe("follow lifecycle: the blocker's own follow", () => {
     expect(state.notifications).toEqual([]);
   });
 
-  // The accepted risk of a refused refollow: L authorized R's kept request, so R follows L while blocking it; then R's
-  // server refollows (RefollowWorker drops the follow without an Undo, refollow_worker.rb:17-19) and FollowService
-  // refuses the replacement because R blocks L (follow_service.rb:56-58), which the worker rescues: nothing is sent,
-  // and Kopje keeps the follow.
+  // RefollowWorker drops the follow without an Undo (refollow_worker.rb:17-19), and FollowService refuses the
+  // replacement because R blocks L (follow_service.rb:56-58).
   it("a refollow R's server refuses because R blocks L", async () => {
     const w = await run([
       { k: "lock", locked: true },
@@ -1616,10 +1529,7 @@ describe("follow lifecycle: the blocker's own follow", () => {
 });
 
 describe("follow lifecycle kept answers", () => {
-  // #1415: R follows (h), undoes it and follows again (g); Kopje gets g first and accepts it, then L removes R from its
-  // followers, queueing a Reject of g. The older h arrives next and is taken as a new follow, but its Follow keeps the
-  // Reject of g, a generation Kopje no longer holds (NET-2), and h's Undo ends h. The Reject reaches R's server, as a
-  // Mastodon receiver delivers it (remove_from_followers_service.rb:16-18), and ends g there (reject.rb:7).
+  // NET-2: Mastodon delivers the kept Reject (remove_from_followers_service.rb:16-18), which ends g (reject.rb:7).
   it("an older Follow keeps the Reject of a removed later follow", async () => {
     const w = await run([
       { k: "peerFollow" },
@@ -1638,9 +1548,7 @@ describe("follow lifecycle kept answers", () => {
     expect(w.peer.rl).toBeNull();
   });
 
-  // NET-2's accepted risk of a kept Reject: L removes R's follow h, then R undoes h and follows again (g), and g
-  // reaches Kopje before h's Undo. g keeps the Reject of h, which reaches R's server before h's Undo reaches Kopje, and
-  // Mastodon applies it to g by the pair (reject.rb:24). Kopje holds g; R's server holds nothing.
+  // NET-2's accepted risk of a kept Reject: Mastodon applies it to g by the pair (reject.rb:24).
   it("a kept Reject of an undone generation ends the next one at R's server", async () => {
     const w = await run([
       { k: "peerFollow" },
@@ -1661,8 +1569,7 @@ describe("follow lifecycle kept answers", () => {
     expect(w.peer.rl).toBeNull();
   });
 
-  // The same risk when R's server follows again without an Undo: RefollowWorker drops h locally and sends g
-  // (refollow_worker.rb:17-19), g keeps the Reject of h, and Mastodon applies it to g by the pair.
+  // RefollowWorker drops h locally and sends g (refollow_worker.rb:17-19).
   it("a kept Reject of a refollowed generation ends the next one at R's server", async () => {
     const w = await run([
       { k: "peerFollow" },
@@ -1683,9 +1590,7 @@ describe("follow lifecycle kept answers", () => {
     expect(w.peer.rl).toBeNull();
   });
 
-  // Each exception reads the attempt R's server applied to g: here the Reject of h reached R's server before g and
-  // ended h by its id (its completion lost), and only its retry, confirmed after g reached Kopje and before h's Undo,
-  // ended g by the pair. That retry is the kept-Reject race, not an answer POSTed before g.
+  // Only the retry ended g, by the pair: the kept-Reject race, not an answer POSTed before g.
   it("a retried Reject is judged by the attempt R's server applied to g", async () => {
     const w = await run([
       { k: "peerFollow" },

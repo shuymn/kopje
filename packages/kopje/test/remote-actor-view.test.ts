@@ -31,16 +31,11 @@ import { MASTODON, mastodonActor, RemoteWeb, type TestActor } from "./inbox-help
 import { type Acct, AS, type Setup, setup } from "./inbox-status-helpers";
 import { ed25519Pair, ML_DSA_44_MULTIBASE, UNPARSEABLE_PEM } from "./key-forms-helpers";
 
-// #1709: Fedify parses only an actor document's projection: the members Kopje reads from Fedify's object, by their
-// literal spelling, under one fixed context (federation/remote-actor.ts FEDIFY_MEMBERS, actorProjection); every other
-// member, in any spelling, is read from the JSON by spelling or not at all, as Mastodon 4.7 reads every member, so none
-// refuses the actor (ID-1, ID-2).
-// #1710: `published` among them, read as Rails casts it (federation/json-shapes.ts railsTime).
+// Fedify parses only an actor document's projection (federation/remote-actor.ts FEDIFY_MEMBERS, actorProjection);
+// every other member is read from the JSON by spelling or not at all, as Mastodon 4.7 reads it (ID-1, ID-2).
 
 type Json = Record<string, unknown>;
 
-// The inventory as written (FEDIFY_MEMBERS): a member the projection drops or adds fails "hands Fedify only the
-// inventory".
 const INVENTORY = [
   "@context",
   "id",
@@ -65,8 +60,6 @@ type Row = { display_name: string; note: string; avatar_url: string | null; head
 const row = async (t: Setup, uri: string) =>
   (await sql<Row>(t.store, "SELECT display_name, note, avatar_url, header_url FROM accounts WHERE uri = ?", uri))[0];
 
-// The accounts a search resolution of `actor`'s URI answers, its document served as `change` makes it. The document
-// is fetched, so an absence is the reading's.
 async function resolved(t: Setup, actor: TestActor, change: (document: Json) => Json): Promise<string[]> {
   t.web.serve(actor.uri, change(actor.document));
   t.web.fetched.length = 0;
@@ -77,10 +70,8 @@ async function resolved(t: Setup, actor: TestActor, change: (document: Json) => 
   return answer.body.accounts.map((a) => a.acct);
 }
 
-// The document's @context with `terms` appended.
 const withTerms = (document: Json, terms: Json): unknown[] => [...(document["@context"] as unknown[]), terms];
 
-// A member spelled other than literally: a compact IRI, the full IRI, and a term the document's own context defines.
 function spellings(member: string): { key: string; context: (document: Json) => Json }[] {
   const alias = `x-${member}`;
   return [
@@ -109,15 +100,13 @@ describe("members Kopje does not read from Fedify refuse no actor (#1709, ID-1)"
         const label = `${spelling.key}: ${JSON.stringify(value)}`;
         const accounts = await resolved(t, actor, (d) => ({ ...d, ...spelling.context(d), [spelling.key]: value }));
         expect(accounts, label).toEqual([`${name}@mastodon.example`]);
-        // The control: the literal icon and image, Images, are read.
         expect(await row(t, actor.uri), label).toMatchObject({
           avatar_url: (actor.document.icon as { url: string }).url,
           header_url: (actor.document.image as { url: string }).url,
         });
       }
     }
-    // Spelled alone, even an Image gives no avatar or header: only the literal members are read, as Mastodon reads
-    // them.
+    // Spelled alone, even an Image gives no avatar or header, as Mastodon reads only the literal members.
     for (const member of ["icon", "image"]) {
       for (const spelling of spellings(member)) {
         const name = `spelled${++n}`;
@@ -144,12 +133,10 @@ describe("members Kopje does not read from Fedify refuse no actor (#1709, ID-1)"
       ["duration", { duration: "garbage" }],
       ["tag", { tag: { type: "Mention", href: 5 } }],
       ["nameMap", { nameMap: { en: 5 } }],
-      // #1734: the url, read from the JSON (remote-actor.ts profileUrl): a Link whose href is a number, or whose
-      // nameMap holds one, refused the actor whole while Fedify read it.
+      // Read from the JSON (remote-actor.ts profileUrl): a Link Fedify cannot decode refused the actor whole.
       ["urlHref", { url: { type: "Link", href: 5 } }],
       ["urlNameMap", { url: { type: "Link", href: `${MASTODON}/@x`, nameMap: { en: 5 } } }],
-      // movedTo, read from the JSON (collection-requests.ts namedMove): an embedded actor whose icon is not an Image
-      // refused the actor whole while Fedify read it.
+      // Read from the JSON (collection-requests.ts namedMove): an embedded actor Fedify cannot decode refused it whole.
       ["movedTo", { movedTo: { type: "Person", id: `${MASTODON}/users/next`, icon: { type: "Document" } } }],
     ];
     for (const [name, extra] of cases) {
@@ -176,7 +163,6 @@ describe("members Kopje does not read from Fedify refuse no actor (#1709, ID-1)"
 });
 
 describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
-  // Importers that count their calls and accept everything: the members a projection keeps, whatever the key.
   function counting() {
     const calls: string[] = [];
     const importers: KeyImporters = {
@@ -216,7 +202,6 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
       expect(Object.keys(document).length, server).toBeGreaterThan(Object.keys(view).length);
       collect(view);
     }
-    // A Fedify actor's Multikey, and a standalone key document.
     const owner = "https://fedify.example/users/a";
     collect(
       await actorProjection(
@@ -234,7 +219,6 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     expect([...members].toSorted()).toEqual(INVENTORY.toSorted());
   });
 
-  // C1a: every member in each shape it is read in, as spelled.
   it("projects every accepted member as spelled", async () => {
     const { importers } = counting();
     const id = "https://a.example/users/a";
@@ -288,10 +272,8 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
       ],
       assertionMethod: [{ id: `${id}#multikey`, type: "Multikey", controller: id, publicKeyMultibase: "z" }],
     });
-    // The document is not changed, and nothing of it is shared.
     expect(document).toEqual(copy);
     expect(view.alsoKnownAs).not.toBe(document.alsoKnownAs);
-    // Each actor type in its three spellings.
     for (const name of ["Person", "Service"]) {
       for (const type of [name, `as:${name}`, `${AS}#${name}`]) {
         expect((await actorProjection({ ...document, type }, importers)).type, type).toBe(name);
@@ -299,7 +281,7 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     }
   });
 
-  // C1b: what Mastodon's reading refuses (§3.4 rows 5, 7, 12), and what is past the bounds or names no IRI.
+  // What Mastodon's reading refuses, and what is past the bounds or names no IRI.
   const deep = (depth: number): unknown => (depth === 0 ? "x" : [deep(depth - 1)]);
   const ACTOR = { "@context": [AS], id: "https://a.example/u", type: "Person", inbox: "https://a.example/u/inbox" };
   it.each<[string, Json]>([
@@ -318,12 +300,11 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     ["no type", { ...ACTOR, type: undefined }],
     ["a type of no actor or key", { ...ACTOR, type: "Note" }],
   ])("refuses each shape Mastodon's reading refuses: %s", async (_, document) => {
-    // The control: the same document without the change is read.
     expect((await actorProjection(ACTOR)).id).toBe(ACTOR.id);
     expect(await actorProjection(document)).toEqual({});
   });
 
-  // C2: ACTOR_VIEW_CONTEXT applies only what Kopje defines, with no relative IRI resolved.
+  // ACTOR_VIEW_CONTEXT applies only what Kopje defines, with no relative IRI resolved.
   it("names only preloaded contexts, defines no scoped context, and sets no base", () => {
     const [as, security, inline] = ACTOR_VIEW_CONTEXT;
     for (const url of [as, security]) {
@@ -341,13 +322,12 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     }
   });
 
-  // §3.4: each changed outcome, as the projection reads it.
   it("reads the members as spelled, as Mastodon reads them", async () => {
     const { importers } = counting();
     const id = "https://a.example/u";
     const base = { "@context": [AS, "https://w3id.org/security/v1"], id, type: "Person" };
     const project = async (extra: Json) => actorProjection({ ...base, ...extra }, importers);
-    // Row 3: a relative or non-http(s) inbox is left out, the actor kept.
+    // A relative or non-http(s) inbox is left out, the actor kept.
     for (const inbox of [
       "/inbox",
       "inbox",
@@ -363,7 +343,7 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
       expect(view.id, JSON.stringify(inbox)).toBe(id);
       expect(view.inbox, JSON.stringify(inbox)).toBeUndefined();
     }
-    // Row 8: null text is none; false text is none; a text array keeps its strings.
+    // Null or false text is none; a text array keeps its strings.
     expect(await project({ name: null, summary: false, preferredUsername: null })).toEqual({
       "@context": ACTOR_VIEW_CONTEXT,
       id,
@@ -374,7 +354,7 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     // A preferredUsername in another shape is none, and the actor kept (claimedHandle reads webfinger then).
     const tagged = await project({ preferredUsername: { "@value": "a", "@language": "en" } });
     expect([tagged.id, tagged.preferredUsername]).toEqual([id, undefined]);
-    // Row 9: an embedded legacy key with no literal owner, an {"id"} owner, or another actor's.
+    // An embedded legacy key with no literal owner, an {"id"} owner, or another actor's.
     const key = { id: `${id}#k`, publicKeyPem: "pem" };
     for (const owner of [undefined, { id }, "https://b.example/u", `${id}/`]) {
       expect((await project({ publicKey: { ...key, owner } })).publicKey, JSON.stringify(owner)).toEqual([]);
@@ -385,31 +365,29 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     expect((await project({ publicKey: { ...aliased, owner: id } })).publicKey).toEqual([
       { id: `${id}#k`, type: "Key", owner: id, publicKeyPem: "pem" },
     ]);
-    // Row 9 for a Multikey: its controller literally the actor, and typed Multikey.
+    // A Multikey's controller literally the actor, and typed Multikey.
     const multikey = { id: `${id}#m`, type: "Multikey", controller: id, publicKeyMultibase: "z" };
     expect((await project({ assertionMethod: [{ ...multikey, controller: { id } }] })).assertionMethod).toEqual([]);
     expect((await project({ assertionMethod: [{ ...multikey, type: "Key" }] })).assertionMethod).toEqual([]);
-    // Row 14: a legacy key's type is not read.
+    // A legacy key's type is not read.
     expect((await project({ publicKey: { ...key, owner: id, type: "Document" } })).publicKey).toEqual([
       { id: `${id}#k`, type: "Key", owner: id, publicKeyPem: "pem" },
     ]);
-    // Row 15: key material that is not one string is left out.
+    // Key material that is not one string is left out.
     for (const material of [["pem"], { "@value": "pem" }, 5]) {
       expect((await project({ publicKey: { ...key, owner: id, publicKeyPem: material } })).publicKey).toEqual([]);
       expect(
         (await project({ assertionMethod: { ...multikey, publicKeyMultibase: material } })).assertionMethod,
       ).toEqual([]);
     }
-    // Row 16: assertionMethod is read whatever the root context defines.
+    // assertionMethod is read whatever the root context defines.
     expect((await project({ assertionMethod: multikey })).assertionMethod).toEqual([multikey]);
     // An entry with no IRI id, and an object of id alone, are left out (Mastodon skips a Hash without its owner).
     expect((await project({ publicKey: [{ ...key, owner: id, id: "#k" }, { id: `${id}#k` }] })).publicKey).toEqual([]);
-    // D-7: a relative reference is left out.
+    // A relative reference is left out.
     expect((await project({ publicKey: ["#k", `${id}#k`] })).publicKey).toEqual([`${id}#k`]);
   });
 
-  // A preferredUsername in a shape the projection does not keep is none, and the handle is read from webfinger, as
-  // Mastodon reads it.
   it("reads the handle from webfinger when preferredUsername is a value object", async () => {
     const web = new RemoteWeb();
     const uri = `${MASTODON}/users/tagged`;
@@ -424,11 +402,10 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
       username: "tagged",
       domain: "mastodon.example",
     });
-    // Without webfinger, no handle: the actor is none to store.
     expect(await read(tagged)).toBeUndefined();
   });
 
-  // Rows 19-21 and the amendments: a standalone key document, as Mastodon's FetchRemoteKeyService admits one.
+  // A standalone key document, as Mastodon's FetchRemoteKeyService admits one.
   it("reads a standalone legacy key as Mastodon admits it", async () => {
     const { importers } = counting();
     const owner = "https://a.example/u";
@@ -463,8 +440,7 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     }
   });
 
-  // C8, C11, row 17, row 18 (ID-1, RES-6): the first MAX_PUBLIC_KEYS entries of each property, nulls and references
-  // counted, each imported once only within its length limit.
+  // ID-1, RES-6: the first MAX_PUBLIC_KEYS entries of each property, nulls and references counted, each imported once.
   it("imports the first MAX_PUBLIC_KEYS entries of each property, in document order, within their length limits", async () => {
     const pem = (await mastodonActor(new RemoteWeb(), "dave")).pem;
     const multibase = await exportMultibaseKey((await ed25519Pair()).publicKey);
@@ -493,7 +469,6 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
         Array.from({ length: MAX_PUBLIC_KEYS }, (_, i) => `${id}#${prefix}${i}`).filter((_, i) => i !== 2);
       expect(ids(view.publicKey)).toEqual(kept("k"));
       expect(ids(view.assertionMethod)).toEqual(kept("m"));
-      // Each of the first ten entries was tried once, and no later one: at most 2 × MAX_PUBLIC_KEYS imports.
       expect(importKey.mock.calls.length).toBeLessThanOrEqual(2 * MAX_PUBLIC_KEYS);
     } finally {
       importKey.mockRestore();
@@ -508,7 +483,6 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
         .slice(0, MAX_PUBLIC_KEYS)
         .map((entry) => entry.publicKeyMultibase),
     ]);
-    // Nulls and references are counted among the first ten.
     const counted = counting();
     const filled = [
       null,
@@ -551,8 +525,6 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     }
   });
 
-  // Rows 5, 6 and 14 through a resolution: a member Kopje reads in a shape Mastodon's save refuses refuses the actor,
-  // and a member read by its spelling only, whatever the context maps it to, is read so.
   it("refuses an actor whose text member is an object, and reads a key whatever its type", async () => {
     const t = await setup();
     const refused: [string, (document: Json) => Json][] = [
@@ -573,18 +545,13 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
   });
 });
 
-// RES-2: reading an actor document Kopje fetches is bounded by the document's own bounds (actorProjection): no context
-// it names is applied or loaded, relative IRIs are left out, key material is checked against its length limit before
-// it is imported, and the projection's bytes and imports are bounded by the document's. Each case reads a complete
-// body within DOCUMENT_BODY_LIMIT and the JSON bounds through the production loaders, twice (a fresh budget each time,
-// one Store whose context cache persists), and times the read alone; GENEROUS_MS is a regression threshold, not a
-// statement about production CPU.
+// RES-2: reading a fetched actor document is bounded by the document's own bounds (actorProjection); GENEROUS_MS is a
+// regression threshold, not a statement about production CPU.
 describe("RES-2: reads an actor document at the JSON and body bounds within a generous time", () => {
   const GENEROUS_MS = 1_000;
 
   const loaders = remoteLoaders;
 
-  // Fedify's importers, counted.
   function countedImporters() {
     let calls = 0;
     const importers: KeyImporters = {
@@ -610,7 +577,6 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
       const l = make();
       const loaded = await l.document(WITNESS_URI);
       expect(withinJsonBounds(loaded.document), run).toBe(true);
-      // What readActor hands Fedify, and every key import the read makes (the projection's and Fedify's).
       const handed = observeHandOff();
       const importKey = vi.spyOn(crypto.subtle, "importKey");
       const started = performance.now();
@@ -644,9 +610,7 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
         expect([fetched.input?.displayName, fetched.input?.note], run).toEqual(witness.text);
       }
     }
-    // Only the document was fetched, once per read: no context it names.
     expect(web.fetched).toEqual([WITNESS_URI, WITNESS_URI]);
-    // C11: the projection's bytes and the importer calls it makes.
     const counted = countedImporters();
     const document = (await make().document(WITNESS_URI)).document;
     const projection = await actorProjection(document, counted.importers);
@@ -680,9 +644,7 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     );
   });
 
-  // The inbox is the one member the projection may write longer than three times its bytes in the body: a byte that is
-  // not UTF-8 reads as U+FFFD, which the URL parser writes as nine bytes (%EF%BF%BD). PROJECTION_OVERHEAD charges it
-  // apart, at its limit.
+  // A byte that is not UTF-8 reads as U+FFFD, which the URL parser writes as nine bytes (%EF%BF%BD).
   it("charges an inbox the URL parser writes past three times its bytes apart", async () => {
     const web = new RemoteWeb();
     const count = 200;
@@ -700,7 +662,6 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     expect(inbox).toBe(`${WITNESS_URI}/${"%EF%BF%BD".repeat(count)}`);
     expect(inbox.length).toBeGreaterThan(3 * written);
     expect(inbox.length).toBeLessThanOrEqual(INBOX_URL_LIMIT);
-    // Charged apart: the rest within three times the body's other bytes and the members' overhead, the inbox whole.
     const inboxBytes = written + 2;
     expect(bytes(JSON.stringify({ ...projection, inbox: "" }))).toBeLessThanOrEqual(
       3 * (raw.byteLength - inboxBytes) + MEMBERS_OVERHEAD,
@@ -710,8 +671,7 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     expect(fetched.kind === "ok" ? fetched.input?.inboxUrl : fetched.kind).toBe(inbox);
   });
 
-  // Row 3: the inbox's written host as Addressable 2.9.2 reads it (remote-actor.ts addressableHost), each refused form
-  // beside a valid one of the same shape.
+  // The inbox's written host as Addressable 2.9.2 reads it (remote-actor.ts addressableHost).
   it.each<[string, string, string | undefined]>([
     ["a host", "https://a.example/inbox", "https://a.example/inbox"],
     ["no host", "https:///a.example/inbox", undefined],
@@ -738,7 +698,7 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     expect(projection.inbox).toBe(href);
   });
 
-  // D-3: a name given as an array of strings is stored as its first, as Fedify reads it.
+  // A name given as an array of strings is stored as its first, as Fedify reads it.
   it("stores a name given as an array of strings as its first", async () => {
     const web = new RemoteWeb();
     web.serve(WITNESS_URI, {
@@ -758,7 +718,7 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     ]);
   });
 
-  // C13: the inbox limit applies to the parsed href (projectedInbox, read by actorProjection and remoteActorInput).
+  // The inbox limit applies to the parsed href (projectedInbox).
   it("applies the inbox limit to the parsed href", async () => {
     const web = new RemoteWeb();
     const read = async (inbox: string) => {

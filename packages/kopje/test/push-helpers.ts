@@ -2,9 +2,6 @@ import { base64url } from "jose";
 
 import type { ClientKeys, PushEncoding } from "../src/security/web-push";
 
-// Web Push fixtures: the instance's VAPID key, a subscribing client with its own keys, and the client's side of the
-// decryption (what a browser or a push relay does), so tests read what was sent.
-
 // A fixed P-256 key (the one test/instance.test.ts uses); only its public half appears in responses.
 const jwk = {
   kty: "EC",
@@ -103,7 +100,6 @@ export async function decryptPush(
   return padded.slice(2 + padding);
 }
 
-// A push as a push service receives it: the body decrypted with the encoding's headers.
 export async function readPush(client: Client, request: Request): Promise<Record<string, unknown>> {
   const encoding = request.headers.get("content-encoding") as PushEncoding;
   const body = new Uint8Array(await request.clone().arrayBuffer());

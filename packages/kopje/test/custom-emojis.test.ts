@@ -25,8 +25,7 @@ import {
   update,
 } from "./inbox-status-helpers";
 
-// Remote custom emoji (RES-2, HTML-3): Emoji tags of remote Notes, Questions and actors, end to end through the inbox,
-// the Store's snapshot columns and their triggers, and the Status, Poll, StatusEdit and Account entities.
+// RES-2, HTML-3.
 
 type Emoji = { shortcode: string; url: string; static_url: string; visible_in_picker: boolean };
 type Shown = {
@@ -40,7 +39,7 @@ type Shown = {
 
 const entity = (shortcode: string, url: string): Emoji => customEmoji(shortcode, url);
 
-// A Mastodon Emoji tag (ActivityPub::NoteSerializer, CustomEmojiSerializer).
+// Mastodon's ActivityPub::NoteSerializer, CustomEmojiSerializer.
 const mastodonEmoji = (
   name: string,
   url = `${MASTODON}/system/custom_emojis/images/000/000/001/original/${name}.png`,
@@ -52,7 +51,7 @@ const mastodonEmoji = (
   icon: { type: "Image", mediaType: "image/png", url },
 });
 
-// A Misskey Emoji tag (ApRendererService#renderEmoji).
+// Misskey's ApRendererService#renderEmoji.
 const misskeyEmoji = (name: string, url = `${MISSKEY}/files/${name}.webp`) => ({
   id: `${MISSKEY}/emojis/${name}`,
   type: "Emoji",
@@ -113,7 +112,6 @@ describe("remote custom emoji on statuses", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
-    // An invalid first tag of a name does not block a valid later one.
     const second = await stored(
       t,
       bob,
@@ -123,7 +121,6 @@ describe("remote custom emoji on statuses", () => {
       }),
     );
     expect(second.emojis).toEqual([entity("a", "https://m.example/a2.png")]);
-    // 64 rejected tags, then a valid 65th: none kept.
     const rejected = Array.from({ length: MAX_EMOJI_TAGS }, (_, i) => mastodonEmoji(`r${i}`, "javascript:alert(1)"));
     const late = await stored(
       t,
@@ -134,7 +131,7 @@ describe("remote custom emoji on statuses", () => {
       }),
     );
     expect(late.emojis).toEqual([]);
-    // Ten maximal entries take 12,191 bytes: an eleventh does not fit, and a smaller one after it is not kept either.
+    // Ten maximal entries take 12,191 bytes.
     const entries = Array.from({ length: 12 }, (_, i) => maximalEntry(i));
     entries[11] = ["small", "http://a/s"];
     const misfit = await stored(
@@ -196,7 +193,6 @@ describe("remote custom emoji on statuses", () => {
     await followed(t, bob);
     const note = mastodonNote(bob, { content: "<p>:one:</p>", tag: [mastodonEmoji("one")] });
     const first = await stored(t, bob, note);
-    // A change of the emoji alone: no history entry and no edited_at.
     const recolored = { ...note, tag: [mastodonEmoji("one", "https://m.example/one-2.png")] };
     expect(await t.post(bob, update(bob, recolored, "2026-10-11T12:10:00Z"))).toBe(202);
     const still = await t.api<Shown>(`/api/v1/statuses/${first.id}`);
@@ -204,9 +200,7 @@ describe("remote custom emoji on statuses", () => {
     expect(await sql(t.store, "SELECT count(*) AS n FROM status_edits")).toEqual([{ n: 0 }]);
     const edited = { ...note, content: "<p>:two:</p>", tag: [mastodonEmoji("two")] };
     expect(await t.post(bob, update(bob, edited, "2026-10-11T12:20:00Z"))).toBe(202);
-    // A stale Update changes nothing.
     expect(await t.post(bob, update(bob, recolored, "2026-10-11T12:15:00Z"))).toBe(202);
-    // Another actor's Update of bob's status changes nothing.
     const mallory = await mastodonActor(t.web, "mallory", { key: 2 });
     const forged = { ...note, content: "<p>:evil:</p>", tag: [mastodonEmoji("evil")] };
     await t.post(mallory, { ...update(bob, forged, "2026-10-11T12:30:00Z"), actor: mallory.uri });
@@ -301,7 +295,7 @@ describe("remote custom emoji on accounts", () => {
     expect(await t.post(neko, activity)).toBe(202);
     const after = await t.api<ShownAccount>(`/api/v1/accounts/${id}`);
     expect(after.body.emojis).toEqual([entity("dog", `${MISSKEY}/files/dog.webp`)]);
-    // A suspended account shows none, as Mastodon's AccountSerializer#emojis.
+    // As Mastodon's AccountSerializer#emojis.
     await sql(
       t.store,
       "UPDATE accounts SET suspended_at = '2026-10-11T00:00:00.000Z', suspension_source = 'account' WHERE id = ?",
@@ -317,7 +311,7 @@ describe("remote custom emoji on accounts", () => {
     const accounts = {
       // The SQL projection keeps the leading fields within 32 KiB of JSON: the ninth is not read.
       aggregate: Array.from({ length: 9 }, (_, i) => field(i === 8 ? ":far:" : `f${i} :near:`, "y".repeat(4000))),
-      // Sanitizing writes '&' as '&amp;': the second field passes 32 KiB as presented and is left out.
+      // Sanitizing writes '&' as '&amp;': the second field passes 32 KiB as presented.
       sanitized: [field("a :near:", "&".repeat(4096)), field(":far:", "&".repeat(4096))],
       // 131 code points, 257 code units: read whole by SQL, then cut at 255 code units before the reference ends.
       astral: [field(`${"😀".repeat(126)}:far:`, "v"), field(":near:", "v")],
@@ -334,8 +328,6 @@ describe("remote custom emoji on accounts", () => {
   });
 });
 
-// The writer at each presented bound and one byte past it, through the inbox and the real triggers: at the bound
-// every entry is stored and shown; one byte past it, the last entry is left out and the write still succeeds.
 describe("snapshots at their bounds through ingestion (RES-2)", () => {
   const references = (pairs: [string, string][]) => pairs.map(([name]) => `:${name}:`).join(" ");
   const tags = (pairs: [string, string][]) => pairs.map(([name, url]) => mastodonEmoji(name, url));
@@ -415,7 +407,6 @@ describe("the snapshot writer and presenter (RES-2, HTML-3)", () => {
       entity("host", "https://m.example/h.png"),
       entity("ok", "http://a/"),
     ]);
-    // Normalization may grow an imported url: the entry that no longer fits ends the list.
     // 'http://a/{' is stored in 10 bytes and presented as 'http://a/%7B' in 12.
     const tight = JSON.stringify([
       ["a", emojiUrl(500)],
@@ -426,8 +417,7 @@ describe("the snapshot writer and presenter (RES-2, HTML-3)", () => {
     expect(presentEmojis(tight, fits)).toEqual([entity("a", emojiUrl(500)), entity("b", "http://a/%7B")]);
   });
 
-  // A stored value the triggers refuse (SQLite's JSON functions stop at a NUL; an older Store; a hand edit) shows no
-  // emoji, or skips the entries that are not pairs, and never fails the request.
+  // SQLite's JSON functions stop at a NUL; an older Store or a hand edit may hold what the triggers refuse.
   it("shows a malformed stored value as none, and skips malformed entries", () => {
     for (const stored of [
       '[["a","http://a/"]',

@@ -18,7 +18,6 @@ describe("notifications", () => {
     await act(h, bob, `/api/v1/statuses/${status.id}/favourite`);
     await act(h, bob, `/api/v1/statuses/${status.id}/reblog`);
     await post(h, bob, { status: "@alice hi" });
-    // Mentioning oneself notifies no one.
     await post(h, alice, { status: "@alice me" });
     const { body } = await getJson<Notification[]>(h, "/api/v1/notifications", alice.token);
     expect(body.map((n) => [n.type, n.account.id, n.status?.id === status.id])).toEqual([
@@ -89,7 +88,6 @@ describe("notifications", () => {
       const none = await h.request(`/api/v1/notifications?${query}`, bearer(alice.token));
       expect([query, none.status, await none.json(), none.headers.get("link")]).toEqual([query, 200, [], null]);
     }
-    // It reads no notification, where the window would read readWindow(0) of them.
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "read" as const, now: NOW };
     const read = async (limit: number) => {
       const { output, statements } = await measuredStatements(h, listNotifications, {

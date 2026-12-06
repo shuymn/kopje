@@ -67,9 +67,8 @@ export const nodeIO = {
       throw error;
     }
   },
-  // These files can hold the session credential of a token import. The temporary file has an unpredictable name and
-  // is created exclusively ('wx') with mode 0600, so no file planted beforehand (whose mode would be kept) is
-  // reused. It is written and synced through its own handle, renamed over the target, and removed on any failure.
+  // These files can hold a token import's session credential: the temporary file is created exclusively ('wx') with
+  // mode 0600 under an unpredictable name, so no file planted beforehand (whose mode would be kept) is reused.
   async writeTextAtomic(path, text) {
     // A short fixed-length name in the same directory: the target's own name may already be near NAME_MAX.
     const temporary = join(dirname(path), `.kopje-${randomBytes(8).toString("hex")}.tmp`);
@@ -90,7 +89,6 @@ export const nodeIO = {
   async remove(path) {
     await rm(path, { force: true });
   },
-  // Streams the file through SHA-256, so a dump of any size is hashed without holding it in memory.
   async sha256(path) {
     const hash = createHash("sha256");
     try {

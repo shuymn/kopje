@@ -40,19 +40,13 @@ import { LOCAL, MASTODON, type TestActor } from "./inbox-helpers";
 import { ALICE, ALICE_URI, AS, DAVE, OTHER, retractionsAtCap, type Setup, setup } from "./inbox-status-helpers";
 import { deliveryDeps } from "./quote-helpers";
 
-// The replay of spec/collection-consent/'s fixtures (test/fixtures/collection-consent/, written from the TLA+
-// specification by `pnpm --filter kopje spec:fixtures`) against the real Store: each fixture's steps are taken
-// through the paths Kopje takes them (the inbox, the collections part of a sync, the delivery rounds, the API, the
-// cron's and the operator's operations), the interleavings the specification orders made explicit by gates on the
-// fetches and the Store calls of a read and of a request's instrument, and after each step the Store's observation
-// is compared with the fixture's (test/collection-consent-observe.ts compareObservation). R is the remote owner
-// (Mastodon), C its collection, L alice, X another owner on R's server; dave is the third account that views C.
-// Steps of R's own (its requests, jobs and services) and the network's (Drop) change nothing in the Store: what
-// reaches Kopje is the envelope of a later step, which carries what R sends.
+// Replays spec/collection-consent/'s fixtures against the real Store through Kopje's own paths; gates on fetches and
+// Store calls make the specification's interleavings explicit. R is the remote owner (Mastodon), C its collection, L
+// alice, X another owner on R's server, dave the third account that views C. R's and Drop's steps change nothing here.
 
 const FIXTURES = import.meta.glob<Fixture>("./fixtures/collection-consent/*.json", { eager: true, import: "default" });
 
-// Each fixture, by name (spec test: each must appear here as a string literal).
+// Each fixture must appear here as a string literal (spec test).
 const NAMES = [
   "S1-Accepted",
   "S1-AcceptedPolicyOff",
@@ -144,8 +138,6 @@ function deferred(): Deferred {
   return { promise, resolve };
 }
 
-// A read of R's collections under way: its claim made, its fetches let through at its KFetch (or its two pages at
-// KFetch1 and KFetch2), its completion held until its KApply or KStale.
 type Round = {
   done: Promise<boolean>;
   claimed: Deferred;
@@ -168,35 +160,28 @@ type World = {
   c: ReturnType<typeof collection>;
   requests: Record<string, string>;
   rows: string[];
-  // The authorizations R listed before Kopje issued them (RGuess), by name: the row id each names.
   guessed: Record<string, string>;
   aliceToken: string;
   adminToken: string;
   rounds: Round[];
-  // A request's instrument fetch: held for the next one, or reached and awaiting its KApplyFetch.
   instrument: { reached: Promise<void>; release: () => void } | null;
   fetching: { posting: Promise<number>; release: () => void } | null;
-  // The delivery round KLeaseHead holds at its POST to R's server.
   flight: Flight | null;
-  // Every delivery round a step started: each is answered and awaited when the replay ends, so a POST an assertion
-  // left held never outlives the test.
+  // Each is answered and awaited when the replay ends, so a held POST never outlives the test.
   flights: Flight[];
   environment: Environment;
-  // The outbound rows seen by the last observation (an id is reused once its row is deleted, so a row is keyed by
-  // its id, its time and its body).
+  // An id is reused once its row is deleted, so a row is keyed by its id, its time and its body.
   seen: Set<string>;
   notified: number;
   fillers: number;
-  // The inboxes of L's followers, which her revocation reaches besides the owner's: none, as in the specification
-  // (init checks that no remote account follows her).
+  // None, as in the specification.
   followers: string[];
 };
 
 const AP = { accept: "application/activity+json" };
 let worlds = 0;
 
-// A credential of alice's, issued in her current credential epoch (suspension.ts: a suspension's epoch fences the
-// tokens issued before it).
+// A suspension's credential epoch fences the tokens issued before it.
 async function aliceCredential(t: Setup, n: number): Promise<string> {
   const value = `token-alice-replay-${n}`;
   await sql(
@@ -226,9 +211,9 @@ async function init(environment: Environment, stored: boolean): Promise<World> {
   const xId = await storedOwner(t, x);
   await syncAll(t);
   await sql(t.store, "DELETE FROM collection_syncs");
-  // L follows neither owner in the specification (storedOwner stores them through alice's follow).
+  // L follows neither owner in the specification.
   await sql(t.store, "DELETE FROM follows WHERE account_id = ? AND target_account_id IN (?, ?)", ALICE, ownerId, xId);
-  // dave's Accepts of the owners' Follows, delivered, so that a step's delivery round sends L's activities alone.
+  // So that a step's delivery round sends L's activities alone.
   const accepted = (() => Promise.resolve(new Response(null, { status: 202 }))) as unknown as typeof fetch;
   for (let round = 0; round < 8; round++) {
     if (
@@ -247,7 +232,6 @@ async function init(environment: Environment, stored: boolean): Promise<World> {
       break;
     }
   }
-  // dave administers the instance: the suspension and its lifting go through the admin API.
   await setSetting(t.store, "admin_email", "dave@mail.example");
   const admin = `token-dave-admin-${n}`;
   await sql(
@@ -320,17 +304,13 @@ const outboundKeys = async (t: Setup) => (await outbound(t)).map(keyOf);
 const collectionId = async (w: World): Promise<string | undefined> =>
   (await sql<{ id: string }>(w.t.store, "SELECT id FROM collections WHERE uri = ?", w.c.id))[0]?.id;
 
-// L's authorization `a` (a1, a2: the rows Kopje issued, in order; before its issuance, the row R guessed).
 function authorization(w: World, name: string): string {
   const row = w.rows[Number(name.slice(1)) - 1] ?? w.guessed[name];
   return `${ALICE_URI}/feature_authorizations/${row ?? "0"}`;
 }
 
-// RGuess: R lists the authorization Kopje issues next before Kopje issues it, which only an owner that guesses its URI
-// does. R's Add reaches Kopje at a later KRecv; here the replay picks the id, a local id of a time a year ahead, which no
-// allocation reaches by the clock, and sets Kopje's last local id just below it, so the next local id Kopje allocates is
-// the guessed one (ids.ts allocateLocalId: one past the last while the last is ahead of the clock). observe checks that
-// the row the issuing request inserts takes it, so an allocation in a step between shows there.
+// RGuess: the guessed id is a local id a year ahead, and Kopje's last local id is set just below it, so the next one
+// allocated is the guess (ids.ts allocateLocalId).
 async function guess(w: World, name: string): Promise<void> {
   const id = BigInt(w.clock.now + 365 * 86_400_000) << 16n;
   w.guessed[name] = id.toString();
@@ -347,8 +327,6 @@ const itemId = (w: World, name: string) =>
 const requestId = (w: World, name: string) =>
   (w.requests[name] ??= `${MASTODON}/requests/${worlds}-${name}-${crypto.randomUUID()}`);
 
-// C's orderedItems as a listing names them: L's item first, and past MAX_REMOTE_ITEMS entries when truncated (the
-// others remote members Kopje does not know).
 function entries(w: World, listing: Envelope["listing"]): unknown[] {
   const out: unknown[] = [];
   if (listing?.item != null && listing.authorization != null) {
@@ -370,7 +348,6 @@ function listedDocument(w: World, listing: Envelope["listing"]) {
   return { ...w.c, orderedItems, totalItems: orderedItems.length };
 }
 
-// R's pages as a fetch reads them: C on page 1 or 2, past the 2 pages a read takes, or absent.
 function servePages(w: World, listing: Envelope["listing"], place: string): void {
   const document = listedDocument(w, listing);
   serveDocument(w.t, document);
@@ -392,8 +369,6 @@ function itemEnvelope(w: World, type: "Add" | "Remove", object: unknown, target 
     object,
   };
 }
-
-// ---- The environment.
 
 async function applyEnvironment(w: World, next: Environment): Promise<void> {
   const was = w.environment;
@@ -426,7 +401,7 @@ async function applyEnvironment(w: World, next: Environment): Promise<void> {
   w.environment = next;
 }
 
-// C's 25 live slots held by other local members' accepted rows, or freed (retired first: ID-9's guard).
+// ID-9: other rows are retired before slots free.
 async function slots(w: World, full: boolean): Promise<void> {
   const id = await collectionId(w);
   if (id === undefined) {
@@ -458,7 +433,6 @@ async function slots(w: World, full: boolean): Promise<void> {
   );
 }
 
-// How many of R's collections Kopje holds besides C: none, 10, or 50 in all.
 async function held(w: World, level: Environment["held"]): Promise<void> {
   const prefix = `${w.owner.uri}/collections/held`;
   await sql(w.t.store, "DELETE FROM collections WHERE substr(uri, 1, ?) = ?", prefix.length, prefix);
@@ -479,8 +453,6 @@ async function held(w: World, level: Environment["held"]): Promise<void> {
   );
 }
 
-// The Store's whole backlog of active deliveries at MAX_BACKLOG, in lanes of other hosts and none of them due, or
-// emptied.
 async function backlog(w: World, full: boolean): Promise<void> {
   if (!full) {
     await sql(w.t.store, "DELETE FROM deliveries WHERE lane LIKE 'https://filler%'");
@@ -509,15 +481,12 @@ async function backlog(w: World, full: boolean): Promise<void> {
   );
 }
 
-// ---- The steps.
-
 const expect202 = (status: number, what: string) => {
   if (status !== 200 && status !== 202) {
     throw new Error(`${what} answered ${status}`);
   }
 };
 
-// A FeatureRequest: answered at once for a collection Kopje stores, else held at its instrument's fetch ("fetch").
 async function receiveRequest(w: World, name: string): Promise<202 | 503 | "fetch"> {
   const body = featureRequest(w.owner, ALICE_URI, w.c.id, requestId(w, name));
   if ((await collectionId(w)) !== undefined) {
@@ -535,7 +504,6 @@ async function receiveRequest(w: World, name: string): Promise<202 | 503 | "fetc
   return first as 202 | 503;
 }
 
-// The held instrument fetch answered with C as the envelope lists it (the hold answers with what is served then).
 async function applyFetch(w: World, envelope: Envelope): Promise<number> {
   const fetching = w.fetching;
   if (fetching === null) {
@@ -602,11 +570,8 @@ async function receive(w: World, envelope: Envelope, value: string | undefined):
   }
 }
 
-// R's other content, which its purge's first batch takes before its sync and its collections: more of its
-// notifications than a batch writes, one row each (inbox.ts purgeBatch, PURGE_BATCH), so the batch ends with none of
-// its budget left.
+// More of R's notifications than a purge batch writes (PURGE_BATCH), so the batch ends with no budget left.
 async function otherContent(w: World): Promise<void> {
-  // Its follow notifications of 600 local accounts (notifications_natural holds one a recipient).
   await sql(
     w.t.store,
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
@@ -653,7 +618,7 @@ function startRound(w: World): Round {
       return w.t.web.fetch(request);
     }) as typeof fetch,
   };
-  // The Store's stub with its completion of the read held (an RPC stub's methods are called by name, never bound).
+  // An RPC stub's methods are called by name, never bound.
   const stub = w.t.store as unknown as Record<string, (...args: unknown[]) => unknown>;
   let claims = 0;
   const store = new Proxy(w.t.store, {
@@ -669,8 +634,7 @@ function startRound(w: World): Round {
         };
       }
       if (property === "claimCollectionSync") {
-        // One claim a round: an outdated completion leaves the sync due at once, which the next claim of the same call
-        // would read again through gates already open; the specification's later KClaim is a round of its own.
+        // One claim a round: the specification's later KClaim is a round of its own.
         return (...args: unknown[]) => (claims++ === 0 ? stub.claimCollectionSync!(...args) : null);
       }
       return (...args: unknown[]) => stub[property]!(...args);
@@ -738,7 +702,6 @@ async function fetchPages(w: World, envelope: Envelope, place: string, part: "bo
   await reachCompletion(round);
 }
 
-// KApply completes the latest read, KStale the oldest one still held (a claim since replaced its token).
 async function complete(w: World, stale: boolean): Promise<void> {
   const round = stale ? w.rounds[0] : w.rounds.at(-1);
   if (round === undefined) {
@@ -749,16 +712,12 @@ async function complete(w: World, stale: boolean): Promise<void> {
   w.rounds.splice(w.rounds.indexOf(round), 1);
 }
 
-// A delivery round's answer to the head of Kopje's lane to R's server: 202, a lost response (the POST reached R), a
-// refusal for good (403: delivery.ts classifyStatus, which resends a 400 at once), or a transient failure (503, KFail's
-// failed POST; a lease that runs out is KReclaim).
+// 403 is final (delivery.ts classifyStatus resends a 400 at once).
 type Outcome = "delivered" | "lost" | "refused" | "failed";
 const STATUS = { delivered: 202, refused: 403, failed: 503 } as const;
 
 type Head = { id: number; state: string; due: number; inbox: string; retracts: number; body: string };
 
-// A delivery round under way, its POSTs recorded and each held until the step that answers it; token: its lease;
-// claims: the delivery ids each of its claims returned (claimDeliveries: those it leased to send).
 type Flight = {
   head: Head;
   token: string;
@@ -771,7 +730,6 @@ type Flight = {
 
 const laneOf = (w: World): string => new URL(w.owner.uri).origin;
 
-// The lane's rows waiting or in flight (a promoted row is pending or leased, the rows behind it queued).
 const laneRows = (w: World, states: string) =>
   sql<Head>(
     w.t.store,
@@ -786,7 +744,6 @@ const laneRows = (w: World, states: string) =>
 const recordedAs = (w: World, row: Head) =>
   asRecorded(w, JSON.parse(row.body) as Parameters<typeof asRecorded>[1], [row.inbox], row.retracts);
 
-// The lane's head, checked to be the activity the step names, at the inbox it names.
 async function laneHead(w: World, expected: Activity): Promise<Head> {
   const heads = await laneRows(w, '["pending", "leased"]');
   expect(heads.length, "the lane's one head").toBe(1);
@@ -796,7 +753,6 @@ async function laneHead(w: World, expected: Activity): Promise<Head> {
   return head;
 }
 
-// A delivery round at the head's due time.
 function fly(w: World, head: Head): Flight {
   if (head.due > w.clock.now) {
     w.clock.now = head.due;
@@ -850,7 +806,6 @@ function fly(w: World, head: Head): Flight {
 }
 let leases = 0;
 
-// The round's POST to R's server, reached and held.
 async function posted(flight: Flight): Promise<void> {
   await Promise.race([
     flight.posted.promise,
@@ -860,9 +815,6 @@ async function posted(flight: Flight): Promise<void> {
   ]);
 }
 
-// The round's POSTs: to R's server exactly the head, as the step names it (an Accept with its result), at its inbox,
-// under the top-level id of the activity the head stores (which the recorded form leaves out), and off R's server only
-// L's revocations to her followers (offR).
 function expectSent(w: World, flight: Flight, head: Head, expected: Activity): void {
   const lane = laneOf(w);
   expect(
@@ -883,14 +835,11 @@ function expectSent(w: World, flight: Flight, head: Head, expected: Activity): v
   ).toEqual([envelope.activity.id]);
 }
 
-// A head the send-time check refuses (a suspended L's ordinary activity) is dropped by the round's claim, which never
-// leases it: absent from the delivery ids the claim returned, not leased and then dropped at its confirmation.
 function expectRefusedAtClaim(flight: Flight, head: Head): void {
   expect(flight.claims.length, "the round's one claim").toBe(1);
   expect(flight.claims[0], "the claim's deliveries, without the refused head").not.toContain(String(head.id));
 }
 
-// KLeaseHead: a round claims the head and holds its POST in flight until the step that answers it.
 async function lease(w: World, expected: Activity): Promise<void> {
   const head = await laneHead(w, expected);
   const flight = fly(w, head);
@@ -899,7 +848,6 @@ async function lease(w: World, expected: Activity): Promise<void> {
   w.flight = flight;
 }
 
-// The head's delivery in any state: one deleted is in none (a given-up one is not gone).
 const deliveryOf = (w: World, head: Head) =>
   sql<{ state: string; lease_token: string | null }>(
     w.t.store,
@@ -907,9 +855,6 @@ const deliveryOf = (w: World, head: Head) =>
     head.id,
   );
 
-// After a superseded head is dropped: it is gone, and exactly one later answer of its recorded form waits in the lane,
-// in the state its place there gives it (the drop takes the head out: the lane's first row is pending, any other
-// queued).
 async function supersededBy(w: World, head: Head, want: Omit<Activity, "reason">): Promise<void> {
   expect(await deliveryOf(w, head), "a superseded answer's delivery is gone").toEqual([]);
   const rows = await laneRows(w, '["queued", "pending", "leased"]');
@@ -922,12 +867,7 @@ async function supersededBy(w: World, head: Head, want: Omit<Activity, "reason">
   expect(later[0]!.state, "the later answer, in the state of its place in the lane").toBe(later[0]!.place);
 }
 
-// KReclaim: the held POST's lease runs out, and a delivery round at its expiry (claimDeliveries, after LEASE_MS)
-// reclaims the head: under a new lease, its POST to R's server in flight again (the head leased, never waiting), or
-// dropped, the round sending nothing (its POSTs answered before it is awaited, so one it makes fails the step at once):
-// "superseded", as supersededBy states; "dropped", a suspended L's ordinary activity refused by the reclaim's claim
-// (expectRefusedAtClaim), its delivery deleted, not given up. The old POST is then answered 503, too late: its
-// completion is stale and changes nothing.
+// The old POST is answered 503 after the reclaim: too late, its completion is stale.
 async function reclaim(w: World, expected: Activity, value: string | undefined): Promise<void> {
   const head = await laneHead(w, expected);
   const held = w.flight;
@@ -961,12 +901,6 @@ async function reclaim(w: World, expected: Activity, value: string | undefined):
   expect((await held!.done).settled, "the expired lease's completion").toEqual(["stale"]);
 }
 
-// A step that answers the head's POST: the one KLeaseHead or KReclaim holds, or that of a round claiming the waiting
-// head. Checks that the head before the step is the activity the step names and that the round POSTs exactly it there,
-// an Accept with its result (expectSent). Then, by the step's input: "dropped", that the round's claim refused the
-// waiting head (expectRefusedAtClaim), nothing is sent and the head's delivery is gone (deleted, not given up);
-// "superseded", supersededBy; else, after a 202, that the round delivered it and its delivery is gone, and after a
-// failed or lost POST, that the head waits again.
 async function deliver(w: World, outcome: Outcome, expected: Activity, value: string | undefined) {
   const head = await laneHead(w, expected);
   const flight = w.flight ?? fly(w, head);
@@ -1016,8 +950,6 @@ const inDurableObject = <T>(w: World, fn: (db: Db, sqlStorage: SqlStorage) => T)
   );
 
 async function evict(w: World): Promise<void> {
-  // C at its stored bound with L's retired row the oldest: retired rows of other members since it, then an owner's
-  // Add of a new member's item, whose insertion deletes the oldest retired row (applyFeaturedItem).
   const id = (await collectionId(w))!;
   const [{ n }] = (await sql<{ n: number }>(
     w.t.store,
@@ -1140,9 +1072,8 @@ async function step(w: World, s: Step): Promise<202 | 503 | "fetch" | null> {
     case "KCleanup":
       w.clock.now += 86_400_000 + 1000;
       await inDurableObject(w, (_db, storage) => pruneCollectionItems.run(storage, { now: w.clock.now }, (fn) => fn()));
-      // The day leaves the owners' keys stale, and their next activity would fetch their documents again, which
-      // requests a read (inbox.ts KEY_REFRESH_MS, remote-actors.ts storeActor): a refresh the specification does not
-      // take, so the keys are kept fresh.
+      // Stale keys would make the owners' next activity fetch their documents and request a read the specification does
+      // not take (inbox.ts KEY_REFRESH_MS).
       await sql(
         w.t.store,
         "UPDATE remote_keys SET fetched_at = ? WHERE account_id IN (?, ?)",
@@ -1172,9 +1103,6 @@ async function step(w: World, s: Step): Promise<202 | 503 | "fetch" | null> {
   }
 }
 
-// ---- The observation.
-
-// An activity's object in the specification's names.
 function named(w: World, type: string, activity: Record<string, unknown>): string {
   const object = activity.object;
   const id = typeof object === "string" ? object : ((object as { id?: string } | undefined)?.id ?? "");
@@ -1200,18 +1128,12 @@ const authorizationName = (w: World, uri: unknown): Recorded["result"] => {
   return at < 0 ? null : (`a${at + 1}` as Recorded["result"]);
 };
 
-// The inboxes off R's server an activity of L's is to reach as well: her followers' for her revocation (her LD-signed
-// Delete of an authorization, to the owner and her followers: "revokes with the member's LD-signed Delete to the owner
-// and the member's followers" in test/federation-feature-requests.test.ts), none for any other.
 function offR(w: World, activity: Record<string, unknown>): string[] {
   const revocation = activity.type === "Delete" && "signature" in activity && named(w, "Delete", activity) !== "L";
   return revocation ? w.followers : [];
 }
 
-// An activity as the specification records it, from its envelope, the inboxes its delivery rows (or POSTs) name, and
-// its class. Its destination is the one inbox it has on R's server: R's or X's own, or for a Block (which takes the
-// shared inbox, as any activity not placed at a personal one) the server's shared inbox for the one of them its
-// audience names. No row, several, or any other inbox there is named as it is, which no fixture expects.
+// A Block takes the shared inbox, as any activity not placed at a personal one.
 function asRecorded(
   w: World,
   envelope: { activity: Record<string, unknown>; audience?: { accounts?: string[] } },
@@ -1263,7 +1185,6 @@ async function recorded(w: World): Promise<Recorded[]> {
       deliveries.length > 0 && deliveries.every((d) => d.state === "gave_up" && d.error === "backlog full");
     const inboxes = deliveries.map((d) => d.inbox);
     const entry = asRecorded(w, envelope, inboxes, row.retracts);
-    // Its full destination set: off R's server, exactly the inboxes offR names, else they are named as they are.
     const lane = new URL(w.owner.uri).origin;
     const off = inboxes.filter((inbox) => new URL(inbox).origin !== lane).toSorted();
     const to =
@@ -1284,7 +1205,6 @@ async function shown(w: World, id: string, credential: string | null): Promise<S
     return { status: response.status, items: [] };
   }
   const body = await response.json<{ collection: { item_count: number; items: { account_id?: string }[] } }>();
-  // The count shows what the items do: L counted exactly when shown.
   expect(body.collection.item_count, "item_count").toBe(body.collection.items.length);
   const items = body.collection.items.flatMap((i) => (i.account_id === undefined ? [] : [i.account_id]));
   return { status: 200, items };
@@ -1389,8 +1309,6 @@ async function observe(w: World, response: Actual["response"]): Promise<Actual> 
     readRequested,
   };
 }
-
-// ---- The replay.
 
 async function replay(name: string): Promise<void> {
   const fixture = fixtureNamed(name);

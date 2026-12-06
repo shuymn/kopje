@@ -2,18 +2,14 @@
 // The actual side of the conversion check, read from a Kopje dump (the converted file, or a dump of the Store after the
 // import), and the comparison with the expected side (verify-expect.js). Plain JS without Node APIs, so the same check
 // runs in the Workers test pool against a real Store.
-//
-// Each category maps a key built from AP URIs to the exact record. The check FAILs on any missing, extra or changed
-// record: content that is missing or rewritten (even to the same length), a dropped relationship, or a different count.
-// The report has counts and SHA-256 digests only, never records or keys.
+// Any missing, extra or changed record FAILs; the report has counts and SHA-256 digests only, never records or keys.
 
 import { readDumpText, textOf } from "./dump-parse.js";
 
 /** @typedef {Record<string, Record<string, string>>} Records */
 
-// Categories where only the expected keys are checked: the Store holds more ids than the legacy instance had, and
-// its own settings (configuration, keys made at setup) besides the imported ones. The keys the expected side names in
-// <category>_absent (a setting the conversion drops) must still be absent.
+// Only the expected keys are checked: the Store holds more ids and settings than legacy had. Keys the expected side
+// names in <category>_absent must still be absent.
 const SUBSET = new Set(["legacy_ids", "settings"]);
 
 export const CATEGORIES = [
@@ -65,7 +61,6 @@ function blobHex(literal) {
 }
 
 /**
- * A media meta value in comparison form: full and preview sizes, null where absent.
  * @param {unknown} meta
  */
 function sizesOf(meta) {
@@ -106,8 +101,6 @@ const ATTACHMENT = {
 };
 
 /**
- * Whether a JSON value fits a shape: null always; any other value that is no object or array where the shape is null;
- * an object holding only the shape's keys, each fitting the shape there, where it is an object.
  * @param {unknown} value @param {Shape} shape
  * @returns {boolean}
  */
@@ -126,11 +119,8 @@ function fits(value, shape) {
 }
 
 /**
- * A version's attachments if its snapshot is exactly what the converter writes, else null. The converter writes
- * JSON.stringify of an array of attachments: TEXT that is valid UTF-8 without NUL (so a quoted literal in the dump),
- * spelled as JSON.stringify spells what JSON.parse reads of it, each attachment an object of the converter's keys. The
- * history reads a snapshot with SQLite's JSON functions (editMediaSql in src/domain/status-bounds.ts), not JSON.parse,
- * so any other form could show what this check does not read.
+ * Null unless exactly what the converter writes: the history reads a snapshot with SQLite's JSON functions
+ * (editMediaSql in src/domain/status-bounds.ts), not JSON.parse, so any other form could show what this does not read.
  * @param {string | undefined} literal
  * @returns {{ url?: unknown, preview_url?: unknown, description?: unknown, meta?: unknown }[] | null}
  */
@@ -184,9 +174,8 @@ export function actualFromDump(text) {
   const conversations = new Map();
   /** @type {Map<string, string[]>} conversation id -> its status ids */
   const conversationStatuses = new Map();
-  // Rows holding an emoji snapshot, by table, boosts included, and local custom emoji (migration
-  // 0055_local_custom_emojis): legacy has no custom emoji, so a conversion writes none (each is an extra record of
-  // `emojis`, and the report counts them).
+  // Legacy has no custom emoji, so a conversion writes no emoji snapshot and no local custom emoji (migration
+  // 0055_local_custom_emojis); each one is an extra record of `emojis`.
   const emojiRows = { accounts: 0, statuses: 0, status_edits: 0, custom_emojis: 0 };
   /** @type {unknown} the kopje_state profile_updates value: ids of local accounts that publication announces */
   let profileUpdates = [];
@@ -364,8 +353,7 @@ export function actualFromDump(text) {
           }
           put("media_files", t("file_token") ?? "", [t("url"), t("preview_url"), t("content_type"), sizesOf(meta)]);
         }
-        // Any focus the row holds (none expected: a legacy focalPoint is not carried, so every row holds 0, 0 and
-        // focus_given 0, whatever its source), under its URL and position: one record FAILs, however many share them.
+        // A legacy focalPoint is not carried, so any focus is an extra record, keyed by URL and position.
         const focus = [int(row.focus_x), int(row.focus_y), int(row.focus_given)];
         if (focus.some((n) => n !== 0)) {
           put("media_focus", `row\n${t("url") ?? ""}\n${t("position") ?? ""}`, focus);
@@ -563,7 +551,6 @@ function canonical(records, keys) {
 }
 
 /**
- * Compares the expected and actual records. The report holds counts and digests only.
  * @param {Records} expected
  * @param {Records} actual
  */
@@ -600,7 +587,6 @@ export async function compareConversion(expected, actual) {
       actualSha256: await sha256(canonical(have, haveKeys)),
     };
   }
-  // The rows holding an emoji snapshot, and the local custom emoji, by table (none expected).
   const emojis = Object.fromEntries(
     ["accounts", "statuses", "status_edits", "custom_emojis"].map((table) => [
       table,

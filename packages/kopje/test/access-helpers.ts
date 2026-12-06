@@ -16,21 +16,18 @@ export const adminTeam = accessTeam;
 
 export type Claims = Record<string, unknown>;
 
-// A token of the /admin Access application (its own AUD), as Cloudflare issues it.
 export function accessToken(team: AccessTeam, claims: Claims = {}, key?: JsonWebKey): Promise<string> {
   return team.assertion({ aud: [ADMIN_AUD], ...claims }, key);
 }
 
 export const adminClaims = (): Claims => ({ email: ADMIN_EMAIL, sub: "user-1" });
-// A service token as Cloudflare documents it: common_name, an empty sub and no email.
+// Cloudflare's service-token claims.
 export const serviceClaims = (): Claims => ({ email: undefined, common_name: SERVICE_CLIENT_ID, sub: "" });
 
-// Writes the Access settings of the /admin application for this team.
 export function setTeamAccess(store: StoreStub, team: AccessTeam, overrides: Record<string, string> = {}) {
   return setAccess(store, { access_team_domain: team.teamDomain, ...overrides });
 }
 
-// The app with the team's JWKS endpoint served from memory and the clock of the team's tokens.
 export function adminHarness(
   store: StoreStub,
   team: AccessTeam,

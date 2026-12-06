@@ -12,9 +12,7 @@ import { BUILD } from "./helpers";
 import { MASTODON, mastodonActor, RemoteWeb, type SignOptions, signedInit, type TestActor } from "./inbox-helpers";
 import { community, seedStatus } from "./status-helpers";
 
-// Regressions in inbound actor and relationship handling: admission of Rejects (RES-4), retraction before a Follow
-// generation changes (ID-7), the purge's boost withdrawal and bounded cascades (RES-6), the stored-key fallback (ID-1),
-// Misskey's pair ids, the Relationship fields, and the follow request endpoints.
+// Regressions in inbound actor and relationship handling.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const DAY = 24 * 60 * 60 * 1000;
@@ -27,7 +25,6 @@ const count = async (store: StoreStub, query: string, ...params: SqlStorageValue
 const accountId = async (store: StoreStub, uri: string) =>
   (await sql<{ id: string }>(store, "SELECT id FROM accounts WHERE uri = ?", uri))[0]?.id;
 
-// Signed-in local users (the API) and remote servers (the inbox) over one Store.
 async function together(names: readonly string[] = ["alice"]) {
   const h = await community(names);
   const uriOf = async (id: string) =>

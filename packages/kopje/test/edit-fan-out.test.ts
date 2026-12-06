@@ -35,10 +35,8 @@ import {
 import { quoteAccept, quoteReject, quoteRequest, quoting, serveStamp } from "./quote-helpers";
 import { observedSql, remoteAccounts, staleStatistics, watchedCursor } from "./read-helpers";
 
-// Mastodon's update fan-out (notifyEdited in src/domain/update-fan-out.ts; docs/visibility.md R15, docs/threat-model.md
-// VIS-10 and RES-4): wherever Mastodon broadcasts an update, the local quoted account of an accepted quote and every
-// active local mention without a kept notification are notified, then the local boosters and quoters. A remote edit
-// broadcasts only when it is significant (ProcessStatusUpdateService#handle_explicit_update!).
+// R15, VIS-10, RES-4. A remote edit broadcasts only when significant (Mastodon's
+// ProcessStatusUpdateService#handle_explicit_update!).
 
 const FOLLOWERS = (actor: TestActor) => `${actor.uri}/followers`;
 const mention = (href: string) => ({ type: "Mention", href, name: "@x" });
@@ -52,7 +50,6 @@ async function setPolicy(t: Setup, as: "alice" | "dave", policy: Record<string, 
   expect(response.status).toBe(200);
 }
 
-// A push subscription of each token of `accountId` wanting `types`.
 async function subscribe(t: Setup, accountId: string, types: string[]) {
   await sql(
     t.store,
@@ -64,8 +61,6 @@ async function subscribe(t: Setup, accountId: string, types: string[]) {
   );
 }
 
-// A clear of `accountId`'s notifications as its request leaves it before its batches run: recorded, so R15 hides them,
-// and the rows still there, their pushes queued.
 const cleared = (t: Setup, accountId: string) =>
   sql(
     t.store,
@@ -89,7 +84,6 @@ const pushed = async (t: Setup) =>
   ).map((row) => row.id);
 
 let minute = 0;
-// bob's newer version of `note`: its text changed (significant) unless `extra` sets it.
 function edited(bob: TestActor, note: Note, extra: Record<string, unknown> = {}) {
   minute++;
   return update(
@@ -100,8 +94,7 @@ function edited(bob: TestActor, note: Note, extra: Record<string, unknown> = {})
 }
 
 describe("a remote edit's update fan-out", () => {
-  // bob tags alice and addresses her in cc (unless not `addressed`); dave follows bob, which relates his statuses to
-  // this instance. alice does not follow bob and holds a push subscription for mentions.
+  // dave follows bob, which relates his statuses to this instance.
   async function world(addressed = true) {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -145,7 +138,7 @@ describe("a remote edit's update fan-out", () => {
     const again = await rowsOf(t, "mention");
     expect(again).toHaveLength(1);
     expect(again[0]!.id).not.toBe(first!.id);
-    // The hidden row went with its push (cascade); the new one is pushed.
+    // The hidden row went with its push (cascade).
     expect(await pushed(t)).toEqual([again[0]!.id]);
   });
 
@@ -160,7 +153,6 @@ describe("a remote edit's update fan-out", () => {
   });
 
   it("…and a limited mention dropped at the Create, judged without the limited condition", async () => {
-    // alice is tagged and left out of to and cc: limited at the Create, dropped by her choice.
     const { t, bob, note } = await world(false);
     await setPolicy(t, "alice", { for_limited_accounts: "drop" });
     await t.post(bob, create(bob, note));
@@ -174,7 +166,6 @@ describe("a remote edit's update fan-out", () => {
     const { t, bob, note } = await world();
     await t.post(bob, create(bob, note));
     await sql(t.store, "DELETE FROM notifications");
-    // The same text, now sensitive, newly tagging and addressing dave.
     const tagsDave = edited(bob, note, {
       content: note.content,
       sensitive: true,
@@ -189,7 +180,6 @@ describe("a remote edit's update fan-out", () => {
 });
 
 describe("an accepted quote's notification on an edit (notify_quoted_account!)", () => {
-  // bob's status quoting alice's, delivered (dave follows bob); accepted through its QuoteRequest unless `pending`.
   async function world(pending = false) {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -244,10 +234,7 @@ describe("an accepted quote's notification on an edit (notify_quoted_account!)",
 });
 
 describe("a quote's decision and an implicit Update's update fan-out", () => {
-  // bob's status quotes carol's (on another server) with `first` (a stamp, unless !stamped, answering `answer` when
-  // given), tags alice and addresses her; dave follows bob and boosts it. alice's mention notification is dismissed,
-  // her pushes subscribed. The Create's work is decided first unless `undecided`. Updates follow: `implicit` the same
-  // version (handle_implicit_update!), `newer` a later one (handle_explicit_update!).
+  // `implicit` Updates the same version (handle_implicit_update!), `newer` a later one (handle_explicit_update!).
   async function world(
     stamped: boolean,
     extra: Record<string, unknown> = {},
@@ -267,7 +254,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
       tag: [mention(ALICE_URI)],
       ...extra,
     });
-    // A stamp of carol's naming `quoting` (bob's status unless given) and her status.
     const serve = (uri: string, quoting = note.id) => serveStamp(t.web, uri, carol, quoting, target.id);
     if (first !== null) {
       serve(first);
@@ -301,7 +287,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     return { t, bob, carol, statusId, note, first, stamp, serve, implicit, newer };
   }
 
-  // The job rounds at `now`, until no quote's work is due.
   async function decide(t: Setup, now = NOW) {
     const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => now };
     for (let round = 0; await verifyQuotes(t.env, deps); round++) {
@@ -312,8 +297,7 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
   const quoteState = async (t: Setup, statusId: string) =>
     (await sql<{ state: string }>(t.store, "SELECT state FROM quotes WHERE status_id = ?", statusId))[0]?.state;
 
-  // The update fan-outs that reached dave, the booster, so far: each replaces his update notification with a new row
-  // (LocalNotificationWorker), so every one is a row id not seen before. Read after each step, as the next replaces it.
+  // Each fan-out replaces dave's update notification with a new row (Mastodon's LocalNotificationWorker).
   function broadcasts(t: Setup) {
     const seen = new Set<string>();
     return async () => {
@@ -419,7 +403,7 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
   it("a newer Update of an idle quote verifies it again too, and its revocation notifies only through an edit", async () => {
     const { t, bob, statusId, first, newer } = await world(true);
     t.web.fail(first!, 404);
-    // Not significant: no edit, so no broadcast (handle_explicit_update!, :64-67 in v4.7.5).
+    // Mastodon v4.7.5 handle_explicit_update!, :64-67.
     expect(await t.post(bob, newer({}))).toBe(202);
     await decide(t);
     expect(await quoteState(t, statusId)).toBe("revoked");
@@ -483,19 +467,14 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     });
     const changes = (await total()) - before;
     expect(await quoteState(t, statusId)).toBe("revoked");
-    // The fan-out ran: alice's mention written again and pushed, dave's update.
     expect(await rowsOf(t, "mention")).toMatchObject([{ account_id: ALICE }]);
     expect(await rowsOf(t, "update")).toMatchObject([{ account_id: DAVE }]);
-    // The decision's own rows: the quote and its target's count (quotes_count_changed). One notifyEdited: at most
-    // 1 + 2·L + MAX_QUOTED_UPDATES notify calls of at most 7 + 2·P_r rows each (RES-4), here L = 2 local accounts, no
-    // local quoter and P_r = 1.
+    // RES-4: at most 1 + 2·L + MAX_QUOTED_UPDATES notify calls of at most 7 + 2·P_r rows each.
     const [own, L, P] = [2, 2, 1];
     expect(changes).toBeLessThanOrEqual(own + (1 + 2 * L) * (7 + 2 * P));
-    // Exactly: those two, alice's mention and its push, dave's update (one fan-out).
     expect(changes).toBe(own + 2 + 1);
   });
 
-  // A Delete of the stamp relayed by another server without carol's proof: the quote is checked again (recheckStamp).
   const RELAY = "https://relay.example";
   const relayed = (carol: TestActor, stamp: string) => ({
     "@context": [AS, "https://w3id.org/security/v1"],
@@ -518,8 +497,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     expect(await rowsOf(t, "update")).toMatchObject([{ account_id: DAVE }]);
   });
 
-  // The round's stamp fetch answered as served when it arrived (the first look), the Delete relayed while it is held,
-  // and the second look held until the first one's decision is read.
   async function racedRound(t: Setup, stamp: string, during: () => Promise<void>, between: () => Promise<void>) {
     const first = t.web.hold(stamp, { snapshot: true });
     const second = t.web.hold(stamp);
@@ -546,11 +523,9 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
       async () => {
         t.web.fail(first!, 404);
         expect(await t.post(dan, relayed(carol, first!))).toBe(202);
-        // Marked, the Create's own flag kept.
         expect(await marks(t, statusId)).toEqual([{ recheck: 1, broadcast: 0 }]);
       },
       async () => {
-        // The first look accepted the quote, silently: the Create's acceptance.
         expect(await quoteState(t, statusId)).toBe("accepted");
         expect(await count()).toBe(0);
       },
@@ -596,7 +571,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
   it("…and from an accepted quote's work whose stamp fetch it raced: the fetch's 404 revokes and notifies", async () => {
     const { t, bob, carol, statusId, first, newer } = await world(true);
     const dan = await mastodonActor(t.web, "dan", { origin: RELAY, key: 6 });
-    // A newer Update with no significant change renews the work at 0 (it notifies nothing of its own).
     expect(await t.post(bob, newer({}))).toBe(202);
     expect(await marks(t, statusId)).toEqual([{ recheck: 0, broadcast: 0 }]);
     const count = broadcasts(t);
@@ -609,8 +583,7 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     expect(await count()).toBe(1);
   });
 
-  // An accepted quote's work that no round holds, flagged 0 by a newer Update with no significant change (Mastodon
-  // verifies that one inline and broadcasts nothing): the relayed Delete flags it 1, and its decision notifies.
+  // Mastodon verifies an Update with no significant change inline and broadcasts nothing.
   it.each(["due", "backing off"] as const)(
     "…and from an accepted quote's work that is %s: it is flagged, its due time, attempts and generation kept",
     async (live) => {
@@ -619,7 +592,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
       expect(await t.post(bob, newer({}))).toBe(202);
       let now = NOW;
       if (live === "backing off") {
-        // The stamp answers 503 (a retry at 2), then a later newer Update is the first verification after it (0).
         t.web.fail(first!, 503);
         await decide(t);
         now = NOW + QUOTE_BACKOFF_MS[0]!;
@@ -648,7 +620,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     const policy = { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } };
     const due = (t: Setup, statusId: string) =>
       sql(t.store, "SELECT state, verify_after FROM quotes WHERE status_id = ?", statusId);
-    // Rejected: the Create's stamp answered 404.
     const rejected = await world(true, {}, { answer: 404 });
     expect(await due(rejected.t, rejected.statusId)).toEqual([{ state: "rejected", verify_after: null }]);
     expect(await rejected.t.post(rejected.bob, rejected.implicit(policy))).toBe(202);
@@ -656,7 +627,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
       await sql(rejected.t.store, "SELECT quote_policy FROM statuses WHERE id = ?", rejected.statusId),
     ).not.toEqual([{ quote_policy: 0 }]);
     expect(await due(rejected.t, rejected.statusId)).toEqual([{ state: "rejected", verify_after: null }]);
-    // Revoked: carol's own Delete of the stamp.
     const revoked = await world(true);
     expect(await revoked.t.post(revoked.carol, remove(revoked.carol, revoked.first!))).toBe(202);
     expect(await revoked.t.post(revoked.bob, revoked.implicit(policy))).toBe(202);
@@ -665,7 +635,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
 
   it("a flag left on a revoked quote is not read: a newer Update's new stamp starts a work of its own", async () => {
     const { t, bob, carol, statusId, first, stamp, serve, implicit, newer } = await world(true);
-    // A same-version Update flags the quote's renewed work; carol's Delete revokes it meanwhile (and fans out).
     expect(await t.post(bob, implicit({}))).toBe(202);
     expect(await t.post(carol, remove(carol, first!))).toBe(202);
     expect(await quoteState(t, statusId)).toBe("revoked");
@@ -680,9 +649,8 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     expect(await count()).toBe(1);
   });
 
-  // The flag's orders (quotes.broadcast): an accepted quote whose stamp already answers 404, the round's stamp fetch
-  // held while an Update arrives. Each count is Mastodon's for the same order: one broadcast for the first
-  // verification's move, one per significant edit.
+  // Each count is Mastodon's for the same order: one broadcast for the first verification's move, one per significant
+  // edit.
   async function heldRound(t: Setup, stamp: string, during: () => Promise<void>, now = NOW) {
     const gate = t.web.hold(stamp);
     const round = decide(t, now);
@@ -733,7 +701,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     expect(await count()).toBe(1);
   });
 
-  // A Create's stamp answers 503: its retry, one backoff later, finds the stamp gone.
   describe("after a failure that may pass, the next verification decides", () => {
     const RETRY = NOW + QUOTE_BACKOFF_MS[0]!;
     async function failed() {
@@ -792,7 +759,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
     t.web.signedOnly.set(own.id, `${ALICE_URI}#main-key`);
     const quote = quoting(erin, own.id, null);
     t.web.serve(quote.id, { "@context": AS, ...quote });
-    // Stored by a search while no local account follows erin: the instance actor fetches for it (a work at 0).
     const found = await t.api<{ statuses: { id: string; uri: string }[] }>(
       `/api/v2/search?q=${encodeURIComponent(quote.id)}&resolve=true&type=statuses`,
     );
@@ -802,7 +768,6 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
       headers: { authorization: `Bearer ${t.tokens.dave}` },
     });
     expect(boosted.status).toBe(200);
-    // The instance actor's fetch, refused while the Create at alice's inbox names her: a signer's retry.
     await heldRound(t, own.id, async () => {
       await followed(t, erin);
       expect(await t.post(erin, create(erin, quote), { path: "/ap/users/alice/inbox" })).toBe(202);
@@ -834,7 +799,7 @@ describe("a quote's decision and an implicit Update's update fan-out", () => {
 
   it("notifies no one for a legacy form alone, and keeps the quote accepted", async () => {
     const { t, bob, statusId, implicit } = await world(true);
-    // The same stamp, the quote named by _misskey_quote and quoteUri only (a legacy form).
+    // A legacy form: _misskey_quote and quoteUri only.
     expect(await t.post(bob, implicit({ quote: undefined }))).toBe(202);
     await decide(t);
     expect(await sql(t.store, "SELECT legacy, state FROM quotes WHERE status_id = ?", statusId)).toEqual([
@@ -868,7 +833,6 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
   it("replaces each update, quoted_update and cleared mention within the formula; a kept one writes nothing", async () => {
     const t = await setup();
     const tokens = await seedLocals(t);
-    // Every local account: a streaming subscription and one push subscription (P_r = 1) for each type here.
     for (const [id] of LOCALS) {
       await sql(
         t.store,
@@ -879,7 +843,6 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
     }
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await followed(t, bob, DAVE);
-    // bob's public status quoting alice's (accepted through its QuoteRequest), tagging and addressing the four.
     const mine = await localStatus(t, { status: "quote me", visibility: "public" });
     const uris = LOCALS.map(([, username]) => uriOf(username));
     const note = quoting(bob, mine.uri, null, { cc: [FOLLOWERS(bob), ...uris], tag: uris.map(mention) });
@@ -887,7 +850,6 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
     expect(await t.post(bob, create(bob, note))).toBe(202);
     expect(await t.post(bob, quoteRequest(bob, mine.uri, note.id))).toBe(202);
     const statusId = (await statusRow(t.store, note.id))!.id;
-    // Each of the four boosts it; dave quotes it (an accepted local quote).
     for (const [id] of LOCALS) {
       const response = await t.request(`/api/v1/statuses/${statusId}/reblog`, {
         method: "POST",
@@ -906,9 +868,7 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
       bobId,
       new Date(NOW).toISOString(),
     );
-    // bob's first significant edit: each booster's update and dave's quoted_update, each with its push queued.
     expect(await t.post(bob, edited(bob, note))).toBe(202);
-    // carol clears her notifications (hidden, their pushes still queued).
     await cleared(t, CAROL);
     const notificationsNow = () =>
       sql<{ id: string; account_id: string; type: string }>(
@@ -935,11 +895,7 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
       notifyEdited(db, statusId, bobId, NOW + 60_000);
       return { policies, changes: totalChanges(db) - start };
     });
-    // One policy statement for alice's quote and one per mention (N = 4); update and quoted_update read none.
     expect(measured.policies).toBe(1 + LOCALS.length);
-    // Section 5's terms that happen: each replaced update and quoted_update deletes the previous row and its push
-    // (cascade), inserts, journals and pushes (3 + 2·P_r); carol's cleared mention the same (the status is not direct,
-    // so no conversation: 3 + 2·P_r of its 7 + 2·P_r); the kept quote and the other kept mentions write nothing.
     const P = 1;
     const replaced = LOCALS.length + 1 + 1;
     expect(measured.changes).toBe(replaced * (3 + 2 * P));
@@ -956,7 +912,6 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
     const fresh = after.filter((n) => !before.some((m) => m.id === n.id));
     expect(fresh).toHaveLength(replaced);
     expect(await streamed()).toBe(streamedBefore + replaced);
-    // One push per new row, and the pushes of the kept ones; the replaced rows' pushes went with them.
     expect(await pushed(t)).toEqual(
       [...kept, ...fresh].map((n) => n.id).toSorted((a, b) => Number(BigInt(a) - BigInt(b))),
     );
@@ -972,7 +927,7 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
     expect(await t.post(bob, create(bob, note))).toBe(202);
     const statusId = (await statusRow(t.store, note.id))!.id;
     await remoteAccounts({ store: t.store }, 10, 1010);
-    // Remote mention rows as the cutover conversion writes them (cli/lib/cutover/convert.js): any number, by SQL.
+    // As cli/lib/cutover/convert.js writes them: any number.
     const converted = (offset: number, count: number) =>
       sql(
         t.store,
@@ -984,7 +939,6 @@ describe("the bound of an edit's notifications (docs/threat-model.md RES-4)", ()
         offset,
       );
     await converted(0, 100);
-    // The rows LOCAL_MENTIONS_SQL reads in notifyEdited.
     const reads = () =>
       runInDurableObject(t.store, (_instance, state) => {
         let rows = -1;
@@ -1044,9 +998,6 @@ describe("a quote state change's update fan-out (DistributionWorker with update:
   const stateOf = async (t: Setup, statusId: string) =>
     (await sql<{ state: string }>(t.store, "SELECT state FROM quotes WHERE status_id = ?", statusId))[0]?.state;
 
-  // bob's quote of carol's status (on another server), accepted by carol's stamp, tags alice, whose mention is
-  // dismissed; bob's other quote names the same stamp, which does not name it (pending). dave follows bob and boosted
-  // both.
   async function received() {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1083,12 +1034,9 @@ describe("a quote state change's update fan-out (DistributionWorker with update:
     const again = await rowsOf(t, "mention");
     expect(again).toMatchObject([{ account_id: ALICE }]);
     expect(await pushed(t)).toEqual([again[0]!.id]);
-    // The booster hears of the revoked quote only: the rejection moved a state no broadcast follows.
     expect(await updates(t)).toMatchObject([{ account_id: DAVE, status_id: statusId }]);
   });
 
-  // The fan-out fails at the booster's update, after alice's mention and its push were written: they are rolled back
-  // with it, and the revocation stays.
   it("…and still revokes when the fan-out fails part way, keeping none of its notifications, and logs it", async () => {
     const { t, carol, stamp, statusId } = await received();
     await sql(
@@ -1106,7 +1054,6 @@ describe("a quote state change's update fan-out (DistributionWorker with update:
     expect(await pushed(t)).toEqual([]);
   });
 
-  // alice's quote of bob's status (anyone may quote it), tagging dave: pending until bob answers its QuoteRequest.
   async function ours() {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1136,7 +1083,7 @@ describe("a quote state change's update fan-out (DistributionWorker with update:
     expect(await pushed(t)).toEqual(expect.arrayContaining([again[0]!.id, update[0]!.id]));
   });
 
-  // reject.rb:37 in v4.7.5: "TODO: broadcast an update?".
+  // Mastodon v4.7.5 reject.rb:37: "TODO: broadcast an update?".
   it("…but a Reject notifies no one, though the quote's state moved", async () => {
     const { t, bob, mine } = await ours();
     await boost(t, mine.id);
@@ -1150,7 +1097,7 @@ describe("a quote state change's update fan-out (DistributionWorker with update:
     expect(await pushed(t)).toEqual(pushes);
   });
 
-  // quote_request.rb:41 in v4.7.5 broadcasts with skip_notifications.
+  // Mastodon v4.7.5 quote_request.rb:41 broadcasts with skip_notifications.
   it("accepting a QuoteRequest notifies the quoted author's quote only", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1189,8 +1136,6 @@ describe("a quote state change's update fan-out (DistributionWorker with update:
     expect(await pushed(t)).toEqual(pushes);
   });
 
-  // bob approves alice's quote with the stamp he also serves for erin's quote of the same status: its Delete revokes
-  // the local quote holding it (revokeLocalStamp) and the received one it approved (stampHolder), each fanned out.
   it("a stamp's Delete fans out at most twice: the local quote holding it, then the received one it approved", async () => {
     const { t, bob, theirs, mine, stamp } = await ours();
     expect(await t.post(bob, quoteAccept(bob, mine.uri, stamp))).toBe(202);

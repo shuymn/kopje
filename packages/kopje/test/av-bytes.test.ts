@@ -54,9 +54,8 @@ import {
   PNG_WITH_GPS as PNG_GPS_BASE64,
 } from "./fixtures/images";
 
-// The output verifier (src/platform/av-bytes.ts, design #1828 4.10; MEDIA-3, RES-2): the shipped image's
-// outputs (test/fixtures/av/, scripts/av-fixtures.sh) are accepted with their facts, and each rule refuses a copy of
-// one of them changed in one field (or, where a rule needs a coherent file, a synthetic one) by its own code.
+// The output verifier (src/platform/av-bytes.ts; MEDIA-3, RES-2): the shipped image's outputs (test/fixtures/av/) are
+// accepted, and each rule refuses a copy changed in one field by its own code.
 
 const MIB = 1024 * 1024;
 
@@ -116,8 +115,7 @@ describe("the shipped image's outputs", () => {
         "wav.mp3",
       ].toSorted(),
     );
-    // Every file whole and in 4093-byte chunks; the smallest MP4 and MP3 also in 3-byte chunks, which split every box
-    // and frame header (all of them so is slow: ~600k chunks).
+    // The smallest MP4 and MP3 also in 3-byte chunks, which split every box and frame header (all files so is slow).
     const smallest = (kind: string) =>
       manifest.filter((f) => f.kind === kind).reduce((a, b) => (b.bytes < a.bytes ? b : a)).name;
     const fine = new Set([smallest("video"), smallest("audio")]);
@@ -172,14 +170,12 @@ describe("the shipped image's outputs", () => {
     // The second rung's cap: a 60 fps source at 30 fps.
     expect(await facts("r2-av.mp4")).toMatchObject({ width: 64, height: 36, frameRate: "30/1", audio: true });
     expect(await facts("r3-silent.mp4")).toMatchObject({ width: 32, height: 18, frameRate: "10/1", duration: 301 });
-    // Rotation applied to the pixels.
     expect(await facts("rotated.mp4")).toMatchObject({ width: 90, height: 160 });
     const r1 = await facts("r1-av.mp4");
     expect(r1.bitrate).toBe(Math.floor((r1.bytes * 8) / r1.duration));
     expect(await facts("m4a.mp3")).toMatchObject({ kind: "audio", sampleRate: 44_100, channels: 1 });
     // The FLAC's headers state no rate (the header probe reads 0), so it counts as unknown: 48 kHz.
     expect(await facts("flac.mp3")).toMatchObject({ sampleRate: 48_000, channels: 2 });
-    // An 8 kHz WAV, resampled to 48 kHz.
     expect(await facts("wav.mp3")).toMatchObject({ sampleRate: 48_000 });
     // The presented samples: 116 MPEG-1 frames after the Xing frame, 1152 samples each, less the LAME tag's delay and
     // padding, which leaves the input's 3 s.
@@ -189,7 +185,7 @@ describe("the shipped image's outputs", () => {
     const { lame } = xingLayout(adts);
     expect((((adts[lame + 22] ?? 0) & 0xf) << 8) | (adts[lame + 23] ?? 0)).toBeGreaterThan(1152);
     expect(await facts("aac.mp3")).toMatchObject({ kind: "audio", sampleRate: 44_100 });
-    // At the limit (#1828 A7): the AAC track holds its priming past 600 s, which is not presented.
+    // At the limit: the AAC track holds its priming past 600 s, which is not presented.
     expect(await facts("cap-44k.mp4")).toMatchObject({ duration: 600, audio: true });
     expect(await facts("cap-48k.mp4")).toMatchObject({ duration: 600, audio: true });
   });
@@ -262,7 +258,6 @@ type Mutation = { name: string; rule: AvRule; make: () => Promise<Uint8Array>; l
 const mp4 = async (edit: (moov: Parameters<Parameters<typeof editMoov>[1]>[0]) => void, name = "r1-av.mp4") =>
   editMoov(await avFixture(name), edit);
 
-// The byte offset of a top-level box.
 const top = (file: Uint8Array, type: string, index = 0) =>
   topBoxes(file).filter(([t]) => t === type)[index]?.[1] ?? Number.NaN;
 
@@ -611,7 +606,7 @@ const MP4_MUTATIONS: Mutation[] = [
     make: () => mp4((m) => setBody(find(m, "trak#1/edts/elst"), 12, u32(2049))),
   },
   {
-    // At exactly the limit, one sample of the AAC priming more presented (#1828 A7).
+    // At exactly the limit, one sample of the AAC priming more presented.
     name: "an audio track presenting one sample past VIDEO_DURATION_LIMIT",
     rule: "duration_limit",
     make: () =>
@@ -715,7 +710,6 @@ describe("an MP4 changed in one field", () => {
 
   it("is refused for a length other than its Content-Length, or over AV_OUTPUT_LIMIT", async () => {
     const f = await avFixture("r1-silent.mp4");
-    // Fewer bytes than declared; more (the last refused as it arrives).
     expect(await rule("video/mp4", f.slice(0, -1), { contentLength: f.length })).toBe("length");
     expect(await rule("video/mp4", concat(f, Uint8Array.of(0)), { contentLength: f.length })).toBe("length");
     // A declared length the mdat does not reach is the top level's: the mdat must end the file.
@@ -754,7 +748,6 @@ describe("a synthetic MP4", () => {
     // 15360 ticks a second: 512 is 30 fps, 256 is 60 fps.
     expect(await verify({ samples: 30, size: 64, delta: 512 })).toBe("accepted");
     expect(await verify({ samples: 30, size: 64, delta: 256 })).toBe("accepted");
-    // 61 fps.
     expect(await verify({ samples: 30, size: 64, delta: 256, timescale: 61 * 256 })).toBe("frame_rate");
     // 600 s at 30 fps, then 600.5 s: the mvhd, tkhd and edit list agreeing.
     expect(await verify({ samples: 18_000, size: 6, delta: 512 })).toBe("accepted");
@@ -794,7 +787,6 @@ describe("a synthetic MP4", () => {
     });
     const v = await verifyStream("video/mp4", s.stream(), s.length);
     expect(v).toMatchObject({ ok: true });
-    // More than 600 s of them is the duration's refusal, not the count's.
     const over = syntheticMp4(await avFixture("r1-av.mp4"), {
       samples: 30,
       size: 64,
@@ -844,7 +836,6 @@ function withPadding(file: Uint8Array, padding: number): Uint8Array {
   return refreshXing(patch(file, lame + 22, [((file[lame + 22] ?? 0) & 0xf0) | (padding >> 8), padding & 0xff]));
 }
 
-// The byte offset of the n-th frame after the Xing frame.
 function frameAt(file: Uint8Array, n: number): number {
   let at = xingLayout(file).frame;
   for (let i = 0; i < n; i++) {
@@ -904,7 +895,6 @@ const MP3_MUTATIONS: Mutation[] = [
     make: async () => withPadding(await mp3(), 2304),
   },
   {
-    // One frame of 1152 samples, all of them the delay and padding: nothing presented.
     name: "a delay and padding covering every sample",
     rule: "xing",
     make: async () => withPadding(repeatedMp3(await mp3(), 1), 576),
@@ -999,7 +989,7 @@ describe("an MP3 changed in one field", () => {
   it("is refused past AUDIO_DURATION_LIMIT and accepted at it, counting the presented samples", async () => {
     const f = await mp3();
     // 44.1 kHz MPEG-1, 1152 samples a frame: 45,938 frames less the delay 576 and a padding of 0 present exactly
-    // 1200 s (#1828 A7); one sample more padding presents less, one frame more is over.
+    // 1200 s; one sample more padding presents less, one frame more is over.
     const frames = (AUDIO_DURATION_LIMIT * 44_100 + 576) / 1152;
     expect(frames).toBe(45_938);
     const atLimit = withPadding(repeatedMp3(f, frames), 0);
@@ -1019,8 +1009,6 @@ describe("an MP3 changed in one field", () => {
     expect(await rule("audio/mpeg", withPadding(repeatedMp3(f, frames + 1), 575))).toBe("duration_limit");
   });
 
-  // The stream's own length checks (early end, excess bytes, AV_OUTPUT_LIMIT) are the MP4's above: avVerifier's, for
-  // every type.
   it("is refused for a Content-Length its Xing frame does not state, or when shorter than the plan", async () => {
     const f = await mp3();
     expect(await rule("audio/mpeg", f, { contentLength: f.length + 1 })).toBe("xing");
@@ -1072,7 +1060,6 @@ describe("sniffAvUpload", () => {
 describe("verifyStill", () => {
   it("accepts a PNG within the limits and refuses metadata, size, a broken file and a long edge", () => {
     expect(verifyStill(PNG_PLAIN)).toBeNull();
-    // A colour profile is kept.
     expect(verifyStill(PNG_ICC)).toBeNull();
     expect(verifyStill(PNG_WITH_GPS)).toBe("metadata");
     expect(verifyStill(PNG_PLAIN.slice(0, -4))).toBe("malformed");

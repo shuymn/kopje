@@ -29,17 +29,14 @@ import { community, remoteAccount, seedStatus, type SeedStatus } from "./status-
 import { attr, one, parseHtml, query, text } from "./web-dom";
 import { render, SITE } from "./web-fixtures";
 
-// A status page's thread: its ancestors above it (ThreadUp), nearest 40 an anonymous viewer may see, oldest first;
-// its direct replies an anonymous viewer may see below it, oldest first, 20 a page, paged both ways by status id
-// ("Earlier replies" by max_id, "Later replies" by min_id).
+// ThreadUp: the nearest 40 ancestors an anonymous viewer may see; replies 20 a page, "Earlier replies" by max_id,
+// "Later replies" by min_id.
 
 type Harness = Awaited<ReturnType<typeof community>>;
 
 const TEXTS = { newer: STRINGS.pager.earlierReplies, older: STRINGS.pager.laterReplies };
 
-// What a status page shows of its thread: its ancestors' links, oldest first; its replies' links (each card's, or a
-// stub's), oldest first; its pager's links (`newer` earlier replies, `older` later ones, as walkPages follows them);
-// and every cursor any link of the page names.
+// `newer` earlier replies, `older` later ones, as walkPages follows them.
 function shownThread(html: string) {
   const main = one(parseHtml(html), "main");
   const up = query(main, "ol", "thread")[0];
@@ -53,11 +50,8 @@ function shownThread(html: string) {
   };
 }
 
-// Seeds statuses in time order, one second apart from `start` (after any status the harness wrote, so ids follow
-// their time and lie apart). A shown one is recorded with its card's link; a hidden one by its reason: by its
-// visibility, or as no reply of the page's status (never a candidate, so no page names its id), or by its author's
-// availability (a public or unlisted candidate, whose id a pager may name, never a card); 'none' records nothing (the
-// page's own status).
+// After any status the harness wrote, so ids follow their time and lie apart. Hidden by availability: a candidate whose
+// id a pager may name, never a card.
 function seeder(h: Harness, start = NOW) {
   let published = start;
   const shown: { id: string; href: string }[] = [];
@@ -93,7 +87,6 @@ function seeder(h: Harness, start = NOW) {
   return { add, shown, hidden, unavailable, oldestFirst };
 }
 
-// alice, bob and carol (remote) post; dave is suspended and erin's server is blocked.
 async function people() {
   const h = await community(["alice", "bob", "dave"]);
   const carol = await remoteAccount(h.store, "carol", "carol.example");
@@ -108,7 +101,7 @@ async function people() {
   return { h, ...h.users, carol, erin };
 }
 
-// The partners of the replies, as a writer records them.
+// As a writer records them.
 async function partners(h: Harness) {
   await sql(
     h.store,
@@ -118,10 +111,7 @@ async function partners(h: Harness) {
 }
 
 describe("a status page’s replies", () => {
-  // Visible replies (local public and unlisted, remote public) among every kind the tab leaves out: private, direct
-  // and limited replies (never candidates), replies of a suspended account and of a blocked server (candidates the
-  // rule hides), 130 private replies in a row and 200 of the suspended account in a row (more than a window,
-  // readWindow(20) = 60, so pages pass empty), replies to other statuses and statuses that reply to nothing.
+  // More than a window (readWindow(20) = 60) of hidden replies in a row, so pages pass empty.
   it("walks to both ends in the order seeded, and names nothing hidden", async () => {
     const { h, alice, bob, dave, carol, erin } = await people();
     const s = seeder(h);
@@ -173,8 +163,7 @@ describe("a status page’s replies", () => {
     await partners(h);
     const expected = s.oldestFirst();
     expect(expected.length).toBeGreaterThan(3 * REPLIES_PAGE_SIZE);
-    // Every cursor a page names is a public or unlisted reply's id (a candidate: shown, or hidden by its author's
-    // availability), or a boundary one step from the page's own cursor (pager.ts); never a hidden reply's.
+    // A candidate's id, or a boundary one step from the page's own cursor (pager.ts); never a hidden reply's.
     const candidates = new Set([...s.shown.map((seed) => seed.id), ...s.unavailable]);
     const walked = await walkPages(viaRoute(h), `/@alice/${focal}`, shownThread, (url, page) => {
       expectCursors(url, page.cursors, candidates);
@@ -182,12 +171,8 @@ describe("a status page’s replies", () => {
     });
     expect(walked.down).toEqual(expected);
     expect(walked.up).toEqual(expected);
-    // The 200 replies of the suspended account pass more than one window with nothing shown, and each such page
-    // still links on.
     expect(walked.sizes.join(" ")).toMatch(/\b0 0\b/);
     for (const html of walked.pages) {
-      // The whole HTML (meta tags, pager URLs, cards) names nothing hidden by visibility, and no reply to another
-      // status.
       for (const id of s.hidden) {
         expect(html.includes(id) ? id : null).toBeNull();
       }
@@ -198,7 +183,6 @@ describe("a status page’s replies", () => {
       expect(html).not.toContain("@dave");
       expect(html).not.toContain("erin");
     }
-    // The guarded branches ran: the hidden replies are replies of the status, and the unavailable ones public.
     const [rows] = (await sql<{ hidden: number; unavailable: number }>(
       h.store,
       `SELECT sum(visibility IN ('private', 'direct', 'limited')) AS hidden, sum(visibility = 'public') AS unavailable
@@ -209,9 +193,7 @@ describe("a status page’s replies", () => {
     expect(rows).toEqual({ hidden: 12 * 3 + 130, unavailable: 12 + 200 });
   }, 300_000);
 
-  // An imported public or unlisted reply may be withdrawn (statuses.withdrawn, its removal under way): such a row is a
-  // candidate of its author's reads only (RES-7), so more withdrawn replies in a row than a window (60) never move a
-  // pager, and no page names one.
+  // RES-7: a withdrawn row is a candidate of its author's reads only.
   it("names no withdrawn reply, past more of them than a window", async () => {
     const { h, alice, bob } = await people();
     const s = seeder(h);
@@ -241,7 +223,6 @@ describe("a status page’s replies", () => {
       }
       expect(html).not.toContain("WITHDRAWN");
     }
-    // The guarded branch ran: the withdrawn replies are public or unlisted replies of the status.
     const [rows] = (await sql<{ n: number }>(
       h.store,
       `SELECT count(*) AS n FROM statuses WHERE in_reply_to_id = ? AND withdrawn = 1
@@ -251,9 +232,7 @@ describe("a status page’s replies", () => {
     expect(rows.n).toBe(210);
   }, 300_000);
 
-  // Exactly two full pages of replies whose ids end at the largest a status takes (18 nines): each side is offered
-  // only where a reply lies, and the walk back from the empty page past them starts above every id, so it reaches the
-  // last reply too.
+  // Ids end at 18 nines, the largest a status takes.
   it("offers a side only where a reply lies, and walks back from past the largest id to every reply", async () => {
     const { h, alice, bob } = await people();
     const focal = await seedStatus(h.store, { accountId: alice.id, visibility: "public" });
@@ -321,7 +300,7 @@ describe("a status page’s replies", () => {
       canonical,
       [`/@bob/${reply}`],
     ]);
-    // Past the last reply: no card, no empty line (a page lies before it), and its earlier link reaches the reply.
+    // A page lies before it, so no empty line.
     const later = await head(`/@alice/${focal}?min_id=${reply}`);
     expect([later.tabs, later.robots, later.canonical]).toEqual([tabs, ["noindex, follow"], canonical]);
     expect([later.shown.items, later.shown.empty, later.shown.newer, later.shown.older]).toEqual([
@@ -330,11 +309,10 @@ describe("a status page’s replies", () => {
       `/@alice/${focal}?max_id=${BigInt(reply) + 1n}`,
       null,
     ]);
-    // A status with no replies shows the empty line and no pager; an invalid cursor serves the first page.
+    // An invalid cursor serves the first page.
     const lone = await s.add({ accountId: alice.id, visibility: "public" }, "none");
     const empty = shownThread(await (await h.request(`/@alice/${lone}?max_id=x`)).text());
     expect([empty.items, empty.empty, empty.newer, empty.older]).toEqual([[], [STRINGS.post.noReplies], null, null]);
-    // The embed shows no thread.
     const embedded = await h.request(`/@bob/${reply}/embed`);
     expect(embedded.status).toBe(200);
     const embed = await embedded.text();
@@ -352,15 +330,13 @@ describe("the replies pager", () => {
       [null, paging(null, null, false), null, null],
       [{ minId: "3" }, paging("9", "5", true), "/p?max_id=5", "/p?min_id=9"],
       [{ minId: "3" }, paging("9", "5", false), "/p?max_id=5", null],
-      // Nothing above X: the earlier page holds the replies up to X itself.
       [{ minId: "3" }, paging(null, null, false), "/p?max_id=4", null],
       [{ minId: "9999999999999999999" }, paging(null, null, false), "/p?max_id=9999999999999999999", null],
       [{ maxId: "20" }, paging("9", "5", true), "/p?max_id=5", "/p?min_id=9"],
       [{ maxId: "20" }, paging("9", "5", false), null, "/p?min_id=9"],
-      // Nothing below X: the later page starts at X itself, or is the first page for X = 0.
       [{ maxId: "20" }, paging(null, null, false), null, "/p?min_id=19"],
       [{ maxId: "0" }, paging(null, null, false), null, "/p"],
-      // Nothing lies below id 0: no earlier page is offered at it.
+      // Nothing lies below id 0.
       [{ maxId: "20" }, paging("9", "000000000000000000", true), null, "/p?min_id=9"],
       [{ minId: "3" }, paging("9", "0", true), null, "/p?min_id=9"],
     ];
@@ -371,9 +347,6 @@ describe("the replies pager", () => {
 });
 
 describe("a status page’s ancestors (ThreadUp)", () => {
-  // A chain of 45 statuses above the focal post, nearest last: local public and unlisted ones, remote ones, private
-  // ones and the suspended account's. The page shows the visible ones among the 40 nearest, oldest first, and
-  // nothing of the others; each shown local one's page continues the thread above it.
   it("shows the visible among the 40 nearest, and each one’s page goes on up", async () => {
     const { h, alice, bob, dave, carol } = await people();
     const s = seeder(h);
@@ -416,26 +389,21 @@ describe("a status page’s ancestors (ThreadUp)", () => {
     const visible = (ids: string[]) => ids.flatMap((id) => hrefOf.get(id) ?? []);
     const html = await viaRoute(h)(`/@alice/${focal}`);
     const page = shownThread(html);
-    // The 40 nearest, oldest first, less the hidden ones; the five farthest are past the bound.
+    // The five farthest are past the bound.
     expect(page.ancestors).toEqual(visible(chain.slice(5)));
     expect(page.ancestors.length).toBeLessThan(40);
     expect(page.ancestors.some((href) => href.startsWith("https://remote.example/"))).toBe(true);
-    // The thread is an ordered list named from the catalogue.
     expect(attr(one(parseHtml(html), "ol", "thread"), "aria-label")).toBe(STRINGS.a11y.thread);
-    // The whole HTML names no hidden ancestor: no id, no URL, no text.
     for (const id of s.hidden) {
       expect(html.includes(id) ? id : null).toBeNull();
     }
     expect(html).not.toContain("HIDDEN");
     expect(html).not.toContain("@dave");
-    // The guarded branch ran: hidden ancestors lie within the 40 nearest.
     expect(s.hidden.filter((id) => chain.slice(5).includes(id)).length).toBeGreaterThan(5);
-    // The farthest local ancestor shown: its own page shows the visible ones above it, the five farthest among them.
     const farthest = chain.slice(5).find((id) => hrefOf.get(id)?.startsWith("/@") === true)!;
     const above = shownThread(await viaRoute(h)(hrefOf.get(farthest)!));
     expect(above.ancestors).toEqual(visible(chain.slice(0, chain.indexOf(farthest))));
     expect(above.ancestors.length).toBeGreaterThan(0);
-    // And from an ancestor down: the nearest one's page lists the focal post among its replies.
     const nearest = chain.at(-1)!;
     expect(shownThread(await viaRoute(h)(hrefOf.get(nearest)!)).items).toEqual([`/@alice/${focal}`]);
   }, 120_000);
@@ -458,8 +426,7 @@ describe("a status page’s ancestors (ThreadUp)", () => {
   });
 });
 
-// The frame a status page's answer reserves with its thread and history (docs/response-inventory.md), stated apart
-// from the read's own.
+// docs/response-inventory.md.
 function statusFrameBytes(site: Site): number {
   return jsonBytes({
     status: "ok",
@@ -475,8 +442,6 @@ function statusFrameBytes(site: Site): number {
   });
 }
 
-// A walk of the read within `extra` bytes past its frame and head, rendered as the route renders it; each answer within
-// its budget.
 function within(h: Harness, focal: string, extra: number) {
   let answerBytes = 0;
   return async (path: string) => {
@@ -514,13 +479,11 @@ function within(h: Harness, focal: string, extra: number) {
   };
 }
 
-// A post of `chars` characters of content.
 const sized = (chars: number, label: string) => `<p>${label} ${"x".repeat(chars)}</p>`;
 
 describe("a status page within its page budget", () => {
-  // A budget that holds about 25 kB past the head: small replies (about 2 kB of JSON) fill a page before 20, so pages
-  // are cut by bytes, underfilled; large ones (about 30 kB) are stubbed when they come first and end a page when they
-  // come later. The ancestors take at most half of what the first reply leaves, nearest first.
+  // Small replies (about 2 kB) fill a page before 20; large ones (about 30 kB) are stubbed first or end a page. The
+  // ancestors take at most half of what the first reply leaves, nearest first.
   it("walks to both ends through byte cuts and stubs, and trims the farthest ancestors first", async () => {
     const { h, alice, bob } = await people();
     const s = seeder(h);
@@ -562,30 +525,24 @@ describe("a status page within its page budget", () => {
     }
     await partners(h);
     const walked = await walkPages(within(h, focal, 25_000), `/@alice/${focal}`, shownThread, (url, page) => {
-      // Each page's ancestors are the nearest of the chain, oldest first: a suffix of it, never all of it.
       expect(ancestors.slice(ancestors.length - page.ancestors.length)).toEqual(page.ancestors);
       expect(page.ancestors.length).toBeLessThan(ancestors.length);
     });
     expect(walked.down).toEqual(replies.oldestFirst());
     expect(walked.up).toEqual(replies.oldestFirst());
-    // Cut by bytes: pages that link on with fewer than 20.
     expect(walked.sizes.slice(0, -1).some((size) => size > 0 && size < REPLIES_PAGE_SIZE)).toBe(true);
-    // Stubbed first replies: rows without an author block.
     const stubs = walked.pages.flatMap((html) =>
       query(parseHtml(html), "ul", "feed")
         .flatMap((list) => query(list, "article"))
         .filter((article) => query(article, "div", "who").length === 0),
     );
     expect(stubs.length).toBeGreaterThan(0);
-    // Some pages showed ancestors: the half the first reply leaves holds a few.
     expect(walked.pages.some((html) => shownThread(html).ancestors.length > 0)).toBe(true);
   }, 300_000);
 });
 
 describe("a status page’s thread beside its edit history", () => {
-  // An edited post with a thread: the history is admitted last, newest version first, each whole while it fits the
-  // lesser of what the thread leaves and WEB_HISTORY_BYTES, and every version after the first that does not is
-  // counted as left out. The thread is the same as with no history at all: the history takes only what it leaves.
+  // The history takes the lesser of what the thread leaves and WEB_HISTORY_BYTES.
   it("admits the history after the thread, within what it leaves and its own share", async () => {
     const { h, alice, bob } = await people();
     const s = seeder(h);
@@ -615,7 +572,7 @@ describe("a status page’s thread beside its edit history", () => {
       );
     }
     await partners(h);
-    // Twelve recorded versions of about 100 kB each: more than WEB_HISTORY_BYTES (512 KiB) together.
+    // About 100 kB each: more than WEB_HISTORY_BYTES (512 KiB) together.
     const VERSIONS = 12;
     await sql(h.store, "UPDATE statuses SET edited_at = ? WHERE id = ?", new Date(NOW).toISOString(), focal);
     for (let i = 0; i < VERSIONS; i++) {
@@ -642,15 +599,12 @@ describe("a status page’s thread beside its edit history", () => {
     if (full.status !== "ok" || full.thread === null || full.history === null) {
       throw new Error(full.status);
     }
-    // Within the page budget the history stops at its own share, the thread whole beside it.
     expect(full.thread.ancestors).toHaveLength(6);
     expect(full.thread.list.kind === "replies" && full.thread.list.statuses).toHaveLength(REPLIES_PAGE_SIZE);
     expect(versionBytes(full.history.versions)).toBeLessThanOrEqual(WEB_HISTORY_BYTES);
     expect(full.history.versions.length).toBeGreaterThan(0);
     expect(full.history.versions.length + full.history.leftOut).toBe(VERSIONS);
     expect(full.history.leftOut).toBeGreaterThan(0);
-    // Within a small budget the history takes only what the thread leaves; the thread is what it would be with no
-    // history, and the versions that do not fit are counted.
     const small = statusFrameBytes(SITE) + jsonBytes(full.value) + jsonBytes(full.parent) + 250_000;
     const tight = await read(small);
     if (tight.status !== "ok" || tight.thread === null || tight.history === null) {
@@ -659,7 +613,6 @@ describe("a status page’s thread beside its edit history", () => {
     expect(jsonBytes({ ...tight, site: SITE })).toBeLessThanOrEqual(small);
     expect(tight.history.versions.length).toBeLessThan(full.history.versions.length);
     expect(tight.history.versions.length + tight.history.leftOut).toBe(VERSIONS);
-    // Newest first: the versions admitted are the newest ones, in that order.
     expect(tight.history.versions.map((version) => version.created_at)).toEqual(
       full.history.versions.slice(0, tight.history.versions.length).map((version) => version.created_at),
     );
@@ -670,7 +623,6 @@ describe("a status page’s thread beside its edit history", () => {
     }
     expect(without.history).toBeNull();
     expect(tight.thread).toEqual(without.thread);
-    // The guarded branch ran: the thread held posts in the small budget, so the history competed with them.
     expect(
       tight.thread.list.kind === "replies" && tight.thread.list.statuses.length + tight.thread.ancestors.length,
     ).toBeGreaterThan(0);
@@ -678,16 +630,12 @@ describe("a status page’s thread beside its edit history", () => {
 });
 
 describe('a status page’s reads (RES-7, docs/visibility.md "Read bounds")', () => {
-  // The page's statements on statuses with statistics taken before the Store grew, read in both directions: the
-  // replies' window seeks statuses_public_replies from the cursor, never scanning statuses, and fills its cap
-  // (readWindow(20), 60 candidates: 120 public and unlisted replies, a third of them shown and the rest by a suspended
-  // account), and the page reads the same rows with 40 or 4,000 private, direct, limited and withdrawn replies among
-  // its candidates, and 1,000 more replies to other statuses.
+  // Statistics taken before the Store grew; readWindow(20) is 60 candidates.
   it("seeks the public replies’ index from the cursor both ways, with stale statistics", async () => {
     const { h, alice, bob, dave } = await people();
     const focal = await seedStatus(h.store, { accountId: alice.id, visibility: "public", published: NOW - 86_400_000 });
     const other = await seedStatus(h.store, { accountId: bob.id, visibility: "public", published: NOW - 86_300_000 });
-    // The candidates a second apart after NOW, so their ids are apart too (ids are allocated in order).
+    // Ids are allocated in order.
     const candidates: { id: string; shown: boolean }[] = [];
     for (let i = 0; i < 6 * REPLIES_PAGE_SIZE; i++) {
       const shown = i % 3 === 0;
@@ -701,8 +649,7 @@ describe('a status page’s reads (RES-7, docs/visibility.md "Read bounds")', ()
         shown,
       });
     }
-    // Replies that are never candidates between the candidates (each by an id one past a candidate's: seeding
-    // allocates ids in order): private, direct, limited, and public ones withdrawn.
+    // Seeding allocates ids in order.
     let n = 0;
     const hidden = async (count: number) => {
       for (let i = 0; i < count; i++, n++) {
@@ -725,8 +672,6 @@ describe('a status page’s reads (RES-7, docs/visibility.md "Read bounds")', ()
     };
     await hidden(40);
     await seedStatus(h.store, { accountId: alice.id, visibility: "public", inReplyToId: other, published: NOW - 1000 });
-    // From the third candidate up, and from the third from the end down: each a full window of 60 candidates, of
-    // which the page shows the 20 shown ones, oldest first.
     const cursors = [
       { cursor: { minId: candidates[2]!.id }, window: candidates.slice(3, 63) },
       { cursor: { maxId: candidates.at(-3)!.id }, window: candidates.slice(-63, -3) },
@@ -757,7 +702,6 @@ describe('a status page’s reads (RES-7, docs/visibility.md "Read bounds")', ()
         const seek = run.plans.find((statement) =>
           statement.plan.some((d) => /USING (?:COVERING )?INDEX statuses_public_replies/.test(d)),
         );
-        // The window read its cap of candidates.
         expect(seek?.rows).toBe(60);
         rows += run.plans.reduce((sum, statement) => sum + statement.rows, 0);
       }
@@ -778,7 +722,6 @@ describe('a status page’s reads (RES-7, docs/visibility.md "Read bounds")', ()
       },
     });
     expect(after).toBe(before);
-    // The guarded branch ran: the hidden replies lie between the candidates the pages read.
     const [rows] = (await sql<{ n: number; withdrawn: number }>(
       h.store,
       `SELECT count(*) AS n, sum(withdrawn) AS withdrawn FROM statuses WHERE in_reply_to_id = ?

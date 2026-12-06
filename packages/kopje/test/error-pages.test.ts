@@ -13,10 +13,7 @@ import { storeWith } from "./setup-helpers";
 import { attr, one, parseHtml, query, text } from "./web-dom";
 import { ICON_LINKS, iconLinksOf } from "./web-helpers";
 
-// The error pages of app.ts (negotiation.ts): a GET or HEAD of a page route that fails (500, 503, the env's
-// maintenance included) or of a path outside the document namespaces that no route serves (404) negotiates between the
-// HTML page, rendered without the Store, and the API's answer, both varying with Accept. Every other request keeps its
-// answer, pinned here as it was before the pages existed.
+// The error pages of app.ts (negotiation.ts); every other answer is pinned as it was before the pages existed.
 
 const BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8";
 
@@ -27,8 +24,8 @@ const DOCUMENT_CORS = { "access-control-allow-origin": "*" };
 const API_CORS = { "access-control-allow-origin": "*", "access-control-expose-headers": "Link,Mastodon-Async-Refresh" };
 // WEB-7: every API answer is private but a 2xx its route declares public; /api/v1/instance declares no Vary.
 const API_PRIVATE = { "cache-control": "private, no-store" };
-// WEB-5: every API answer's security headers. The API answers below come before any route's declarations (no route,
-// the gate, or the domain read of WEB-6 failing), so none carries the Deprecation of /api/v1/instance.
+// WEB-5: every API answer's security headers. The answers below fail before any route's declarations (no route, the
+// gate, or WEB-6's domain read), so none carries /api/v1/instance's Deprecation.
 const API_SECURITY = {
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'; form-action 'none'",
   "x-frame-options": "DENY",
@@ -58,7 +55,6 @@ async function bytesOf(response: Response): Promise<Bytes> {
   return { status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() };
 }
 
-// A Store whose every call fails with `error`, recording the calls made.
 function failingStore(error: () => Error): { stub: StoreStub; calls: string[] } {
   const calls: string[] = [];
   const stub = new Proxy({} as StoreStub, {
@@ -88,7 +84,6 @@ function expectPage(html: string, title: string) {
   expect(iconLinksOf(html)).toEqual(ICON_LINKS);
   expect(html).not.toContain("<script");
   expect(html).not.toContain("data-local");
-  // Without the Store, the header names the request's host and leads to the site's root.
   const header = one(parseHtml(html), "header");
   expect(query(header, "a").map((a) => [attr(a, "href"), text(a)])).toEqual([["/", "kopje.test"]]);
 }
@@ -222,9 +217,7 @@ describe("404", () => {
     ]);
   });
 
-  // The OWS trim is linear (platform/strip.ts): an Accept header as long as the platform's whole request header limit
-  // (128 KB, read as KiB), with a run of spaces inside a range, is read within a generous time; the page answers, so
-  // the range before it was read.
+  // 128 KB is the platform's whole request header limit, read as KiB.
   it("reads an Accept header at the request header limit within a generous time", async () => {
     const { request } = harness(await migratedStore());
     const accept = `text/html, a${" ".repeat(128 * 1024 - "text/html, ab".length)}b`;
@@ -236,11 +229,9 @@ describe("404", () => {
   });
 
   it.each<[string, string, string, string | undefined, Bytes]>([
-    // Negotiated: the plain variant varies with Accept too.
     ["no Accept", "GET", "/nope", undefined, plain404(VARY)],
     ["a JSON Accept", "GET", "/nope", "application/json", plain404(VARY)],
     ["any type", "HEAD", "/nope", "*/*", { ...plain404(VARY), body: "" }],
-    // Not negotiated: today's bytes.
     ["a POST", "POST", "/nope", BROWSER, plain404()],
     ["ActivityPub", "GET", "/ap/nope", BROWSER, plain404()],
     ["the instance actor", "GET", "/actor/nope", BROWSER, plain404()],
@@ -270,9 +261,6 @@ describe("404", () => {
   });
 });
 
-// Each row's Store fails at the route's first call, so the answer is onError's (the Store was reached), or, for a path
-// no route serves, notFound's (the Store was not).
-// Each is a GET: a name, the path, the Accept and the answer.
 type FailureRow = [string, string, string | undefined, Bytes];
 
 const FAILURES: [string, () => Error, (extra?: Record<string, string>) => Bytes, string][] = [
@@ -294,7 +282,6 @@ describe.for(FAILURES)("%s", ([status, error, document, title]) => {
         const html = await response.text();
         expectPage(html, title);
         expect(html).not.toContain("boom");
-        // The route's own call alone: the page reads nothing.
         expect(failing.calls, path).toHaveLength(1);
       }
     } finally {
@@ -303,7 +290,6 @@ describe.for(FAILURES)("%s", ([status, error, document, title]) => {
   });
 
   it.each<FailureRow>([
-    // Negotiated (a page route): the API's answer, varying with Accept.
     ["no Accept", "/about", undefined, document(VARY)],
     ["a JSON Accept", "/about", "application/json", document(VARY)],
     ["ActivityPub on a profile", "/@alice", "application/activity+json", document(VARY)],
@@ -315,7 +301,6 @@ describe.for(FAILURES)("%s", ([status, error, document, title]) => {
     ],
     ["Unicode whitespace before the type", "/about", "\u00a0text/html, application/json;q=0.5", document(VARY)],
     ["a wildcard of another charset", "/about", "text/*;charset=iso-8859-1, application/json;q=0.5", document(VARY)],
-    // Not negotiated: today's bytes.
     ["an actor outbox", "/ap/users/alice/outbox", BROWSER, document()],
     ["the instance actor outbox", "/actor/outbox", BROWSER, document()],
     ["an emoji", "/emojis/1", BROWSER, document()],
@@ -372,8 +357,6 @@ describe("500", () => {
   });
 });
 
-// The admin API (its own JSON errors, admin.onError) is no page, under any Accept, and the env's maintenance never
-// gates it.
 describe("the admin API", () => {
   it.each<[string, () => Error, Bytes]>([
     [
@@ -401,7 +384,6 @@ describe("the admin API", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const { as } = adminHarness(storeWith(store, { capacity: () => Promise.reject(error()) }), team);
-      // Authenticated: the same request reaches its handler, the one Store call that fails.
       expect((await as(adminClaims(), "/admin/version", { headers: { accept: BROWSER } })).status).toBe(200);
       const response = await as(adminClaims(), "/admin/capacity", { headers: { accept: BROWSER } });
       expect(await bytesOf(response)).toEqual(expected);
@@ -419,7 +401,6 @@ describe("the admin API", () => {
     expect(await bytesOf(response)).toEqual({
       status: 200,
       headers: { "content-type": "application/json", ...NOSNIFF },
-      // The handler's own answer, the Store's version as it reports it.
       body: JSON.stringify({ worker: { build: BUILD }, store: await store.version(BUILD) }),
     });
   });
@@ -441,7 +422,6 @@ describe("the env’s maintenance", () => {
     } else {
       expect(await bytesOf(response)).toEqual(expected);
     }
-    // The gate answered: no route ran.
     expect(failing.calls).toEqual([]);
   });
 });

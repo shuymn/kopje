@@ -35,18 +35,14 @@ import {
   type User,
 } from "./status-helpers";
 
-// Conversations through the API (domain/conversations.ts, mastodon/conversations.ts), as Mastodon 4.5 has them: the
-// rows the write paths make (AccountConversation.add_status), what deletes and blocks take away
-// (AccountConversation.remove_status, AfterBlockService), the list with its pages, and read, unread and delete.
+// Conversations through the API as Mastodon 4.5 has them (AccountConversation.add_status, .remove_status,
+// AfterBlockService).
 
 const add = writeOperation<{ owner: string; id: string }, void>((db, { owner, id }) =>
   addToConversation(db, owner, id),
 );
 
-// The local accounts accept private mentions from anyone. Mastodon's default policy filters a direct status from an
-// account the recipient does not follow that answers none of theirs, and a filtered mention adds nothing to the
-// recipient's conversations until its request is accepted (test/notification-policy.test.ts); these tests are about
-// the conversations such statuses make.
+// Mastodon's default policy filters such direct statuses (test/notification-policy.test.ts); these tests need them.
 async function acceptPrivateMentions(store: ApiHarness["store"]): Promise<void> {
   await sql(
     store,
@@ -66,8 +62,6 @@ async function setup(): Promise<Setup> {
   return t;
 }
 
-// A direct status of a remote account to `to`, stored with its parent (a status stored, or a uri only) and added to the
-// recipient's conversation as a notified mention adds it.
 async function remoteDirect(
   h: ApiHarness,
   author: string,
@@ -101,7 +95,6 @@ async function list(h: ApiHarness, user: User, query = ""): Promise<Conversation
   return body;
 }
 
-// Each conversation as [accounts, last status, unread].
 async function summary(h: ApiHarness, user: User): Promise<[string[], string | null, boolean][]> {
   return (await list(h, user)).map((c) => [c.accounts.map((a) => a.id), c.last_status?.id ?? null, c.unread]);
 }
@@ -128,10 +121,8 @@ describe("conversations", () => {
     expect(Object.keys(mine ?? {})).toEqual(["id", "unread", "accounts", "last_status"]);
     expect(mine).toMatchObject({ id: expect.stringMatching(/^\d+$/), unread: false, accounts: [{ id: bob.id }] });
     expect(mine?.last_status).toMatchObject({ id: first.id, visibility: "direct" });
-    // The recipient's is unread, and names the author.
     expect(await summary(h, bob)).toEqual([[[alice.id], first.id, true]]);
 
-    // A reply in the thread: the same conversations, now ending with it; the author's own status reads it.
     const reply = await direct(h, bob, "@alice hi", first.id);
     expect(await summary(h, bob)).toEqual([[[alice.id], reply.id, false]]);
     expect(await summary(h, alice)).toEqual([[[bob.id], reply.id, true]]);
@@ -156,7 +147,6 @@ describe("conversations", () => {
     expect((await summary(h, carol)).map(([accounts, last]) => [sorted(accounts), last])).toEqual([
       [sorted([alice.id, bob.id]), both.id],
     ]);
-    // A direct status to nobody else lists the owner.
     const alone = await direct(h, carol, "note to self");
     expect((await list(h, carol))[0]).toMatchObject({ accounts: [{ id: carol.id }], last_status: { id: alone.id } });
   });
@@ -195,7 +185,6 @@ describe("conversations", () => {
     const deleted = await send(h, bob, "DELETE", `/api/v1/conversations/${id}`);
     expect([deleted.status, await deleted.json()]).toEqual([200, {}]);
     expect(await list(h, bob)).toEqual([]);
-    // The statuses stay, and a later one makes a new conversation.
     expect(await list(h, alice)).toEqual([mine]);
     const again = await direct(h, alice, "@bob again", mine?.last_status?.id);
     const [renewed] = await list(h, bob);
@@ -209,7 +198,7 @@ describe("conversations", () => {
     const first = await direct(h, alice, "@bob one");
     const second = await direct(h, bob, "@alice two", first.id);
     expect(await send(h, bob, "DELETE", `/api/v1/statuses/${second.id}`).then((r) => r.status)).toBe(200);
-    // Until its job unlinks it, the deleted status is the conversations' last one, shown to nobody (VIS-17).
+    // VIS-17: until its job unlinks it, the deleted status is the last one, shown to nobody.
     expect((await list(h, alice))[0]?.last_status).toBeNull();
     await settle(h.store);
     expect(await summary(h, alice)).toEqual([[[bob.id], first.id, true]]);
@@ -230,7 +219,6 @@ describe("conversations", () => {
     const third = await direct(h, alice, "@bob three", second.id);
     expect(await summary(h, alice)).toEqual([[[bob.id], third.id, false]]);
 
-    // Replies to a status never stored share its thread; a reply to another one does not.
     const erin = await remoteAccount(h.store, "erin");
     const a = await remoteDirect(h, erin, bob.id, { uri: "https://remote.example/objects/never-stored" });
     const b = await remoteDirect(h, erin, bob.id, { uri: "https://remote.example/objects/never-stored" });
@@ -253,7 +241,6 @@ describe("conversations", () => {
   it("keeps each status’s thread when a status above it or its conversation is deleted", async () => {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
-    // A public status and a public reply; Alice writes to Bob under the reply, and to Bob and Carol under the first.
     const p = await post(h, alice, { status: "p", visibility: "public" });
     const q = await post(h, alice, { status: "q", visibility: "public", in_reply_to_id: p.id });
     const d = await direct(h, alice, "@bob d", q.id);
@@ -262,7 +249,6 @@ describe("conversations", () => {
     const pUri = (await sql<{ uri: string }>(h.store, "SELECT uri FROM statuses WHERE id = ?", p.id))[0]?.uri;
     expect((await threads()).map((row) => row.thread)).toEqual([pUri, pUri, pUri, pUri]);
 
-    // Q goes, then Alice's conversation holding D: D keeps its thread, so a reply to it joins G's conversation.
     await send(h, alice, "DELETE", `/api/v1/statuses/${q.id}`);
     await settle(h.store);
     const [withBob] = (await list(h, alice)).filter((c) => c.last_status?.id === d.id);
@@ -314,7 +300,6 @@ describe("conversations", () => {
     await mute(h.store, carol.id, alice.id);
     await direct(h, alice, "@carol hi");
     expect(await list(h, carol)).toEqual([]);
-    // A mute without notifications lets the mention through.
     await sql(h.store, "UPDATE mutes SET hide_notifications = 0");
     const later = await direct(h, alice, "@carol again");
     expect(await summary(h, carol)).toEqual([[[alice.id], later.id, true]]);
@@ -347,12 +332,10 @@ describe("conversations", () => {
     expect(theirs).toMatchObject({ unread: true, last_status: null, accounts: [{ id: alice.id, suspended: true }] });
   });
 
-  // No writer links a boost (addToConversation), so only a restored row names one: as a conversation's stored last
-  // status, or as a link the trigger moves the last status back to (RES-3).
+  // No writer links a boost, so only a restored row names one (RES-3).
   it("presents no boost as a conversation's last status", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
-    // Bob's public quote of his public status, and his boost of the quote: statuses Alice may see.
     const quoted = await post(h, bob, { status: "quoted", visibility: "public" });
     const quoting = await post(h, bob, { status: "quoting", visibility: "public" });
     await acceptQuote(h, quoting.id, quoted.id);
@@ -366,7 +349,6 @@ describe("conversations", () => {
         }),
       );
 
-    // A restored row whose last status is the boost: listed and sent on `direct` with its accounts, and no status.
     const [restored] = await sql<{ id: string }>(
       h.store,
       `INSERT INTO conversations (account_id, thread, participants, last_status_id, unread)
@@ -379,15 +361,12 @@ describe("conversations", () => {
     const listed = await list(h, alice);
     expect(listed).toMatchObject([shownWithout]);
     expect(await streamed(restored!.id)).toEqual(listed[0]);
-    // The same row naming the boost's original presents it, quote and all.
     await sql(h.store, "UPDATE conversations SET last_status_id = ? WHERE id = ?", quoting.id, restored!.id);
     const original = { id: quoting.id, quote: { state: "accepted", quoted_status: { id: quoted.id } } };
     expect(await list(h, alice)).toMatchObject([{ ...shownWithout, last_status: original }]);
     expect(await streamed(restored!.id)).toMatchObject({ ...shownWithout, last_status: original });
     await sql(h.store, "DELETE FROM conversations WHERE id = ?", restored!.id);
 
-    // A restored link to the boost below Bob's direct status: once the direct status goes, the trigger makes the boost
-    // the last status, which is not shown either.
     const message = await direct(h, bob, "@alice hi");
     const [linked] = await list(h, alice);
     expect(linked?.last_status?.id).toBe(message.id);
@@ -405,7 +384,6 @@ describe("conversations", () => {
     const moved = await list(h, alice);
     expect(moved).toMatchObject([{ id: linked!.id, unread: true, accounts: [{ id: bob.id }], last_status: null }]);
     expect(await streamed(linked!.id)).toEqual(moved[0]);
-    // Marking it answers it as the list presents it.
     const read = await send(h, alice, "POST", `/api/v1/conversations/${linked!.id}/read`);
     expect([read.status, await read.json()]).toEqual([200, { ...moved[0], unread: false }]);
   });
@@ -597,8 +575,7 @@ describe("dismissing a long conversation", () => {
       return { read: cursor.rowsRead, written: cursor.rowsWritten };
     });
     expect(await sql(h.store, "SELECT count(*) AS n FROM conversation_statuses")).toEqual([{ n: 0 }]);
-    // A write and a few reads per row: the cascade's own (four) and the trigger's check that its conversation is gone
-    // (one), which spares it the two of working out a last status.
+    // The cascade's four reads and the trigger's one per row.
     expect(measured.read).toBeLessThanOrEqual(5 * 5000 + 10);
     expect(measured.written).toBeLessThanOrEqual(5000 + 10);
   });

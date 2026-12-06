@@ -7,18 +7,12 @@ import { sql } from "./api-helpers";
 import { type PlannedStatement, plannedSql, scansOf, staleStatistics } from "./read-helpers";
 import { community, post } from "./status-helpers";
 
-// featuredOfStatus (featured-tags.ts), which a post or an edit of a status reads twice: the featured hashtags of the
-// status's author among its hashtags, from the author's featured hashtags, each sought among the status's by key.
-
 describe("a status's featured hashtags", () => {
-  // RES-7, with stale statistics: taken while each status has one or two hashtags, then one status grows to 10,000.
-  // The read stays at the author's featured hashtags (MAX_FEATURED_TAGS, the most Kopje's writers keep) whatever the
-  // status holds; unpinned, those statistics walked the status's hashtags.
+  // RES-7.
   it("reads the author's featured hashtags, not the status's, with stale statistics", async () => {
     const h = await community(["alice"]);
     const alice = h.users.alice;
     const { id } = await post(h, alice, { status: "#cats #dogs" });
-    // At the statistics: the author features MAX_FEATURED_TAGS hashtags, and each of 200 statuses has one or two.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)

@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { HEAP_USAGE_FIELDS, measure } from "../bench/store-baseline/measure.mjs";
 
-// The Store baseline bench's measure of a run (bench/store-baseline/measure.mjs, #1610) over recorded CDP replies: the
-// sum of the V8 heap committed, the external memory, cppgc's used bytes and the snapshot's native nodes, its columns
-// found from the snapshot's meta; a reply missing a part fails the run.
+// bench/store-baseline/measure.mjs over recorded CDP replies: the sum of the V8 heap committed, the external memory,
+// cppgc's used bytes and the snapshot's native nodes; a reply missing a part fails the run.
 
 const USAGE = { usedSize: 900, totalSize: 1_000, backingStorageSize: 200, embedderHeapUsedSize: 30 };
 

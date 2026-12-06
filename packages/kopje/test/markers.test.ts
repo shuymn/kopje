@@ -6,8 +6,7 @@ import { NOW } from "./app-helpers";
 import { appToken, scopedToken } from "./read-helpers";
 import { act, community, getJson, type User } from "./status-helpers";
 
-// Timeline markers through the API (domain/markers.ts, mastodon/markers.ts), as Mastodon 4.5 has them: what an update
-// changes and counts, what it refuses, and what a read shows.
+// As Mastodon 4.5 has them.
 
 const AT = new Date(NOW).toISOString();
 
@@ -28,7 +27,6 @@ describe("markers", () => {
       status: 200,
       body: { home: { last_read_id: "0", version: 0, updated_at: AT } },
     });
-    // An existing marker is left as it is.
     await save(h, alice, { notifications: { last_read_id: "5" } });
     expect((await save(h, alice, { notifications: {} })).body).toEqual({
       notifications: { last_read_id: "5", version: 1, updated_at: AT },
@@ -45,7 +43,6 @@ describe("markers", () => {
 
     h.now.mockReturnValue(NOW + 60_000);
     const later = new Date(NOW + 60_000).toISOString();
-    // A form update of both timelines answers both, home first.
     const response = await h.request(
       "/api/v1/markers",
       bearer(alice.token, form({ "notifications[last_read_id]": "42", "home[last_read_id]": "103206805498034433" })),
@@ -63,7 +60,6 @@ describe("markers", () => {
       notifications: { last_read_id: "42", version: 1, updated_at: later },
     };
     expect(await read(h, alice, "?timeline[]=home&timeline[]=notifications")).toEqual({ status: 200, body: both });
-    // Unknown names are ignored, a single timeline works without [], and nothing asked shows nothing.
     expect(await read(h, alice, "?timeline[]=public&timeline[]=notifications&timeline[]=notifications")).toEqual({
       status: 200,
       body: { notifications: both.notifications },
@@ -79,7 +75,6 @@ describe("markers", () => {
     h.now.mockReturnValue(NOW + 60_000);
     const home = { last_read_id: "7", version: 1, updated_at: AT };
     expect(await save(h, alice, { home: { last_read_id: "7" } })).toEqual({ status: 200, body: { home } });
-    // A timeline named without last_read_id gets its marker, a new one at "0", version 0; other fields are ignored.
     expect(await save(h, alice, { home: { other: "9" }, notifications: { other: "9" } })).toEqual({
       status: 200,
       body: {
@@ -87,7 +82,6 @@ describe("markers", () => {
         notifications: { last_read_id: "0", version: 0, updated_at: new Date(NOW + 60_000).toISOString() },
       },
     });
-    // Sent as anything but an object, or not a marker timeline, it is not named at all.
     expect(await save(h, alice, { home: "8", notifications: ["8"], public: { last_read_id: "8" } })).toEqual({
       status: 200,
       body: {},
@@ -118,7 +112,6 @@ describe("markers", () => {
     expect(await save(h, alice, { home: { last_read_id: "" } })).toEqual(blank);
     expect(await save(h, alice, { home: { last_read_id: null } })).toEqual(blank);
     expect(await save(h, alice, { home: { last_read_id: "6" }, notifications: { last_read_id: " " } })).toEqual(blank);
-    // Kopje's bound, counted in characters.
     expect(await save(h, alice, { notifications: { last_read_id: "𝒜".repeat(MAX_LAST_READ_ID) } })).toMatchObject({
       status: 200,
     });
@@ -131,8 +124,7 @@ describe("markers", () => {
     });
   });
 
-  // The column's CHECK counts as SQLite's length() does, up to the first U+0000, so a value that starts with one is
-  // refused before the write; Mastodon reads it as a bigint, 0 (docs/mastodon-deviations.md).
+  // SQLite's length() stops at U+0000; Mastodon reads such a value as bigint 0 (docs/mastodon-deviations.md).
   it("refuses a last_read_id that starts with a NUL with 422, and keeps one with a NUL after its start", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;

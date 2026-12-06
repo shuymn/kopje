@@ -13,8 +13,7 @@ import { boundFillers } from "./json-bound-helpers";
 import { block, community, follow, getJson, post, remoteAccount, type User } from "./status-helpers";
 import { recordingSql } from "./status-row-fixtures";
 
-// An account's feature_approval (#1589 PR 2, design §6 2-T1 to 2-T3): the policy's halves from the row and the answer
-// to the viewer (audience.ts featureApprovalSql, read per chunk by featureApprovalReads), on every account answer.
+// An account's feature_approval (audience.ts featureApprovalSql) on every account answer.
 
 type Approval = { automatic: string[]; manual: string[]; current_user: string };
 
@@ -25,8 +24,6 @@ const set = (h: ApiHarness, id: string, columns: string) =>
   sql(h.store, `UPDATE accounts SET ${columns} WHERE id = ?`, id);
 
 describe("feature_approval", () => {
-  // 2-T1. Fails if the account itself is answered before the discoverability test: the account that is not
-  // discoverable would read automatic to itself.
   it("answers a local account's policy in Mastodon's order", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -48,8 +45,6 @@ describe("feature_approval", () => {
     expect(await approval(h, alice.id, bob)).toEqual({ automatic: [], manual: [], current_user: "denied" });
   });
 
-  // 2-T2. Fails if the reads drop the override (the blocked and suspended accounts read automatic, the blocking
-  // remote one missing), or gate the policy on mayFeatureSql (the remote account reads denied).
   it("denies across a block either way and for an unavailable account, and answers a remote account missing", async () => {
     const h = await community(["alice", "bob", "carol", "dave"]);
     const { alice, bob, carol, dave } = h.users;
@@ -77,7 +72,6 @@ describe("feature_approval", () => {
     for (let n = ids.length; n < 2 * ANSWER_CHUNK + 1; n++) {
       ids.push(await remoteAccount(h.store, `r${n}`));
     }
-    // A remote account moved to the last: its target is answered with it, in the first chunk's statement.
     await sql(h.store, "UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", ids.at(-1)!, ids[1]!);
     const { counted, moved } = await runInDurableObject(h.store, (_instance, state) => {
       const { sql: recording, reads } = recordingSql(state.storage.sql);
@@ -91,7 +85,6 @@ describe("feature_approval", () => {
     expect(moved).toBe("missing");
   });
 
-  // 2-T3. Fails if a caller presents its accounts for no viewer (viewerId null): bob's answers read denied.
   it("is answered to the viewer on a status's account and a notification's, grouped or not", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -117,24 +110,20 @@ describe("feature_approval", () => {
       bob.token,
     );
     expect(grouped.body.accounts.map((account) => account.feature_approval.current_user)).toEqual(["automatic"]);
-    // Followed, alice's own credential account answers itself.
     await follow(h, bob, alice.id);
     const own = await getJson<{ feature_approval: Approval }>(h, "/api/v1/accounts/verify_credentials", alice.token);
     expect(own.body.feature_approval.current_user).toBe("automatic");
   });
 });
 
-// 4-T1: a remote account's canFeature (#1589 PR 4, D23), read from its actor document as Mastodon's
-// InteractionPolicyParser reads it (federation/remote-actor.ts featurePolicyOf, remote-actors.ts remoteFeaturePolicy),
-// stored in accounts.feature_policy, and presented with the viewer's answer (audience.ts featureApprovalSql).
+// A remote account's canFeature, read as Mastodon's InteractionPolicyParser reads it (federation/remote-actor.ts
+// featurePolicyOf).
 describe("a remote account's feature policy", () => {
   const AS_PUBLIC = "https://www.w3.org/ns/activitystreams#Public";
   const F = { unsupported_policy: 1, public: 2, followers: 4, following: 8, disabled: 16 } as const;
   const automatic = (flags: number) => flags << 16;
   let n = 0;
 
-  // An actor whose document states `canFeature` (none when undefined), stored by its Follow of dave and followed by
-  // alice: its policy as stored.
   async function stored(t: Setup, canFeature: unknown, name = `p${++n}`, extra: Record<string, unknown> = {}) {
     const uri = `https://mastodon.example/users/${name}`;
     const self = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll("$self", uri)) as unknown;
@@ -150,12 +139,6 @@ describe("a remote account's feature policy", () => {
     return { actor, id, policy: row!.policy };
   }
 
-  // Each fails with its rule removed from remoteFeaturePolicy or featurePolicyOf: a public spelling not matched (the
-  // first three), the `||` read as an or of all three (the fourth: Public would be deleted too, no unsupported_policy),
-  // the followers or following match, the leftover rule, the disabled rule, a half cut at 32 entries (the 33rd's public
-  // or followers would be lost; Mastodon 4.7.5 gives these rows' flags), an object half read as one entry ({} would add
-  // unsupported_policy), or an unreadable collection read as one that matches nothing (unsupported_policy would be
-  // added).
   it("reads canFeature's halves as Mastodon's InteractionPolicyParser does", async () => {
     const t = await setup();
     const followers = "$self/followers";
@@ -195,11 +178,8 @@ describe("a remote account's feature policy", () => {
     ] as const) {
       expect((await stored(t, canFeature)).policy, name).toBe(expected);
     }
-    // A followers collection Kopje cannot read as Mastodon stores it (UNREADABLE): from it on, a string adds nothing
-    // but public and the account itself, so no unsupported_policy and no following. A value that is not a string is
-    // left over whatever Mastodon stores (Mastodon 4.7.5 gives unsupported_policy in both halves for the second
-    // policy), so it still adds unsupported_policy, and the account itself beside it is not `disabled`; fails if a
-    // value that is not a string past the collection adds nothing.
+    // From an unreadable followers collection on, a string adds nothing but public and the account itself; a value that
+    // is not a string still adds unsupported_policy (Mastodon 4.7.5 gives it in both halves).
     const unreadable = { followers: "https://mastodon.example/users/u/followers\uFFFD" };
     const policy = { automaticApproval: [AS_PUBLIC, "https://other.example/x", following], manualApproval: ["$self"] };
     expect((await stored(t, policy, "u", unreadable)).policy).toBe(automatic(F.public) | F.disabled);
@@ -209,9 +189,7 @@ describe("a remote account's feature policy", () => {
     );
   });
 
-  // RES-2: a half is read whole (policyHalf, subpolicyReader), its entries bounded by MAX_JSON_NODES, so an actor
-  // document at DOCUMENT_BODY_LIMIT bytes and MAX_JSON_NODES values whose automatic half is all distinct strings ending
-  // with as:Public is stored with Mastodon's flags within a generous time. Fails if the half is cut (public is lost).
+  // RES-2: a half is read whole, its entries bounded by MAX_JSON_NODES.
   it("reads a half filling the document bounds within a generous time (#1774)", async () => {
     const t = await setup();
     const actor = await mastodonActor(t.web, "bound");
@@ -232,9 +210,6 @@ describe("a remote account's feature policy", () => {
     ]);
   });
 
-  // The stored policy is read again by every store of the document (the actor's Update embedding it, here), with the
-  // collections the stored document names, and kept by an input from an earlier build that read none (featurePolicy
-  // undefined). Fails if an undefined policy is stored as 0, or if a store leaves the policy as it was.
   it("is set by every store of the actor's document, and kept when the input carries none", async () => {
     const t = await setup();
     const { actor, id } = await stored(t, { automaticApproval: [AS_PUBLIC] }, "keep");
@@ -274,11 +249,6 @@ describe("a remote account's feature policy", () => {
     expect(await policy()).toBe(0);
   });
 
-  // feature_approval of a remote account: its halves' keys in Mastodon's order, and current_user by the viewer: alice
-  // follows each actor, and each actor follows dave (stored()). missing and unknown are not overridden without a block,
-  // and every answer reads denied across one. Fails if the policy is gated on mayFeatureSql (missing and unknown read
-  // denied), if the followers or following test reads the other direction (alice and dave swap), or if the override
-  // is dropped (the blocked answers read their policy's).
   it("presents the stored policy's keys and its answer to the viewer", async () => {
     const t = await setup();
     const answer = async (id: string, as: "alice" | "dave") =>
@@ -311,7 +281,6 @@ describe("a remote account's feature policy", () => {
       "followers",
       "following",
     ]);
-    // The whole stored bound (FEATURE_POLICY_MAX): every flag of both halves, presented as keys.
     await sql(t.store, "UPDATE accounts SET feature_policy = ? WHERE id = ?", 0xffff_ffff, every.id);
     const keys = ["unsupported_policy", "public", "followers", "following", "disabled"];
     expect(await answer(every.id, "alice")).toEqual({ automatic: keys, manual: keys, current_user: "automatic" });

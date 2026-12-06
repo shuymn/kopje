@@ -5,7 +5,6 @@
 //                          module, and it stays small (MAINTENANCE_WORKER_LIMIT_KIB gzipped).
 //   maintenance-render.js  src/maintenance-render.ts, which `kopje-admin maintenance-worker` runs on Node to render the
 //                          snapshot with Kopje's own dispatchers.
-// build-package.mjs puts both in dist/; the test suites build them into a cache directory.
 //
 //   node scripts/build-maintenance.mjs [<out dir>]     (default: dist/)
 import { execFileSync } from "node:child_process";

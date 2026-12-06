@@ -1,5 +1,5 @@
 // Checks spec/collection-consent/, the TLA+ specification of a local account's consent to membership in a remote
-// collection (#1589), with tla-ts: every check of checks.json gives its expected outcome
+// collection, with tla-ts: every check of checks.json gives its expected outcome
 // (scripts/collection-consent-plan.mjs lists the kinds), the replay fixtures equal a fresh run, cover each of Kopje's
 // steps and take no model-only one, and each fixture names the replay that runs it. Each calibration variant that
 // changes what the Store does no longer reproduces a fixture checks.json's replay names, so that fixture's replay fails

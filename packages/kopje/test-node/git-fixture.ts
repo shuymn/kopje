@@ -5,14 +5,11 @@ import { join } from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 
-// Temporary git repositories for the suites that drive a real git (build-assets, released-migrations).
-//
-// A hermetic git for every call of a case, the fixture's and the script's under test (which inherits process.env): no
-// inherited GIT_* override (GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, object, template and config variables, as a
-// calling hook may set them) and no user or system configuration (no signing, no hooks). The global configuration is
-// a file inside the suite's temporary directory that only turns off git's automatic gc and maintenance, which can
-// still be writing into a repository when the case removes it (ENOTEMPTY, #1495). Call it once at a suite's top level: it registers the hooks
-// that set up and restore the environment and remove every repository the suite made.
+// Temporary git repositories for suites that drive a real git. Every call of a case, the fixture's and the script's
+// under test, runs a hermetic git: no inherited GIT_* override (as a calling hook may set them) and no user or system
+// configuration. The global configuration only turns off automatic gc and maintenance, which can still be writing into
+// a repository when the case removes it (ENOTEMPTY). Call it once at a suite's top level: it registers the hooks that
+// set up and restore the environment and remove every repository the suite made.
 export function gitFixture(name: string) {
   let home = "";
   let saved: NodeJS.ProcessEnv = {};

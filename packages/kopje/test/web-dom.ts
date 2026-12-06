@@ -21,7 +21,6 @@ function childrenOf(node: Node): Node[] {
   return "childNodes" in node ? node.childNodes : [];
 }
 
-// Every element under `root`, in document order.
 export function elements(root: Node): Element[] {
   const found: Element[] = [];
   const visit = (node: Node) => {
@@ -44,7 +43,6 @@ export function classes(element: Element): string[] {
   return (attr(element, "class") ?? "").split(/\s+/).filter((c) => c !== "");
 }
 
-// Elements by tag name, optionally with a class.
 export function query(root: Node, tag: string, className?: string): Element[] {
   return elements(root).filter((e) => e.tagName === tag && (className === undefined || classes(e).includes(className)));
 }
@@ -61,7 +59,6 @@ export function byId(root: Node, id: string): Element | undefined {
   return elements(root).find((e) => attr(e, "id") === id);
 }
 
-// The nearest ancestor (or the element itself) that passes `test`.
 export function closest(element: Element, test: (e: Element) => boolean): Element | null {
   for (let node: Node | null = element; node !== null && isElement(node); node = node.parentNode as Node | null) {
     if (test(node)) {
@@ -82,7 +79,6 @@ function hiddenFromReaders(element: Element): boolean {
   );
 }
 
-// The text a reader gets: aria-hidden subtrees, scripts and styles left out, whitespace collapsed.
 export function text(node: Node): string {
   const parts: string[] = [];
   const visit = (current: Node) => {
@@ -101,7 +97,6 @@ export function text(node: Node): string {
   return squash(parts.join(""));
 }
 
-// The name content gives: text, the alt of images and the labels of labelled descendants.
 function nameFromContent(node: Node): string {
   const parts: string[] = [];
   for (const child of childrenOf(node)) {
@@ -126,7 +121,6 @@ function nameFromContent(node: Node): string {
 
 const CONTROLS = new Set(["input", "select", "textarea"]);
 
-// The accessible name of an element, as far as these pages need it.
 export function accessibleName(element: Element, document: Document): string {
   const labelledBy = attr(element, "aria-labelledby");
   if (labelledBy !== null) {

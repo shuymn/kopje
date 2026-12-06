@@ -21,12 +21,9 @@ import { act, world } from "./remote-suspension-helpers";
 import { reply, serveNote, startWalk, storedOf, storedRoot, withReplies } from "./reply-walk-helpers";
 import { remoteAccount } from "./status-helpers";
 
-// The families of a jobs round (jobsRound in src/jobs/queue.ts) are separate Store calls and error boundaries: one
-// family's failure stops no other, a Store that refuses (maintenance) ends the round with nothing counted, and a Queue
-// batch runs one round however many nudges it holds (RES-5).
+// RES-5.
 
-// The nine families: the Store call that runs each (two pairs share a call, and so its transaction), the rows that
-// show its state, the work it still has, and a test trigger on a table only it writes in a round.
+// Two pairs share a Store call, and so its transaction.
 const FAMILIES = {
   inbound: {
     call: "inbound",
@@ -70,7 +67,7 @@ const FAMILIES = {
     work: "SELECT 1 FROM collection_jobs",
     fail: ["BEFORE UPDATE ON collection_jobs", "BEFORE DELETE ON collection_jobs"],
   },
-  // Both tables of the family: the held handshakes and the held Rejects (migration 0092_reject_replays).
+  // Migration 0092_reject_replays.
   handshake_replays: {
     call: "handshake_replays",
     state: `SELECT 'h' AS t, follow_id AS key, check_at, attempts FROM handshake_replays
@@ -95,7 +92,6 @@ const FAMILIES = {
 
 type Family = keyof typeof FAMILIES;
 const NAMES = Object.keys(FAMILIES) as Family[];
-// The Store calls of the families, sorted.
 const STORE_CALLS = [
   "runCollectionJobs",
   "runDomainBlockCleanups",
@@ -114,7 +110,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// The family failures jobsRound logs while `run` runs.
 async function failuresOf(run: () => Promise<void>): Promise<unknown[]> {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
@@ -125,14 +120,11 @@ async function failuresOf(run: () => Promise<void>): Promise<unknown[]> {
   }
 }
 
-// Two items of due work in every family, each left as the path that records it leaves it: the admin API's
-// suspensions, the credentials update that unlocks, and the rows the other writers record (their requests finish a
-// small job in the request, so the rows stand in for a job left over).
+// The rows stand in for a job left over: the requests that record them finish a small job themselves.
 async function seeded() {
   const w = await world();
   const store = w.h.store;
   await sql(store, "UPDATE local_accounts SET pubkey = ?", LEGACY.pubkey);
-  // Inbound: two delete jobs of statuses already gone; a batch finishes each.
   await sql(
     store,
     `INSERT INTO inbound_jobs (kind, key, actor_uri, created_at) VALUES
@@ -140,7 +132,6 @@ async function seeded() {
 			('delete', '900000000000000002', 'https://one.example/users/x', ?1)`,
     NOW,
   );
-  // Revocations: two stamps revoked by an actor Kopje does not store; a batch clears each.
   await sql(
     store,
     `INSERT INTO quote_revocations (authorization, actor_uri, revoked_at, pending) VALUES
@@ -148,8 +139,6 @@ async function seeded() {
 			('https://one.example/stamps/2', 'https://one.example/users/y', ?1, 1)`,
     NOW,
   );
-  // Domain block cleanups: alice follows an account of each of two domains, then blocks both (domain/blocks.ts
-  // blockDomain's rows); each cleanup ends her follow with an Undo.
   for (const domain of ["u.example", "v.example"]) {
     const other = await remoteAccount(store, "u", domain);
     await sql(store, "UPDATE accounts SET inbox_url = uri || '/inbox' WHERE id = ?", other);
@@ -175,7 +164,6 @@ async function seeded() {
       NOW,
     );
   }
-  // Notification requests: two dismissed requests of alice's, with nothing left to dismiss.
   for (const name of ["n1", "n2"]) {
     const from = await remoteAccount(store, name, "n.example");
     await sql(
@@ -185,13 +173,10 @@ async function seeded() {
       from,
     );
   }
-  // Local and remote moderation: the admin suspends carol and dan, and two remote accounts.
   const remotes = [await remoteAccount(store, "s1", "s.example"), await remoteAccount(store, "s2", "s.example")];
   for (const id of [w.carol.id, w.dan.id, ...remotes]) {
     expect(await act(w, id, { type: "suspend" })).toMatchObject({ status: 200 });
   }
-  // Collection removals: two jobs of alice's, each of a block's Remove gone since and two staged inboxes; a round
-  // drops one's inboxes and ends it.
   for (const n of [1, 2]) {
     const [job] = await sql<{ id: number }>(
       store,
@@ -206,7 +191,6 @@ async function seeded() {
       n,
     );
   }
-  // Held handshakes: alice's two pending follows of available accounts, each Follow held and due; a step records it.
   for (const name of ["h1", "h2"]) {
     const target = await remoteAccount(store, name, "h.example");
     const [edge] = await sql<{ id: number }>(
@@ -218,7 +202,6 @@ async function seeded() {
     );
     await sql(store, "INSERT INTO handshake_replays (follow_id, check_at) VALUES (?, ?)", edge!.id, NOW);
   }
-  // Held Rejects: alice's Rejects of two available accounts' requests, each held and due after the handshakes.
   for (const name of ["j1", "j2"]) {
     const follower = await remoteAccount(store, name, "j.example");
     await sql(
@@ -230,7 +213,6 @@ async function seeded() {
       NOW,
     );
   }
-  // Unlock: bob, locked, has two pending requests, then unlocks.
   await sql(store, "UPDATE accounts SET locked = 1 WHERE id = ?", w.bob.id);
   for (const name of ["q1", "q2"]) {
     const requester = await remoteAccount(store, name, "q.example");
@@ -270,15 +252,13 @@ function jobsEnv(base: Env, sim: QueueSim): Env {
 }
 
 describe("a family failure (RES-5)", () => {
-  // A RAISE(ABORT) trigger makes one family's Store call throw on its first write; the round still runs every family
-  // outside that call, and its pending and delivery ring come from them.
   it.each(NAMES)(
     "%s failing stops no family outside its Store call",
     async (failing) => {
       const w = await seeded();
       const store = w.h.store;
       const before = await snapshot(store);
-      // Every family has work (so each progress below is the round's).
+      // Every family has work, so each progress below is the round's.
       expect(Object.values(await working(store))).toEqual(NAMES.map(() => true));
       const triggers = FAMILIES[failing].fail.map((_when, i) => `test_fails_${i}`);
       for (const [i, when] of FAMILIES[failing].fail.entries()) {
@@ -301,13 +281,10 @@ describe("a family failure (RES-5)", () => {
           expect(after[name], name).not.toEqual(before[name]);
         }
       }
-      // One jobs message exactly when a family outside the failing call has work left: the failing one counts none.
       const left = await working(store);
       const pending = NAMES.some((name) => FAMILIES[name].call !== call && left[name]);
       expect(kinds(sim, "inbound-jobs")).toEqual(pending ? [JOBS] : []);
-      // The cleanups' Undo or the unlock's Accept was recorded outside the failing call, and rang once.
       expect(kinds(sim, "deliver")).toEqual([DELIVER]);
-      // Without the trigger, the failing family runs in the next round.
       for (const trigger of triggers) {
         await sql(store, `DROP TRIGGER ${trigger}`);
       }
@@ -321,9 +298,8 @@ describe("a family failure (RES-5)", () => {
   );
 });
 
-// The first item of each family as its round takes it, by its key: a test trigger on that item alone fails its batch
-// at its own row's write (each batch writes its row: a cursor, a phase, an end), while the retry state's writes pass.
-// Unlock acceptances keep no retry state: their first request's authorization fails instead (null).
+// Each batch writes its row (a cursor, a phase, an end), while the retry state's writes pass. Unlock acceptances keep
+// no retry state: their first request's authorization fails instead (null).
 const FIRST_ITEMS: Record<Family, { table: string; key: readonly string[]; first: string } | null> = {
   inbound: {
     table: "inbound_jobs",
@@ -369,8 +345,6 @@ const FIRST_ITEMS: Record<Family, { table: string; key: readonly string[]; first
 };
 
 describe("an item failure (RES-5)", () => {
-  // The first item of one family fails; the round records it on the item and runs every other item of every family,
-  // its own family's second item included, with no family failure.
   it.each(NAMES)(
     "%s: its first item failing is recorded on it, and stops no other item",
     async (failing) => {
@@ -412,7 +386,6 @@ describe("an item failure (RES-5)", () => {
       );
       const events = errors.mock.calls.map(([entry]) => entry as { event?: string; family?: string });
       expect(events.filter((entry) => entry.event === FAILED)).toEqual([]);
-      // The item was rolled back and recorded: an attempt on its row, or the unlock's request passed over, pending.
       if (item === null) {
         expect(await row()).toEqual([{ state: "pending" }]);
         expect(events).toContainEqual(expect.objectContaining({ event: "kopje.jobs.step.failed", family: failing }));
@@ -422,7 +395,6 @@ describe("an item failure (RES-5)", () => {
           expect.objectContaining({ event: "kopje.jobs.item.failed", attempts: 1, parked: false }),
         );
       }
-      // Every family progressed, the failing one by its other item.
       const after = await snapshot(store);
       for (const name of NAMES) {
         expect(after[name], name).not.toEqual(before[name]);
@@ -447,7 +419,6 @@ describe("maintenance (RES-5)", () => {
     expect(counting.records.find((record) => record.name === "runInboundJobs")?.error).toBeDefined();
     expect(await snapshot(store)).toEqual(before);
     expect(sim.pending).toEqual([]);
-    // The guarded branch: out of maintenance the same round calls every family and each progresses.
     expect(await store.setMaintenance(w.h.env.CF_VERSION_METADATA.id, false)).toEqual({ maintenance: false });
     counting.calls.length = 0;
     expect(await failuresOf(() => jobsRound(env, deps))).toEqual([]);
@@ -460,8 +431,7 @@ describe("maintenance (RES-5)", () => {
 });
 
 describe("one jobs round per Queue batch", () => {
-  // `n` Follows signed by distinct remote actors, spooled while the Store was held (each replay stores its actor,
-  // whose collections a jobs round reads, so each replay reports pending jobs), and a Store to replay them into.
+  // Each replay stores its actor, whose collections a jobs round reads, so each replay reports pending jobs.
   async function spooled(n: number) {
     const web = new RemoteWeb();
     const held = harness(await heldStore(), {}, undefined, { keygen: fixtureKeyGen, loader: web.loader });
@@ -502,7 +472,6 @@ describe("one jobs round per Queue batch", () => {
     expect(t.rounds()).toBe(1);
     expect(t.counting.calls.filter((name) => STORE_CALLS.includes(name)).toSorted()).toEqual(STORE_CALLS);
     expect(kinds(t.queue, "spool")).toEqual([]);
-    // The round synced COLLECTION_SYNCS_PER_ROUND of the five actors; the rest asks for the next round, once.
     expect(await t.syncs()).toBe(5 - COLLECTION_SYNCS_PER_ROUND);
     expect(kinds(t.queue, "inbound-jobs")).toEqual([JOBS]);
     expect(t.queue.retries).toBe(0);
@@ -517,7 +486,6 @@ describe("one jobs round per Queue batch", () => {
     expect(await t.actors()).toBe(5);
     expect(t.rounds()).toBe(1);
     expect(kinds(t.queue, "spool")).toEqual([]);
-    // Every jobs message was acked; what is left is the round's own, for the syncs left.
     expect(await t.syncs()).toBe(5 - COLLECTION_SYNCS_PER_ROUND);
     expect(kinds(t.queue, "inbound-jobs")).toEqual([JOBS]);
     expect(
@@ -535,7 +503,6 @@ describe("a live Delete while a round holds before its send", () => {
     const note = mastodonNote(bob);
     await t.post(bob, create(bob, note));
     const row = (await statusRow(t.store, note.id))!;
-    // A status whose deletion outlasts the request's batch: more boosts than PURGE_BATCH.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
@@ -550,7 +517,6 @@ describe("a live Delete while a round holds before its send", () => {
 				'2026-10-11T13:00:00.000Z' FROM accounts WHERE domain = 'many.example'`,
       row.id,
     );
-    // The family that reports pending: alice unlocked with more requests than one round accepts.
     await sql(
       t.store,
       `INSERT INTO follows (account_id, target_account_id, state) SELECT id, ?, 'pending' FROM accounts
@@ -579,7 +545,6 @@ describe("a live Delete while a round holds before its send", () => {
     const job = "SELECT done_at FROM inbound_jobs WHERE kind = 'delete' AND key = ?";
     try {
       await reached.promise;
-      // The round committed its families and holds at its send; the live Delete commits and sends its own nudge.
       expect(await sql(t.store, "SELECT 1 FROM local_accounts WHERE accept_requests_after IS NOT NULL")).toHaveLength(
         1,
       );
@@ -592,14 +557,12 @@ describe("a live Delete while a round holds before its send", () => {
       await round;
     }
     expect(kinds(t.queue, "inbound-jobs")).toEqual([JOBS, JOBS]);
-    // The next batch holds both nudges and runs one round, which finishes the Delete's job.
     await t.queue.deliver((batch) => handleQueue(batch, env, deps));
     expect(await sql(t.store, job, row.id)).toEqual([{ done_at: NOW }]);
     expect(await sql(t.store, "SELECT 1 FROM statuses WHERE reblog_of_id = ?", row.id)).toEqual([]);
   }, 60_000);
 });
 
-// A Store whose `failing` calls reject with `error` before they reach it.
 function failingStore(store: StoreStub, failing: readonly string[], error: () => Error): StoreStub {
   return new Proxy(store, {
     get(target, key) {
@@ -611,7 +574,6 @@ function failingStore(store: StoreStub, failing: readonly string[], error: () =>
   });
 }
 
-// `n` quotes by bob of statuses not stored anywhere, due for verification now.
 async function dueQuotes(t: Awaited<ReturnType<typeof setup>>, bobId: string, n: number): Promise<void> {
   await sql(
     t.store,
@@ -635,7 +597,6 @@ describe("Worker isolation of the round", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await followed(t, bob);
-    // Real work in both Worker families: bob's collections (his Follow stored him) and more quotes than one round.
     const syncs = "SELECT account_id, due_at, attempts FROM collection_syncs";
     const before = await sql(t.store, syncs);
     expect(before).toHaveLength(1);
@@ -661,7 +622,6 @@ describe("Worker isolation of the round", () => {
         (family) => expect.objectContaining({ family }) as unknown,
       ),
     );
-    // Collections failed and kept their work; quotes ran a round, and the quote left over asks for the next one.
     expect(await sql(t.store, syncs)).toEqual(before);
     expect(await sql(t.store, claimedQuotes)).toHaveLength(QUOTE_ROUND);
     expect(t.queue.retries).toBe(0);
@@ -670,7 +630,6 @@ describe("Worker isolation of the round", () => {
 });
 
 describe("the replies family (RES-5)", () => {
-  // A walk with one reply to store, a collection sync (bob's Follow stored him) and more quotes than one round.
   async function walking() {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -679,7 +638,7 @@ describe("the replies family (RES-5)", () => {
     const note = mastodonNote(bob);
     const answer = reply(t.web, bob, note.id);
     serveNote(t.web, withReplies(t.web, note, [answer.id]));
-    // Started at the Store's time (the real clock here), not NOW: a walk older than a day is dropped at its claim.
+    // A walk older than a day is dropped at its claim.
     await startWalk(t.store, await storedRoot(t, bob, note), Date.now());
     return { t, answer };
   }
@@ -729,20 +688,14 @@ describe("the replies family (RES-5)", () => {
   }, 60_000);
 });
 
-// The quote verifications and the reply walks run after the collection syncs in a round, so the sync a store of an
-// author of theirs asks for (a new author, or a stale one refetched) is due only for a later round: the family reports
-// work left, and the round sends the jobs message, though its own work is done. An author naming no collection asks
-// for none. Fails if the family drops what its stores asked for (the sync waits for cron).
 describe("a collection sync a later family's store of an author asks for", () => {
   const cases = (["quotes", "replies"] as const).flatMap((family) =>
     (["new", "stale"] as const).flatMap((author) => [true, false].map((listed) => [family, author, listed] as const)),
   );
 
-  // bob, followed, and the work of `family` that stores carol, an author on another server (new, or stored and stale),
-  // whose document names its collections (listed) or none; carol's collection syncs; whether the work is done.
   async function authorWork(family: "quotes" | "replies", author: "new" | "stale", listed: boolean) {
     const t = await setup();
-    // bob names no collection: a walk's refresh of its root may refetch him (the Store's clock is the real one).
+    // A walk's refresh of its root may refetch bob (the Store's clock is the real one).
     const bob = await mastodonActor(t.web, "bob");
     t.web.serve(bob.uri, withoutCollections(bob.document));
     await followed(t, bob);
@@ -774,7 +727,7 @@ describe("a collection sync a later family's store of an author asks for", () =>
       const answer = reply(t.web, carol, note.id);
       serveNote(t.web, withReplies(t.web, note, [], [answer.id]));
       const root = await storedRoot(t, bob, note);
-      // Started at the Store's time (the real clock here), not NOW: a walk older than a day is dropped at its claim.
+      // A walk older than a day is dropped at its claim.
       await startWalk(t.store, root, Date.now());
       done = async () =>
         (await storedOf(t.store, [answer.id])).length === 1 &&
@@ -804,8 +757,7 @@ describe("a collection sync a later family's store of an author asks for", () =>
     60_000,
   );
 
-  // The family's next Store call throws an ordinary error after the call that stored the author committed: the sync
-  // that store asked for is kept at the family's error boundary (FamilyProgress.pending), as its deliveries are.
+  // FamilyProgress.pending.
   it.each([
     ["quotes", "quoteWork"],
     ["replies", "releaseReplyWalk"],
@@ -847,10 +799,6 @@ describe("a collection sync a later family's store of an author asks for", () =>
     60_000,
   );
 
-  // A later stage of the same quote's work whose author answers 410 is settled (its deletion started, actor-gone.ts)
-  // after an earlier stage's store left a sync waiting. The later stage is the Store's next work as a concurrent change
-  // could make it: the author stage of dan, stored, whose URI answers 410. Fails if the earlier stage's pending work
-  // skips the settlement.
   it("settles a 410 author after an earlier stage left a sync waiting", async () => {
     const { t, syncs } = await authorWork("quotes", "new", true);
     const dan = await mastodonActor(t.web, "dan", { origin: OTHER, key: 3 });
@@ -902,7 +850,6 @@ describe("the delivery ring", () => {
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
     expect(await sql(t.store, "SELECT 1 FROM collection_syncs")).toHaveLength(1);
-    // Unlock acceptances of remote requests deliver, and more than a round's are pending.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 25)
@@ -950,7 +897,7 @@ describe("the delivery ring", () => {
 describe("Store refusals and failed stubs within a round (RES-5)", () => {
   it("ends the round at a retryable refusal after an earlier family reported pending, with nothing counted", async () => {
     const t = await setup();
-    // Five inbound jobs: a round's four batches leave one, so the inbound family reports pending.
+    // A round's four batches leave one of five.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5)
@@ -971,7 +918,6 @@ describe("Store refusals and failed stubs within a round (RES-5)", () => {
       ),
     ).toEqual([]);
     expect(await sql(t.store, "SELECT 1 FROM inbound_jobs WHERE done_at IS NULL")).toHaveLength(1);
-    // The refused call is the last: no unlock acceptances, collection syncs or quote verifications.
     expect(counting.calls).toEqual([
       "runInboundJobs",
       "runDomainBlockCleanups",
@@ -983,7 +929,7 @@ describe("Store refusals and failed stubs within a round (RES-5)", () => {
 
   it("gives the family after a failure a newly resolved stub", async () => {
     const t = await setup();
-    // Each resolution is a stub of its own; one whose call failed refuses every later call, as a broken stub does.
+    // One whose call failed refuses every later call, as a broken stub does.
     let resolved = 0;
     const resolve = () => {
       resolved++;

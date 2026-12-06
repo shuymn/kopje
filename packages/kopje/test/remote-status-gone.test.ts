@@ -4,14 +4,12 @@ import { goneAt } from "../src/federation/actor-gone";
 import { createSafeLoader } from "../src/federation/loader";
 import { fetchRemoteStatus } from "../src/federation/remote-status";
 
-// A status's fetch that answers 404 or 410 tells which, and which URL answered it (federation/remote-status.ts
-// FetchedStatus), so a caller can act on a 404 at the status's own URI only (actor-gone.ts goneAt), as Mastodon's
-// FetchRemoteStatusService#fetch_status does (v4.7.5 fetch_remote_status_service.rb:86-98: no redirect followed).
+// A status's fetch that answers 404 or 410 tells which URL answered it, so a caller acts on a 404 at the status's own
+// URI only, as Mastodon's FetchRemoteStatusService#fetch_status (fetch_remote_status_service.rb:86-98).
 
 const STATUS = "https://remote.example/users/bob/statuses/1";
 const MOVED = "https://remote.example/users/bob/statuses/1-moved";
 
-// The safe loader over a server whose answers `routes` gives by URL (404 for any other).
 function loaderOf(routes: Record<string, () => Response>) {
   const fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new Request(input, init).url;

@@ -18,9 +18,7 @@ import {
   splitDump,
 } from "./ops-helpers";
 
-// Annual reports in dumps (docs/dump-format.md "Stored bounds"): a report round-trips with the account it names, an
-// import is held to the CHECKs, foreign key and triggers of 0093_annual_reports (refused with their names), the
-// conversions SQLite's column affinity makes are accepted as the stored type, and a reset leaves no report.
+// Annual reports in dumps (docs/dump-format.md "Stored bounds").
 
 const CREATED = "2026-12-10T01:02:03.004Z";
 const VIEWED = "2026-12-11T05:06:07.008Z";
@@ -60,8 +58,7 @@ async function source() {
 
 const reports = (store: StoreStub) => sql(store, "SELECT * FROM annual_reports ORDER BY account_id, year");
 
-// The dump with the 2026 report's literals replaced by `change` (each column's literal as the dump writes it), and its
-// trailer recomputed for the new body, so a refusal can only come from the row.
+// The trailer is recomputed for the new body, so a refusal can only come from the row.
 function withReport(text: string, change: Partial<Record<Column, string>>): string {
   const line = /^INSERT INTO "annual_reports" \(([^)]*)\) VALUES \((.*),2026,(.*)\);$/m.exec(text);
   if (line === null) {
@@ -83,7 +80,6 @@ function withReport(text: string, change: Partial<Record<Column, string>>): stri
   return `${edited.slice(0, at)}-- kopje-dump-trailer ${JSON.stringify(fixed)}${edited.slice(end)}`;
 }
 
-// The fixture's literals: quoted text without a comma, numbers and NULL.
 function splitLiterals(text: string): string[] {
   return text.match(/'(?:[^']|'')*'|[^,]+/g) ?? [];
 }
@@ -107,7 +103,6 @@ describe("annual reports in dumps", () => {
     ]);
   }, 60_000);
 
-  // Each converted literal stores the source's value, so the import's checksums still match the dump's.
   it("import the conversions affinity makes as the column's type", async () => {
     const { store } = await source();
     const { text } = await dumpViaRpc(store);

@@ -6,13 +6,10 @@ import type { RemoteActorInput } from "../src/domain/remote-actors";
 import { bytesToBase64, RSA_ALGORITHM } from "../src/security/key-wrap";
 import { NOW } from "./app-helpers";
 
-// Remote servers for inbox tests: synthetic, real-shaped actor documents (Mastodon 4.x and Misskey 2024+) served by
-// an in-memory fetch, and activities signed as those servers sign them (draft-cavage, rsa-sha256, Digest). Nothing is
-// fetched from a real server.
+// Synthetic remote servers for inbox tests: real-shaped actor documents served by an in-memory fetch.
 
 export const AP = "application/activity+json";
 
-// A WebFinger answer for `resource` on its domain: `subject`, and the actor `self`.
 export function serveWebFinger(web: RemoteWeb, resource: string, subject: string, self: string): void {
   const host = resource.split("@")[1]!;
   web.serve(
@@ -22,8 +19,7 @@ export function serveWebFinger(web: RemoteWeb, resource: string, subject: string
   );
 }
 
-// The WebFinger answer that confirms an actor document's handle (federation/resolve.ts confirmHandle): its
-// preferredUsername at its host (without its trailing dots, as hostDomain reads it), naming the actor itself, as the actor's own server answers.
+// Its preferredUsername at its host without trailing dots (resolve.ts confirmHandle), naming the actor itself.
 export function serveOwnHandle(web: RemoteWeb, document: Record<string, unknown>): void {
   const { id, preferredUsername } = document;
   if (typeof id === "string" && typeof preferredUsername === "string") {
@@ -35,8 +31,7 @@ export const LOCAL = "https://kopje.test";
 export const MASTODON = "https://mastodon.example";
 export const MISSKEY = "https://misskey.example";
 
-// raw: the body's text or bytes as served, in place of body's JSON (for what JSON.stringify cannot write, such as 1e400
-// or bytes that are not UTF-8).
+// raw: the body as served, for what JSON.stringify cannot write (1e400, bytes that are not UTF-8).
 type Served = {
   status: number;
   body?: unknown;
@@ -46,26 +41,20 @@ type Served = {
   delayMs?: number;
 };
 
-// An in-memory web of remote documents. Unknown URLs answer 404; status 0 is a network failure.
+// Unknown URLs answer 404; status 0 is a network failure.
 export class RemoteWeb {
   readonly served = new Map<string, Served>();
   readonly fetched: string[] = [];
-  // The keyId each fetch was signed with ('unsigned' if none).
   readonly signers: string[] = [];
-  // The key each fetch was signed with, from a draft-cavage Signature or an RFC 9421 Signature-Input ('unsigned' if
-  // neither).
   readonly keyIds: string[] = [];
   // URLs answered only to a fetch signed with the given keyId (403 otherwise), as a followers-only object is.
   readonly signedOnly = new Map<string, string>();
   // URLs that answer 401 to a fetch signed with a draft-cavage Signature alone, and as served to one signed with RFC
   // 9421, as a server requiring RFC 9421 answers.
   readonly rfc9421Only = new Set<string>();
-  // URLs whose next fetch waits at a gate (hold): a deterministic interleaving point, never a timer.
   readonly #held = new Map<string, { reached: () => void; gate: Promise<void>; snapshot: boolean }[]>();
 
-  // The next fetch of `url` not held yet stops before it is answered: `reached` resolves when it arrives, and it is
-  // answered when `release` is called, as served then, or with snapshot as served when the fetch arrived (a document
-  // the remote sent before it changed, delivered late). Each call holds one more fetch, in order.
+  // Holds the next fetch of `url`: answered at `release`, as served then, or with snapshot as served when it arrived.
   hold(url: string, options: { snapshot?: boolean } = {}): { reached: Promise<void>; release: () => void } {
     let reached!: () => void;
     let release!: () => void;
@@ -150,7 +139,6 @@ export class RemoteWeb {
 
 const pairs = new Map<number, Promise<CryptoKeyPair>>();
 
-// RSA key pairs, generated once per test file and shared by index.
 function keyPair(index: number): Promise<CryptoKeyPair> {
   let pair = pairs.get(index);
   if (pair === undefined) {
@@ -331,20 +319,17 @@ export type SignOptions = {
   contentType?: string;
   at?: number;
   headers?: Record<string, string>;
-  // An RFC 9421 signature instead: Fedify's default components, or the given ones (a name, or a name with parameters)
-  // followed by content-digest unless digest is false (Fedify adds it to any signature it makes over a body, so without
-  // it the body goes unsigned). The Content-Digest header is always sent, signed or not.
+  // An RFC 9421 signature instead, with content-digest unless digest is false (Fedify adds it to any signature over
+  // a body, so without it the body goes unsigned).
   rfc9421?: { components?: (string | { value: string; params: Record<string, unknown> })[]; digest?: boolean };
 };
 
-// The init of a POST of `activity` to `path`, signed as `actor` signs (Date at `at`, Digest, Host).
 export async function signedInit(
   actor: TestActor,
   path: string,
   activity: unknown,
   options: SignOptions = {},
 ): Promise<RequestInit> {
-  // A string or bytes are sent as they are (bytes that are not UTF-8 included).
   const body = typeof activity === "string" || activity instanceof Uint8Array ? activity : JSON.stringify(activity);
   const rfc9421 = options.rfc9421;
   // Fedify's signer writes Content-Digest from the body it signs; without one (digest false), it is written here.
@@ -381,14 +366,11 @@ export async function signedInit(
   return { method: "POST", headers: signed.headers, body };
 }
 
-// A test RemoteActorInput's claim, confirmed as WebFinger would confirm it for its actor: the Store stores a new actor
-// only under a confirmed handle (domain/remote-actors.ts acceptedHandle).
+// The Store stores a new actor only under a confirmed handle (domain/remote-actors.ts acceptedHandle).
 export function confirmedAs(username: string, domain: string): Pick<RemoteActorInput, "claim" | "confirmed"> {
   return { claim: { username, domain }, confirmed: { username, domain } };
 }
 
-// What a test's RemoteActorInput leaves at its defaults: a Person with no profile text or images, flags off, no shared
-// inbox, keys or emoji, and an empty document. A fresh object each call.
 export function actorDefaults(): Omit<RemoteActorInput, "uri" | "claim" | "confirmed" | "displayName" | "inboxUrl"> {
   return {
     actorType: "Person",
@@ -412,7 +394,6 @@ export function actorDefaults(): Omit<RemoteActorInput, "uri" | "claim" | "confi
   };
 }
 
-// The answer `post` gives and the `kopje.inbox.refused` lines it logs (processInbox), the console silenced meanwhile.
 export async function loggedRefusals(post: () => Promise<number>): Promise<{ status: number; refused: unknown[][] }> {
   const logs = vi.spyOn(console, "log").mockImplementation(() => {});
   try {

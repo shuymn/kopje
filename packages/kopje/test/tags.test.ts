@@ -99,7 +99,6 @@ describe("tags", () => {
         { day: day(6), uses: "1", accounts: "1" },
       ],
     });
-    // The same for a signed-in viewer, who neither follows nor features it.
     expect((await getJson<Tag>(h, "/api/v1/tags/cats", alice.token)).body).toEqual({
       ...body,
       following: false,
@@ -151,7 +150,6 @@ describe("tags", () => {
     expect((await h.request("/api/v1/tags/cats", bearer("nope"))).status).toBe(401);
   });
 
-  // `count` statuses of alice's tagged #cats with the given visibility, published at `at`, ids from (at << 16) up.
   async function tagged(h: ApiHarness & { users: { alice: User } }, count: number, at: number, visibility = "public") {
     const base = BigInt(at) << 16n;
     await sql(
@@ -180,7 +178,6 @@ describe("tags", () => {
     await tagged(h, 1, NOW + 60_000);
     const before = (await getJson<Tag>(h, "/api/v1/tags/cats")).body;
     expect(before.history[0]).toEqual({ day: day(0), uses: "1", accounts: "1" });
-    // Newer hidden statuses, more of them than any budget would allow.
     let at = NOW + 3_600_000;
     for (const visibility of ["private", "direct", "limited"]) {
       await tagged(h, 4000, at, visibility);
@@ -209,7 +206,6 @@ describe("tags", () => {
   it("reads only the window: older uses of the tag are never read (RES-7)", async () => {
     const measure = async (old: number) => {
       const h = await community(["alice"]);
-      // Old statuses a month back, recent ones an hour into today.
       await tagged(h, old, NOW - 30 * DAY_MS);
       await tagged(h, 100, NOW + 3_600_000);
       return rowsRead(h, getTag, {
@@ -237,7 +233,6 @@ describe("tags", () => {
     const { before, after } = await staleStatistics(h, {
       capture: () => run(),
       grow: async () => {
-        // Older uses of the hashtag, and newer statuses without it.
         await tagged(h, 5000, NOW - 30 * DAY_MS);
         await sql(
           h.store,

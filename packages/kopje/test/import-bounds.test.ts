@@ -8,11 +8,8 @@ import { autoincrementTables } from "../src/platform/store-import";
 import { migratedStore, rejectionOf } from "./helpers";
 import { copyConfig, dumpViaRpc, importViaRpc, seedStore, splitDump } from "./ops-helpers";
 
-// The import's bound of what SQLite keeps (RES-6, docs/dump-format.md): a sqlite_sequence row names one of the
-// schema's AUTOINCREMENT tables, refused with its chunk otherwise. Kopje's own export holds no other, an upgraded
-// Store's neither (SQLite drops and renames a table's counter with it), so a fresh one round-trips; a dump past the
-// bound is crafted or corrupted. The pending apps are not bounded on import: test/dump-import.test.ts restores a Store
-// whose upgrade through 0086 left more than registration keeps.
+// The import's bound of what SQLite keeps (RES-6, docs/dump-format.md): a sqlite_sequence row must name one of the
+// schema's AUTOINCREMENT tables.
 
 const SEQUENCE_LINE = /^INSERT INTO "sqlite_sequence" .*$/m;
 
@@ -22,8 +19,7 @@ async function seeded(): Promise<StoreStub> {
   return store;
 }
 
-// `text` with its trailer's body sealed again over its edited body, as a crafted dump would be: the import's own checks
-// of the body pass, and only the row's refusal stands between it and the Store.
+// Resealed as a crafted dump would be, so only the row's refusal stands between it and the Store.
 async function resealed(text: string): Promise<string> {
   const { body, trailer } = splitDump(text) as { body: string; trailer: DumpTrailer };
   const bytes = new TextEncoder().encode(body);

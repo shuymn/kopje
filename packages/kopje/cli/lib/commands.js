@@ -15,7 +15,6 @@ import {
  * @typedef {import('./client.js').Json} Json
  * @typedef {import('./client.js').DumpCursor} DumpCursor
  * @typedef {import('./client.js').ImportProgress} ImportProgress
- * A dump's saved state (<file>.state.json): before its start was saved, and after.
  * @typedef {{ opId: string, cursor?: undefined, offset?: number, trailerText?: string, tables?: number }} NewDump
  * @typedef {{ opId: string, cursor: DumpCursor, offset: number, trailerText?: string, tables: number }} RunningDump
  * @typedef {NewDump | RunningDump} DumpState
@@ -25,7 +24,6 @@ import {
  */
 
 const MIB = 1024 * 1024;
-// The error a resumed import gives when its saved chunk limits exceed the Store's (see importFromFile).
 const OUTDATED_CHUNKS = "import-chunks-outdated";
 const RETRIES = 5;
 
@@ -59,9 +57,6 @@ function rate(bytes, startedAt, now) {
 }
 
 /**
- * Dumps the Store into a local file. Resumable: <file>.state.json is written before the dump starts, with an op id
- * that makes the start repeatable, and then holds the cursor and the file length after the last complete chunk, so
- * a rerun truncates any partial write and continues from that cursor (or asks the start again by its op id).
  * @param {{ client: AdminClient, io: FileIO, out: Output, path: string, maxBytes?: number | undefined,
  *   leaseSeconds?: number | undefined,
  *   restart?: boolean, now?: () => number, sleep?: ((ms: number) => Promise<void>) | undefined }} options
@@ -169,8 +164,6 @@ export async function dumpToFile({
 }
 
 /**
- * Aborts the remote dump a saved state belongs to: by its cursor, or, when the start never got saved, by asking the
- * start again with the same op id (which returns that dump while it runs) and aborting that.
  * @param {AdminClient} client
  * @param {Output} out
  * @param {DumpState} state
@@ -196,11 +189,7 @@ async function abandonDump(client, out, state, start) {
 }
 
 /**
- * Imports a dump file into an empty Store and verifies it. Resumable: the Store records the last applied chunk and a
- * chain digest; a rerun re-splits the file with the same chunk size, checks the digest up to that chunk, and
- * continues in the phase the import reached. After any failed chunk the progress is read back instead of assuming
- * the chunk was rolled back. A token import is continued with the session credential begin returned, which is kept
- * in <file>.import.json (mode 0600) and never printed.
+ * The session credential of a token import is kept in <file>.import.json (mode 0600) and never printed.
  * @param {{ client: AdminClient, io: FileIO, out: Output, path: string, chunkBytes?: number | undefined,
  *   now?: () => number, sleep?: ((ms: number) => Promise<void>) | undefined,
  *   privateFiles?: boolean }} options
@@ -225,8 +214,7 @@ export async function importFromFile({
   let progress;
   let client = baseClient;
   if (local !== null) {
-    // A started import continues by its id: a token import only with its session (IMPORT_TOKEN no longer applies
-    // once it began), an Access import with Access.
+    // A token import continues only with its session (IMPORT_TOKEN no longer applies once it began).
     if (local.session !== undefined) {
       out.secret?.(local.session);
       client = baseClient.withSession(local.session);
@@ -264,8 +252,8 @@ export async function importFromFile({
         : `import ${progress.id} begun (${file.header.tables.length} tables, ${formatBytes(file.bodyEnd - file.bodyStart)})`,
     );
   }
-  // Chunk boundaries must be the same as in the earlier run for the digests to match. A state file without
-  // chunkStatements comes from a version that split by bytes only.
+  // Chunk boundaries must match the earlier run's for the digests to match; a state file without chunkStatements
+  // split by bytes only.
   const chunks = {
     bytes: local?.chunkBytes ?? requestedChunkBytes ?? IMPORT_CHUNK_BYTES,
     statements: local === null ? IMPORT_CHUNK_STATEMENTS : (local.chunkStatements ?? Infinity),
@@ -273,8 +261,7 @@ export async function importFromFile({
   if (progress.state === "resetting") {
     throw new Error(`import ${progress.id} is being reset; finish it with import-reset ${path} --yes`);
   }
-  // An import begun by an earlier version may have saved chunks larger than the Store now accepts. Its remaining
-  // chunks would all be refused, so start over: an import into an empty Store can always be reset and begun again.
+  // Saved chunks larger than the Store now accepts would all be refused; an import into an empty Store can be reset.
   if (
     progress.state === "receiving" &&
     (chunks.bytes > IMPORT_CHUNK_BYTES || chunks.statements > IMPORT_CHUNK_STATEMENTS)
@@ -319,7 +306,6 @@ export async function importFromFile({
 }
 
 /**
- * A decided import's report, which the Store sends with every verified or failed outcome.
  * @param {import('./client.js').VerifyReport | null} report
  * @param {string} id
  */
@@ -331,8 +317,7 @@ function decided(report, id) {
 }
 
 /**
- * Checks that the file is the dump the Store's import received: the same header and trailer, and with `whole`, the
- * same chunks (count and chain digest), which binds the body as well.
+ * With `whole`, the chunk count and chain digest bind the body as well.
  * @param {{ io: FileIO, path: string, file: import('./format.js').DumpFile, progress: ImportProgress, chunks: ChunkLimits,
  *   whole: boolean }} options
  */
@@ -364,7 +349,6 @@ async function checkIdentity({ io, path, file, progress, chunks, whole }) {
 }
 
 /**
- * Sends the chunks after the Store's last one, checking that the chunks before it match what the Store recorded.
  * @param {{ client: AdminClient, io: FileIO, out: Output, path: string, file: import('./format.js').DumpFile,
  *   progress: ImportProgress, chunks: ChunkLimits, now: () => number, sleep: (ms: number) => Promise<void> }} options
  */
@@ -472,8 +456,7 @@ function escapeRegExp(text) {
 class VerifyError extends Error {}
 
 /**
- * A backup's manifest and media index as the backup writes them (docs/backup.md); verifyBackup checks the fields it
- * relies on before using them.
+ * docs/backup.md.
  * @typedef {{ size: number, sha256: string }} FileDigest
  * @typedef {{ format?: unknown, version?: unknown, id: string,
  *   dump: FileDigest & { key?: unknown, plaintext: FileDigest }, mediaIndex: { plaintext: FileDigest },
@@ -484,12 +467,8 @@ class VerifyError extends Error {}
  */
 
 /**
- * Checks decrypted backup files against their decrypted manifest (docs/backup.md), in order, and stops at the first
- * mismatch: the dump (and the encrypted dump), then the media index, then each original the index marks copied,
- * decrypted under mediaDir at its key (<dir>/originals/<id>). Every index entry is validated before any is used: its
- * source must be exactly originals/<18-digit id>, and a copied entry's object must be named under the media/ prefix of
- * the run that copied it. `problem` is the first mismatch; `missing` lists the originals the dump references that the
- * backup does not hold, so coverage is incomplete.
+ * docs/backup.md. `problem` is the first mismatch; `missing` lists the originals the dump references that the backup
+ * lacks.
  * @param {{ io: FileIO, manifestPath: string, dumpPath?: string | undefined,
  *   encryptedPath?: string | undefined, indexPath?: string | undefined,
  *   mediaDir?: string | undefined }} options

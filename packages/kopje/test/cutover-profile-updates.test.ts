@@ -4,10 +4,7 @@ import { apiHarness, sql } from "./api-helpers";
 import { BUILD } from "./helpers";
 import { ADMIN_AUD, ADMIN_EMAIL, importViaRpc, setAccess } from "./ops-helpers";
 
-// Publication announces the local profiles whose avatar or header `convert --images` changed (docs/cutover.md,
-// "Publication"): one Update(Person) each, as a profile edit sends, recorded in the publishing transaction, so a
-// repeated publication records none. The dumps come from test-node/cutover-global-setup.ts, where both local accounts'
-// images move (alice's avatar and header, Bob's avatar; Bob's upstream default header becomes Kopje's default).
+// Publication announces the local profiles whose images `convert --images` changed (docs/cutover.md, "Publication").
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -67,7 +64,6 @@ describe("publication after a conversion with --images", () => {
     expect(sent.toSorted((a, b) => (a.actor < b.actor ? -1 : 1))).toEqual(
       locals.map((a) => ({ actor: a.uri, type: "Person", icon: image(a.avatar_url), image: image(a.header_url) })),
     );
-    // The new images are Kopje media, and a dropped default header is sent as none.
     expect(locals.every((a) => a.avatar_url?.includes("/media/") === true)).toBe(true);
     expect(locals.map((a) => a.header_url === null)).toEqual([true, false]);
     expect(await sql(h.store, "SELECT name FROM kopje_state WHERE name = 'profile_updates'")).toEqual([]);
@@ -120,7 +116,6 @@ describe("publication during a dump", () => {
     }
     const finished = await h.store.dumpFinish(BUILD, cursor);
     expect(finished).toMatchObject({ ok: true });
-    // The dump still lists the profiles to announce, and the Store has recorded no Update.
     expect(text).toMatch(/^INSERT INTO "kopje_state" \("name","value"\) VALUES \('profile_updates',/m);
 
     expect(await publish()).toMatchObject({ ok: true, profileUpdates: 2 });

@@ -5,9 +5,8 @@ import { type ApiHarness, bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { community, getJson, post, type User } from "./status-helpers";
 
-// GET /api/v1/featured_tags/suggestions as Mastodon 4.7.5's Tag.suggestions_for_account (mastodon#39567): the viewer's
-// newest 1,000 statuses of the last calendar year, the hashtags of the kept originals, those counted more than once.
-// The read beside main's: test/tag-suggestions-plans.test.ts.
+// Mastodon 4.7.5's Tag.suggestions_for_account (mastodon#39567). The read beside main's:
+// test/tag-suggestions-plans.test.ts.
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -19,7 +18,6 @@ async function suggested(h: ApiHarness, user: User): Promise<string[]> {
   return body.map((tag) => tag.name);
 }
 
-// An imported public status of `author` under `id` carrying `names`; `reblogOf` makes it a boost row.
 async function tagged(
   h: ApiHarness,
   author: string,
@@ -53,7 +51,6 @@ describe("featured tag suggestions", () => {
     const { alice } = h.users;
     const since = BigInt(suggestionsSince(NOW));
     expect(since).toBe(at(yearBefore(NOW)));
-    // Each hashtag once in the last day; `old` again before the year, `edge` at its first id, `outside` just before it.
     await tagged(h, alice.id, at(NOW - DAY), ["recent", "old", "edge", "outside"]);
     await tagged(h, alice.id, at(NOW - 2 * DAY), ["recent"]);
     await tagged(h, alice.id, at(NOW - 400 * DAY), ["old"]);
@@ -70,7 +67,7 @@ describe("featured tag suggestions", () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     h.now.mockReturnValue(leap);
-    // At the first id of 2027-02-28T12:34:56.789Z: counted, where a bound of Mar 1 would leave it out.
+    // A bound of Mar 1 would leave it out.
     await tagged(h, alice.id, at(Date.parse("2027-02-28T12:34:56.789Z")), ["edge"]);
     await tagged(h, alice.id, at(leap - DAY), ["edge"]);
     await tagged(h, alice.id, at(Date.parse("2027-02-28T12:34:56.788Z")), ["before"]);
@@ -87,7 +84,7 @@ describe("featured tag suggestions", () => {
     expect(await suggested(h, alice)).toEqual(["kept", "gone"]);
     const deleted = await h.request(`/api/v1/statuses/${gone.id}`, bearer(alice.token, { method: "DELETE" }));
     expect(deleted.status).toBe(200);
-    // Withdrawn, its hashtag rows kept until its job removes it.
+    // Its hashtag rows are kept until its job removes it.
     expect(
       await sql(
         h.store,
@@ -101,7 +98,6 @@ describe("featured tag suggestions", () => {
   it("reads the 1,000 newest statuses of the year, a pending deletion among them, and not the one after", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // 1,000 imported statuses of the last days, `late` on the oldest and the newest of them; then a post.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
@@ -117,12 +113,11 @@ describe("featured tag suggestions", () => {
 			WHERE uri IN ('https://kopje.test/ap/o/w0', 'https://kopje.test/ap/o/w999')`,
     );
     const newest = await post(h, alice, { status: "newest" });
-    // The oldest is the 1,001st.
     expect(await suggested(h, alice)).toEqual([]);
     expect((await h.request(`/api/v1/statuses/${newest.id}`, bearer(alice.token, { method: "DELETE" }))).status).toBe(
       200,
     );
-    // Its place is kept while the deletion is pending (Mastodon's `recent.kept` would read the oldest now).
+    // Mastodon's `recent.kept` would read the oldest now.
     expect(await suggested(h, alice)).toEqual([]);
     await settle(h.store);
     expect(await sql(h.store, "SELECT id FROM statuses WHERE id = ?", newest.id)).toEqual([]);

@@ -16,18 +16,14 @@ import { accountId, AS, DAVE_URI, type Setup, setup } from "./inbox-status-helpe
 import { world } from "./remote-suspension-helpers";
 import { post, remoteAccount, remoteFollows } from "./status-helpers";
 
-// A host's trailing dots (R38, VIS-30, ID-2; docs/mastodon-deviations.md): every domain policy compares a URL's host
-// without the port and without every trailing dot, in the Worker (hostDomain) and in SQL (audience.ts uriHostSql) alike,
-// while the actor id, the inbox and every stored URL keep their bytes. Mastodon's Addressable drops a single dot only.
+// A host's trailing dots (R38, VIS-30, ID-2; docs/mastodon-deviations.md): every domain policy drops the port and
+// every trailing dot, in the Worker (hostDomain) and SQL (uriHostSql); Mastodon's Addressable drops a single dot.
 
 const DOTS = [0, 1, 2, 3] as const;
 const ID = "900000000000000000";
 const dotted = (host: string, dots: number) => `${host}${".".repeat(dots)}`;
 
-// The stored HTTP(S) actor ids the comparison covers, as the URL parser writes them (stored ids are URL hrefs): capitals,
-// an IDN, a subdomain, a port and an explicit default port, each with 0 to 3 trailing dots, and the key each gives.
-// Ids outside that form (userinfo, an IP literal, unparsable bytes an import may hold) are not claimed to agree: the
-// loader never stores one (NET-1), and SQL reads only the scheme, authority and path separators.
+// Ids outside the URL parser's form are not claimed to agree: the loader never stores one (NET-1).
 const CORPUS = DOTS.flatMap((dots) =>
   [
     { written: `https://${dotted("blocked.example", dots)}/users/a`, key: "blocked.example" },
@@ -80,10 +76,7 @@ describe("the host key of an actor id (HD1)", () => {
   });
 });
 
-// RES-2: an inbound actor id, which the inbox gate reads before verification (actorDomainBlocked), may be as long as the
-// body (INBOX_BODY_LIMIT, 1 MiB), its host a run of dots. hostDomain trims the run in one scan
-// (test-node/cutover-convert.test.ts times it alone, where a regex's quadratic case shows); here the real gate answers
-// such a request at the body's cap within a generous time.
+// RES-2: an inbound actor id may be as long as INBOX_BODY_LIMIT, its host a run of dots.
 describe("a host with a run of dots as long as an inbound activity (RES-2)", () => {
   const SIZES = [100_000, INBOX_BODY_LIMIT];
 
@@ -105,9 +98,6 @@ describe("a host with a run of dots as long as an inbound activity (RES-2)", () 
     expect(t.web.fetched).toEqual([]);
   });
 });
-
-// The Worker's gates through the real inbound, search and delivery paths, a suspend block of blocked.example standing
-// or committing while a request is held (RemoteWeb.hold), for the host with 0 to 3 trailing dots (HD2).
 
 const BLOCKED = "blocked.example";
 
@@ -146,9 +136,7 @@ describe.each(DOTS)("a blocked host with %i trailing dots (HD2)", (dots) => {
     expect(await accountId(t.store, bob.uri)).toBeUndefined();
   });
 
-  // The ticket of the inbound request's Store answer serves its first request; the block commits while that request
-  // is held, so the next request, a same-origin redirect's or the RFC 9421 retry of a 401, asks the Store again.
-  // Unblocked, the same answers make the next request (the control): the redirect's target, or the retry.
+  // The block commits while the first request is held, so a redirect or RFC 9421 retry asks the Store again.
   for (const answer of ["redirect", "retry"] as const) {
     for (const blocked of [true, false]) {
       it(`${blocked ? "requests nothing after the block commits" : "goes on unblocked"} during the key fetch, at the ${answer}`, async () => {
@@ -174,9 +162,6 @@ describe.each(DOTS)("a blocked host with %i trailing dots (HD2)", (dots) => {
     }
   }
 
-  // The Store's own gates after the fetch (receiveActivity's actorDomainBlocked, upsertRemoteActor's host check): bob's
-  // document claims a handle on another, unblocked domain, which WebFinger there confirms, so only his id's host is
-  // covered once the block commits during his key fetch. Unblocked, the same answers store him (the control).
   for (const blocked of [true, false]) {
     it(`${blocked ? "stores no actor" : "stores the actor"} whose handle is elsewhere, the block ${blocked ? "committing" : "absent"} during the key fetch`, async () => {
       const t = await setup();
@@ -196,8 +181,6 @@ describe.each(DOTS)("a blocked host with %i trailing dots (HD2)", (dots) => {
     });
   }
 
-  // The send-time check's inbox rule (deliveries.ts inboxCovered): g lives on an unblocked host, so the hosts its
-  // provenance lists are not covered, and only its inbox's host is.
   it("drops content queued to an inbox on the host at the claim, and keeps the inbox as written", async () => {
     const w = await world();
     const g = await remoteAccount(w.h.store, "g", "gateway.example");
@@ -223,7 +206,6 @@ describe("the address of an actor whose host has trailing dots (HD2, HD3)", () =
     sql(t.store, "SELECT uri, username, hex(domain) AS domain FROM accounts WHERE uri = ?", uri);
   const hex = (text: string) =>
     [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, "0").toUpperCase()).join("");
-  // An Update of the actor carrying its document, which a refresh stores as a fetch would (readEmbeddedActor).
   const update = (actor: { uri: string; document: Record<string, unknown> }, n: number) => ({
     "@context": AS,
     id: `${actor.uri}#updates/${n}`,
@@ -248,7 +230,6 @@ describe("the address of an actor whose host has trailing dots (HD2, HD3)", () =
     serveWebFinger(t.web, "acct:ali@social.example", "acct:ali@nice.example", ali.uri);
     serveWebFinger(t.web, "acct:ali@nice.example", "acct:ali@nice.example", ali.uri);
     expect((await resolveUri(t, ali.uri)).body.accounts.map((a) => a.acct)).toEqual(["ali@nice.example"]);
-    // A refresh claims ali@social.example again, which WebFinger answers with the same subject.
     expect(await t.post(ali, follow(ali.uri, 1))).toBe(202);
     expect(await stored(t, ali.uri)).toEqual([{ uri: ali.uri, username: "ali", domain: hex("nice.example") }]);
     await blockDomain(t.store, "social.example");
@@ -257,9 +238,6 @@ describe("the address of an actor whose host has trailing dots (HD2, HD3)", () =
     expect(shown.body.suspended).toBe(true);
   });
 
-  // An earlier converter kept one dot fewer than the id's host had (the old hostDomain), and an import may hold a
-  // domain that is not UTF-8; neither tells WebFinger confirmed it. A refresh whose claim WebFinger does not confirm
-  // keeps the stored bytes (copied in SQL), and one it confirms takes the confirmed domain.
   it("keeps a converted or imported domain until WebFinger confirms the claim, then takes it", async () => {
     const t = await setup();
     const legacyRows = (u: Setup) =>
@@ -284,7 +262,6 @@ describe("the address of an actor whose host has trailing dots (HD2, HD3)", () =
         name,
         `${actor.uri}/inbox`,
       );
-      // The host does not confirm the claim yet.
       t.web.fail(
         `https://h.example/.well-known/webfinger?resource=${encodeURIComponent(`acct:${name}@h.example`)}`,
         404,

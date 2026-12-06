@@ -3,9 +3,7 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
-// The two scripts of an embed (public/assets): embed.js, which the oEmbed HTML loads on the embedding page, frames each
-// embed quote of this instance and sizes the frame to the height the embed page reports; embed-status.js, on the embed
-// page, reports it when asked. Run against stand-ins for the DOM objects they touch.
+// public/assets/embed.js and embed-status.js, run against stand-ins for the DOM objects they touch.
 
 const asset = (name: string) => readFileSync(new URL(`../public/assets/${name}`, import.meta.url), "utf8");
 const EMBED = asset("embed.js");

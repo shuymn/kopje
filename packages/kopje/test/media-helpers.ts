@@ -16,8 +16,6 @@ import { localRgba, type OutputCall, type RgbaControl } from "./images-binding";
 import { animatedWebp } from "./remote-media-fixtures";
 import type { User } from "./status-helpers";
 
-// Media fixtures: base64 fixtures as bytes, multipart uploads, R2 listings, and a codec to stand in for Images.
-
 // Mastodon's answer to a local description past MediaAttachment::MAX_DESCRIPTION_LENGTH, on upload, media update and
 // status edit alike.
 export const DESCRIPTION_TOO_LONG = {
@@ -50,7 +48,6 @@ export function mediaForm(
   return form;
 }
 
-// A multipart form of `parts` in order, repeated names kept.
 export function multipartForm(parts: readonly [string, string | File][]): FormData {
   const form = new FormData();
   for (const [name, value] of parts) {
@@ -85,13 +82,11 @@ export async function uploaded(h: ApiHarness, user: User, form: FormData): Promi
   return response.json();
 }
 
-// Every R2 key in the media bucket under a prefix.
 export async function r2Keys(prefix = ""): Promise<string[]> {
   const listed = await env.MEDIA.list({ prefix });
   return listed.objects.map((object) => object.key).toSorted();
 }
 
-// The served path of a media URL (https://kopje.test/media/...).
 export function pathOf(url: string | null): string {
   if (url === null) {
     throw new Error("no url");
@@ -99,14 +94,9 @@ export function pathOf(url: string | null): string {
   return new URL(url).pathname;
 }
 
-// A codec over the local Images binding (Miniflare's, backed by sharp) with Images' 'rgba' output stood in for
-// (images-binding.ts localRgba, whose output() calls are in `outputs`), that records calls and can be told to
-// misbehave: fail with an Images error code, return given bytes instead of a re-encoding (to inject EXIF), for every
-// call (encodeResult) or per call (encodeResponder, given the call's options, its 0-based index and its input; null
-// falls through to the real binding at once, and a promise answers with its bytes), or rewrite the real binding's output (encodeOutput, given the output, the call's
-// options and its input: Images keeping metadata, as production does); the 'rgba' output by RgbaControl. Given bytes
-// are answered as a copy, since an output is the caller's to strip in place (ImageCodec). Miniflare's binding decodes
-// only the first frame and ignores anim, so an animated output is stood in for through these.
+// A codec over the local Images binding (Miniflare's, backed by sharp) that records calls and can be told to
+// misbehave. Given bytes are answered as a copy, since an output is the caller's to strip in place (ImageCodec);
+// Miniflare's binding decodes only the first frame and ignores anim.
 export class TestCodec implements ImageCodec, RgbaControl {
   failRgba: number | null = null;
   stallRgba: "output" | "read" | null = null;
@@ -159,19 +149,15 @@ export class TestCodec implements ImageCodec, RgbaControl {
     return this.infoCalls + this.encodeCalls.length;
   }
 
-  // The output() calls that reached the binding.
   get outputs(): OutputCall[] {
     return this.stand.outputs;
   }
 }
 
-// Answers `codec`'s encode calls by their order: the i-th call gets answers[i], and null or a call past the list goes
-// through to the local binding (TestCodec encodeResponder).
 export function answerInOrder(codec: TestCodec, answers: readonly (Uint8Array | null)[]): void {
   codec.encodeResponder = (_options, index) => answers[index] ?? null;
 }
 
-// The bytes of every RGBA output `codec` answered, each copied as it came.
 export function recordRgba(codec: TestCodec): Uint8Array[] {
   const seen: Uint8Array[] = [];
   const encode = codec.encode.bind(codec);
@@ -185,9 +171,7 @@ export function recordRgba(codec: TestCodec): Uint8Array[] {
   return seen;
 }
 
-// A TestCodec standing in for Images keeping an animated input's frames: Miniflare's binding decodes one frame only and
-// ignores anim (docs/setup.md checks the real one), so every WebP served file (an encode without `still`) is
-// ANIMATED_WEBP, and previews and other formats go through the local binding.
+// Miniflare's binding decodes one frame only and ignores anim (docs/setup.md checks the real one).
 export function framesKeepingCodec(): TestCodec {
   const codec = new TestCodec();
   codec.encodeResponder = (options) =>
@@ -195,13 +179,11 @@ export function framesKeepingCodec(): TestCodec {
   return codec;
 }
 
-// The colours of shapedFramesCodec's two frames.
 export const FRAME_COLOURS = [
   [255, 0, 0],
   [0, 0, 255],
 ] as const;
 
-// A still WebP of one colour at `size`, made by the local binding.
 async function solidWebp(size: { width: number; height: number }, colour: readonly [number, number, number]) {
   const png = await columnsPng(size.width, size.height, () => colour);
   const output = await env.IMAGES.input(new Blob([png]).stream() as ReadableStream<Uint8Array>).output({
@@ -211,9 +193,7 @@ async function solidWebp(size: { width: number; height: number }, colour: readon
   return new Uint8Array(await new Response(output.image()).arrayBuffer());
 }
 
-// A TestCodec standing in for Images keeping an animated input's frames in the shape it is asked for: every WebP
-// served file (an encode without `still`) is an animation of two frames of FRAME_COLOURS at the size the local binding
-// serves for the same transformation, and previews and other formats go through the local binding. A profile image's role then passes its shape check.
+// Every WebP served file is a two-frame animation, so a profile image's role passes its shape check.
 export function shapedFramesCodec(): TestCodec {
   const codec = new TestCodec();
   codec.encodeResponder = (options, _index, input) =>
@@ -221,8 +201,7 @@ export function shapedFramesCodec(): TestCodec {
   return codec;
 }
 
-// Two frames of FRAME_COLOURS at the size the local binding serves for `options` on `input`, read from a still of it
-// made through its own codec, so the call is not recorded in a TestCodec's `outputs`.
+// Read from a still made through its own codec, so the call is not recorded in a TestCodec's `outputs`.
 async function shapedAnimation(input: Uint8Array, options: EncodeOptions): Promise<Uint8Array> {
   const still = await env.IMAGES.info(
     new Blob([
@@ -278,8 +257,6 @@ export function pngChunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-// An RGB PNG of `width` x `height` whose column x is the colour `colourAt(x)` on every row: an image whose crop or
-// scale shows in its pixels, of any size (the rows are deflated with CompressionStream).
 export async function columnsPng(
   width: number,
   height: number,
@@ -310,7 +287,6 @@ export async function columnsPng(
   ]);
 }
 
-// `png` with a chunk inserted right after IHDR.
 export function pngWithChunk(png: Uint8Array, type: string, payload: string | Uint8Array): Uint8Array {
   const ihdrEnd = 8 + 25;
   const data = typeof payload === "string" ? ascii(payload) : payload;
@@ -333,16 +309,13 @@ export function exifWithTag(tag: number, value: string): Uint8Array {
   return new Uint8Array([...ascii("Exif\0\0"), ...tiff]);
 }
 
-// Moves both clocks to `at`: the Worker's (the harness's `now`) and the Store's.
 export function clocksAt(h: { now: { mockReturnValue(value: number): unknown } }, at: number): void {
   h.now.mockReturnValue(at);
   storeClock(at);
 }
 
-// Runs `run` with the Store's clock (this isolate's Date, which the Store's kernel reads) at `at`: the sweep,
-// reconciliation and every other media operation judge stored media times at the Store's time (#1828 plan section 3,
-// "One media clock"), so a test moves that clock, not only the Worker's. Fake timers already in use keep the clock at
-// `at`; otherwise the real clock is back once `run` settles.
+// The Store's clock is this isolate's Date, by which the sweep, reconciliation and every media operation judge stored
+// media times. Fake timers already in use keep the clock at `at`; otherwise the real clock is back once `run` settles.
 export async function atStoreTime<T>(at: number, run: () => Promise<T>): Promise<T> {
   const faked = vi.isFakeTimers();
   if (!faked) {

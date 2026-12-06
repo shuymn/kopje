@@ -582,7 +582,7 @@ const LIBRARY_ID =
 const ALLOWED: Record<string, { count: number; reason: string }> = {
   'src/domain/search.ts interpolation status === "id" ? "id" : `${status} AS id`': { count: 1, reason: LIBRARY_ID },
   "src/domain/trends.ts interpolation TREND_OBSERVED_MAX": { count: 2, reason: NUMBER },
-  // editMediaSql's proxy_id: whether a snapshot entry's raw id is within SNAPSHOT_KEY_LIMIT bytes (#1560), a number.
+  // editMediaSql's proxy_id: whether a snapshot entry's raw id is within SNAPSHOT_KEY_LIMIT bytes, a number.
   "src/domain/status-bounds.ts interpolation SNAPSHOT_KEY_LIMIT": { count: 1, reason: NUMBER },
   "src/domain/status-presenter.ts interpolation MAX_FILTER_TEXT": {
     count: 1,
@@ -832,7 +832,7 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   "src/domain/remote-actors.ts accounts.uri": { count: 2, reason: IDENTITY },
   "src/domain/inbox.ts statuses.uri": { count: 2, reason: IDENTITY },
   "src/domain/local-emojis.ts accounts.uri": { count: 1, reason: IDENTITY },
-  // completeMedia's URL origin, and ownerUri's: the origin of a completed AV upload's URLs (S6) and of a rebuilt
+  // completeMedia's URL origin, and ownerUri's: the origin of a completed AV upload's URLs and of a rebuilt
   // video's preview URL (recordAvStill), each its uploader's actor uri.
   "src/domain/media.ts accounts.uri": { count: 2, reason: IDENTITY },
   // The poll refresh's reservation: the status to fetch and its author, sent and compared with the document.
@@ -848,7 +848,7 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   "src/domain/reply-walk-reads.ts statuses.uri": { count: 1, reason: IDENTITY },
   // A node's parent (storedPlace) and the root a Store-only step names (storeStep).
   "src/domain/reply-walks.ts statuses.uri": { count: 2, reason: IDENTITY },
-  // A scanned reply recorded or owed by its URI, and a debt's path compared with the walk's nodes (#1607 D12).
+  // A scanned reply recorded or owed by its URI, and a debt's path compared with the walk's nodes.
   "src/domain/reply-walk-debts.ts statuses.uri": { count: 2, reason: IDENTITY },
   // A stored node's author, compared with its fetched document's (storedPlace).
   "src/domain/reply-walks.ts accounts.uri": { count: 1, reason: IDENTITY },

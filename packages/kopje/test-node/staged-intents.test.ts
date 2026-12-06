@@ -2,16 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { guardFixtures, inventoryDiff, ownerOf, parse, sources, type Source } from "./source-scan.js";
 
-// RES-6: an outbound intent still staging (outbound_activities.staged set) is never deleted, so a retraction's staging
-// row (retraction_stagings) needs no foreign key to it: its end is marked when staged is cleared
-// (outbound_activities_staging_ended, migration 0085_retraction_staging). The one delete of an intent,
-// dropSettledActivity, refuses it by its own staged IS NULL, which the runtime tests show: a retraction staging over
-// calls (test/retraction-staging.test.ts, "keeps its intent while every chunk it has written is delivered") and a
-// moderation staging's replaceWaiting (test/admin-suspension.test.ts, "sends the restoration to a non-follower even
-// when the profile is edited before it is staged"). This inventory fails on any other delete, which then needs a
-// witness of its own. An import's reset deletes every row of each dumped table by name (deleteRows in
-// src/platform/store-admin.ts, which names no table here), staged intents included: it replaces the whole Store, so
-// no trigger refuses a staged delete (docs/threat-model.md RES-6) and this inventory stays the guard.
+// RES-6: an outbound intent still staging (outbound_activities.staged set) is never deleted, so retraction_stagings
+// needs no foreign key to it. The one delete of an intent, dropSettledActivity, refuses it by its own staged IS NULL;
+// this inventory fails on any other delete, which then needs a witness of its own. An import's reset (deleteRows in
+// src/platform/store-admin.ts) deletes every row by table name, staged intents included: it replaces the whole
+// Store.
 const SOURCES = sources("src");
 
 const EXPECTED = { "src/domain/deliveries.ts dropSettledActivity": 1 };

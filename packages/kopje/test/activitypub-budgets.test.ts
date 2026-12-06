@@ -7,9 +7,6 @@ import { NOW } from "./app-helpers";
 import { bigStatus } from "./budget-helpers";
 import { community } from "./status-helpers";
 
-// RES-3: an outbox page's activities are within OUTBOX_BYTES, admitted newest first, the page cut there continuing
-// from its last activity (docs/response-inventory.md, "ActivityPub").
-
 describe("outbox pages within their byte bound (RES-3)", () => {
   it("page every status once, each page cut by bytes continuing from its last activity", async () => {
     const h = await community(["alice"]);

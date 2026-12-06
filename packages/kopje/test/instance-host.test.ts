@@ -8,18 +8,13 @@ import { BUILD, completeSetup, migratedStore } from "./helpers";
 import { mastodonActor, RemoteWeb, signedInit } from "./inbox-helpers";
 import { storeWith } from "./setup-helpers";
 
-// WEB-6: once setup has fixed the domain, every route answers only on it. GET and HEAD on another host move to the
-// same path and query on the domain (301); any other method is 421. The health check, the admin API, media and the
-// root answer on any host, and before setup nothing changes. A spooled inbox delivery and a snapshot rescue judge the
-// host too.
+// WEB-6: once setup has fixed the domain, every route answers only on it.
 
-// Hosts the Worker may also answer on: its workers.dev address, another route, the domain with a port.
 const OTHER_HOSTS = ["kopje.example.workers.dev", "other.kopje.test", "kopje.test:8443"] as const;
 
 const AP = { accept: "application/activity+json" };
 
-// Paths of every layer: the Mastodon API, OAuth, federation (setup-gated, self-gated, WebFinger), the public pages,
-// and the web UI. The query keeps its spelling: escapes, repeats and an empty value.
+// The query keeps its spelling: escapes, repeats and an empty value.
 const READS = [
   "/api/v1/instance",
   "/api/v2/instance?x=1",
@@ -44,7 +39,6 @@ const READS = [
   "/setup",
 ];
 
-// Writes of every layer, each with what reaches its route on the instance domain.
 function writes(token: string): [string, string, RequestInit][] {
   const inbox = {
     method: "POST",
@@ -94,7 +88,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
           expect(await response.text(), label).toBe("");
         }
       }
-      // The branch ran: on the domain the same requests reach their routes.
       for (const path of READS) {
         const headers = path.startsWith("/ap/") || path.startsWith("/actor") ? AP : {};
         const response = await at(h, "kopje.test", path, { method, headers });
@@ -107,7 +100,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
     const h = await instance();
     for (const host of OTHER_HOSTS) {
       for (const [method, path, init] of writes(h.token)) {
-        // A form's Origin is the host's own, so the web UI's and OAuth's Origin checks pass and the host is reached.
         const headers = { ...(init.headers as Record<string, string>), origin: `https://${host}` };
         const response = await at(h, host, path, { ...init, method, headers });
         expect(response.status, `${method} ${host}${path}`).toBe(421);
@@ -117,7 +109,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
     }
     expect(await sql(h.store, "SELECT 1 FROM statuses")).toEqual([]);
     expect(h.doorbell).not.toHaveBeenCalled();
-    // The branch ran: on the domain a post is made.
     const [, path, init] = writes(h.token)[0]!;
     expect((await at(h, "kopje.test", path, init)).status).toBe(200);
     expect(await sql(h.store, "SELECT 1 FROM statuses")).toHaveLength(1);
@@ -140,12 +131,10 @@ describe("answering only on the instance domain (WEB-6)", () => {
       const response = await h.send(new Request(`${origin}/api/v1/instance`));
       expect(response.status, origin).toBe(200);
     }
-    // The URL decides; a Host header naming another host changes nothing, either way.
     const other = new Request("https://kopje.test/api/v1/instance", { headers: { host: OTHER_HOSTS[0] } });
     expect((await h.send(other)).status).toBe(200);
     const named = new Request(`https://${OTHER_HOSTS[0]}/api/v1/instance`, { headers: { host: "kopje.test" } });
     expect((await h.send(named)).status).toBe(301);
-    // A port is dropped: the domain is served on 443.
     const ported = await at(h, "kopje.test:8443", "/about?x=%20");
     expect(ported.headers.get("location")).toBe("https://kopje.test/about?x=%20");
   });
@@ -159,7 +148,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
       ["POST", "/settings"],
     ];
     for (const [method, path] of paths) {
-      // The ordinary 404, and the Store is not read for it (on the domain neither).
       expect((await unrouted.request(path, { method })).status, `${method} ${path}`).toBe(404);
     }
     expect(counting.calls).toEqual([]);
@@ -167,7 +155,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
       const health = await at(h, host, "/health");
       expect(health.status, host).toBe(200);
       expect(await health.text(), host).toBe("ok");
-      // Admin authenticates itself (Access or the import token) and answers its own refusal.
       const admin = await at(h, host, "/admin/health", { headers: { accept: "application/json" } });
       expect([301, 421], host).not.toContain(admin.status);
       expect(admin.status, host).toBe(await at(h, "kopje.test", "/admin/health").then((r) => r.status));
@@ -209,14 +196,11 @@ describe("answering only on the instance domain (WEB-6)", () => {
     for (const host of OTHER_HOSTS) {
       expect(await answers(host), host).toEqual(domain.map(([path, status]) => [path, status, null]));
     }
-    // The branch is the setup gate's: federation and sign-in answer 503 on every host.
     expect(domain.filter(([, status]) => status === 503).map(([path]) => path)).toEqual(
       expect.arrayContaining(["/ap/users/alice", "/nodeinfo/2.0", "/@alice", "/login", "/oauth/authorize", "/inbox"]),
     );
   });
 
-  // The Store calls a request makes: one domain read before a route that does not read the domain itself, none
-  // before one that does (federation, the public pages, the web UI and OAuth decide in their own first read).
   it("reads the domain once more only where the route does not read it", async () => {
     const h = await instance();
     const counting = countingStore(h.store);
@@ -236,9 +220,7 @@ describe("answering only on the instance domain (WEB-6)", () => {
     expect(await calls("/ap/users/alice", { headers: AP })).toEqual(["instanceDomain", "localActor"]);
     expect(await calls("/nodeinfo/2.0")).toEqual(["apNodeInfo", "saveSnapshot"]);
     expect(await calls("/about")).toEqual(["webAbout"]);
-    // Without a session: the gate's read, then the sign-in.
     expect(await calls("/settings")).toEqual(["webSite"]);
-    // No Store read at all: the root's redirect, and a CORS preflight, which the CORS middleware answers first.
     expect(await calls("/")).toEqual([]);
     const preflight = { origin: "https://client.test", "access-control-request-method": "POST" };
     expect(await calls("/api/v1/statuses", { method: "OPTIONS", headers: preflight })).toEqual([]);
@@ -259,7 +241,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
       const store = await migratedStore();
       await completeSetup(store);
       await seedLocalAccount(store, "kopje.test", { id: "111111111111111111", username: "alice" });
-      // The env in maintenance spools the delivery as it came, whatever its host.
       const h = harness(store, { MAINTENANCE: "readonly" }, BUILD, federation, undefined, host);
       expect((await h.request("/inbox", await signedInit(bob, "/inbox", follow))).status).toBe(202);
       expect(h.queue.pending).toHaveLength(1);
@@ -289,7 +270,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
     const away = await replay(OTHER_HOSTS[0]);
     expect(away).toMatchObject({ pending: 0, retries: 0, actors: [], follows: [] });
     expect(away.refused).toEqual([[{ event: "kopje.inbox.refused", status: 421, reason: "other-host" }]]);
-    // The branch ran: the same delivery spooled on the domain is applied.
     const domain = await replay("kopje.test");
     expect(domain).toMatchObject({ retries: 0, refused: [] });
     expect(domain.follows).toHaveLength(1);
@@ -299,11 +279,9 @@ describe("answering only on the instance domain (WEB-6)", () => {
     const store = await migratedStore();
     await completeSetup(store);
     await seedLocalAccount(store, "kopje.test", { id: "111111111111111111", username: "alice" });
-    // A healthy request keeps the document, with the domain it was rendered on.
     expect((await harness(store).request("/nodeinfo/2.0")).status).toBe(200);
     const kept = await store.rescueSnapshot(BUILD, "path:/nodeinfo/2.0");
     expect(kept?.domain).toBe("kopje.test");
-    // The Store refuses a Worker of another build, and the rescue answers.
     const rescued = (host: string, init: RequestInit = {}) =>
       harness(store, {}, "0.0.0-other", undefined, undefined, host).request("/nodeinfo/2.0", init);
     const onDomain = await rescued("kopje.test");
@@ -317,7 +295,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
         expect(await response.text(), `${method} ${host}`).toBe("");
       }
     }
-    // A snapshot kept before snapshots recorded their domain is judged by the stored domain, read through config().
     await sql(
       store,
       "UPDATE kopje_state SET value = json_remove(value, '$.domain') WHERE name = 'snapshot:path:/nodeinfo/2.0'",
@@ -331,7 +308,6 @@ describe("answering only on the instance domain (WEB-6)", () => {
       expect(response.status, host).toBe(301);
       expect(response.headers.get("location"), host).toBe("https://kopje.test/nodeinfo/2.0");
     }
-    // Without that domain it is not served: config() fails, or no domain is set.
     const failing = storeWith(store, { config: () => Promise.reject(new Error("config unavailable")) });
     for (const host of ["kopje.test", OTHER_HOSTS[0]]) {
       const response = await harness(failing, {}, "0.0.0-other", undefined, undefined, host).request("/nodeinfo/2.0");

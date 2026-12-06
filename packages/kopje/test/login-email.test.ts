@@ -16,7 +16,6 @@ const SAMPLES = [
   "i̇ris",
   "Äpfel",
   "äpfel",
-  // Every printable ASCII character.
   String.fromCharCode(...Array.from({ length: 95 }, (_, i) => 32 + i)),
   FOLDED_EMAIL,
   ASCII_EMAIL_VARIANT,
@@ -48,7 +47,6 @@ describe("the sign-in’s email rule in code (AUTH-9)", () => {
     for (const { a, b, sqlite, code } of result.same) {
       expect(code, `${a} / ${b}`).toBe(sqlite);
     }
-    // The samples reach both outcomes: an ASCII variant is the same email, a Unicode one another.
     expect(result.same.some(({ a, b, code }) => a !== b && code)).toBe(true);
     expect(sameLoginEmail(ASCII_EMAIL_VARIANT, FOLDED_EMAIL)).toBe(true);
     expect(sameLoginEmail("Kim", "kim")).toBe(false);
@@ -61,10 +59,8 @@ describe("the sign-in’s email rule in code (AUTH-9)", () => {
     for (const email of UNICODE_EMAIL_VARIANTS) {
       expect(adminRefusal(settings(FOLDED_EMAIL), identity(email)), email).toBe("this identity is not the admin");
     }
-    // A stored admin_email with surrounding whitespace is kept, and is another email than its trimmed form.
     expect(settings(` ${FOLDED_EMAIL}`).adminEmail).toBe(` ${FOLDED_EMAIL}`);
     expect(adminRefusal(settings(` ${FOLDED_EMAIL}`), identity(FOLDED_EMAIL))).toBe("this identity is not the admin");
-    // A blank one is unset.
     expect(settings("  ").adminEmail).toBeNull();
     expect(adminRefusal(settings("  "), identity(FOLDED_EMAIL))).toBe("this identity is not the admin");
   });

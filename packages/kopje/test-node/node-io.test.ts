@@ -32,7 +32,6 @@ describe("nodeIO.writeTextAtomic", () => {
 
     expect(await readFile(path, "utf8")).toBe('{"session":"secret"}');
     expect(await mode(path)).toBe(0o600);
-    // The planted file was not used and is left as it was.
     expect(await readFile(`${path}.tmp`, "utf8")).toBe("planted");
     expect((await readdir(dir)).toSorted()).toEqual(["dump.sql.import.json", "dump.sql.import.json.tmp"]);
   });

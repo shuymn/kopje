@@ -9,17 +9,12 @@ import { BUILD } from "./helpers";
 import { LOCAL, MASTODON, mastodonActor, type RemoteWeb, serveWebFinger } from "./inbox-helpers";
 import { ALICE, AS, mastodonNote, setup, type Setup } from "./inbox-status-helpers";
 
-// The Store calls of a resolving search (GET /api/v2/search and GET /api/v1/accounts/search with resolve=true): after
-// the host check's domain read that every API request makes (instanceDomain, WEB-6), one read before any network work
-// (Store.resolutionGate: the token, the domain and the first request's preparation, or a refusal), then the reads whose
-// timing is the guarantee (docs/engineering.md, "How a request talks to the Store"). A URL query reads the URL's
-// revision before its probe (a stored actor's id is resolved as that actor, resolve.ts resolveUrl).
+// WEB-6; docs/engineering.md, "How a request talks to the Store".
 
 const WEBFINGER = `${MASTODON}/.well-known/webfinger?resource=${encodeURIComponent("acct:bob@mastodon.example")}`;
 const INSTANCE_KEY = `${LOCAL}/actor#main-key`;
 
-// The fetches a test holds and the requests it leaves running, released and settled after each test, also when an
-// assertion failed before the test released them (docs/engineering.md, "Tests").
+// Released and settled after each test, also when an assertion failed (docs/engineering.md, "Tests").
 const holds: { release: () => void }[] = [];
 const outstanding: Promise<unknown>[] = [];
 afterEach(async () => {
@@ -38,7 +33,6 @@ function track<T>(request: Promise<T>): Promise<T> {
   return request;
 }
 
-// The app over the counted Store, its fetches through `web`, each DNS check recorded.
 function counted(t: Setup, web: RemoteWeb = t.web, env: Record<string, unknown> = {}) {
   const counting = countingStore(t.store);
   const dns: string[] = [];
@@ -52,12 +46,11 @@ function counted(t: Setup, web: RemoteWeb = t.web, env: Record<string, unknown> 
   const h = harness(counting.stub, env, BUILD, { keygen: fixtureKeyGen, loader }, () => NOW);
   const request = (path: string, token: string = t.tokens.alice) =>
     h.request(path, { headers: { authorization: `Bearer ${token}` } });
-  // The request's own calls: the day's activity stamp is a session write made after the answer (mastodon/activity.ts).
+  // The day's activity stamp is a session write made after the answer (mastodon/activity.ts).
   const calls = () => counting.calls.filter((name) => name !== "noteActivity");
   return { records: counting.records, calls, dns, request };
 }
 
-// bob, his status and his WebFinger, served; the instance key stored unless cold.
 async function world(cold: boolean) {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -74,7 +67,6 @@ async function world(cold: boolean) {
 
 const ADDRESS = encodeURIComponent("bob@mastodon.example");
 
-// The gate's answer among a request's recorded Store calls.
 function gateOf(records: ReturnType<typeof countingStore>["records"]) {
   const gate = records.find((record) => record.name === "resolutionGate");
   expect(gate?.settled).toBe(true);
@@ -92,8 +84,7 @@ describe("Store calls of a resolving search", () => {
       const response = await c.request(`/api/v2/search?resolve=true&q=${encodeURIComponent(note.id)}`);
       expect(response.status).toBe(200);
       expect((await response.json<{ statuses: unknown[] }>()).statuses).toHaveLength(1);
-      // The URL is read as a stored actor's id first, then the author's state; the author's handle is confirmed by
-      // WebFinger, whose policy read follows the spent verdict (NET-1).
+      // NET-1.
       expect(c.calls()).toEqual([
         "instanceDomain",
         "resolutionGate",
@@ -148,7 +139,6 @@ describe("Store calls of a resolving search", () => {
     await blockDomain(t.store, "mastodon.example");
     held.release();
     expect((await response).status).toBe(200);
-    // The guarded branch ran: the revision read after the response carried the block's verdict for the actor's host.
     expect(c.records.find((record) => record.name === "actorState")?.answer).toEqual({
       state: { revision: null, handle: null },
       ticket: { host: "mastodon.example", refused: true },
@@ -160,8 +150,7 @@ describe("Store calls of a resolving search", () => {
 });
 
 describe("a resolving search of an actor naming a JSON-LD context", () => {
-  // The actor is read by its projection (remote-actor.ts actorProjection), which loads no context it names: the search
-  // makes no context-cache call, so no refusal of one can reach it (OPS-8).
+  // OPS-8: remote-actor.ts actorProjection loads no context, so no context-cache refusal can reach the search.
   it("answers the account with no context-cache call", async () => {
     const { t, bob } = await world(false);
     const context = "https://contexts.example/ns.jsonld";
@@ -184,10 +173,7 @@ describe("a resolving search of an actor naming a JSON-LD context", () => {
   });
 });
 
-// SearchService#call (Mastodon 4.7.5, search_service.rb:11-21) for a resolving search (#1706): a limit of 0 answers
-// nothing and resolves nothing; the offset counts only with a type; a URL is answered by its lookup alone, and one
-// whose answer is empty whatever it finds fetches nothing (docs/mastodon-deviations.md, Search); an address is resolved
-// only when accounts are searched.
+// Mastodon 4.7.5's SearchService#call (search_service.rb:11-21); docs/mastodon-deviations.md, Search.
 describe("the limit, offset and type of a resolving search", () => {
   const NOTHING = { accounts: [], statuses: [], hashtags: [], collections: [] };
 
@@ -227,7 +213,6 @@ describe("the limit, offset and type of a resolving search", () => {
     }
     expect(c.calls()).toEqual(Array.from({ length: 3 }, () => ["instanceDomain", "checkCredential"]).flat());
     expect([t.web.fetched, c.dns]).toEqual([[], []]);
-    // The guarded branch: at offset 0 with type=statuses, the same URL is fetched and found.
     const found = await c.request(`/api/v2/search?resolve=true&type=statuses&q=${url}`);
     expect((await found.json<{ statuses: { uri: string }[] }>()).statuses.map((s) => s.uri)).toEqual([note.id]);
     expect(t.web.fetched).toContain(note.id);
@@ -242,7 +227,6 @@ describe("the limit, offset and type of a resolving search", () => {
     }
     expect(c.calls()).toEqual(["instanceDomain", "search", "instanceDomain", "search"]);
     expect([t.web.fetched, c.dns]).toEqual([[], []]);
-    // The guarded branch: with type=accounts, the address is resolved.
     const accounts = await c.request(`/api/v2/search?resolve=true&type=accounts&q=${ADDRESS}`);
     expect((await accounts.json<{ accounts: { acct: string }[] }>()).accounts.map((a) => a.acct)).toEqual([
       "bob@mastodon.example",
@@ -251,10 +235,7 @@ describe("the limit, offset and type of a resolving search", () => {
   });
 });
 
-// #1589's D3: an address a collection route serves on the instance's domain is Kopje's own. The Store answers it
-// (resolvedCollection), deciding by the routes' one parser (platform/collection-address.ts), and the search resolves
-// nothing further, whatever collection it names (none here): the page, over https or http, and the FeaturedCollection,
-// bare, with an extension or with a format in its query.
+// platform/collection-address.ts is the routes' one parser.
 describe("a resolving search for a collection route on the instance's domain", () => {
   it("is answered by the Store's lookup alone, for every address a collection route serves", async () => {
     const { t } = await world(false);
@@ -273,8 +254,7 @@ describe("a resolving search for a collection route on the instance's domain", (
     expect([t.web.fetched, c.dns]).toEqual([[], []]);
   });
 
-  // #1815: a scheme without `//` is no URL query (SearchService#url_query?), so a local collection's id or route spelled
-  // so is answered by the plain search, with no collection, no lookup and no fetch; spelled with `//`, by the lookup.
+  // Mastodon's SearchService#url_query? reads a scheme without `//` as no URL query.
   it("answers a collection's address spelled without // with the plain search", async () => {
     const { t } = await world(false);
     const id = "500000000000000001";
@@ -307,15 +287,14 @@ describe("a resolving search for a collection route on the instance's domain", (
       queries,
     );
     expect([t.web.fetched, c.dns]).toEqual([[], []]);
-    // The guarded branch: written with //, the Store's lookup answers the collection.
     const found = await c.request(`/api/v2/search?resolve=true&q=${encodeURIComponent(`${LOCAL}/collections/${id}`)}`);
     expect((await found.json<{ collections: { id: string }[] }>()).collections.map((x) => x.id)).toEqual([id]);
     expect(c.calls().slice(-2)).toEqual(["instanceDomain", "resolvedCollection"]);
   });
 });
 
-// The decision of #1458: resolution stops before any signer read, DNS check or fetch while the Store does not accept
-// writes or the env's MAINTENANCE is not off, and the search answers as without resolve=true.
+// Resolution stops before any signer read, DNS check or fetch while the Store refuses writes or MAINTENANCE is not
+// off.
 describe("a resolving search refused before any network work", () => {
   const flags = {
     "the Store readonly": (t: Setup) => t.store.setMaintenance(BUILD, true),
@@ -328,7 +307,7 @@ describe("a resolving search refused before any network work", () => {
       }),
   };
 
-  // carol's display name holds the address, so the plain search finds her and resolution would find bob first.
+  // carol's display name holds the address, so the plain search finds her.
   async function refusedWorld() {
     const { t, bob, note } = await world(false);
     await seedAccount(t.store, { username: "carol", displayName: "bob@mastodon.example" });
@@ -364,14 +343,12 @@ describe("a resolving search refused before any network work", () => {
       expect([t.web.fetched, c.dns]).toEqual([[], []]);
     });
 
-    // An instance key that cannot be parsed: a read of it (readInstanceKey, the signer's) throws, so an answer shows
-    // that the refused gate never read it.
+    // A read of an unparsable instance key throws, so an answer shows that the refused gate never read it.
     it(`reads no signer under ${name}: the refusal is decided before the preparation`, async () => {
       const { t, note } = await refusedWorld();
       await sql(t.store, "UPDATE instance_settings SET value = 'not json' WHERE name = 'instance_actor_key'");
       const c = counted(t);
       const path = `/api/v2/search?resolve=true&q=${encodeURIComponent(note.id)}`;
-      // The guarded branch: with writes admitted, the gate reads the key, and the request fails on it.
       expect((await c.request(path)).status).toBe(500);
       await refuse(t);
       expect((await c.request(path)).status).toBe(200);
@@ -383,8 +360,6 @@ describe("a resolving search refused before any network work", () => {
     });
   }
 
-  // The Store comes to refuse writes while the last response is awaited: the final store is refused, and the search
-  // answers as the plain search does, judging the token again at its own time.
   describe("refused while resolving", () => {
     async function heldWorld() {
       const { t, bob, note } = await refusedWorld();
@@ -434,8 +409,6 @@ describe("a resolving search refused before any network work", () => {
       });
     }
 
-    // Only a write refusal falls back: a Store that fails a read while resolving fails the request (503), the plain
-    // search not hiding it, though its own call would succeed.
     it("answers 503 when a read fails transiently while resolving, on a v2 URL query", async () => {
       const { t, note } = await heldWorld();
       const c = countingStore(t.store);
@@ -450,7 +423,6 @@ describe("a resolving search refused before any network work", () => {
         headers: { authorization: `Bearer ${t.tokens.alice}` },
       });
       expect(response.status).toBe(503);
-      // The guarded branch ran: the gate passed, and the URL's read before its probe failed.
       expect(c.calls.filter((name) => name !== "noteActivity")).toEqual(["instanceDomain", "resolutionGate"]);
       expect(t.web.fetched).toEqual([]);
     });
@@ -501,7 +473,7 @@ describe("a resolving search refused before any network work", () => {
     ]);
   });
 
-  // MAINTENANCE=full answers every API request 503 before its handler (app.ts, the maintenance gate).
+  // MAINTENANCE=full answers every API request 503 before its handler (app.ts).
   it("answers the plain search under the env's MAINTENANCE=readonly, with no gate read", async () => {
     const { t, note } = await refusedWorld();
     const c = counted(t, t.web, { MAINTENANCE: "readonly" });

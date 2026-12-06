@@ -1,11 +1,6 @@
-// `kopje-admin cutover-preflight`: finds a legacy instance's resources from its Pages project, and lists what the
-// cutover needs on both sides (docs/cutover-runbook.md, "Before the cutover").
-//
-// It reads a file only: the Pages project as the Cloudflare API returns it (GET .../pages/projects/<name>, saved by the
-// operator; the runbook gives the command). It never calls an API itself. Resources are found from the project's
-// bindings, never guessed by name, so a renamed or upstream-era instance is read as it is. Secret values are never in
-// that answer and never printed; variables are listed by name and type, except DOMAIN, which is public. With
-// --export, the export's migration level and the KEK check come from the converter's loader (DATA-14).
+// `kopje-admin cutover-preflight` (docs/cutover-runbook.md, "Before the cutover"): reads the saved Pages project and
+// never calls an API. Resources come from the project's bindings, never guessed by name. Secret values are never
+// printed; variables are listed by name and type, except DOMAIN. With --export, the KEK check runs (DATA-14).
 
 import { readFileSync } from "node:fs";
 
@@ -27,7 +22,6 @@ function record(value) {
 }
 
 /**
- * The bindings of one deployment environment, by kind.
  * @param {Record<string, unknown>} config
  */
 function bindingsOf(config) {

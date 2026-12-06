@@ -43,23 +43,16 @@ import { accessibleName, attr, closest, one, parseHtml, query, text } from "./we
 import { render } from "./web-fixtures";
 import { countedHarness } from "./web-helpers";
 
-// The profile's Featured tab: /@user/featured shows a local account's featured hashtags and the accounts it endorses,
-// to an anonymous viewer (VIS-4, R28), the endorsements paged both ways by account id.
+// VIS-4, R28.
 
 type Harness = Awaited<ReturnType<typeof community>>;
 
 const SITE: Site = { domain: "kopje.test", documents: { privacyPolicy: false, termsOfService: false } };
 
-// The conservative JSON of one presented account, every column at its bound ("Maxima of presented units" in
-// docs/threat-model.md; test/status-bounds.test.ts, "keeps the conservative JSON of every shape within the ceiling,
-// above every fill").
+// "Maxima of presented units" in docs/threat-model.md (test/status-bounds.test.ts).
 const ACCOUNT_JSON_MAX = 150_022;
 
-// The most one featured hashtag of a page takes, from the bounds of what it presents (featured-tags.ts presentFeatured,
-// web-pages/featured.ts): an id of 18 digits; a name within the list's bound (TAG_NAME_JSON_BYTES as JSON); its tagged
-// URL on the instance origin, a username of USERNAME_LIMIT escaping characters and the stored name percent-encoded (at
-// most 1,024 UTF-8 bytes, 3 bytes each); a count of 16 digits; a date cut to 10 UTF-16 code units, each escaped to 6
-// bytes; and the stored key within the same bound as the name.
+// From the bounds of what featured-tags.ts presentFeatured and web-pages/featured.ts present.
 const FEATURED_TAG_JSON_MAX =
   jsonBytes({
     featured: {
@@ -78,7 +71,7 @@ const NOW_ISO = new Date(NOW).toISOString();
 
 let nextAccount = 700_000_000_000_000_000n;
 
-// A remote account of `domain`, its id; its profile link derives from its actor id.
+// Its profile link derives from its actor id.
 async function remote(h: Harness, username: string, domain = "remote.example", displayName = ""): Promise<string> {
   const id = String(nextAccount++);
   await sql(
@@ -93,7 +86,7 @@ async function remote(h: Harness, username: string, domain = "remote.example", d
   return id;
 }
 
-// `owner` endorses `target`, with the accepted follow an endorsement needs.
+// With the accepted follow an endorsement needs.
 async function endorse(h: Harness, owner: string, target: string) {
   await sql(
     h.store,
@@ -104,7 +97,7 @@ async function endorse(h: Harness, owner: string, target: string) {
   await sql(h.store, "INSERT INTO account_pins (account_id, target_account_id) VALUES (?, ?)", owner, target);
 }
 
-// A featured hashtag row of `owner`, as a writer or an import leaves it.
+// As a writer or an import leaves it.
 async function feature(
   h: Harness,
   owner: string,
@@ -124,8 +117,7 @@ async function feature(
   );
 }
 
-// A remote field link of REMOTE_FIELD_LINK_BYTES, and the first REMOTE_VERIFIED_SHOWN fields linking theirs, names of
-// escaping characters: the fields a remote account's verification times apply to.
+// The fields a remote account's verification times apply to.
 const verifiedHref = (i: number) => `https://x${i}.test/`.padEnd(REMOTE_FIELD_LINK_BYTES, "a");
 const verifiedFields = () =>
   Array.from({ length: REMOTE_VERIFIED_SHOWN }, (_, i) => ({
@@ -134,8 +126,6 @@ const verifiedFields = () =>
     value: `<a href="${verifiedHref(i)}">${verifiedHref(i)}</a>`,
   }));
 
-// What a page shows: its hashtags (name, link, count), its endorsed accounts (each row's profile link), its pager and
-// its empty lines.
 function shown(html: string) {
   const main = one(parseHtml(html), "main");
   const tags = query(main, "ul", "hashtags")[0];
@@ -167,7 +157,6 @@ function readWithin(h: Harness, path: string, answerBytes: number): Promise<Feat
   });
 }
 
-// A walk of the read within `answerBytes`, rendered as the route renders it; each answer within its budget.
 function within(h: Harness, answerBytes: number) {
   return async (path: string) => {
     const url = new URL(path, "https://kopje.test");
@@ -186,13 +175,11 @@ function within(h: Harness, answerBytes: number) {
   };
 }
 
-// The frame a Featured answer reserves (docs/response-inventory.md), stated apart from the read's own.
+// docs/response-inventory.md.
 function frameBytes(site: Site): number {
   return jsonBytes({ status: "ok", account: null, tags: [], accounts: [], paging: LONGEST_PAGING, site });
 }
 
-// Every account the API lists of alice's endorsements to an anonymous client, by its own pages (limit 40) and their
-// next links, an empty page's included.
 async function apiEndorsements(h: Harness, alice: string): Promise<string[]> {
   const ids: string[] = [];
   let path: string | null = `/api/v1/accounts/${alice}/endorsements`;
@@ -208,9 +195,7 @@ async function apiEndorsements(h: Harness, alice: string): Promise<string[]> {
   return ids;
 }
 
-// alice's endorsements, with what each shows: available accounts (local, remote and one that moved) between runs of
-// accounts R28 leaves out, one run longer than two candidate windows (readWindow(40) = 120): remote accounts suspended
-// by the instance, accounts on a domain the instance blocks, and a suspended local account.
+// R28 leaves out runs of accounts, one longer than two candidate windows (readWindow(40) = 120).
 async function world() {
   const h = await community(["alice", "bob", "secretcarol"]);
   const { alice, bob, secretcarol } = h.users;
@@ -255,7 +240,7 @@ async function world() {
   hiddenIds.push(secretcarol.id);
   await hiddenRun(300);
   await shownRun(25);
-  // An account that moved is listed, as the API lists it.
+  // As the API lists it.
   const moved = await remote(h, "movedaway");
   await movedAtCaps(h.store, [moved], 760_000_000_000_000_000n);
   await endorse(h, alice.id, moved);
@@ -266,9 +251,7 @@ async function world() {
   return { h, expected, hiddenIds };
 }
 
-// What `html` names of the accounts no page may show: their names anywhere, their ids anywhere but a pager's links. A
-// pager's cursor is the API's, a candidate's account id: a window cut in a run of left-out accounts continues from
-// its last candidate (docs/visibility.md, "Read bounds"), as the API's Link header does.
+// A pager's cursor is the API's, a candidate's account id (docs/visibility.md, "Read bounds").
 function leaks(html: string, hiddenIds: readonly string[]): string[] {
   const pager = query(one(parseHtml(html), "main"), "nav", "pager").flatMap((nav) =>
     query(nav, "a").map((a) => attr(a, "href") ?? ""),
@@ -290,14 +273,10 @@ describe("the Featured tab’s endorsed accounts (R28)", () => {
     const walked = await walk(viaRoute(h), "/@alice/featured");
     expect(walked.down).toEqual(expected.map((account) => account.href));
     expect(walked.up).toEqual(expected.map((account) => account.href));
-    // The runs of left-out accounts pass more than one window with nothing shown, and each such page links on.
     expect(walked.sizes.join(" ")).toMatch(/\b0 0\b/);
-    // The whole HTML of every page names no left-out account (leaks).
     for (const html of walked.pages) {
       expect(leaks(html, hiddenIds)).toEqual([]);
     }
-    // The API lists the same accounts in the same order to an anonymous client, and the left-out ones are rows of
-    // alice's endorsements (the guarded branch ran).
     expect(await apiEndorsements(h, h.users.alice.id)).toEqual(expected.map((account) => account.id));
     const [rows] = (await sql<{ n: number }>(
       h.store,
@@ -330,9 +309,7 @@ describe("the Featured tab’s endorsed accounts (R28)", () => {
     const walked = await walk(get, "/@alice/featured");
     expect(walked.down).toEqual(expected);
     expect(walked.up).toEqual(expected);
-    // Cut by bytes: pages that link on with fewer than 40.
     expect(walked.sizes.slice(0, -1).some((size) => size > 0 && size < ENDORSEMENTS_PAGE_SIZE)).toBe(true);
-    // The hashtags lead every page.
     for (const html of walked.pages) {
       expect(shown(html).tags.map((tag) => tag.name)).toEqual(["#Cats"]);
     }
@@ -367,9 +344,7 @@ describe("the Featured tab’s hashtags", () => {
   it("shows at most ten, as the API lists them, each linked to the account’s tagged page with the API’s count", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // Twelve rows, as an import may hold (a writer keeps ten): the page shows the first ten by id. Among them a
-    // spelling of a name (its key is the normalized one) and an imported display name that is not a hashtag, whose key
-    // is one (the key is linked).
+    // An import may hold twelve rows; a writer keeps ten.
     const rows = [
       { name: "cafe", display: "Café", count: 1, last: "2026-10-01T00:00:00.000Z" },
       { name: "ab", display: "a-b", count: 0 },
@@ -380,7 +355,7 @@ describe("the Featured tab’s hashtags", () => {
     }
     const html = await (await h.request("/@alice/featured")).text();
     const page = shown(html);
-    // Ten, Mastodon's limit, written out so that a change of MAX_FEATURED_TAGS fails here.
+    // Mastodon's limit, written out so that a change of MAX_FEATURED_TAGS fails here.
     expect(page.tags).toEqual(
       rows.slice(0, 10).map((row) => ({
         name: `#${row.display}`,
@@ -389,7 +364,6 @@ describe("the Featured tab’s hashtags", () => {
       })),
     );
     expect(page.tags.map((tag) => tag.count).slice(0, 3)).toEqual(["1 post", "0 posts", "1,000 posts"]);
-    // The API answers every row, unchanged; the page's counts are its counts.
     const api = await (
       await h.request(`/api/v1/accounts/${alice.id}/featured_tags`)
     ).json<{ name: string; statuses_count: string; url: string; last_status_at: string | null }[]>();
@@ -404,7 +378,6 @@ describe("the Featured tab’s hashtags", () => {
       statuses_count: "1",
       last_status_at: "2026-10-01",
     });
-    // The link opens the page the API's url names.
     expect(page.tags[0]!.href).toBe(new URL(api[0]!.url).pathname);
     expect((await h.request("/@alice/tagged/cafe")).status).toBe(200);
     expect((await h.request("/@alice/tagged/ab")).status).toBe(200);
@@ -419,12 +392,8 @@ describe("the Featured tab’s hashtags", () => {
       content: "<p>a cat post</p>",
       tags: ["cats"],
     });
-    // Per account, its featured rows and, for each, its label and the path of its API url, which the page links and
-    // which answers 200. alice: a written key, a key that needs encoding, one with no post, and two keys
-    // that are not hashtag names: __, the key a writer stores for _\u0301_, and an imported a-b, which no writer stores
-    // and whose page lists the posts with ab, its normalized name, as Mastodon's (#1888). bob: an imported key
-    // under another display name, the same key as alice's (keys are per account, migrations/0016_tags.sql). carol: an
-    // imported key that is a hashtag name under a display name that is not.
+    // _́_'s stored key is __; an imported a-b lists the posts with ab, its normalized name, as Mastodon's. Keys are
+    // per account (migrations/0016_tags.sql).
     const accounts = [
       {
         username: "alice",
@@ -461,7 +430,6 @@ describe("the Featured tab’s hashtags", () => {
       expect(page.tags.map(({ name, href }) => ({ name, href }))).toEqual(
         rows.map((row) => ({ name: `#${row.display}`, href: row.path })),
       );
-      // Each linked path answers 200, an empty list for a hashtag with no post.
       for (const row of rows) {
         expect((await h.request(row.path)).status, row.path).toBe(200);
       }
@@ -469,8 +437,7 @@ describe("the Featured tab’s hashtags", () => {
     expect(await (await h.request("/@alice/tagged/cats")).text()).toContain("a cat post");
   });
 
-  // A URL parser reads /@alice/tagged/. and /@alice/tagged/.. as dot segments (/@alice/tagged/ and /@alice/), so a
-  // featured hashtag of such a key (only an import stores one) has no url of its own: the lists leave it out (#1888).
+  // A URL parser reads /@alice/tagged/. and /@alice/tagged/.. as dot segments; only an import stores such a key.
   it("leaves out an imported key of . or .., from the API and the tab", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -492,9 +459,8 @@ describe("the Featured tab’s hashtags", () => {
     expect(shown(await (await h.request("/@alice/featured")).text()).tags.map((tag) => tag.href)).toEqual(paths);
   });
 
-  // The quota (featuresMost) leaves the exact dot keys out before it counts, so such a row takes no slot; an oversized
-  // or malformed imported key still takes one, as on main. The capped lists pass over them as the stale-statistics read
-  // below shows.
+  // featuresMost leaves the exact dot keys out before it counts; an oversized or malformed imported key still takes a
+  // slot, as on main.
   it("gives an imported key of . or .. no quota slot", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -509,13 +475,11 @@ describe("the Featured tab’s hashtags", () => {
       alice.id,
     );
     const create = (name: string) => h.request("/api/v1/featured_tags", bearer(alice.token, json({ name })));
-    // The tenth is accepted, the eleventh refused (the quota ran).
     expect((await create("tenth")).status).toBe(200);
     expect((await create("eleventh")).status).toBe(422);
   });
 
-  // featuredKeyShownSql compares the stored key with exact TEXT and BLOB literals: `.` followed by NUL passes it and is
-  // refused by listedTagName after the LIMIT.
+  // featuredKeyShownSql compares the stored key with exact TEXT and BLOB literals.
   it("leaves out the exact dot segments, TEXT and BLOB, in SQL as listedFeaturedKey does", async () => {
     const h = await community(["alice"]);
     const keys = [".", "..", "...", " .", ". ", "cats", "․", "．"];
@@ -534,20 +498,17 @@ describe("the Featured tab’s hashtags", () => {
       `SELECT hex(name) AS key, ${featuredKeyShownSql("name")} AS shown FROM featured_tags ORDER BY id`,
     );
     expect(rows).toHaveLength(keys.length + 3);
-    // On every key a list reads, the two agree; the four exact dot segments are the ones left out.
     const listed = rows.filter((row) => listedTagName(row.key) !== null);
     expect(listed.map((row) => [row.key, row.shown === 1])).toEqual(
       listed.map((row) => [row.key, listedFeaturedKey(row.key) !== null]),
     );
     expect(rows.filter((row) => row.shown === 0).map((row) => row.key)).toEqual(["2E", "2E2E", "2E", "2E2E"]);
-    // The NUL-suffixed one passes the SQL and is refused by the list bound.
     expect(rows.filter((row) => listedTagName(row.key) === null).map((row) => [row.key, row.shown])).toEqual([
       ["2E00", 1],
     ]);
   });
 
-  // An imported key past every bound, before a valid one: the dot rule copies no stored key, so the reads and the quota
-  // answer as without it, the oversized row left out by the list's bound.
+  // The dot rule copies no stored key.
   it("reads past an oversized imported key in the lists and the quota", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -574,14 +535,13 @@ describe("the Featured tab as a page", () => {
     const h = await community(["alice"]);
     const doc = parseHtml(await (await h.request("/@alice/featured")).text());
     const main = one(doc, "main");
-    // The sections' headings, above their lists (the follow dialog's title is the dialog's).
+    // The follow dialog's title is the dialog's.
     expect(query(main, "section", "stack").map((section) => text(one(section, "h2")))).toEqual([
       STRINGS.featured.hashtags,
       STRINGS.featured.accounts,
     ]);
     expect(query(main, "p", "muted").map(text)).toEqual([STRINGS.featured.noHashtags, STRINGS.featured.noAccounts]);
-    // No other text than the profile card's, the tabs', the headings and the empty lines (and the closed follow
-    // dialog's): no pager, no sentence.
+    // Besides the closed follow dialog's.
     expect(query(main, "nav", "pager")).toEqual([]);
     expect(
       query(main, "p")
@@ -598,7 +558,6 @@ describe("the Featured tab as a page", () => {
       ["/@alice/featured", "Featured", "page"],
     ]);
     expect(text(one(doc, "h1"))).toBe("alice");
-    // An empty page past the last shows only its pager, back to the accounts above it.
     const bob = await remote(h, "bob");
     await endorse(h, h.users.alice.id, bob);
     expect(shown(await (await h.request(`/@alice/featured?max_id=${bob}`)).text())).toEqual({
@@ -639,7 +598,6 @@ describe("the Featured tab as a page", () => {
         "default-src 'none'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
       );
     }
-    // HTML for an ActivityPub client too.
     const ap = await h.request("/@alice/featured", { headers: { accept: "application/activity+json" } });
     expect([ap.status, ap.headers.get("content-type")]).toEqual([200, "text/html; charset=UTF-8"]);
   });
@@ -648,7 +606,7 @@ describe("the Featured tab as a page", () => {
     const h = await community(["alice", "bob"]);
     await remote(h, "carol");
     const missing = await (await h.request("/@nobody")).text();
-    // Where Mastodon serves its web app's shell, the same 404 with `noindex` (test/web-robots.test.ts).
+    // Where Mastodon serves its web app's shell (test/web-robots.test.ts).
     const missingShell = await (await h.request("/@nobody@kopje.test")).text();
     for (const [path, bytes] of [
       ["/@nobody/featured", missing],
@@ -659,7 +617,6 @@ describe("the Featured tab as a page", () => {
       const response = await h.request(path);
       expect([path, response.status, await response.text()]).toEqual([path, 404, bytes]);
     }
-    // The guarded branch: the same shapes of a served account answer.
     expect((await h.request("/@alice@kopje.test/featured")).status).toBe(200);
     expect((await h.request("/@ALICE/featured")).status).toBe(200);
     await sql(
@@ -698,27 +655,15 @@ describe("the Featured tab as a page", () => {
 });
 
 describe("the Featured tab at its maxima (RES-3)", () => {
-  // The ceiling: the frame, the account, MAX_FEATURED_TAGS hashtags and one endorsed account, each at its maximum
-  // (ACCOUNT_JSON_MAX, FEATURED_TAG_JSON_MAX), fit WEB_PAGE_BYTES (docs/response-inventory.md), so strict admission
-  // never leaves a page without an account.
+  // docs/response-inventory.md: strict admission never leaves a page without an account.
   it("fits ten hashtags and an account at their maxima beside the account", () => {
     expect(
       frameBytes(SITE) + ACCOUNT_JSON_MAX + MAX_FEATURED_TAGS * FEATURED_TAG_JSON_MAX + (ACCOUNT_JSON_MAX + 1),
     ).toBeLessThanOrEqual(WEB_PAGE_BYTES);
   });
 
-  // A witness through the real Store RPC, every input the page reads filled to its cap at once where one fill can hold
-  // it (the ceiling above is the bound). The owner: display name and bio at their caps, profile URL and images at
-  // PROFILE_URL_LIMIT, emoji at their presented cap, counts at MAX_ACCOUNT_COUNT, MAX_FIELDS local fields of escaping
-  // names and linked values at their limits, each verified. Its username is the page's own handle (a local name, never
-  // escaping) and it cannot have moved (a local row holds no moved_to_account_id, migration 0060). Ten hashtags of 256
-  // four-byte characters (the name bound in characters and bytes, and its key at the same bound), counts at
-  // MAX_ACCOUNT_COUNT and a stored time of escaping characters past its cut. 41 endorsed accounts, each with an actor id
-  // at ACTOR_URI_LIMIT, a username at USERNAME_LIMIT on a domain of DOMAIN_BYTES, display name and bio at their caps,
-  // profile URL and images at PROFILE_URL_LIMIT, the fullest remote fields (the first REMOTE_VERIFIED_SHOWN linking
-  // REMOTE_FIELD_LINK_BYTES links, each verified by a verification row at the writer's maximum), emoji at their
-  // presented cap, counts at MAX_ACCOUNT_COUNT, and moved to an account at every cap of a moved-to account, its counts
-  // at MAX_ACCOUNT_COUNT too.
+  // A witness through the real Store RPC, every input filled to its cap at once where one fill can hold it (the ceiling
+  // above is the bound). A local row holds no moved_to_account_id (migration 0060), and a local handle never escapes.
   it("keeps each real RPC answer at every cap within WEB_PAGE_BYTES, cut by bytes, each account within its maximum", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -736,7 +681,7 @@ describe("the Featured tab at its maxima (RES-3)", () => {
       MAX_ACCOUNT_COUNT,
       alice.id,
     );
-    // A local field value at its limit that renderFieldValue links: a URL whose path is '&', escaped twice.
+    // renderFieldValue links it: a URL whose path is '&', escaped twice.
     const linked = (i: number) => `https://x.test/${i}`.padEnd(MAX_FIELD_VALUE, "&");
     await sql(
       h.store,
@@ -782,7 +727,7 @@ describe("the Featured tab at its maxima (RES-3)", () => {
         JSON.stringify(accountAtCap()),
         MAX_ACCOUNT_COUNT,
       );
-      // Its verification row at the writer's maximum, as an import carries it.
+      // As an import carries it.
       await sql(
         h.store,
         "INSERT INTO remote_field_links (account_id, link_back, links, generation) VALUES (?, ?, ?, 1)",
@@ -793,7 +738,6 @@ describe("the Featured tab at its maxima (RES-3)", () => {
       endorsed.push(id);
     }
     await movedAtCaps(h.store, endorsed, 770_000_000_000_000_000n);
-    // The moved-to accounts' counts at MAX_ACCOUNT_COUNT too.
     await sql(
       h.store,
       `UPDATE accounts SET followers_count = ?1, following_count = ?1, statuses_count = ?1
@@ -820,7 +764,6 @@ describe("the Featured tab at its maxima (RES-3)", () => {
         C.repeat(10),
       ]);
     }
-    // Cut by bytes short of ENDORSEMENTS_PAGE_SIZE, more to follow.
     expect(first.accounts.length).toBeGreaterThan(0);
     expect(first.accounts.length).toBeLessThan(ENDORSEMENTS_PAGE_SIZE);
     expect(first.paging.more).toBe(true);
@@ -832,8 +775,7 @@ describe("the Featured tab at its maxima (RES-3)", () => {
       expect(jsonBytes(account)).toBeGreaterThan(100_000);
       expect(jsonBytes(account)).toBeLessThanOrEqual(ACCOUNT_JSON_MAX);
     }
-    // Walked to its end (walkProfile: every page moves on from its last account): every page within WEB_PAGE_BYTES
-    // with the same hashtags, and every endorsed account once.
+    // walkProfile: every page moves on from its last account.
     const { seen } = await walkProfile(async (maxId) => {
       const page = await h.store.webFeaturedPage(BUILD, { handle: "alice", cursor: maxId === null ? null : { maxId } });
       if (page.status !== "ok") {
@@ -849,10 +791,8 @@ describe("the Featured tab at its maxima (RES-3)", () => {
 });
 
 describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
-  // featured_tags.statuses_count's CHECK (>= 0) admits a TEXT or REAL of any size under INTEGER affinity, and
-  // last_status_at has no bound: an import's values. Each read projects them in SQL (presentedCountSql: an integer from
-  // 0 to MAX_ACCOUNT_COUNT, else 0; the time cut to its first 40 bytes), so the rows that leave SQLite are small, and
-  // the page and the API answer within their budgets.
+  // featured_tags.statuses_count's CHECK admits a TEXT or REAL of any size under INTEGER affinity, and last_status_at
+  // has no bound; presentedCountSql and the 40-byte cut keep the rows small.
   it("reads a stored count or time of any size within its bound, for the page and the API", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -869,8 +809,7 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
         String(800_000_000_000_000_001n + BigInt(i)),
       );
     }
-    // The guarded branch: the stored values are past their bounds (a REAL, a TEXT of 1 MiB, an integer past
-    // MAX_ACCOUNT_COUNT; each time over 1 MiB).
+    // The stored values are past their bounds.
     const stored = await sql<{ type: string; count: number; time: number }>(
       h.store,
       `SELECT typeof(statuses_count) AS type, length(CAST(statuses_count AS BLOB)) AS count,
@@ -880,7 +819,6 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
     expect(Math.max(...stored.map((row) => row.count))).toBeGreaterThanOrEqual(1 << 20);
     expect(stored[4]!).toEqual({ type: "integer", count: 16, time: expect.any(Number) });
     expect(Math.min(...stored.map((row) => row.time))).toBeGreaterThan(1 << 20);
-    // What leaves SQLite: the rows of every featured_tags read, each within a few hundred bytes.
     const largest = await runInDurableObject(h.store, (_instance, state) => {
       let most = 0;
       const db = new Db(
@@ -914,10 +852,7 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
     ).toEqual(Array.from({ length: MAX_FEATURED_TAGS }, (_, i) => ["0", `2026-10-0${i % 9}`]));
   });
 
-  // The page's hashtag read with statistics taken before the owner's hashtags grew: it seeks featured_tags_account_id
-  // from the owner and stops after MAX_FEATURED_TAGS qualifying keys, so it reads the same rows with 12 or 2,012
-  // ordinary hashtags of the same owner plus the four dot keys (an import's; a writer keeps ten), the ordinary ones
-  // after the first ten in id order.
+  // The dot keys are an import's; a writer keeps ten.
   it("reads no more rows as the same owner’s imported hashtags grow, with stale statistics", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -934,8 +869,7 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
       );
     };
     await grow(1, 12);
-    // The four exact dot keys an account can hold (`.` and `..`, TEXT and BLOB), first by id: the read passes over
-    // them before its MAX_FEATURED_TAGS, at most MAX_FEATURED_TAGS + 4 rows.
+    // At most MAX_FEATURED_TAGS + 4 rows.
     await sql(
       h.store,
       `INSERT INTO featured_tags (id, account_id, name, display_name) VALUES
@@ -959,24 +893,19 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
       );
       expect(run.plans).toHaveLength(1);
       const [{ plan, rows }] = run.plans as [PlannedStatement];
-      // In id order through featured_tags_account_id, each candidate's row read for its key (featuredKeyShownSql).
+      // featuredKeyShownSql.
       expect(plan).toContain("SEARCH featured_tags USING INDEX featured_tags_account_id (account_id=?)");
       expect(scansOf(plan, ["f", "featured_tags", "a", "accounts"])).toEqual([]);
       return rows;
     };
     const { before, after } = await staleStatistics(h, { capture, grow: () => grow(13, 2000) });
     expect(after).toBe(before);
-    // The API still answers every row, in id order.
     const api = await (await h.request(`/api/v1/accounts/${alice.id}/featured_tags`)).json<{ name: string }[]>();
     expect(api.map((tag) => tag.name)).toEqual(Array.from({ length: 2012 }, (_, i) => `g${i + 1}`));
   }, 120_000);
 });
 
 describe('the Featured tab’s reads (RES-7, docs/visibility.md "Read bounds")', () => {
-  // The page's statements on account_pins and featured_tags with statistics taken before the Store grew: the window
-  // seeks alice's endorsements from the cursor through account_pins' primary key, never scanning either table or
-  // accounts, and a page below a fixed cursor reads the same rows with 20 or 2,020 newer endorsements (most of them of
-  // suspended accounts) above it.
   it("seeks from the cursor through the endorsements’ key, with stale statistics", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;

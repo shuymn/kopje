@@ -23,15 +23,12 @@ import { act, community, post } from "./status-helpers";
 async function b4aStore(): Promise<{ store: StoreStub; counts: Record<string, number> }> {
   const h = await community(["alice", "bob"] as const);
   const { alice, bob } = h.users;
-  // A post with an Idempotency-Key (statuses.client_key), mentioning bob.
   const created = await h.request(
     "/api/v1/statuses",
     bearer(alice.token, json({ status: "hello @bob" }, { headers: { "Idempotency-Key": "retry-1" } })),
   );
   expect(created.status).toBe(200);
   const first = await created.json<{ id: string }>();
-  // An edit, a reply (in_reply_to_id and in_reply_to_account_id), a self-reply in the same thread, a boost, a
-  // favourite and a bookmark; the reply, boost and favourite notify alice.
   expect(
     (
       await h.request(
@@ -52,7 +49,6 @@ async function b4aStore(): Promise<{ store: StoreStub; counts: Record<string, nu
       replies: count("SELECT count(*) AS n FROM statuses WHERE in_reply_to_id IS NOT NULL"),
       partners: count("SELECT count(*) AS n FROM statuses WHERE in_reply_to_account_id IS NOT NULL"),
       boosts: count("SELECT count(*) AS n FROM statuses WHERE reblog_of_id IS NOT NULL"),
-      // A post stores its idempotency key's digest.
       idempotent: count("SELECT count(*) AS n FROM statuses WHERE client_key IS NOT NULL"),
       favourites: count("SELECT count(*) AS n FROM favourites"),
       bookmarks: count("SELECT count(*) AS n FROM bookmarks"),
@@ -66,7 +62,6 @@ describe("dump and import with status data", () => {
   it("round-trips statuses, edits, replies, boosts, notifications, favourites and bookmarks", async () => {
     const { store: source, counts } = await b4aStore();
     expect(counts).toMatchObject({ replies: 2, boosts: 1, idempotent: 1, favourites: 1, bookmarks: 1 });
-    // An edit keeps the original text as an edit-history row as well; there is history either way.
     expect(counts.edits).toBeGreaterThan(0);
     expect(counts.partners).toBe(2);
     expect(counts.notifications).toBeGreaterThanOrEqual(3);
@@ -83,7 +78,6 @@ describe("dump and import with status data", () => {
     const lastId = (rows: string[] | undefined) => rows?.find((row) => row.startsWith("last_local_id="));
     expect(lastId(targetState)).toBe(lastId(sourceState));
     expect(lastId(sourceState)).toBeDefined();
-    // AUTOINCREMENT counters came along.
     const sequence = (store: StoreStub) =>
       runInDurableObject(store, (_instance, state) =>
         state.storage.sql

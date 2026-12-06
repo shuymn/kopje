@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { PROBE_FIXTURE_BASE64 } from "../src/media-probe-fixture.js";
 
-// The media processor's image as the kopje package ships it (design #1828, P3): an instance builds container/Dockerfile
+// The media processor's image as the kopje package ships it: an instance builds container/Dockerfile
 // from node_modules/kopje/container, so the packed artifact carries the Dockerfile, the server's sources and the probe
 // fixture, and every base is pinned by digest.
 const pkg = fileURLToPath(new URL("..", import.meta.url));

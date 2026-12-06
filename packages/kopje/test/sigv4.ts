@@ -44,7 +44,6 @@ export function parseAuthorization(value: string): ParsedAuthorization | null {
   return { accessKeyId, date, region, signedHeaders: signed.split(";"), signature };
 }
 
-// The signature of a request over the given signed headers, from x-amz-date and x-amz-content-sha256.
 export async function signatureOf(request: SignedRequest, signedHeaders: string[]): Promise<string> {
   const url = new URL(request.url);
   const amzDate = request.headers.get("x-amz-date") ?? "";

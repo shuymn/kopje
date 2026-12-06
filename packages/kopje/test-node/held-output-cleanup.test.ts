@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { withTarget } from "../bench/held-output/run.mjs";
 
-// How the held-output bench's driver (bench/held-output/run.mjs, #1610) removes what it started: the driver runs in a
+// How the held-output bench's driver (bench/held-output/run.mjs) removes what it started: the driver runs in a
 // process of its own, as the command does, against a fake wrangler whose Workers are files, and is stopped the way a
 // terminal stops a command, with a signal to its whole process group, or killed outright. Where a fault needs the
 // filesystem itself, the driver runs in this process against a mocked `node:fs`.

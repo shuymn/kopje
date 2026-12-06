@@ -8,9 +8,6 @@ import {
   unresolvedFailures,
 } from "../test/mastodon-conformance.js";
 
-// The comparison logic of the Mastodon conformance checks, on hand-made evidence: what counts as a read of a name,
-// and which failures a route's evidence gives.
-
 const evidence = (overrides: Partial<ParamEvidence> & { reads?: Record<string, Read[]> }): ParamEvidence => ({
   names: ["a", "b"],
   unresolved: [],

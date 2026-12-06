@@ -68,7 +68,6 @@ describe("request classification", () => {
 
 const AP = { "content-type": "application/activity+json" };
 
-// A Follow signed by a remote actor whose documents the returned federation deps serve.
 async function remoteFollow() {
   const web = new RemoteWeb();
   const bob = await mastodonActor(web, "bob");
@@ -138,7 +137,7 @@ describe("maintenance gate", () => {
     const { request, send } = harness(store);
     await completeSetup(store);
 
-    // Processed at once: an unsigned request is refused by the handler (ID-1), not spooled.
+    // ID-1: an unsigned request is refused by the handler, not spooled.
     expect((await request("/inbox", { method: "POST", headers: AP, body: "{}" })).status).toBe(401);
     expect(send).not.toHaveBeenCalled();
   });
@@ -203,7 +202,6 @@ describe("maintenance gate", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  // A 2 MiB body in 64 KiB chunks that records how much was pulled and whether it was cancelled.
   function trackedBody() {
     const chunk = 64 * 1024;
     const tracker = { pulled: 0, cancelled: false };
@@ -269,7 +267,6 @@ describe("maintenance gate", () => {
 });
 
 describe("spool consumer", () => {
-  // A signed Follow spooled because the Store, held readonly, refuses the write it needs.
   async function spooled(store: StoreStub, overrides: Record<string, unknown> = {}) {
     const remote = await remoteFollow();
     const h = harness(store, overrides, BUILD, remote.federation);
@@ -284,7 +281,6 @@ describe("spool consumer", () => {
   it("never exhausts retries while the Store stays held, however long", async () => {
     const { queue, consume, original } = await spooled(await heldStore());
 
-    // One cycle more than the retry budget; each replay is held by the gate's write refusal before it is verified.
     for (let cycle = 0; cycle <= MAX_RETRIES; cycle++) {
       await consume();
     }
@@ -305,12 +301,9 @@ describe("spool consumer", () => {
     }
     expect(queue.pending).toHaveLength(1);
 
-    // Maintenance is over: the env is off and the Store serves writes again.
     const healthy = await migratedStore();
     await completeSetup(healthy);
     await consume({ ...env, MAINTENANCE: "off" } as Env, () => healthy);
-    // The spooled request is gone; the Follow stored its actor, whose collections the batch's one jobs round read, so
-    // no sync and no jobs message is left.
     expect(queue.pending.map((m) => m.body)).toEqual([]);
     const left = await runInDurableObject(healthy, (_instance, state) => ({
       actors: state.storage.sql.exec("SELECT 1 FROM accounts WHERE domain IS NOT NULL").toArray().length,
@@ -334,15 +327,13 @@ describe("spool consumer", () => {
   });
 });
 
-// processInbox's gate (federation/inbox.ts): the order of its answers, live and on replay, and the Store failures it
-// meets.
+// processInbox's gate (federation/inbox.ts).
 describe("inbox gate", () => {
   const ALICE = { id: "111111111111111111", username: "alice", key: LEGACY_EMPTY_KEK };
   const INBOXES = { shared: "/inbox", known: "/ap/users/alice/inbox", unknown: "/ap/users/nobody/inbox" } as const;
   type Inbox = keyof typeof INBOXES;
   const unsigned = { method: "POST", headers: AP, body: "{}" };
 
-  // A Store with alice, held readonly (an upgrade hold) or not, with the domain set or not.
   type StoreState = { readonly: boolean; domain: boolean };
   async function storeIn({ readonly, domain }: StoreState): Promise<StoreStub> {
     const store = await migratedStore();
@@ -359,7 +350,6 @@ describe("inbox gate", () => {
     return store;
   }
 
-  // A request to `path` spooled by hand, as an env in maintenance would have spooled it, then replayed over `store`.
   async function replayed(store: StoreStub, path: string) {
     const h = harness(store);
     const body = new TextEncoder().encode("{}");
@@ -412,7 +402,6 @@ describe("inbox gate", () => {
     }
   });
 
-  // Replay: held (requeued, no retry spent) while writes are refused or the domain is unset, whatever the inbox.
   it.each(CASES)("requeues a replay, %s, to the %s inbox without spending a retry", async (_name, inbox, state) => {
     const { queue, calls } = await replayed(await storeIn(state), INBOXES[inbox]);
     expect(calls).toEqual(["handedOff", "inboxGate"]);
@@ -469,13 +458,10 @@ describe("inbox gate", () => {
     expect(errors).toHaveBeenCalledWith(expect.objectContaining({ event: "kopje.error", status: 500 }));
     errors.mockRestore();
     expect(response.status).toBe(500);
-    // version answered this build: the original error stands.
     expect(calls).toEqual(["inboxGate", "version"]);
     expect(send).not.toHaveBeenCalled();
   });
 
-  // processInbox itself, over a Store whose inboxGate fails with `original` (unclassified) and whose version answers
-  // as given: the error it rejects with, as the endpoint and replay receive it.
   async function gateFailure(version: () => Promise<unknown>) {
     const original = new TypeError('The RPC receiver does not implement "inboxGate".');
     const store = await storeIn({ readonly: false, domain: true });
@@ -513,7 +499,6 @@ describe("inbox gate", () => {
     expect((await request("/inbox", unsigned)).status).toBe(500);
     errors.mockRestore();
     expect(send).not.toHaveBeenCalled();
-    // On replay: a real processing error, which spends a retry.
     const { queue } = await replayed(stub, INBOXES.shared);
     expect(queue.retries).toBe(1);
     expect(queue.pending).toHaveLength(1);

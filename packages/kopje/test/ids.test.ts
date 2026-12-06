@@ -52,9 +52,7 @@ describe("ID generator", () => {
       );
       const ids = [
         await k.execute(BUILD, allocate, { now: NOW, random: fixed(0xffff) }),
-        // Same millisecond, lower random bits.
         await k.execute(BUILD, allocate, { now: NOW, random: fixed(0) }),
-        // The clock went back five seconds.
         await k.execute(BUILD, allocate, { now: NOW - 5000, random: fixed(0x8000) }),
       ];
       for (const id of ids) {
@@ -64,7 +62,6 @@ describe("ID generator", () => {
       expect([...ids].toSorted()).toEqual(ids);
       expect(new Set(ids).size).toBe(3);
 
-      // The allocation shares the transaction of the write: a failed write does not advance it.
       const failing = writeOperation<void, void>((db) => {
         allocateLocalId(db, NOW + 1000, fixed(0));
         throw new Error("write failed");
@@ -123,7 +120,7 @@ describe("ID generator", () => {
 });
 
 describe("requestedId", () => {
-  // Each input with what Ruby's String#to_i gives for it (measured with Ruby; Mastodon's `.map(&:to_i)`).
+  // Measured with Ruby (Mastodon's `.map(&:to_i)`).
   const RUBY: [string, string][] = [
     ["", "0"],
     ["abc", "0"],

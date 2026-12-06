@@ -82,9 +82,9 @@ export type FixtureOptions = {
   hostSpellings?: boolean;
   // More remote actors with these ids and preferred usernames, each with an inbox and followers under its id.
   extraActors?: { id: string; preferredUsername: string }[];
-  // Members merged into remote actor r<i>'s properties, by i (the flags a cutover casts, #1747).
+  // Members merged into remote actor r<i>'s properties, by i (the flags a cutover casts).
   remoteProperties?: Record<number, Record<string, unknown>>;
-  // A focalPoint in each kind of legacy media source, which the conversion does not carry (#1767, #1778): r0's note's
+  // A focalPoint in each kind of legacy media source, which the conversion does not carry: r0's note's
   // png [0.5, -0.25] and video [2, 0], and an earlier version of it whose third attachment (m/3.png, [0.5, -0.25]) its
   // edit removed; the unattached image-2 [-0.5, 0.75]; alice's avatar [0.1, 0.2]; and with imagesAccount, in the
   // edited status's first version, image-8 [0.25, 0.5] and image-9 [-0.25, -0.5].
@@ -643,7 +643,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
       { type: "Hashtag", name: "﹟Small", href: "https://remote.example/tags/small" },
       { type: "Hashtag", name: "##Double", href: "https://remote.example/tags/double" },
       { type: "Hashtag", name: "Bare", href: "https://remote.example/tags/bare" },
-      // A single pass leaves U+1100 U+1161 U+11A8, which composes to U+AC01 (#1257).
+      // A single pass leaves U+1100 U+1161 U+11A8, which composes to U+AC01.
       { type: "Hashtag", name: "#\u1100-\u1161-\u11A8", href: "https://remote.example/tags/x" },
     ],
     attachment: r0Attachments,
@@ -682,7 +682,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
   });
   if (has("note_hashtags")) {
     // Names as legacy took them from the text after #: a number sign left in them goes when the name is normalized,
-    // and a mark between two jamo goes, which then compose (#1257).
+    // and a mark between two jamo goes, which then compose.
     for (const value of ["wildebeest", "ＷＩＬＤＥＢＥＥＳＴ", "＃Wide", "﹟Foo", "#Hash", "\u1100\u0301\u1161"]) {
       insert("note_hashtags", { value, object_id: publicNote.id, cdate: cdate(110) });
     }

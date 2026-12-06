@@ -48,17 +48,13 @@ function expected(answer: { tree: Encoded; objects: Encoded }): { objects: [stri
   return { objects: items.map(object), listed: false };
 }
 
-// Whether Rails' objects of the answer are under indexes not sent in index order.
 function reordered(answer: { objects: Encoded }): boolean {
   const indexes = isHash(answer.objects) ? answer.objects.hash.map(([key]) => Number(key)) : [];
   return indexes.some((index, at) => at > 0 && index < indexes[at - 1]!);
 }
 
-// objects.jsonl is Rack's and Rails' answer (Mastodon 4.7.5) to urlencoded bodies (capture.rb): every fragment alone and
-// seeded combinations of arrays of objects with nested fields, fields named as a JavaScript object's properties,
-// malformed brackets, items that are not objects, indexed objects, scalars and nil. Kopje refuses what either refuses,
-// builds the same tree, and reads the objects of `a` with the boundaries Rails gives them, as `permit(a: FIELDS)`
-// does, but for the listed differences (expected).
+// objects.jsonl is Rack's and Rails' answer (Mastodon 4.7.5) to urlencoded bodies (capture.rb); Kopje refuses what
+// either refuses and reads the objects of `a` as `permit(a: FIELDS)` does, but for the listed differences.
 describe("objects: the recorded Rails corpus", () => {
   it("covers each answer and each class", () => {
     const counts: Record<string, number> = { request: 0, controller: 0, read: 0, listed: 0, reordered: 0 };

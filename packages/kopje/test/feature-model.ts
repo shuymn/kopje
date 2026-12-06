@@ -1,25 +1,12 @@
-// Feature authorizations of remote collections' items (#1589's D21 and D22) as a reference model in plain TypeScript
-// (test/feature-lifecycle.test.ts drives the Store against it): one remote member M, an owner O whose collection lists M
-// with M's authorizations, and another owner X whose collection lists M with O's authorization.
-//
-// - FeaturePolicy: Kopje's documented rules (docs/threat-model.md ID-6's remote collection rows and their item checks,
-//   ID-7's item retraction, RES-6's check rounds and the accepted risk `check-gave-up`), written from the docs and never
-//   from src/ (only types are imported): each owner's item of M with its revision, state, verified authorization and
-//   check (queue, claim token, attempts), the Deletes received, the retractions and the retired rows' cleanup.
-// - The event log, and the exception predicate `checkGaveUp` as a pure function of it, so that a trace with one causal
-//   event deleted can be checked.
-//
-// A change to these rules in docs/threat-model.md changes this file with it.
+// Feature authorizations of remote collections' items as a reference model in plain TypeScript, written from
+// docs/threat-model.md (ID-6, ID-7, RES-6, the accepted risk `check-gave-up`), never from src/ (only types are
+// imported); test/feature-lifecycle.test.ts drives the Store against it. A change to these rules in
+// docs/threat-model.md changes this file with it.
 
 import type { ItemCheckOutcome } from "../src/domain/collection-checks";
 
-// ---------------------------------------------------------------------------------------------------------------
-// Shared vocabulary
-// ---------------------------------------------------------------------------------------------------------------
-
 export const DAY_MS = 86_400_000;
-// RES-6: a revision of an item has at most 5 attempts (claims); a claim holds its item for 10 minutes; a transient
-// failure retries after 15 minutes × 4^(attempts − 1).
+// RES-6: check attempts, claim hold and backoff.
 export const CHECK_ATTEMPTS = 5;
 export const CHECK_LEASE_MS = 10 * 60_000;
 export const CHECK_BACKOFF_MS = 15 * 60_000;
@@ -31,11 +18,8 @@ const AUTHORIZATION_CACHE_MS = 30_000;
 
 export type Owner = "O" | "X";
 export type ItemState = "pending" | "accepted" | "rejected" | "revoked";
-// How a listing reached Kopje: a read of the owner's collections, or the owner's Add, Remove or Update.
 export type Path = "read" | "add" | "remove" | "update";
 
-// An owner's item of M as Kopje holds it (migration 0103's columns): its uri, state, candidate (the authorization the
-// owner lists), verified authorization, queue (the time it is due), attempts, claim token, and last change.
 export type Row = {
   uri: string;
   state: ItemState;
@@ -46,10 +30,6 @@ export type Row = {
   token: string | null;
   changed: number;
 };
-
-// ---------------------------------------------------------------------------------------------------------------
-// The event log the exception predicate reads
-// ---------------------------------------------------------------------------------------------------------------
 
 export type FeatureEvent =
   | { k: "list"; owner: Owner; uri: string; authorization: string; path: Path; result: string }
@@ -66,9 +46,7 @@ export type Logged = FeatureEvent & { n: number };
 
 const ENDED = new Set(["accepted", "rejected", "mismatch", "held by another row"]);
 
-// The accepted risk `check-gave-up` (docs/threat-model.md, Accepted risks): the owner's current revision (its last new
-// revision in the log) had CHECK_ATTEMPTS claims, none of which a completion ended (each expired or failed
-// transiently), and the claim after them ended the revision's check.
+// The accepted risk `check-gave-up` (docs/threat-model.md, Accepted risks).
 export function checkGaveUp(log: readonly Logged[], owner: Owner): boolean {
   const start = log.findLastIndex((e) => e.k === "list" && e.owner === owner && e.result === "new revision");
   if (start < 0) {
@@ -85,32 +63,21 @@ export function checkGaveUp(log: readonly Logged[], owner: Owner): boolean {
   );
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// FeaturePolicy
-// ---------------------------------------------------------------------------------------------------------------
-
 export class FeaturePolicy {
-  // Each owner's item of M (one a collection, one member).
   readonly rows = new Map<Owner, Row>();
-  // The authorizations whose Delete Kopje processed.
   readonly deletes = new Set<string>();
   // ID-7: the item uris an owner's Remove named while Kopje held no such item, with the time it was recorded.
   readonly retracted = new Map<string, number>();
   // ID-7: the authorizations whose Delete Kopje processed, kept as M's retraction, with the time it was recorded.
   readonly withdrawals = new Map<string, number>();
   readonly log: Logged[] = [];
-  // Violations of the rules' own guarantees (Evidence, Revocations received, Fences), checked as each rule applies.
   readonly problems: string[] = [];
 
   private record(event: FeatureEvent): void {
     this.log.push({ ...event, n: this.log.length });
   }
 
-  // ID-6 and D22's revision rule: a listing of M under `uri` with `authorization`. A read or an Update replaces the
-  // collection's items with the listing (a row under another uri is deleted); an Add is refused while ID-7 retracts the
-  // uri or another item of the collection holds M. An unchanged revision changes nothing, whatever the row's state and
-  // queue; a new item or a changed revision is pending with the new candidate, no verified authorization, attempts 0,
-  // no claim, and due now.
+  // ID-6: a listing of M under `uri` with `authorization`.
   list(owner: Owner, uri: string, authorization: string, path: Path, now: number): string {
     const row = this.rows.get(owner);
     let result: string;
@@ -135,8 +102,7 @@ export class FeaturePolicy {
     return `${owner}.lists:${result}`;
   }
 
-  // D21: the owner no longer lists M (a read or an Update listing nothing), or its Remove of `uri`: the row is deleted,
-  // whatever its state; a Remove of an item Kopje does not hold is recorded as its retraction (ID-7).
+  // The owner no longer lists M, or its Remove of `uri` (ID-7 for a Remove of an item Kopje does not hold).
   unlist(owner: Owner, uri: string | null, path: Path, now: number): string {
     const row = this.rows.get(owner);
     let result: string;
@@ -158,11 +124,7 @@ export class FeaturePolicy {
     return "M.withdraws";
   }
 
-  // ID-6: the member's Delete of its authorization `authorization`, direct or relayed with its proof, which names the
-  // collection of `named`. Its row is the member's row whose verified authorization it is, else the member's row in
-  // that collection; that row is revoked (unqueued, unclaimed) only while the authorization is its current one, its
-  // verified authorization, or its candidate while none is verified. Any other Delete changes no row. Each is kept as
-  // M's retraction of the authorization (ID-7), which a check's completion reads.
+  // ID-6, ID-7: the member's Delete of `authorization`.
   deleteReceived(authorization: string, named: Owner, relayed: boolean, now: number): string {
     this.deletes.add(authorization);
     const row = [...this.rows.values()].find((r) => r.approval === authorization) ?? this.rows.get(named);
@@ -182,9 +144,7 @@ export class FeaturePolicy {
     return `K.Delete:${result}`;
   }
 
-  // The items a check round claims at `now`: each due one (pending and queued, its lease run out if claimed). A claim
-  // that would be the revision's sixth attempt ends its check (pending, unqueued); any other takes the claim's token,
-  // an attempt, and its lease. `claimed`: the token the Store gave each owner's item. Returns the transitions.
+  // RES-6: the items a check round claims at `now`; `claimed` is the token the Store gave each owner's item.
   claim(now: number, claimed: ReadonlyMap<Owner, string>): string[] {
     const labels: string[] = [];
     for (const [owner, row] of this.rows) {
@@ -219,17 +179,12 @@ export class FeaturePolicy {
     return labels;
   }
 
-  // A claimed check's fetch: what the member's server served at that moment.
   fetched(token: string, outcome: ItemCheckOutcome): string {
     this.record({ k: "fetch", token, outcome });
     return `K.fetch:${outcome === "gone" ? "404" : outcome}`;
   }
 
-  // A check's completion, applied only to a pending item under its claim's token (a revision change, a revocation, an
-  // owner's removal and a later claim each replace or clear it). A candidate M retracted is revoked, whatever the
-  // fetch found. A match accepts with the candidate as the verified authorization, unless another row of M holds it,
-  // which ends the check as a mismatch; gone rejects; a mismatch ends the check; a transient failure backs off. Each
-  // clears the token.
+  // RES-6: a check's completion, applied only to a pending item under its claim's token.
   complete(token: string, outcome: ItemCheckOutcome, now: number): string {
     const entry = [...this.rows].find(([, r]) => r.token === token);
     let result: string;
@@ -272,7 +227,7 @@ export class FeaturePolicy {
     return `K.complete:${result}`;
   }
 
-  // D9's cleanup: a rejected or revoked item unchanged for 24 hours is deleted.
+  // The cleanup: a rejected or revoked item unchanged for 24 hours is deleted.
   cleanup(now: number): string[] {
     const labels: string[] = [];
     for (const [owner, row] of this.rows) {
@@ -285,15 +240,12 @@ export class FeaturePolicy {
     return labels;
   }
 
-  // The earliest time an item is due, or null when none is queued.
   nextDue(): number | null {
     const due = [...this.rows.values()].flatMap((r) => (r.due === null ? [] : [r.due]));
     return due.length === 0 ? null : Math.min(...due);
   }
 
-  // Quiescence (every Delete processed, every check run, every lease run out): X's item is never accepted (it lists
-  // O's authorization), and O's item whose candidate M serves for O's collection is accepted (Progress), unless its
-  // revision's check gave up (`check-gave-up`). Returns the problems and the outcome to tally.
+  // Quiescence: X's item is never accepted, and O's served one is (Progress), unless `check-gave-up`.
   quiescence(served: (authorization: string) => boolean): { problems: string[]; outcome: string } {
     const problems: string[] = [];
     if (this.rows.get("X")?.state === "accepted") {
@@ -320,18 +272,10 @@ export class FeaturePolicy {
   }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// PR 4: a remote member R of the local account L's collection C
-// ---------------------------------------------------------------------------------------------------------------
-//
-// - MemberPolicy: Kopje's documented rules for R's item in C (docs/threat-model.md ID-6's local collection rows,
-//   docs/visibility.md R45's consent arm): L's add, removal and block, R's Accept, Reject and Delete, the check of an
-//   Accept that followed a deletion, and the 24-hour cleanup, with what Kopje's lane carries to R.
-// - MemberPeer: R's server as Mastodon v4.7.5 runs it, each rule citing its source.
-// - The shared event log, and the quiescence relation with the exceptions F1-F5 (docs/threat-model.md) as pure
-//   functions of it.
+// A remote member R of the local account L's collection C: MemberPolicy (docs/threat-model.md ID-6, docs/visibility.md
+// R45), MemberPeer (R's server as Mastodon v4.7.5 runs it), and quiescence with the exceptions F1-F5.
 
-// What Kopje's lane carries to R's inbox, in order (D17).
+// What Kopje's lane carries to R's inbox, in order.
 export type ToMember =
   | { type: "FeatureRequest"; request: string }
   | { type: "Add"; item: string; authorization: string }
@@ -347,7 +291,6 @@ export type FromMember =
   | { type: "Block"; id: string }
   | { type: "Undo"; id: string };
 
-// R's item in C as Kopje holds it: its uri, request (activity_uri) and migration 0103's check columns.
 export type MemberRow = {
   item: string;
   request: string;
@@ -361,8 +304,6 @@ export type MemberRow = {
   changed: number;
 };
 
-// R's item in C as R's server holds it (collection_items with R as its account): its authorization's id, the request
-// it answered, its state and the uri an Add named it with.
 export type PeerItem = {
   authorization: string;
   request: string;
@@ -397,19 +338,15 @@ export type MemberEvent =
 
 export type MemberLogged = MemberEvent & { n: number };
 
-// Kopje's rules for R's item in C.
 export class MemberPolicy {
   row: MemberRow | undefined;
   // L blocks R; R's block of L as Kopje's inbox recorded it (its id), and the block ids an Undo retracted (ID-7).
   lBlocks = false;
   rBlock: string | null = null;
   readonly blockRetracted = new Set<string>();
-  // The authorizations whose Delete Kopje processed.
   readonly deletes = new Set<string>();
-  // ID-7: the authorizations whose Delete was not recorded as R's item's first deletion, kept as R's retraction, with
-  // the time it was recorded.
+  // ID-7: R's retractions, with the time each was recorded.
   readonly withdrawals = new Map<string, number>();
-  // What Kopje queued for R's inbox, in order.
   readonly queued: ToMember[] = [];
   readonly problems: string[] = [];
 
@@ -431,7 +368,6 @@ export class MemberPolicy {
     this.queued.push(message);
   }
 
-  // Evidence, Revocations received and Fences for an acceptance with `authorization`.
   private accepting(row: MemberRow, authorization: string, evidence: boolean): void {
     if (row.state !== "pending") {
       this.problems.push(`a ${row.state} item accepted`);
@@ -444,13 +380,11 @@ export class MemberPolicy {
     }
   }
 
-  // An item announced to the collection's reach: accepted, or once accepted (its approval_uri kept).
   private static announced(row: MemberRow): boolean {
     return row.state === "accepted" || row.approval !== null;
   }
 
-  // R45's consent arm and the unique member index: refused while either blocks the other (Kopje's stored policy for R
-  // consents); taken while any row of R is in C; else pending with a new request, and its FeatureRequest queued.
+  // R45's consent arm and the unique member index.
   add(item: string | null, request: string | null, now: number): string {
     let result: string;
     if (this.lBlocks || this.rBlock !== null) {
@@ -480,8 +414,7 @@ export class MemberPolicy {
     return `L.add:${result}`;
   }
 
-  // L's removal of R's item, or the block step's: deleted whatever its state, its Remove queued once announced (a
-  // pending item goes silently).
+  // L's removal of R's item: deleted whatever its state, its Remove queued once announced.
   remove(): string {
     const row = this.row!;
     this.row = undefined;
@@ -493,7 +426,7 @@ export class MemberPolicy {
     return `L.remove:${result}`;
   }
 
-  // D25: L's block takes R's item out (as a removal) and sends the Block.
+  // L's block takes R's item out (as a removal) and sends the Block.
   block(id: string): string[] {
     const labels = this.row === undefined ? [] : [this.remove()];
     this.lBlocks = true;
@@ -509,10 +442,7 @@ export class MemberPolicy {
     return "L.unblock";
   }
 
-  // D23: R's Accept of `request` with `result`. Only a pending item awaiting no check changes. A `result` whose Delete
-  // Kopje kept before it (the item's first deletion, or R's retraction) revokes; otherwise the first deletion decides
-  // it: none accepts (the Add queued), another queues a check of `result` (attempts 0, due now) and clears the
-  // deletion.
+  // R's Accept of `request` with `result`: only a pending item awaiting no check changes.
   accept(request: string, result: string, now: number): string {
     const row = this.row?.request === request ? this.row : undefined;
     const pending = row?.state === "pending";
@@ -535,7 +465,7 @@ export class MemberPolicy {
     return `K.Accept:${outcome}`;
   }
 
-  // D23: R's Reject ends a pending or accepted item and fences its check (candidate, due time and token cleared).
+  // R's Reject ends a pending or accepted item and fences its check (candidate, due time and token cleared).
   reject(request: string, now: number): string {
     const row = this.row?.request === request ? this.row : undefined;
     let outcome = "ignored";
@@ -552,11 +482,7 @@ export class MemberPolicy {
     return (this.withdrawals.get(authorization) ?? -Infinity) + RETRACTION_MS > now;
   }
 
-  // ID-6: R's Delete of `authorization`, which names C and R. The item is revoked (unqueued, unclaimed; its Remove
-  // queued if it was accepted) only while `authorization` is its current one (its approval_uri, else its candidate),
-  // and `authorization` is kept as R's retraction; else a pending item with no authorization or candidate records it
-  // as its first deletion, or, holding another, keeps it as R's retraction (`retracted`); any other Delete changes no
-  // row and is kept as R's retraction too.
+  // ID-6, ID-7: R's Delete of `authorization`, which names C and R.
   deleted(authorization: string, now: number): string {
     this.deletes.add(authorization);
     const row = this.row;
@@ -590,8 +516,7 @@ export class MemberPolicy {
     return `K.Delete:${outcome}`;
   }
 
-  // R's Block of L as Kopje's inbox records it (ID-7: an id an Undo retracted stays undone; a new id replaces the
-  // recorded one, which is retracted), and its Undo. Neither changes a collection (D25).
+  // ID-7: R's Block of L as Kopje's inbox records it, and its Undo; neither changes a collection.
   blocked(id: string): string {
     let outcome: string;
     if (this.blockRetracted.has(id)) {
@@ -655,8 +580,7 @@ export class MemberPolicy {
     return `K.fetch:${outcome === "gone" ? "404" : outcome}`;
   }
 
-  // A completion, only for a pending item under its claim's token: a candidate R retracted revokes whatever the fetch
-  // found; else a match accepts with the candidate (the Add queued), gone revokes, a transient failure backs off.
+  // A completion, only for a pending item under its claim's token.
   complete(token: string, outcome: ItemCheckOutcome, now: number): string {
     const row = this.row;
     let result: string;
@@ -685,7 +609,7 @@ export class MemberPolicy {
     return `K.complete:${result}`;
   }
 
-  // D9: a rejected or revoked item unchanged for 24 hours is deleted, silently.
+  // A rejected or revoked item unchanged for 24 hours is deleted, silently.
   cleanup(now: number): string[] {
     const row = this.row;
     if (row !== undefined && (row.state === "rejected" || row.state === "revoked") && row.changed < now - DAY_MS) {
@@ -714,7 +638,6 @@ export class MemberPeer {
   // before their Block (undo.rb:121-125, delete_later!).
   lBlocks = false;
   private readonly laterDeletes = new Set<string>();
-  // When R's server stopped serving each authorization it served.
   private readonly withdrawnAt = new Map<string, number>();
   readonly outbox: FromMember[] = [];
   readonly issued = new Set<string>();
@@ -735,17 +658,14 @@ export class MemberPeer {
     return this.item?.authorization === authorization && this.item.state === "accepted";
   }
 
-  // A fetch from outside R's server at `now`: what it serves, or, for AUTHORIZATION_CACHE_MS after it stopped serving
-  // an authorization (revoked, or its item destroyed), the copy a cache in front of it kept (the controller's
-  // `expires_in 30.seconds, public: true`, :12, which dist/nginx.conf's proxy cache honours), as if fetched just
-  // before.
+  // A fetch from outside R's server at `now`: for AUTHORIZATION_CACHE_MS after it stopped serving an authorization,
+  // the copy a cache in front of it kept (the controller's `expires_in 30.seconds, public: true`; dist/nginx.conf).
   fetched(authorization: string, now: number): boolean {
     return (
       this.served(authorization) || (this.withdrawnAt.get(authorization) ?? -Infinity) + AUTHORIZATION_CACHE_MS > now
     );
   }
 
-  // R's item stops being served at `now`.
   private withdraw(now: number): void {
     if (this.item?.state === "accepted") {
       this.withdrawnAt.set(this.item.authorization, now);

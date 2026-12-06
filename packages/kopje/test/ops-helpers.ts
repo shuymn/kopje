@@ -15,7 +15,6 @@ export const TEAM_DOMAIN = "kopje-team.cloudflareaccess.com";
 export const ADMIN_AUD = "aud-admin-0123456789";
 export const SERVICE_CLIENT_ID = "cli-client.access";
 
-// The authority of an Access-authenticated admin: who, and the Access binding (team, AUD) the Worker verified with.
 export const ACCESS = {
   kind: "access",
   email: "admin@kopje.test",
@@ -24,8 +23,7 @@ export const ACCESS = {
   aud: "aud-admin-0123456789",
 } as const;
 
-// Gives the target the source's configuration (domain, Access settings), as an operator does with config: an import
-// never carries configuration.
+// An import never carries configuration.
 export async function copyConfig(source: StoreStub, target: StoreStub): Promise<void> {
   const { values } = await source.config(BUILD);
   await runInDurableObject(target, (_instance, state) => {
@@ -35,7 +33,6 @@ export async function copyConfig(source: StoreStub, target: StoreStub): Promise<
   });
 }
 
-// Gives a Store the default admin configuration (ACCESS is its admin) unless it has an admin already.
 export async function ensureAdmin(store: StoreStub): Promise<void> {
   const { values } = await store.config(BUILD);
   if (values.admin_email === undefined) {
@@ -47,10 +44,8 @@ function id(n: number): string {
   return String(110_000_000_000_000_000n + BigInt(n));
 }
 
-// Fills a migrated Store with rows that exercise the dump format: BLOBs, NUL inside TEXT, quotes, newlines and
-// non-ASCII text, a reply whose row comes before its parent's (so the reference must be linked after all rows),
-// a boost, AUTOINCREMENT counters ahead of max(id), WITHOUT ROWID tables, and allowlisted and excluded kopje_state.
-// `statuses` extra statuses make the dump span many chunks.
+// A reply's row before its parent's (so the reference is linked after all rows), AUTOINCREMENT counters ahead of
+// max(id), WITHOUT ROWID tables, and allowlisted and excluded kopje_state.
 export async function seedStore(store: StoreStub, statuses = 0): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     const sql = state.storage.sql;
@@ -67,12 +62,12 @@ line2 ✓ 🦬'),
       `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?, ?, ?, ?, ?)`,
       id(1),
       "alice@kopje.test",
-      // A real wrapped key (the health report unwraps it), from the legacy fixture.
+      // The health report unwraps it.
       LEGACY_EMPTY_KEK.privkey,
       LEGACY_EMPTY_KEK.salt,
       LEGACY_EMPTY_KEK.pubkey,
     );
-    // A mute with an expiry (0001): the dump must carry it, or the mute would become indefinite.
+    // The dump must carry the expiry, or the mute would become indefinite.
     sql.exec(
       `INSERT INTO mutes (account_id, target_account_id, hide_notifications, expires_at, created_at)
 			 VALUES (?, ?, 0, '2026-10-13T00:00:00.000Z', ?)`,
@@ -80,7 +75,6 @@ line2 ✓ 🦬'),
       id(2),
       now,
     );
-    // The reply arrives first with its parent unresolved, then the parent, then the link is resolved.
     sql.exec(
       `INSERT INTO statuses (id, uri, account_id, in_reply_to_uri, visibility, content, published_at)
 			 VALUES (?, 'https://remote.test/s/reply', ?, 'https://kopje.test/ap/o/parent', 'public', ?, ?)`,
@@ -124,12 +118,10 @@ line2 ✓ 🦬'),
       id(1),
       id(2),
     );
-    // The counter stays ahead of max(id) after a delete; the dump must keep it.
     sql.exec("DELETE FROM notifications WHERE id = 9");
     sql.exec("INSERT INTO instance_settings (name, value) VALUES ('domain', 'kopje.test'), ('title', 'Kopje')");
     sql.exec(
       "INSERT INTO inbound_spool (spool_id, part, part_count, fragment, spooled_at) VALUES ('s1', 0, 2, ?, 1)",
-      // NUL, 0xFF, a quote and a newline: bytes a BLOB literal must carry as they are.
       new Uint8Array([0, 1, 2, 255, 39, 10]),
     );
     sql.exec(
@@ -157,14 +149,12 @@ export async function setAccess(store: StoreStub, overrides: Record<string, stri
 
 type Refused = { ok: false; message: string };
 
-// The dump calls of a Store: its RPCs, or a StoreAdmin over a kernel of chosen migrations.
 export type DumpCalls = {
   start: () => Promise<{ ok: true; headerLine: string; cursor: DumpCursor } | Refused>;
   next: (cursor: DumpCursor) => Promise<{ ok: true; chunk: Uint8Array; cursor: DumpCursor; done: boolean } | Refused>;
   finish: (cursor: DumpCursor) => Promise<{ ok: true; trailerText: string | null } | Refused>;
 };
 
-// A full dump through `calls`, as the CLI does it but in memory.
 export async function collectDump(calls: DumpCalls): Promise<{ text: string; chunks: number }> {
   const started = await calls.start();
   if (!started.ok) {
@@ -192,7 +182,6 @@ export async function collectDump(calls: DumpCalls): Promise<{ text: string; chu
   return { text: text + (finished.trailerText ?? ""), chunks };
 }
 
-// A full dump through the Store RPCs.
 export function dumpViaRpc(store: StoreStub, maxBytes?: number): Promise<{ text: string; chunks: number }> {
   return collectDump({
     start: () => store.dumpStart(BUILD),
@@ -211,8 +200,7 @@ export function splitDump(text: string): { header: unknown; body: string; traile
   return { header, body, trailer: JSON.parse(trailerText.replace(/^-- kopje-dump-trailer /, "")) };
 }
 
-// Every dumped table's rows as literal tuples, for comparing the data of two Stores. Configuration rows of
-// instance_settings are left out: each Store keeps its own, and tests compare them on their own.
+// Configuration rows of instance_settings are left out: each Store keeps its own.
 export async function tableSnapshot(store: StoreStub): Promise<Record<string, string[]>> {
   return runInDurableObject(store, (_instance, state) => {
     const sql = state.storage.sql;
@@ -224,8 +212,7 @@ export async function tableSnapshot(store: StoreStub): Promise<Record<string, st
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT IN ('kopje_migrations', 'kopje_state') ORDER BY name",
       )
       .toArray();
-    // Each value as its storage class and the SHA-256 of its exact bytes, computed here independently of the dump
-    // code (hex inside SQLite would exceed its 2 MB value limit for large values).
+    // Hashed here, independently of the dump code; hex inside SQLite would exceed its 2 MB value limit.
     for (const { name } of tables) {
       const columns = sql
         .exec<{ name: string }>("SELECT name FROM pragma_table_info(?)", name)
@@ -254,7 +241,6 @@ export async function tableSnapshot(store: StoreStub): Promise<Record<string, st
   });
 }
 
-// In-memory FileIO for the CLI code, with an optional hook that fails an append (a crash mid-write).
 export function memoryIO(files = new Map<string, Uint8Array>()) {
   const io = {
     files,
@@ -262,7 +248,6 @@ export function memoryIO(files = new Map<string, Uint8Array>()) {
     size: (path: string) => Promise.resolve(files.get(path)?.byteLength ?? null),
     read: (path: string, position: number, length: number) =>
       Promise.resolve((files.get(path) ?? new Uint8Array()).slice(position, position + length)),
-    // When failAppend returns bytes, only those are written and the append fails.
     append: (path: string, bytes: Uint8Array) => {
       const partial = io.failAppend?.(path, bytes) ?? null;
       const written = partial ?? bytes;
@@ -299,7 +284,6 @@ export function memoryIO(files = new Map<string, Uint8Array>()) {
   return io;
 }
 
-// Statement chunks of a dump text as the CLI would send them.
 export async function importChunks(text: string, chunkBytes: number): Promise<Uint8Array[]> {
   const io = memoryIO(new Map([["dump.sql", new TextEncoder().encode(text)]]));
   const file = await readDumpFile(io, "dump.sql");
@@ -317,7 +301,6 @@ export async function importChunks(text: string, chunkBytes: number): Promise<Ui
   return chunks;
 }
 
-// Runs a reset of an import to the end (a reset deletes in bounded steps, one call at a time).
 export async function resetImport(store: StoreStub, id: string) {
   for (;;) {
     const step = await store.importReset(BUILD, ACCESS, id);
@@ -327,7 +310,6 @@ export async function resetImport(store: StoreStub, id: string) {
   }
 }
 
-// The import authority the RPC helpers use; a test with its own Access team passes that team's binding.
 export type AccessAuthority = {
   kind: "access";
   email: string | null;
@@ -349,7 +331,6 @@ export async function beginImport(
   return begun.progress.id;
 }
 
-// Finishes an import whose chunks are all applied and runs verification to the end.
 export async function finishImport(store: StoreStub, id: string, text: string, authority: AccessAuthority = ACCESS) {
   const finished = await store.importFinish(BUILD, authority, id, splitDump(text).trailer);
   if (!finished.ok) {
@@ -366,7 +347,6 @@ export async function finishImport(store: StoreStub, id: string, text: string, a
   }
 }
 
-// Imports a dump text through the Store RPCs and verifies it.
 export async function importViaRpc(
   store: StoreStub,
   text: string,
@@ -384,7 +364,7 @@ export async function importViaRpc(
   return { id, chunks: seq, report: await finishImport(store, id, text, authority) };
 }
 
-// Every row of every dumped table, and every set self-reference: a reset step may change at most its batch of these.
+// A reset step may change at most its batch of these.
 export function footprint(sql: SqlStorage): number {
   let total = 0;
   for (const spec of readCatalog(sql)) {
@@ -402,7 +382,6 @@ export function footprint(sql: SqlStorage): number {
   return total;
 }
 
-// A migrated Store whose Access admin is ACCESS, with setup complete.
 export async function accessAdminStore(): Promise<StoreStub> {
   const store = await migratedStore();
   await setAccess(store);

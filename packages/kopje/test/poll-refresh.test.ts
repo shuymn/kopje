@@ -29,10 +29,8 @@ import {
   update,
 } from "./inbox-status-helpers";
 
-// A signed-in read of a remote poll refreshes it from its status's document (#1655; Mastodon 4.7.5's
-// Api::V1::PollsController#refresh_poll and Poll#possibly_stale?): docs/mastodon-deviations.md "Polls", and
-// docs/threat-model.md DATA-7, RES-6, ID-2, ID-6, ID-7 and NET-4. The Store's clock is faked (its kernel reads Date at
-// each call) and moved with the app's, so P1's minute is the Store's own.
+// Mastodon 4.7.5's Api::V1::PollsController#refresh_poll and Poll#possibly_stale?; docs/mastodon-deviations.md "Polls";
+// DATA-7, RES-6, ID-2, ID-6, ID-7, NET-4. The Store's clock moves with the app's, so the minute is the Store's own.
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -58,8 +56,7 @@ const choices = (cats: number, dogs: number) => [
 
 type World = Awaited<ReturnType<typeof world>>;
 
-// alice follows bob, whose Question (no votes, ending an hour after NOW unless `extra` says otherwise) is stored by its
-// Create and served at its id. Its poll was never fetched, so it is due at its first signed-in read.
+// Its poll was never fetched, so it is due at its first signed-in read.
 async function world(extra: Record<string, unknown> = {}) {
   const clock = { now: NOW };
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -81,7 +78,6 @@ async function world(extra: Record<string, unknown> = {}) {
   const [row] = await sql<{ id: string }>(t.store, "SELECT id FROM statuses WHERE uri = ?", note.id);
   t.web.fetched.length = 0;
   t.web.keyIds.length = 0;
-  // Moves the app's and the Store's clocks together.
   const move = (ms: number) => {
     clock.now += ms;
     vi.setSystemTime(clock.now);
@@ -93,14 +89,12 @@ function serve(t: Setup, note: Note): void {
   t.web.serve(note.id, { "@context": AS, ...note });
 }
 
-// The Question as its server renders it with these counts (as many voters as votes, when it counts voters).
 function counted(w: World, cats: number, dogs: number, extra: Record<string, unknown> = {}): Note {
   const voters = w.note.votersCount === undefined ? {} : { votersCount: cats + dogs };
   return { ...w.note, oneOf: choices(cats, dogs), ...voters, ...extra };
 }
 
-// A same-version Update of the Question (its published time, the stored watermark), as Mastodon's
-// DistributePollUpdateWorker sends one.
+// As Mastodon's DistributePollUpdateWorker sends one.
 const implicit = (w: World, object: Note) => update(w.bob, object, w.note.published as string);
 
 const read = (w: World, as: "alice" | "dave" | null = "alice") => w.t.api<Poll>(`/api/v1/polls/${w.id}`, as);
@@ -142,7 +136,6 @@ async function credential(w: World) {
   return { tokenHash: await sha256Hex(w.t.tokens.alice), scope: "read:statuses" as const, now: w.clock.now };
 }
 
-// alice's reservation, made through the Store as the Worker makes it, by a Worker that then stops.
 async function reserve(w: World): Promise<PollReservation> {
   const answer = await w.t.store.reservePollRefresh(BUILD, { credential: await credential(w), id: w.id });
   if (answer.status !== "ok" || answer.value === null) {
@@ -172,8 +165,8 @@ describe("a signed-in read of a remote poll", () => {
     expect(await stored(w)).toMatchObject({ tallies: "[3,5]", fetched_at: NOW, refresh_at: NOW });
   });
 
-  // The refresh applies the document as its author's implicit Update (fetch_remote_poll_service.rb:11 reaches
-  // ProcessStatusUpdateService), whose update_counts! stores the status's untrusted counts as well.
+  // Mastodon's fetch_remote_poll_service.rb:11 reaches ProcessStatusUpdateService, whose update_counts! stores the
+  // status's untrusted counts.
   it("stores the status's likes and shares counts the refreshed document gives", async () => {
     const w = await world({
       likes: { type: "Collection", totalItems: 1 },
@@ -209,7 +202,6 @@ describe("a signed-in read of a remote poll", () => {
     const app = await w.t.request(`/api/v1/polls/${w.id}`, { headers: { authorization: "Bearer app-token" } });
     expect(app.status).toBe(200);
     expect([fetches(w), (await stored(w)).refresh_at]).toEqual([0, null]);
-    // A user's read of the same poll fetches.
     await read(w);
     expect(fetches(w)).toBe(1);
   });
@@ -222,14 +214,12 @@ describe("a signed-in read of a remote poll", () => {
     expect(await sql(w.t.store, "SELECT refresh_at FROM polls WHERE status_id = ?", id)).toEqual([
       { refresh_at: null },
     ]);
-    // dave's read of the remote one fetches.
     await read(w, "dave");
     expect(fetches(w)).toBe(1);
   });
 
   it("waits a full minute after an applied Update", async () => {
-    // Delivered: a same-version Update at NOW + 1 s marks the poll fetched. Exactly a minute later it is not due yet
-    // (Mastodon's `last_fetched_at < 1.minute.ago`); 61 s later it is.
+    // Mastodon's `last_fetched_at < 1.minute.ago`.
     const w = await world();
     w.move(1000);
     expect(await w.t.post(w.bob, implicit(w, counted(w, 1, 1)))).toBe(202);
@@ -240,7 +230,6 @@ describe("a signed-in read of a remote poll", () => {
     w.move(1000);
     await read(w);
     expect(fetches(w)).toBe(1);
-    // Fetched: a search that refetches the stored status marks it too.
     w.move(2 * MINUTE);
     const found = await w.t.api(`/api/v2/search?resolve=true&type=statuses&q=${encodeURIComponent(w.note.id)}`);
     expect(found.status).toBe(200);
@@ -252,7 +241,6 @@ describe("a signed-in read of a remote poll", () => {
   });
 
   it("waits a full minute after any attempt", async () => {
-    // Exactly a minute after the reservation the poll is not due yet, as after a fetch; 61 s after it, it is.
     const w = await world();
     w.t.web.fail(w.note.id, 503);
     await read(w);
@@ -264,7 +252,7 @@ describe("a signed-in read of a remote poll", () => {
     w.move(1000);
     await read(w);
     expect(fetches(w)).toBe(2);
-    // Times after the Store's (imported, or written under a skewed clock) read as none: the poll is due.
+    // Times after the Store's (imported, or written under a skewed clock) read as none.
     await sql(
       w.t.store,
       "UPDATE polls SET refresh_at = ?1, fetched_at = ?1 WHERE status_id = ?2",
@@ -283,7 +271,6 @@ describe("a signed-in read of a remote poll", () => {
     const first = read(w, "alice");
     outstanding.push(first);
     await held.reached;
-    // dave's read while alice's fetch is held: the attempt is reserved, so he is answered the stored poll at once.
     expect((await read(w, "dave")).body).toMatchObject({ votes_count: 0 });
     expect((await stored(w)).refresh_at).toBe(NOW);
     held.release();
@@ -292,7 +279,6 @@ describe("a signed-in read of a remote poll", () => {
   });
 
   it("an abandoned reservation waits a minute", async () => {
-    // The first read's Worker stops after its reservation: it never fetches nor applies.
     const w = await world();
     await reserve(w);
     w.move(59_000);
@@ -311,20 +297,15 @@ describe("a signed-in read of a remote poll", () => {
     const first = read(w, "alice");
     outstanding.push(first);
     await held.reached;
-    // alice's fetch stalls past a minute; dave's read reserves anew and applies the newer counts.
     w.move(61_000);
     serve(w.t, counted(w, 7, 5));
     expect((await read(w, "dave")).body).toMatchObject({ votes_count: 12 });
     held.release();
-    // alice's refresh, of the older document, applies nothing and answers the poll as stored now.
     expect((await first).body).toMatchObject({ votes_count: 12 });
     expect(await stored(w)).toMatchObject({ tallies: "[7,5]", refresh_at: NOW + 61_000 });
   });
 
   describe("keeps what commits during the fetch", () => {
-    // alice's read reserves and fetches the document her server sent before the commit (3 and 5 votes, no end, no
-    // quote policy), released after `commit`. The refresh applies nothing: the poll and its status stay as committed,
-    // their revision included, and refresh_at is the reservation's.
     async function during(w: World, commit: () => Promise<void>): Promise<Stored> {
       serve(w.t, counted(w, 3, 5, { endTime: undefined }));
       const held = w.t.web.hold(w.note.id, { snapshot: true });
@@ -371,7 +352,7 @@ describe("a signed-in read of a remote poll", () => {
   });
 
   it("revisions from the maximum", async () => {
-    // A poll whose revision is 2^53 - 1 (imported): each write leaves one within the bound, other than the one before.
+    // An imported revision of 2^53 - 1.
     const w = await world();
     const maximum = () =>
       sql(w.t.store, "UPDATE polls SET revision = ?1 WHERE status_id = ?2", POLL_REVISION_MAX, w.id);
@@ -379,11 +360,9 @@ describe("a signed-in read of a remote poll", () => {
       const { revision } = await stored(w);
       expect(Number.isSafeInteger(revision) && revision >= 0 && revision !== POLL_REVISION_MAX).toBe(true);
     };
-    // A reservation.
     await maximum();
     const reservation = await reserve(w);
     await moved();
-    // A vote, after which the refresh reserved before it applies nothing.
     await maximum();
     expect((await vote(w, "dave", "1")).status).toBe(200);
     await moved();
@@ -398,7 +377,6 @@ describe("a signed-in read of a remote poll", () => {
     });
     expect(refreshed).toMatchObject({ status: "ok", value: { poll: { votes_count: 1 } } });
     expect((await stored(w)).tallies).toBe("[0,1]");
-    // An accepted Update.
     await maximum();
     expect(await w.t.post(w.bob, implicit(w, counted(w, 2, 2)))).toBe(202);
     await moved();
@@ -418,8 +396,7 @@ describe("a signed-in read of a remote poll", () => {
   });
 
   it("a refused choice change leaves the poll due", async () => {
-    // A poll past its end, whose server renames a choice without a newer version: the change is refused, so its
-    // fetched_at stays unset and it is tried again once a full minute has passed, as Mastodon tries it at every read.
+    // Mastodon tries a refused change again at every read.
     const w = await world({ endTime: "2026-10-12T00:30:00Z" });
     w.move(HOUR);
     serve(w.t, counted(w, 4, 4, { oneOf: [{ ...choices(4, 4)[0]!, name: "birds" }, choices(4, 4)[1]!] }));
@@ -437,7 +414,6 @@ describe("a signed-in read of a remote poll", () => {
   it("fetches nothing while writes are refused", async () => {
     const w = await world();
     serve(w.t, counted(w, 3, 5));
-    // The env's MAINTENANCE: no reservation is asked for.
     const readonly = harness(
       w.t.store,
       { MAINTENANCE: "readonly" },
@@ -450,11 +426,9 @@ describe("a signed-in read of a remote poll", () => {
     });
     expect(during.status).toBe(200);
     expect(await during.json()).toMatchObject({ votes_count: 0 });
-    // The Store readonly: the reservation is refused, and the stored poll answered.
     await w.t.store.setMaintenance(BUILD, true);
     expect(await read(w)).toMatchObject({ status: 200, body: { votes_count: 0 } });
     expect([fetches(w), (await stored(w)).refresh_at]).toEqual([0, null]);
-    // Writes admitted again, the read fetches.
     await w.t.store.setMaintenance(BUILD, false);
     expect((await read(w)).body).toMatchObject({ votes_count: 8 });
     expect(fetches(w)).toBe(1);
@@ -475,7 +449,7 @@ describe("a signed-in read of a remote poll", () => {
       expect(await sql(w.t.store, "SELECT count(*) AS n FROM statuses WHERE id = ?", w.id)).toEqual([{ n: 1 }]);
     });
 
-    // The request's budget (RES-6), spent or past its deadline: nothing is sent.
+    // RES-6.
     it.each([
       ["a spent budget", { fetches: 0, bytes: REQUEST_MAX_BYTES, late: false }],
       ["a budget past its deadline", { fetches: REQUEST_MAX_FETCHES, bytes: REQUEST_MAX_BYTES, late: true }],
@@ -486,7 +460,6 @@ describe("a signed-in read of a remote poll", () => {
       const spent = fetcher(w, (now) => ({ fetches: remaining, bytes, deadline: late ? now - 1 : now + 15_000 }));
       expect(await spent(env, reservation)).toBeNull();
       expect(fetches(w)).toBe(0);
-      // Within the budget, the same reservation's document is taken.
       expect(await fetcher(w)(env, reservation)).toMatchObject({ uri: w.note.id });
     });
   });
@@ -521,7 +494,7 @@ describe("a signed-in read of a remote poll", () => {
   });
 
   describe("a refused fetch answers the stored poll and waits a minute", () => {
-    // Draft-cavage, then RFC 9421 by the same key on a 401, once on a 403; the other signer is never tried.
+    // Draft-cavage, then RFC 9421 by the same key on a 401, once on a 403.
     it.each([
       ["a 401 to the instance actor", 401, false, [INSTANCE_KEY, INSTANCE_KEY]],
       ["a 403 to the instance actor", 403, false, [INSTANCE_KEY]],
@@ -543,8 +516,7 @@ describe("a signed-in read of a remote poll", () => {
       expect(w.t.web.keyIds).toEqual(keys);
     });
 
-    // The domain policy: a reservation whose verdict refuses the host sends nothing. A block that covers the status's
-    // host covers its author too (R38), so its poll is not shown at all and no reservation is made.
+    // R38: a block that covers the status's host covers its author, so no reservation is made.
     it("by the domain policy", async () => {
       const w = await world();
       const reservation = await reserve(w);
@@ -588,7 +560,6 @@ describe("a signed-in read of a remote poll", () => {
       });
       expect(answer.status).toBe(200);
       expect(await answer.json()).toMatchObject({ votes_count: 0 });
-      // Reserved and fetched once, and nothing handed to the Store to apply.
       expect(w.t.web.fetched).toEqual([w.note.id]);
       expect(counting.calls).toContain("reservePollRefresh");
       expect(counting.calls).not.toContain("refreshPoll");

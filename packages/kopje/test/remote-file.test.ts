@@ -25,8 +25,7 @@ const MiB = 1024 * 1024;
 
 type Route = (request: Request) => Response | Promise<Response>;
 
-// Deps over a route table that log every step in order: each admission (before the DNS check, then after it), each
-// DNS check and each request.
+// Logs each admission (before the DNS check, then after it), each DNS check and each request, in order.
 function fakeDeps(routes: Record<string, Route>, extra: Partial<RemoteFileDeps> = {}) {
   const log: string[] = [];
   const requests: Request[] = [];
@@ -244,7 +243,6 @@ describe("fetchRemoteFile: images read whole", () => {
     const animated = fakeDeps({ [FILE]: serve(bytes(ANIMATED_GIF)) });
     const gif = ok(await fetchRemoteFile(FILE, animated.deps, policy("avatar")));
     expect(gif).toMatchObject({ animated: true, still: { type: "image/gif" } });
-    // A thumbnail gets no still.
     const thumbnail = fakeDeps({ [FILE]: serve(bytes(ANIMATED_GIF)) });
     expect(ok(await fetchRemoteFile(FILE, thumbnail.deps, policy("thumbnail")))).toMatchObject({
       animated: true,
@@ -264,7 +262,6 @@ describe("fetchRemoteFile: images read whole", () => {
     expect(file.length).toBeLessThan(16 * MiB);
     const { deps } = fakeDeps({ [FILE]: serve(file) });
     expect(ok(await fetchRemoteFile(FILE, deps, policy("attachment")))).toMatchObject({ animated: true, still: null });
-    // The same frames under 2 MiB get one.
     const small = concat(
       header,
       frame(data.subarray(0, 64 * 256)),
@@ -298,7 +295,7 @@ describe("fetchRemoteFile: images read whole", () => {
 
   it("NET-3: cancels a body at its kind cap, decoded bytes counted", async () => {
     const { stream, state } = trackedStream(Array.from({ length: 8 }, () => new Uint8Array(64 * 1024)));
-    // Content-Encoding gzip is decoded by workerd before the cap counts; the fake serves the decoded bytes.
+    // workerd decodes Content-Encoding gzip before the cap counts.
     const { deps } = fakeDeps({ [FILE]: serve(stream, { "content-encoding": "gzip", "content-length": "100" }) });
     expect(failed(await fetchRemoteFile(FILE, deps, policy("emoji")))).toMatchObject({
       kind: "too-large",
@@ -430,7 +427,6 @@ describe("fetchRemoteFile: video and audio streamed", () => {
   });
 
   it("NET-3: a returned stream errors at the file deadline while its consumer is still reading", async () => {
-    // The prefix arrives, then the body stalls.
     const file = mp4({ mdat: 2 * MiB });
     const sent = file.subarray(0, MiB + 1024);
     const { stream, state } = trackedStream([sent], true);
@@ -469,17 +465,14 @@ describe("fetchRemoteFile: video and audio streamed", () => {
       throw new Error("expected a stream");
     }
     const reader = got.body.getReader();
-    // Nothing is read until past the deadline.
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(state.cancelled).toBe(true);
-    // The deadline errored the body: the first read fails without a byte.
     await expect(reader.read()).rejects.toThrow("timeout");
     await expect(reader.closed).rejects.toThrow("timeout");
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it("NET-3: a small file nobody reads errors at the file deadline, though its body ended", async () => {
-    // Within the prefix: upstream has ended, and only the consumer's reads are outstanding.
     const file = mp4();
     expect(file.length).toBeLessThan(MiB);
     const { deps, requests } = fakeDeps({ [FILE]: sized(file) });
@@ -571,7 +564,6 @@ describe("fetchRemoteFile: a check that throws", () => {
         transient: false,
       });
     }
-    // Without the hooks, the same files are fetched.
     const plain = fakeDeps({ [FILE]: serve(bytes(ANIMATED_GIF)) });
     expect(await createRemoteFileFetcher({})(FILE, plain.deps, policy("avatar"))).toMatchObject({ ok: true });
   });

@@ -17,9 +17,8 @@ import {
   VIDEO,
 } from "./media-processing-helpers";
 
-// The upload budget's charge rule, the Store's side (#1828 design 4.12, P15): MEDIA_UPLOAD_MONTHLY_JOBS units per UTC
-// month of the Store's clock, one charged by queueNormalize (S3) before any 2xx, read by takeAvSlot (S1) at the sniff
-// (`spent`, nothing charged), never refunded; a queued upload finishes whatever the budget becomes.
+// MEDIA_UPLOAD_MONTHLY_JOBS per UTC month of the Store's clock, never refunded; a queued upload finishes whatever the
+// budget becomes.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -53,7 +52,7 @@ describe("the upload budget (P15)", () => {
       }
       clock(at(2 + i));
       expect(await queue(w, { ...up, stagedAt: taken.stagedAt }, 2)).toMatchObject({ status: "queued" });
-      // The slots are the capacity's (S8 frees them), so that only the budget refuses below.
+      // So that only the budget refuses below.
       await clearSlots(w);
     }
     expect(await charged(w.store)).toBe(2);
@@ -98,9 +97,7 @@ describe("the upload budget (P15)", () => {
     expect(await queue(w, { ...a.up, stagedAt: a.taken.stagedAt }, 1)).toMatchObject({ status: "queued" });
     expect(await charged(w.store, end)).toBe(1);
     await clearSlots(w);
-    // Still October: spent.
     expect((await stage(w, 1, end + 1500)).taken).toEqual({ status: "spent" });
-    // November.
     const b = await stage(w, 1, end + 3000);
     expect(b.taken).toMatchObject({ status: "taken" });
     if (b.taken.status !== "taken") {
@@ -119,13 +116,11 @@ describe("the upload budget (P15)", () => {
     if (queued.status !== "queued") {
       throw new Error(queued.status);
     }
-    // MEDIA_UPLOAD_MONTHLY_JOBS set to 0: new uploads are refused...
     const late = await reserve(w, at(3));
     clock(at(3));
     expect(
       await w.store.takeAvSlot(BUILD, { ...late, kind: "video", v1Left: null, activation: { ...ACTIVE, budget: 0 } }),
     ).toEqual({ status: "inactive" });
-    // ...the queued one starts, writes and completes: the processor's operations read no budget.
     clock(at(4));
     const start = await w.store.startNormalize(BUILD, { id: c.id, token: c.token, invocation: "inv" });
     if (start.status !== "started") {

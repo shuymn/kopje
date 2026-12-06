@@ -10,8 +10,7 @@ import { moveTo, purge, SHOWN_TARGETS, targetOf, UNSHOWN_TARGETS } from "./moved
 import { scopedToken } from "./read-helpers";
 import { act, block, community, domainBlock, getJson, mute, remoteAccount, seedStatus } from "./status-helpers";
 
-// GET /api/v1/directory (Mastodon 4.5's Api::V1::DirectoriesController): the discoverable accounts that have not moved,
-// by order, local or all, paged by offset and limit, less what R12 hides from the viewer (docs/visibility.md).
+// Mastodon 4.5's Api::V1::DirectoriesController; R12 (docs/visibility.md).
 
 type Listed = { id: string; acct: string; last_status_at: string | null };
 
@@ -24,8 +23,6 @@ async function listed(h: Parameters<typeof getJson>[0], query = "", token?: stri
   return body.map((account) => account.acct);
 }
 
-// alice, bob and carol are local; dan and erin remote. Statuses, oldest first: erin, carol, dan; bob posts only a
-// direct status; alice none. Every account is discoverable.
 async function directoryWorld() {
   const h = await community(["alice", "bob", "carol"]);
   const { alice, bob, carol } = h.users;
@@ -46,7 +43,6 @@ describe("the profile directory", () => {
     const active = ["dan@one.example", "carol", "erin@two.example", "bob", "alice"];
     expect(await listed(h)).toEqual(active);
     expect(await listed(h, "?order=active")).toEqual(active);
-    // Accounts in the order they were stored, newest first; an unknown order reads as active.
     expect(await listed(h, "?order=new")).toEqual(["erin@two.example", "dan@one.example", "carol", "bob", "alice"]);
     expect(await listed(h, "?order=popular")).toEqual(active);
     const { body } = await getJson<Listed[]>(h, "/api/v1/directory");
@@ -63,12 +59,10 @@ describe("the profile directory", () => {
     const { h, danStatus } = await directoryWorld();
     const { alice } = h.users;
     await sql(h.store, "DELETE FROM statuses WHERE id = ?", danStatus);
-    // Without a status, dan joins the accounts without one, by id.
     expect(await listed(h)).toEqual(["carol", "erin@two.example", "dan@one.example", "bob", "alice"]);
     const posted = await act(h, alice, "/api/v1/statuses", { status: "hello" });
     expect(posted.status).toBe(200);
     expect((await listed(h))[0]).toBe("alice");
-    // A status hidden on its way to deletion (made direct first) no longer counts.
     await sql(h.store, "UPDATE statuses SET visibility = 'direct' WHERE account_id = ?", alice.id);
     expect(await listed(h)).toEqual(["carol", "erin@two.example", "dan@one.example", "bob", "alice"]);
   });
@@ -90,7 +84,6 @@ describe("the profile directory", () => {
     expect(await listed(h, "?offset=-3")).toHaveLength(5);
     // Rails' last value of each (the query's, else the body's), read by Ruby's to_i.
     expect(await listed(h, "?limit=1&limit=2&offset=4&offset=2")).toEqual(["erin@two.example", "bob"]);
-    // Many more discoverable accounts, without statuses, so newer than the world's.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -108,7 +101,6 @@ describe("the profile directory", () => {
       "u9@many.example",
       "u8@many.example",
     ]);
-    // Past the bound, nothing, though accounts remain there.
     expect(await listed(h, `?order=new&offset=${MAX_DIRECTORY_OFFSET + 1}`)).toEqual([]);
   });
 
@@ -121,10 +113,8 @@ describe("the profile directory", () => {
     await domainBlock(h.store, alice.id, "two.example");
     expect(await listed(h, "", alice.token)).toEqual(["alice"]);
     expect(await listed(h, "?local=true", alice.token)).toEqual(["alice"]);
-    // The anonymous viewer sees every account, and carol every one but alice, who blocks her.
     expect(await listed(h, "")).toHaveLength(5);
     expect(await listed(h, "", carol.token)).toEqual(["dan@one.example", "carol", "erin@two.example", "bob"]);
-    // An expired mute no longer hides.
     await sql(h.store, "UPDATE mutes SET expires_at = '2026-01-01T00:00:00.000Z' WHERE target_account_id = ?", dan);
     expect(await listed(h, "", alice.token)).toEqual(["dan@one.example", "alice"]);
     await sql(h.store, "DELETE FROM domain_blocks");
@@ -164,7 +154,7 @@ describe("the profile directory", () => {
   it("comes back short when more than half of its window is hidden from the viewer", async () => {
     const { h } = await directoryWorld();
     const { alice } = h.users;
-    // Six newer accounts alice blocks: a page of 2 reads a window of 4 entries, all blocked; a page of 4 reads 8.
+    // A page of 2 reads a window of 4 entries, all blocked; a page of 4 reads 8.
     for (let i = 0; i < 6; i++) {
       const id = await remoteAccount(h.store, `spam${i}`, "spam.example");
       await discoverable(h.store, id);
@@ -182,12 +172,10 @@ describe("the profile directory", () => {
     ]);
   });
 
-  // Account.discoverable's moved term (moved_to_account_id IS NULL), served by the partial indexes of
-  // 0126_directory_unmoved: any stored move leaves the account out, whatever the presenter shows of its target.
+  // Mastodon's Account.discoverable: moved_to_account_id IS NULL.
   it("leaves out a moved account for every order, all and local, anonymous and signed in, whatever its target", async () => {
     const { h, dan } = await directoryWorld();
     const { alice, carol } = h.users;
-    // For each order and credential, the page of all accounts and the local page.
     const reads = async () => {
       const pairs: { all: string[]; local: string[] }[] = [];
       for (const order of ["active", "new"]) {
@@ -200,7 +188,6 @@ describe("the profile directory", () => {
       }
       return pairs;
     };
-    // The guarded branch runs: dan is listed in every read of all accounts before the move.
     const before = await reads();
     expect(before.every(({ all }) => all.includes("dan@one.example"))).toBe(true);
     for (const [n, kind] of [...SHOWN_TARGETS, ...UNSHOWN_TARGETS].entries()) {
@@ -210,7 +197,6 @@ describe("the profile directory", () => {
         after.some(({ all, local }) => [...all, ...local].includes("dan@one.example")),
         kind,
       ).toBe(false);
-      // The local pages, the control, are as they were.
       expect(
         after.map(({ local }) => local),
         kind,
@@ -228,14 +214,11 @@ describe("the profile directory", () => {
       { moved_to_account_id: null },
     ]);
     expect(await listed(h, "?order=new")).toContain("dan@one.example");
-    // accounts.move_pending is no move.
     await sql(h.store, "UPDATE accounts SET move_pending = 1 WHERE id = ?", dan);
     expect(await listed(h, "?order=new")).toContain("dan@one.example");
     expect(await listed(h, "?order=active")).toContain("dan@one.example");
   });
 
-  // Moved accounts take no place in a page's window: four in front of the world at limit=2 (a window of four entries)
-  // leave the next eligible accounts on the first page, and 2 × (offset + limit) in front leave the next page reachable.
   it("keeps moved accounts out of the window, however many are in front", async () => {
     const { h } = await directoryWorld();
     const target = await remoteAccount(h.store, "target", "to.example");
@@ -258,9 +241,7 @@ describe("the profile directory", () => {
     expect(await listed(h, "?order=new&limit=2&offset=4")).toEqual(["alice"]);
   });
 
-  // R12's raw cap (docs/mastodon-deviations.md, Profile directory): with the moved accounts out of the index, a window
-  // the viewer's own blocks fill answers short or empty, where moved accounts padded it before 0126. Mastodon answers
-  // alice [e1, e2] at offset 0. The anonymous viewer blocks nothing, so the h accounts are listed to it.
+  // R12's raw cap (docs/mastodon-deviations.md, Profile directory). Mastodon answers alice [e1, e2] at offset 0.
   it("comes back empty where the viewer's blocks fill a window that moved accounts no longer pad", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -285,7 +266,6 @@ describe("the profile directory", () => {
     expect(await page("limit=2&offset=4", alice.token)).toEqual([]);
     expect(await page("limit=4", alice.token)).toEqual(["e1@list.example", "e2@list.example"]);
     expect(await page("limit=2")).toEqual(["h1@list.example", "h2@list.example"]);
-    // The anonymous viewer: h1 and h2 first, then h3 and h4, then e1 and e2 at offset 4.
     expect(await page("limit=2&offset=4")).toEqual(["e1@list.example", "e2@list.example"]);
   });
 
@@ -301,7 +281,7 @@ describe("the profile directory", () => {
     expect(signed.status).toBe(200);
     expect(signed.headers.get("cache-control")).toBe("private, no-store");
     expect((await h.request("/api/v1/directory", bearer("nope"))).status).toBe(401);
-    // Any scope will do (Mastodon declares none).
+    // Mastodon declares no scope.
     expect((await h.request("/api/v1/directory", bearer(await scopedToken(h, "write:statuses")))).status).toBe(200);
   });
 });
@@ -316,7 +296,6 @@ describe("a remote account's discoverable", () => {
     const send = async (actor: Awaited<ReturnType<typeof mastodonActor>>, activity: unknown) =>
       (await h.request("/inbox", await signedInit(actor, "/inbox", activity))).status;
     const AS = "https://www.w3.org/ns/activitystreams";
-    // The remote accounts listed (alice, local, is discoverable too).
     const shown = async () =>
       (await (await h.request("/api/v1/directory")).json<Listed[]>())
         .map((account) => account.acct)

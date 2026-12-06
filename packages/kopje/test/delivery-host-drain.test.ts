@@ -22,17 +22,12 @@ import {
 } from "./delivery-host-helpers";
 import { measuredStatements, plannedRun, scansOf, staleStatistics } from "./read-helpers";
 
-// The drain of an unavailable host (domain/deliveries.ts drainStep; RES-5, RES-6; C16 and G5): each step gives up up to
-// EXPANSION_STEP of the host's queued and pending rows but Follows, through deliveries_host_drain, sharing the claim's
-// budget with expansion; it reads only rows of the host's own lanes, visits no entry it does not count, and reads each
-// row's activity once by its rowid.
+// RES-5, RES-6.
 
 const DRAIN = /deliveries_host_drain/;
 
 type Step = { read: number; returned: number };
 
-// One claim at `now`: what it leased, and its drain's reads (rows read and returned by the statements that walk
-// deliveries_host_drain, the activity's lookup included).
 async function step(store: StoreStub, now = NOW, leaseToken = `step-${now}`) {
   const { output, statements } = await measuredStatements({ store }, claimDeliveries, { now, leaseToken }, true);
   const drain = statements.filter((s) => DRAIN.test(s.query));
@@ -49,7 +44,6 @@ async function draining(store: StoreStub): Promise<boolean> {
   return (await sql(store, "SELECT 1 AS yes FROM delivery_hosts WHERE drain_lane IS NOT NULL")).length > 0;
 }
 
-// Each step reads at most the budget's index entries, each with one read of its activity (and the cursor's reads).
 function withinBudget({ read, returned }: Step): boolean {
   return returned <= EXPANSION_STEP && read <= 2 * returned + 8;
 }
@@ -72,7 +66,6 @@ describe("the drain (C16, G5)", () => {
       drained: EXPANSION_STEP,
       draining: true,
     });
-    // The stop ran the first step; each claim runs one more (its check also gives up the head each step promotes).
     const steps: Step[] = [];
     while ((await tally(store, ids))[`gave_up: ${HOST_UNAVAILABLE}`] !== 500) {
       expect(steps.length + 1, "steps").toBeLessThan(Math.ceil(500 / EXPANSION_STEP));
@@ -81,7 +74,6 @@ describe("the drain (C16, G5)", () => {
       steps.push(s.drain);
     }
     expect(steps.every(withinBudget)).toBe(true);
-    // A drain whose last step read a whole budget ends at the next, which reads nothing.
     if (await draining(store)) {
       expect((await step(store)).drain).toMatchObject({ returned: 0 });
     }
@@ -235,7 +227,6 @@ describe("what a step reads (C16)", () => {
     for (let n = 0; n < 500 / EXPANSION_STEP; n++) {
       expect((await step(store)).drain.returned).toBe(EXPANSION_STEP);
     }
-    // The cursor is past the Follows: the next step reads the later lane only.
     const s = await step(store);
     expect(s.drain.returned).toBe(50);
     expect(withinBudget(s.drain)).toBe(true);

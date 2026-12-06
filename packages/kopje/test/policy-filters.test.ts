@@ -12,12 +12,8 @@ import type { StoreOperation } from "../src/platform/store-kernel";
 import { migratedStore } from "./helpers";
 import { accountId, listId, runs, statusId, type World, worldArb, writeWorld } from "./policy-world";
 
-// Filters on generated worlds (docs/visibility.md, "Filters"): each local viewer's read endpoints run before and after
-// the viewer gets random filters. The output must be the unfiltered one, page after page (filters remove nothing; the
-// client decides by context), and each status's `filtered` must name exactly the viewer's active filters that match it
-// (a model of keyword and status matching below), whatever their context and action; a boost and its original report
-// the same; nothing in `filtered` names a status other than the one it is on or its original, which the read rule let
-// the viewer see (the unfiltered output is checked by the endpoint oracle); expired filters never match.
+// docs/visibility.md, "Filters": filters remove nothing (the client decides by context), and each status's `filtered`
+// names exactly the viewer's active filters that match it; expired filters never match.
 
 const CASES = 60;
 const LIMIT = 3;
@@ -30,7 +26,7 @@ type ModelFilter = {
   contexts: Context[];
   action: "warn" | "hide" | "blur";
   expired: boolean;
-  // Keywords on a status's text, `status <n>`: whole_word compares the whole number, otherwise a prefix of the digits.
+  // whole_word compares the whole number, otherwise a prefix of the digits.
   keywords: { n: number; wholeWord: boolean }[];
   statuses: number[];
 };
@@ -68,8 +64,7 @@ const caseArb: fc.Arbitrary<Case> = fc
           ? []
           : [{ ...f, owner, statuses: [...new Set(f.statuses.flatMap((s) => pick(statuses, s) ?? []))] }];
       }),
-      // A favourite notification of every status, from its author, to every other local account: the
-      // notifications endpoint then has the statuses the filters match, whatever the seed.
+      // So the notifications endpoint has the statuses the filters match, whatever the seed.
       notifications: locals.flatMap((recipient) =>
         world.statuses.flatMap((status, s) =>
           status.author === recipient ? [] : [{ recipient, from: status.author, status: s }],
@@ -113,7 +108,7 @@ function writeFilters(sql: SqlStorage, c: Case): void {
   });
 }
 
-// The active filters of `viewer` that match the status `s` (CustomFilter.apply_cached_filters), by index.
+// Mastodon's CustomFilter.apply_cached_filters.
 function matching(c: Case, viewer: number, s: number): number[] {
   const proper = c.world.statuses[s]?.reblogOf ?? s;
   const text = `status ${proper}`;
@@ -141,7 +136,7 @@ describe("filters on generated worlds", () => {
   });
 
   afterAll(() => {
-    // Each endpoint reported a hide filter and another filter in some case, so the property cannot pass vacuously.
+    // So the property cannot pass vacuously.
     const endpoints = ["home", "list", "public", "tag", "account statuses", "context", "notifications"];
     expect([...shown].toSorted()).toEqual(endpoints.flatMap((e) => [`${e} hide`, `${e} other`]).toSorted());
   });
@@ -214,7 +209,6 @@ function check(sql: SqlStorage, c: Case): string[] {
     })),
   ];
 
-  // Every page, LIMIT at a time, older pages from the oldest cursor of the rows each page read.
   const pages = (read: (page: PageQuery) => Page<Status> | null): Status[] => {
     const items: Status[] = [];
     let maxId: string | undefined;
@@ -264,7 +258,6 @@ function check(sql: SqlStorage, c: Case): string[] {
 
   writeFilters(sql, c);
 
-  // The same statuses as unfiltered, each with `filtered` as the model has it.
   const compare = (name: string, v: number, was: Status[], now: Status[]) => {
     if (JSON.stringify(ids(now)) !== JSON.stringify(ids(was))) {
       problems.push(`${name} of ${v}: shows [${ids(now).join(" ")}], unfiltered [${ids(was).join(" ")}]`);

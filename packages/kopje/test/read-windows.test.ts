@@ -29,24 +29,8 @@ import { migratedStore } from "./helpers";
 import { type GrownRead, grownReads, rowsRead } from "./read-helpers";
 import { olderOf, postsTab } from "./web-helpers";
 
-// Candidate windows (src/domain/windows.ts, docs/visibility.md "Read bounds", RES-7): every paged read that filters
-// through availability, visibility, blocks, mutes or domain blocks reads a window from its cursor, so a dense hidden
-// range in front of the visible rows costs a window per request, not its length, and paging moves through it.
-//
-// The world: the viewer follows FRIEND and lists FRIEND; everything visible (FRIEND's statuses, the edges and
-// notifications on them, the follows and requests of available accounts) is older than the hidden range, or, with
-// `newer`, also newer. The hidden range is `hidden` rows of each kind, newest:
-//   - availability (an account being deleted): GHOST's public statuses, FRIEND's boosts of them (home, the list,
-//     FRIEND's statuses), the viewer's bookmarks and favourites of them, GHOST's mentions of the viewer, and GONE_i
-//     (each being deleted) as notification and follow request senders, list members and endorsements, and as
-//     favouriters of FRIEND's status;
-//   - a block: BLOCKED's public #cats statuses;
-//   - a domain block: DOMAINED's public statuses;
-//   - a mute: MUTED_i following FRIEND;
-//   - availability again: LOCAL's boosts of GHOST's statuses (its outbox).
-// With `privates`, LOCAL's private statuses, newer than its others, are hidden by visibility: no window takes them as
-// candidates, so they never supply a cursor (docs/visibility.md "Read bounds"); the walk passes them, so they are not
-// part of the growth cases.
+// Candidate windows (src/domain/windows.ts, docs/visibility.md "Read bounds", RES-7): a dense hidden range costs a
+// window per request, not its length. With `privates`, LOCAL's private statuses never supply a cursor.
 
 const PRESENT = { origin: "https://kopje.test" };
 const PAGE = { limit: 20 };
@@ -68,12 +52,10 @@ const MEMBERS = "900000000000000008";
 // Enough that the few hidden rows and these fill every window (readWindow: 60, or 63 for the outbox's 21).
 const OLDER = 50;
 const id = (base: bigint, i: number) => String(base + BigInt(i));
-// Accounts: available older ones (listed by account id below the hidden range), GONE_i, newer available ones, MUTED_i.
 const VISIBLE_ACCOUNT = 910000000000000000n;
 const GONE_ACCOUNT = 920000000000000000n;
 const NEWER_ACCOUNT = 930000000000000000n;
 const MUTED_ACCOUNT = 940000000000000000n;
-// Statuses.
 const FRIEND_OLDER = 700000000000000000n;
 const LOCAL_OLDER = 600000000000000000n;
 // GHOST's statuses are the newest of the hidden public ones, so both worlds' public windows start with them.
@@ -83,17 +65,13 @@ const BLOCKED_STATUS = 820000000000000000n;
 const DOMAINED_STATUS = 830000000000000000n;
 const LOCAL_PRIVATE = 850000000000000000n;
 const LOCAL_BOOST = 860000000000000000n;
-// Boosts of FRIEND's second status (reblogged_by).
 const BOOST_OLDER = 750000000000000000n;
 const BOOST_HIDDEN = 760000000000000000n;
 const BOOST_NEWER = 897000000000000000n;
 const FRIEND_NEWER = 890000000000000000n;
 const LOCAL_NEWER = 895000000000000000n;
 
-// What hides the availability rows: the deletion of their accounts, or an instance domain block (R38) by either key
-// of each: GHOST is stored on ghost.example but its actor id lives on free.example, and GONE_i alternate between a
-// stored domain on gone.example and an actor id on social.gone.example, with free.example as their other key.
-// With `labels`, the hidden accounts' two keys are distinct names of that many labels or more, under the same suffixes.
+// GHOST is stored on ghost.example with its actor id on free.example; GONE_i alternate keys likewise (R38).
 type HiddenBy = "deleting" | "domain";
 
 async function world(
@@ -107,7 +85,6 @@ async function world(
   await runInDurableObject(store, (_instance, state) => {
     const sql = state.storage.sql;
     const at = new Date(NOW).toISOString();
-    // The public pages read only once setup has fixed the domain.
     sql.exec("INSERT INTO instance_settings (name, value) VALUES ('domain', 'kopje.test')");
     const remote = (account: string, name: string, domain: string, deleting = false) =>
       sql.exec(
@@ -131,7 +108,6 @@ async function world(
         `${name}@example.com`,
       );
     };
-    // `query` over n(i), the numbers 0 to `count` - 1, with ?1 the count, ?2 `base` and `params` from ?3.
     const each = (count: number, base: bigint, query: string, ...params: SqlStorageValue[]) =>
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1) ${query}`,
@@ -139,7 +115,6 @@ async function world(
         String(base),
         ...params,
       );
-    // `count` accounts from `base`, on `domain`, being deleted or not.
     const accounts = (base: bigint, count: number, domain: string, deleting: boolean) =>
       each(
         count,
@@ -149,7 +124,6 @@ async function world(
         domain,
         deleting ? at : null,
       );
-    // `count` statuses of `author` from `base`, with a hashtag and, for boosts, the originals from `reblogOf`.
     const statuses = (
       base: bigint,
       count: number,
@@ -176,7 +150,6 @@ async function world(
         base,
         `INSERT INTO status_tags (status_id, name, public) SELECT CAST(?2 + i AS TEXT), 'cats', 1 FROM n WHERE ?1 > 0`,
       );
-    // The viewer's edges (favourites, bookmarks) and notifications on `count` statuses from `base`, in id order.
     const edges = (base: bigint, count: number, from: string) => {
       for (const table of ["favourites", "bookmarks"]) {
         each(
@@ -195,7 +168,6 @@ async function world(
         from,
       );
     };
-    // Rows of `table` from the viewer (or to FRIEND, for follows) to `count` accounts from `base`, in id order.
     const toAccounts = (base: bigint, count: number) => {
       each(
         count,
@@ -229,8 +201,6 @@ async function world(
         VIEWER,
       );
     };
-    // `count` accounts from `base` follow FRIEND, FRIEND follows them, and they boost FRIEND's second status (the
-    // boosts' ids from `boosts`), in id order.
     const followers = (base: bigint, count: number, boosts: bigint) => {
       each(
         count,
@@ -295,7 +265,6 @@ async function world(
         prefix("k"),
         prefix("h"),
       );
-      // FRIEND, the booster of GHOST's statuses, on keys as long, under no block: its walks reach every suffix.
       sql.exec(
         "UPDATE accounts SET domain = ?2 || domain, uri = 'https://' || ?3 || 'friend.example/users/friend' WHERE id = ?1",
         FRIEND,
@@ -330,7 +299,6 @@ async function world(
       String(MUTED_ACCOUNT + 1000000n),
     );
 
-    // Older visible rows, then the hidden range, then newer visible rows: ids and edge ids in that order.
     statuses(FRIEND_OLDER, OLDER, FRIEND, "public");
     tagged(FRIEND_OLDER, OLDER);
     statuses(LOCAL_OLDER, OLDER, LOCAL, "public");
@@ -363,13 +331,10 @@ type Read = {
   name: string;
   operation: StoreOperation<never, unknown>;
   input: (page: PageQuery) => unknown;
-  // The ids the read lists, newest first, in a world with `newer` newer visible rows.
   expected: (newer: number) => string[];
-  // The item's id as the expected list names it, and whether the read pages by min_id too.
   key?: (item: { id: string }) => string;
   minId?: boolean;
-  // The availability evaluations a page makes at most (availableSql): its window's candidates (readWindow, or
-  // streamWindow per merged stream), each by the accounts it is judged by, and the accounts the read itself names.
+  // At most: each window candidate by the accounts it is judged by, and the accounts the read itself names.
   evaluations: number;
 };
 
@@ -549,7 +514,6 @@ const READS: Read[] = [
   },
 ];
 
-// An operation's answer, unwrapped from its result.
 function answerOf(output: unknown): Record<string, unknown> {
   let value = output as Record<string, unknown>;
   while (value.status === "ok" && "value" in value) {
@@ -558,12 +522,10 @@ function answerOf(output: unknown): Record<string, unknown> {
   return value;
 }
 
-// The page a read answered: its items and cursors.
 function pageOf(output: unknown): Page<{ id: string }> {
   return answerOf(output) as unknown as Page<{ id: string }>;
 }
 
-// A read of the first page over a window of hidden rows only: it must answer an empty page cut at its window.
 const cutEmpty = (r: Read): GrownRead => ({
   name: r.name,
   operation: r.operation,
@@ -577,8 +539,6 @@ async function read(store: StoreStub, r: Read, page: PageQuery): Promise<Page<{ 
   );
 }
 
-// Every page of a read, by max_id from the newest or by min_id from the oldest, following the cursors the read
-// answers (its Link header's): the next page is asked while the page is full or cut at its window.
 async function walk(store: StoreStub, r: Read, direction: "older" | "newer") {
   const key = r.key ?? ((item: { id: string }) => item.id);
   const seen: string[] = [];
@@ -600,13 +560,10 @@ async function walk(store: StoreStub, r: Read, direction: "older" | "newer") {
 }
 
 describe("filtered reads read a candidate window, however long the hidden range in front (RES-7)", () => {
-  // A hidden row may cost the rule more or fewer rows than a visible one (its kind decides), so the reads are compared
-  // with windows of hidden rows only: 100 (more than any window holds) or 20,000. With 20, the windows reach the
-  // visible rows behind them.
+  // A hidden row's cost depends on its kind, so reads compare windows of hidden rows only (100 or 20,000).
   it("reads the same rows with 100 or 20,000 hidden rows of each kind before the visible ones", async () => {
     const short = await world(20);
     for (const r of READS) {
-      // The public timeline's three kinds of hidden rows fill its window even with 20 of each.
       const shortPage = await read(short, r, PAGE);
       expect([r.name, shortPage.items.length > 0 || r.name === "public"]).toEqual([r.name, true]);
     }
@@ -616,9 +573,7 @@ describe("filtered reads read a candidate window, however long the hidden range 
     expect(grown).toEqual([]);
   }, 300_000);
 
-  // A covered candidate costs the rule more than one being deleted: the account's row and, per key, the walk of its
-  // suffixes with a seek of the blocks each (availableSql). Measured at 1.0 to 2.5 times the deletions' rows per read
-  // (account statuses the most, as it judges each boost's original too); the budget is 3 times.
+  // Measured at 1.0 to 2.5 times the deletions' rows per read; the budget is DOMAIN_BUDGET times.
   it("reads the same rows when an instance domain block hides them, within a budget of the deletions", async () => {
     const many = await world(20_000, 0, 0, "domain");
     const deleting = await world(20_000);
@@ -637,13 +592,7 @@ describe("filtered reads read a candidate window, however long the hidden range 
     expect(over).toEqual([]);
   }, 300_000);
 
-  // C9: with the hidden accounts' keys at MAX_BLOCK_LABELS labels or at 40, distinct and under the same matching
-  // suffixes, every read reads the same rows and answers the same page: the walk reads a key from its last
-  // MAX_BLOCK_LABELS labels (audience.ts ruledSql). The short keys' budget above does not apply to them: a longer key's
-  // walk reads more rows than a deletion's seek. FRIEND's keys are as long, under no block. Each read stays within the
-  // deletion world's rows plus, for each availability evaluation it makes (Read's evaluations), the evaluation's seeks
-  // (UNAVAILABLE's three), its two keys' rows and their walks of at most MAX_BLOCK_LABELS - 1 rows each, and the
-  // matching block each key's walk reads.
+  // The walk reads a key from its last MAX_BLOCK_LABELS labels (audience.ts ruledSql), so longer keys add bounded rows.
   it("reads the same rows when the hidden accounts' keys have MAX_BLOCK_LABELS labels or 40", async () => {
     const deleting = await world(20_000);
     const eight = await world(20_000, 0, 0, "domain", MAX_BLOCK_LABELS);
@@ -675,15 +624,12 @@ describe("filtered reads read a candidate window, however long the hidden range 
 
   // The grouped list's walk reads at most GROUP_WALK notifications, shown or hidden: it is compared beyond that.
   it("reads the same rows on the outbox, the notification policy, and the grouped notifications past their walk", async () => {
-    // Each read with the hidden rows of its smaller world, and what it answers over hidden rows only.
     const reads: [Omit<GrownRead, "shows">, number, (answer: Record<string, unknown>) => boolean][] = [
       [
         { name: "outbox", operation: getOutbox, input: { username: "local", before: "999999999999999999" } },
         100,
-        // An empty page that links on.
         (answer) => (answer.items as unknown[]).length === 0 && answer.next !== null,
       ],
-      // The collection itself: its totalItems is the account's stored count.
       [
         { name: "outbox collection", operation: getOutbox, input: { username: "local", before: null } },
         100,
@@ -713,7 +659,6 @@ describe("filtered reads read a candidate window, however long the hidden range 
           },
         },
         2_500,
-        // An empty page that links on.
         (answer) => (answer.notification_groups as unknown[]).length === 0 && answer.next !== null,
       ],
     ];
@@ -730,7 +675,6 @@ describe("filtered reads read a candidate window, however long the hidden range 
 });
 
 describe("the profile web page reads from its cursor, however many newer posts", () => {
-  // A fixed cursor with 20 of LOCAL's public posts below it, and 100 or 20,000 newer public posts above it.
   it("reads the same rows below a cursor with 100 or 20,000 newer posts", async () => {
     const below = JSON.stringify(range(LOCAL_OLDER, 20));
     const read: GrownRead = {
@@ -754,7 +698,6 @@ describe("paging moves through empty windows (RES-7)", () => {
         const expected = r.expected(NEWER);
         const older = await walk(store, r, "older");
         expect([r.name, older.seen]).toEqual([r.name, expected]);
-        // Some pages in the hidden range are empty, and each still moved the cursor on.
         expect([r.name, older.requests.includes(0)]).toEqual([r.name, true]);
         if (r.minId === true) {
           const newer = await walk(store, r, "newer");
@@ -802,7 +745,6 @@ describe("paging moves through empty windows (RES-7)", () => {
       }
       before = output.next;
     }
-    // Each Create's object is the status (its uri ends in its id).
     expect(seen.map((object) => object.slice(object.lastIndexOf("/") + 1))).toEqual([
       ...range(LOCAL_NEWER, 5),
       ...range(LOCAL_OLDER, OLDER),
@@ -814,7 +756,6 @@ describe("paging moves through empty windows (RES-7)", () => {
     const GROUP = "favourite-1";
     await runInDurableObject(store, (_instance, state) => {
       const sql = state.storage.sql;
-      // Favourites of one status by 30 available senders, then 500 being deleted, then 5 available, all in one group.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 500 - 1)
 				INSERT INTO accounts (id, uri, username, domain, deleted_at)
@@ -859,9 +800,7 @@ describe("paging moves through empty windows (RES-7)", () => {
   }, 120_000);
 });
 
-// A viewer who may not see a status by its visibility never learns its id from a windowed read: LOCAL's 1,000 private
-// and 1,000 direct statuses (to someone else), newer than everything else, longer than any window; the viewer does not
-// follow LOCAL, and has bookmarked and favourited some of the private ones (as a former follower might have).
+// A viewer who may not see a status by its visibility never learns its id from a windowed read.
 describe('windows never take a row hidden by its visibility as a candidate (docs/visibility.md "Read bounds")', () => {
   it("answers no id of a private or direct status in any field, to the viewer or anonymously", async () => {
     const HIDDEN = 1_000;
@@ -901,7 +840,6 @@ describe('windows never take a row hidden by its visibility as a candidate (docs
           LOCAL,
         );
       }
-      // Mentions of the viewer in them, as a notification kept from before the mention was edited out.
       sql.exec(
         `INSERT INTO notifications (account_id, type, from_account_id, status_id)
 				SELECT ?, 'mention', ?, id FROM statuses WHERE account_id = ? AND visibility = 'private'`,
@@ -909,10 +847,7 @@ describe('windows never take a row hidden by its visibility as a candidate (docs
         LOCAL,
         LOCAL,
       );
-      // The viewer lists LOCAL without following it.
       sql.exec("INSERT INTO list_accounts (list_id, account_id) VALUES (?, ?)", LIST, LOCAL);
-      // FRIEND (followed) boosts its own direct statuses to LOCAL, and the boosts name the viewer as their mention:
-      // the wrappers address the viewer, their originals do not.
       const ORIGINAL = 880000000000000000n;
       const WRAPPER = 885000000000000000n;
       for (const [base, reblogOf] of [
@@ -964,7 +899,6 @@ describe('windows never take a row hidden by its visibility as a candidate (docs
     const reads: [string, StoreOperation<never, unknown>, (page: PageQuery) => unknown][] = [
       ["account statuses", accountStatuses, (page) => ({ ...statusesOf(credential), page })],
       ["account statuses (anonymous)", accountStatuses, (page) => ({ ...statusesOf(null), page })],
-      // Request conditions that reject every candidate: walks cut by CONDITION_WALK, continuing from their end.
       ...[credential, null].flatMap(
         (viewer): [string, StoreOperation<never, unknown>, (page: PageQuery) => unknown][] =>
           ([{ onlyMedia: true }, { excludeReplies: true, excludeReblogs: true }, { tagged: "dogs" }] as const).map(
@@ -1057,7 +991,6 @@ describe('windows never take a row hidden by its visibility as a candidate (docs
       ),
     );
     expect(leaked).toEqual([]);
-    // The public posts below the hidden ones are still reached, and the next cursor is one of them.
     const profile = answerOf(
       await runInDurableObject(store, (_instance, state) =>
         webProfilePage.run(state.storage.sql, postsTab("local", null, NOW)),
@@ -1122,16 +1055,12 @@ describe('windows never take a row hidden by its visibility as a candidate (docs
   }, 120_000);
 });
 
-// limit=0 on a list the viewer keeps reads its windows by id and builds the profiles of its answer only: a first window
-// of 999 available and 2,001 unavailable members (by id, newest first), then 3,000 available ones, each with a 4 KiB
-// bio. The answer is the cap, 1,000 accounts, and no more account rows than that are read.
 describe("limit=0 builds the profiles of its answer only", () => {
   it("reads at most 1,000 account rows across windows of available and unavailable members", async () => {
     const store = await world(0);
     await runInDurableObject(store, (_instance, state) => {
       const sql = state.storage.sql;
       const bio = `<p>${"x".repeat(4 * 1024)}</p>`;
-      // Ids from 980...: 3,000 available below; above them, 999 available and 2,001 being deleted, interleaved.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 6000 - 1)
 				INSERT INTO accounts (id, uri, username, domain, note, deleted_at)

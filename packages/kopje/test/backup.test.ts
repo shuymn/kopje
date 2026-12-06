@@ -33,15 +33,14 @@ import { S3Mock } from "./s3-mock";
 import { signatureOf } from "./sigv4";
 import { recordStoreAlarms } from "./upgrade-observe";
 
-// The scheduled encrypted backup (DATA-4, DATA-9, DATA-10, OPS-5), against the real Store and an in-memory S3
-// that verifies SigV4 signatures.
+// DATA-4, DATA-9, DATA-10, OPS-5. The in-memory S3 verifies SigV4 signatures.
 
 const identity = await generateX25519Identity();
 const recipient = await identityToRecipient(identity);
 const otherRecipient = await identityToRecipient(await generateX25519Identity());
 const SECRET = "kopje-dummy-s3-secret-0123456789";
 const PREFIX = "kopje-backup/";
-// 2026-10-13 03:00 UTC; the job's clock. The Store's own dump lease runs on real time.
+// The job's clock. The Store's own dump lease runs on real time.
 const NOW = Date.parse("2026-10-13T03:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
@@ -77,7 +76,7 @@ async function harness(options: { env?: Env; seed?: boolean } = {}): Promise<Har
   const s3 = new S3Mock();
   const clock = { now: NOW };
   const logs: Record<string, unknown>[] = [];
-  // A fault fires once when its count reaches zero: n = 0 crashes the first time the point is reached.
+  // n = 0 crashes the first time the point is reached.
   const faults = new Map<BackupFaultPoint, number>();
   const h: Harness = {
     store,
@@ -136,7 +135,7 @@ async function backupState(store: StoreStub) {
   return store.backupState(BUILD);
 }
 
-// The manifest the Store recorded as the last success, checked against its recorded digest (DATA-10).
+// DATA-10.
 async function recordedManifest(h: Harness, who = identity): Promise<BackupManifest> {
   const success = (await backupState(h.store)).lastSuccess;
   expect(success).not.toBeNull();
@@ -165,8 +164,7 @@ async function checked(h: Harness, object: { key: string; size: number; sha256: 
   return ciphertext!;
 }
 
-// The restore path (docs/backup.md): the recorded manifest, then the dump and the media index against it, then every
-// copied original against the index. Returns the dump text and the index.
+// The restore path of docs/backup.md.
 async function restore(
   h: Harness,
   who = identity,
@@ -189,7 +187,6 @@ function snowflake(ms: number, n = 0): string {
   return ((BigInt(ms) << 16n) | BigInt(n)).toString();
 }
 
-// A completed local upload: its row and (unless `inR2` is false) its original in R2.
 async function addMedia(store: StoreStub, id: string, bytes: Uint8Array, inR2 = true): Promise<string> {
   await runInDurableObject(store, (_instance, state) => {
     state.storage.sql.exec(
@@ -217,7 +214,6 @@ function withoutState(snapshot: Record<string, string[]>): Record<string, string
   return rest;
 }
 
-// Rows big enough that the dump spans several 5 MiB parts.
 async function addLargeRows(store: StoreStub, rows: number, bytes: number): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     for (let i = 0; i < rows; i++) {
@@ -251,7 +247,6 @@ const JOB_RPCS = [
   "dumpAbort",
 ] as const;
 
-// The Store RPCs the job calls, each passed through `wrap`.
 function wrapStore(
   store: StoreStub,
   wrap: (name: string, call: () => Promise<unknown>) => Promise<unknown>,
@@ -264,7 +259,6 @@ function wrapStore(
   return wrapped as unknown as StoreStub;
 }
 
-// A Store whose named RPCs commit and then lose their answer (throw), `times` times each.
 function lossy(store: StoreStub, faults: Record<string, number>): StoreStub {
   return wrapStore(store, async (name, call) => {
     const result = await call();
@@ -351,7 +345,6 @@ describe("backup configuration", () => {
       },
     };
     expect(await scheduledBackup(h.env, deps)).toBe("unpublished");
-    // No S3 call, no runner lease, no dump freeze.
     expect(calls).toEqual([]);
     expect((await backupState(h.store)).runner).toBeNull();
     expect((await h.store.health(BUILD)).dump).toBeNull();
@@ -375,7 +368,7 @@ describe("backup configuration", () => {
 });
 
 describe("backup run", () => {
-  // Every custom emoji's original, enabled or disabled, is in the backup (MEDIA-5: never deleted, so always required).
+  // MEDIA-5: never deleted, so always required.
   it("copies the originals of enabled and disabled custom emoji", async () => {
     const h = await harness();
     const [owner] = await sql<{ id: string }>(h.store, "SELECT account_id AS id FROM local_accounts LIMIT 1");
@@ -402,9 +395,7 @@ describe("backup run", () => {
     const h = await harness();
     const photo = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3, ...new TextEncoder().encode("exif-location-marker")]);
     const present = await addMedia(h.store, snowflake(NOW - 2 * DAY), photo);
-    // Referenced by the dump but gone from R2.
     const gone = await addMedia(h.store, snowflake(NOW - 2 * DAY, 1), new Uint8Array(), false);
-    // In R2 without a completed upload: not referenced, not copied.
     await env.MEDIA.put(`originals/${snowflake(NOW - DAY)}`, new Uint8Array([7]));
 
     expect(await h.run()).toBe("done");
@@ -439,14 +430,13 @@ describe("backup run", () => {
       { source: gone, state: "absent" },
     ]);
     expect(keysUnder(h, `${PREFIX}media/`)).toEqual([index[0]!.key]);
-    // The manifest is the last object written.
     expect(h.s3.requests.filter((r) => r.op === "put" || r.op === "complete-upload").at(-1)?.key).toBe(
       `${base}manifest.json.age`,
     );
     expect(text.startsWith("-- kopje-dump-header ")).toBe(true);
     expect(text.endsWith("-- kopje-dump-end\n")).toBe(true);
 
-    // DATA-4: nothing the bucket received is plaintext.
+    // DATA-4.
     for (const body of h.s3.received) {
       const decoded = new TextDecoder().decode(body);
       expect(decoded.startsWith("age-encryption.org/v1\n")).toBe(true);
@@ -454,7 +444,6 @@ describe("backup run", () => {
         expect(decoded).not.toContain(marker);
       }
     }
-    // Nothing is deleted from R2.
     expect((await env.MEDIA.list({ prefix: "originals/" })).objects).toHaveLength(2);
     expect(await backupState(h.store)).toMatchObject({
       runner: null,
@@ -464,7 +453,6 @@ describe("backup run", () => {
     });
     expect(await frozen(h.store)).toBe(false);
 
-    // Once a day. The next day copies only what is new, and its index still lists every original the dump needs.
     expect(await h.run()).toBe("not-due");
     const later = await addMedia(h.store, snowflake(NOW), new Uint8Array([4, 5]));
     h.clock.now = NOW + DAY;
@@ -493,7 +481,7 @@ describe("backup run", () => {
 
   it("round-trips a dump larger than one part: dump, encrypt, decrypt, import, same data (DATA-10)", async () => {
     const h = await harness();
-    // About 12 MiB of rows: three parts of at least 5 MiB except the last (the mock enforces S3's rule).
+    // About 12 MiB: three parts of at least 5 MiB except the last (the mock enforces S3's rule).
     await addLargeRows(h.store, 8, 1536 * 1024);
     expect(await h.run()).toBe("done");
     expect(h.s3.count("upload-part")).toBeGreaterThanOrEqual(3);
@@ -535,7 +523,6 @@ describe("backup fencing (OPS-5)", () => {
   it("a runner that lost its lease mid-PUT cannot change the backup another runner recorded", async () => {
     const h = await harness();
     await addMedia(h.store, snowflake(NOW - DAY), new Uint8Array([1, 2, 3]));
-    // A stops in the middle of its manifest PUT, until past its lease.
     let releaseA: () => void = () => {};
     const held = new Promise<void>((resolve) => (releaseA = resolve));
     let holding = true;
@@ -551,13 +538,11 @@ describe("backup fencing (OPS-5)", () => {
       await new Promise((r) => setTimeout(r, 1));
     }
     clockA.now = NOW + 16 * MINUTE;
-    // B (a later cron) takes the run over and finishes it.
     h.clock.now = NOW + 16 * MINUTE;
     expect(await h.run()).toBe("done");
     const recorded = await restore(h);
     releaseA();
     expect(await a).toBe("busy");
-    // A's late PUT landed under A's own name; B's recorded backup is unchanged.
     const again = await restore(h);
     expect(again.manifest).toEqual(recorded.manifest);
     expect(keysUnder(h, `${PREFIX}backups/`).filter((k) => k.endsWith("manifest.json.age"))).toHaveLength(2);
@@ -568,7 +553,6 @@ describe("backup fencing (OPS-5)", () => {
     for (const n of [1, 2, 3]) {
       await addMedia(h.store, snowflake(NOW - DAY, n), new TextEncoder().encode(`original ${n}`));
     }
-    // A is between two media copies when B, whose clock runs 16 minutes ahead, claims the run.
     let releaseA: () => void = () => {};
     const held = new Promise<void>((resolve) => (releaseA = resolve));
     let puts = 0;
@@ -598,7 +582,6 @@ describe("backup resumption (OPS-5)", () => {
     await addLargeRows(h.store, 8, 1536 * 1024);
     h.faults.set("dump-chunk", 3);
     await expect(h.run()).rejects.toThrow("crash at dump-chunk");
-    // The dead invocation left the Store frozen (until its lease) and an upload open.
     expect(await frozen(h.store)).toBe(true);
     expect(h.s3.uploads.size).toBe(1);
 
@@ -664,7 +647,6 @@ describe("backup resumption (OPS-5)", () => {
     }
     expect(await h.run()).toBe("failed");
     expect((await backupState(h.store)).lastFailure).toMatchObject({ reason: "interrupted", stage: "manifest" });
-    // After the retry delay the run continues where it was.
     h.clock.now += 61 * MINUTE;
     expect(await h.run()).toBe("done");
   });
@@ -682,7 +664,6 @@ describe("backup resumption (OPS-5)", () => {
     await addLargeRows(h.store, 8, 1536 * 1024);
     h.s3.fail = (op) => (op === "upload-part" ? 500 : undefined);
     const store = lossy(h.store, { dumpAbort: 1 });
-    // The abort committed but its answer was lost: the run keeps the opId.
     expect(await h.run({ store: () => store })).toBe("failed");
     expect((await backupState(h.store)).run?.dump).toMatchObject({ opId: expect.any(String) });
     h.s3.fail = undefined;
@@ -709,7 +690,6 @@ describe("backup deadline", () => {
     for (const n of [1, 2, 3, 4]) {
       await addMedia(h.store, snowflake(NOW - DAY, n), new TextEncoder().encode(`original ${n}`));
     }
-    // Each media PUT takes 5 minutes of the 13-minute invocation.
     h.s3.before = (op, key) => {
       if (op === "put" && key?.includes("/media/") === true) {
         h.clock.now += 5 * MINUTE;
@@ -728,7 +708,6 @@ describe("backup deadline", () => {
     for (const n of [1, 2, 3]) {
       await addMedia(h.store, snowflake(NOW - DAY, n), new Uint8Array(1000));
     }
-    // The first invocation runs out of time at its first media copy, after the dump.
     h.s3.before = (op, key) => {
       if (op === "put" && key?.includes("/media/") === true) {
         h.s3.before = undefined;
@@ -737,7 +716,7 @@ describe("backup deadline", () => {
     };
     expect(await h.run()).toBe("paused");
     h.clock.now += 16 * MINUTE;
-    // 1,500 bytes: one 1,000-byte original fits, the second would cross the budget, so it is not even read.
+    // One 1,000-byte original fits; the second would cross the budget, so it is not even read.
     expect(await h.run({ workBytes: 1500 })).toBe("paused");
     expect((await backupState(h.store)).run).toMatchObject({ stage: "media", copied: 2 });
     expect(await h.run()).toBe("done");
@@ -761,7 +740,7 @@ describe("backup deadline", () => {
     expect(await frozen(h.store)).toBe(false);
   }, 30_000);
 
-  // The plaintext sizes of a reference run; the same seed gives the same sizes (the ids in names have fixed lengths).
+  // The ids in names have fixed lengths, so the same seed gives the same sizes.
   async function sizes(): Promise<{ dump: number; index: number }> {
     const h = await harness();
     await addMedia(h.store, snowflake(NOW - DAY), new Uint8Array(1000));
@@ -808,7 +787,6 @@ describe("backup deadline", () => {
   it("cancels a request that never answers when the time left runs out", async () => {
     const h = await harness();
     h.s3.hang = (op) => (op === "create-upload" ? "request" : undefined);
-    // 200 ms of request time beyond the reserve.
     expect(await h.run({ invocationMs: 60_000 + 200 })).toBe("failed");
     expect(h.s3.aborted).toEqual(["create-upload"]);
     expect((await backupState(h.store)).lastFailure?.reason).toBe("s3-create-upload-timeout");
@@ -838,7 +816,7 @@ describe("backup deadline", () => {
 });
 
 describe("backup of large originals (#1828 P24)", () => {
-  // Bytes that differ along the file, so a part out of place changes the digest.
+  // A part out of place changes the digest.
   function patterned(size: number): Uint8Array {
     const out = new Uint8Array(size);
     for (let i = 0; i < size; i++) {
@@ -847,8 +825,7 @@ describe("backup of large originals (#1828 P24)", () => {
     return out;
   }
 
-  // The media bucket with every original read counted, and the media copies' bytes sent to S3 counted as each request
-  // arrives: the largest difference is what the job held of an original (plaintext read, not yet sent as ciphertext).
+  // The largest difference between bytes read and sent is what the job held of an original.
   function witness(h: Harness) {
     let read = 0;
     let sent = 0;
@@ -876,7 +853,6 @@ describe("backup of large originals (#1828 P24)", () => {
     };
     h.env = { ...h.env, MEDIA: counted } as unknown as Env;
     const media = (key: string | null) => key?.startsWith(`${PREFIX}media/`) === true;
-    // The bodies S3 received before the first media request (the dump's), not counted as sent.
     let baseline: number | null = null;
     const received = () => h.s3.received.reduce((n, b) => n + b.byteLength, 0);
     h.s3.before = (op, key) => {
@@ -885,8 +861,7 @@ describe("backup of large originals (#1828 P24)", () => {
       }
       baseline ??= received();
       if (op === "upload-part" || op === "put") {
-        // Sent before this request (its own body is still held); age adds 16 bytes per 64 KiB chunk, so the
-        // ciphertext slightly overcounts the plaintext sent.
+        // age adds 16 bytes per 64 KiB chunk, so the ciphertext slightly overcounts the plaintext sent.
         sent = received() - baseline;
         held = Math.max(held, read - sent);
       }
@@ -902,10 +877,8 @@ describe("backup of large originals (#1828 P24)", () => {
     const seen = witness(h);
     expect(await h.run()).toBe("done");
     expect(seen.read()).toBe(MAX_MEDIA_BYTES);
-    // Several parts of a multipart upload, each of the run's part size (MIN_PART_BYTES in this harness).
     const parts = h.s3.requests.filter((r) => r.op === "upload-part" && r.key?.includes("/media/") === true);
     expect(parts.length).toBeGreaterThan(MAX_MEDIA_BYTES / MIN_PART_BYTES - 1);
-    // Held: at most one part and a few chunks, against the 64 MiB a whole read would hold.
     expect(seen.held()).toBeLessThanOrEqual(MIN_PART_BYTES + 1024 * 1024);
     const { index } = await restore(h);
     const entry = index.find((e) => e.source === source)!;
@@ -952,14 +925,12 @@ describe("backup of large originals (#1828 P24)", () => {
   it("aborts the upload of an original whose stream breaks off, as media-changed", async () => {
     const h = await harness();
     await addMedia(h.store, snowflake(NOW - DAY, 1), patterned(STREAM_COPY_BYTES + 1));
-    // The object states one byte more than its body holds.
     mediaAnswering(h, (object) => ({ size: object.size + 1, body: object.body }));
     expect(await h.run()).toBe("failed");
     expect((await backupState(h.store)).lastFailure?.reason).toBe("media-changed");
     expect(h.s3.uploads.size).toBe(0);
   }, 60_000);
 
-  // The media bucket answering `key`'s object with `size` and `body` in place of its own.
   function mediaAnswering(h: Harness, answer: (object: R2ObjectBody) => { size: number; body: ReadableStream }) {
     h.env = {
       ...h.env,
@@ -976,7 +947,6 @@ describe("backup of large originals (#1828 P24)", () => {
     const h = await harness();
     await addMedia(h.store, snowflake(NOW - DAY, 1), patterned(1));
     let read = 0;
-    // A body that never ends.
     mediaAnswering(h, (object) => {
       void object.body.cancel();
       return {
@@ -999,7 +969,6 @@ describe("backup of large originals (#1828 P24)", () => {
     const h = await harness();
     await addMedia(h.store, snowflake(NOW - DAY, 1), patterned(1));
     let sent = false;
-    // One chunk, then nothing.
     mediaAnswering(h, (object) => {
       void object.body.cancel();
       return {
@@ -1016,7 +985,6 @@ describe("backup of large originals (#1828 P24)", () => {
         }),
       };
     });
-    // 300 ms of request time beyond the reserve, on a clock that moves: the abort runs in the reserve.
     const start = Date.now();
     expect(await h.run({ invocationMs: 60_000 + 300, now: () => NOW + (Date.now() - start) })).toBe("paused");
     expect(h.s3.count("abort-upload")).toBe(1);
@@ -1027,7 +995,6 @@ describe("backup of large originals (#1828 P24)", () => {
     const h = await harness();
     await addMedia(h.store, snowflake(NOW - DAY, 1), new Uint8Array(1000));
     await addMedia(h.store, snowflake(NOW - DAY, 2), patterned(2 * STREAM_COPY_BYTES));
-    // The first invocation pauses after the first original, so the second starts the large one with nothing spent.
     h.s3.before = (op, key) => {
       if (op === "put" && key?.includes("/media/") === true) {
         h.s3.before = undefined;
@@ -1037,7 +1004,6 @@ describe("backup of large originals (#1828 P24)", () => {
     expect(await h.run()).toBe("paused");
     h.clock.now += 16 * MINUTE;
     expect(await h.run({ workBytes: STREAM_COPY_BYTES + 1 })).toBe("paused");
-    // Parts were sent before the budget was crossed.
     expect(
       h.s3.requests.filter((r) => r.op === "upload-part" && r.key?.includes("/media/") === true).length,
     ).toBeGreaterThan(0);
@@ -1054,7 +1020,6 @@ describe("backup of large originals (#1828 P24)", () => {
     h.s3.before = async (op, key) => {
       if (op === "upload-part" && key?.includes("/media/") === true) {
         h.s3.before = undefined;
-        // Another runner, once this one's lease would have ended.
         expect((await h.store.backupClaim(BUILD, "other", h.clock.now + 16 * MINUTE, 15 * MINUTE)).ok).toBe(true);
       }
     };
@@ -1080,7 +1045,7 @@ describe("backup of large originals (#1828 P24)", () => {
     expect(lists).toBe(2);
     expect(failing.s3.uploads.size).toBe(0);
 
-    // Pages of 1,000, as S3 lists them: MAX_STRAY_ABORTS from the first page.
+    // S3 lists pages of 1,000.
     const many = await harness();
     (many.s3 as { maxListKeys: number }).maxListKeys = 1000;
     strays(many, MAX_STRAY_ABORTS + 5);
@@ -1088,7 +1053,6 @@ describe("backup of large originals (#1828 P24)", () => {
     expect(many.s3.count("abort-upload")).toBe(MAX_STRAY_ABORTS);
     expect(many.s3.uploads.size).toBe(5);
 
-    // Pages of 2: MAX_STRAY_PAGES pages a prefix, whatever is left.
     const paged = await harness();
     strays(paged, MAX_STRAY_ABORTS + 5);
     expect(await paged.run()).toBe("done");
@@ -1122,8 +1086,7 @@ describe("backup of large originals (#1828 P24)", () => {
         return h.s3.fetch(request);
       };
       expect(await h.run({ fetch })).toBe("done");
-      // backups/ and media/, each at most MAX_STRAY_PAGES pages; two when the second marker does not move, one when
-      // the first page is too large.
+      // backups/ and media/; two when the second marker does not move, one when the first page is too large.
       expect(lists).toBe(expected);
     },
     60_000,
@@ -1148,9 +1111,7 @@ describe("backup destination and recipients", () => {
     for (const n of [1, 2]) {
       await addMedia(h.store, snowflake(NOW - DAY, n), new TextEncoder().encode(`original ${n}`));
     }
-    // The first destination takes a full backup.
     expect(await h.run()).toBe("done");
-    // A second run is cut off in its media stage; then the operator moves the backups to another prefix.
     await addMedia(h.store, snowflake(NOW, 3), new TextEncoder().encode("original 3"));
     h.clock.now = NOW + DAY;
     h.faults.set("media-copied", 0);
@@ -1218,7 +1179,6 @@ describe("backupFinishDump (OPS-5)", () => {
     );
   }
 
-  // A dump read to its last chunk under `opId`, with runner r1 holding the backup lease.
   async function readDump(store: StoreStub, opId: string) {
     const started = await store.dumpStart(BUILD, 60, opId);
     if (!started.ok) {
@@ -1297,7 +1257,6 @@ describe("backupFinishDump (OPS-5)", () => {
     expect(first).toMatchObject({ ok: true, required: 2 });
     const captured = await membership(store);
     expect(captured).toHaveLength(2);
-    // An attachment goes after the freeze ended; the replay (a lost answer) must not change the membership.
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec("DELETE FROM media_attachments WHERE id = ?", snowflake(NOW - DAY, 2));
     });
@@ -1312,7 +1271,6 @@ describe("backup during an upgrade (OPS-5)", () => {
   const manifests = (h: Harness) => keysUnder(h, PREFIX).filter((key) => key.endsWith("/manifest.json.age"));
   const failures = (h: Harness) => h.logs.filter((e) => e.event === "kopje.backup.failed");
 
-  // The Store's upgrade state as stored: a marker, a hold, and whether the last shipped migration is recorded.
   async function seedUpgrade(store: StoreStub, seed: { marker: boolean; hold: string | null; dropLast: boolean }) {
     await recordStoreAlarms(store);
     await runInDurableObject(store, (_instance, state) => {
@@ -1337,13 +1295,11 @@ describe("backup during an upgrade (OPS-5)", () => {
     const earlier = manifests(h);
     expect(earlier).toHaveLength(1);
     h.clock.now += DAY;
-    // Between check steps: every file applied, the marker kept.
     await seedUpgrade(h.store, { marker: true, hold: null, dropLast: false });
     expect(await h.run()).toBe("paused");
     expect(failures(h)).toEqual([]);
     expect(await backupState(h.store)).toMatchObject({ retryAt: null, lastFailure: null, run: { stage: "dump" } });
     expect(manifests(h)).toEqual(earlier);
-    // The Store's alarm runs the steps to the end; the next tick resumes the run.
     await h.store.health(BUILD);
     for (let n = 0; n < 1000 && (await runDurableObjectAlarm(h.store)); n += 1) {
       // one step per invocation
@@ -1359,7 +1315,6 @@ describe("backup during an upgrade (OPS-5)", () => {
     expect(await h.run()).toBe("done");
     const earlier = manifests(h);
     h.clock.now += DAY;
-    // A file step lost three times leaves this: the last file unrecorded, the marker kept, and the hold.
     await seedUpgrade(h.store, { marker: true, hold: "upgrade-failed", dropLast: true });
     expect(await h.run()).toBe("failed");
     expect(await backupState(h.store)).toMatchObject({
@@ -1369,12 +1324,9 @@ describe("backup during an upgrade (OPS-5)", () => {
     expect(manifests(h)).toEqual(earlier);
     expect(await frozen(h.store)).toBe(false);
 
-    // A runner of an earlier release asks with its own build and the op id its run saved, and nothing else: refused
-    // the same way.
     const saved = (await backupState(h.store)).run?.dump?.opId;
     expect(saved).toEqual(expect.any(String));
     expect(await h.store.dumpStart("earlier-release", 60, saved)).toMatchObject({ ok: false, code: "store-not-ready" });
-    // Without an op id, or with another, it is an operator's rescue dump of the held Store.
     for (const opId of [undefined, "operator-rescue-1"]) {
       const rescue = await h.store.dumpStart(BUILD, 60, opId);
       expect(rescue).toMatchObject({ ok: true });
@@ -1384,7 +1336,6 @@ describe("backup during an upgrade (OPS-5)", () => {
 
   it("keeps the daily backup of a Store held after its verification committed", async () => {
     const h = await harness();
-    // The schema current and no marker: only the hold, which writes are refused by and reads are not.
     await seedUpgrade(h.store, { marker: false, hold: "verify-failed", dropLast: false });
     expect(await h.run()).toBe("done");
     expect(manifests(h)).toHaveLength(1);
@@ -1439,7 +1390,6 @@ describe("backup failures (OPS-5, DATA-9)", () => {
     let frozenAtAbort: boolean | undefined;
     h.s3.before = async (op) => {
       if (op === "abort-upload" && frozenAtAbort === undefined) {
-        // The abort stays pending until the freeze has been checked.
         frozenAtAbort = await frozen(h.store);
       }
     };
@@ -1453,7 +1403,6 @@ describe("backup failures (OPS-5, DATA-9)", () => {
     const kept = await addMedia(h.store, snowflake(NOW - DAY, 1), new Uint8Array([1]));
     const deletedId = snowflake(NOW - DAY, 2);
     await addMedia(h.store, deletedId, new Uint8Array([2]));
-    // The answer to the last dump step arrives after the freeze lease ended, and a writer deleted an attachment.
     let expired = false;
     const store = wrapStore(h.store, async (name, call) => {
       const result = await call();
@@ -1487,7 +1436,6 @@ describe("backup failures (OPS-5, DATA-9)", () => {
     const kept = await addMedia(h.store, snowflake(NOW - DAY, 1), new Uint8Array([1]));
     const goneId = snowflake(NOW - DAY, 2);
     await addMedia(h.store, goneId, new Uint8Array([2]));
-    // The dump and its membership are recorded, then completing the upload fails.
     h.s3.completeError = true;
     expect(await h.run()).toBe("failed");
     await runInDurableObject(h.store, (_instance, state) => {
@@ -1570,7 +1518,6 @@ describe("backup retention (OPS-5)", () => {
   it("keeps the newest N complete backups by manifest and deletes older ones, only its own objects", async () => {
     const h = await harness({ env: backupEnv({ BACKUP_RETENTION: "3" }) });
     preload(h.s3, ["2026-10-08-aaaaaaaa", "2026-10-10-aaaaaaaa", "2026-10-12-aaaaaaaa"]);
-    // Incomplete (no manifest): an older one goes, a newer one than the oldest kept stays.
     preload(h.s3, ["2026-10-01-aaaaaaaa"], false);
     preload(h.s3, ["2026-10-11-aaaaaaaa"], false);
     const untouched = [
@@ -1667,7 +1614,6 @@ describe("backup restore path (DATA-10)", () => {
     return { code, out, err };
   }
 
-  // What an operator has after downloading the recorded manifest and what it lists, and `age -d` on each.
   async function download(h: Harness): Promise<ReturnType<typeof memoryIO>> {
     const manifest = await recordedManifest(h);
     const io = memoryIO();
@@ -1696,7 +1642,6 @@ describe("backup restore path (DATA-10)", () => {
       out: expect.stringContaining("matches its manifest"),
     });
 
-    // The same length with one byte changed fails, for the dump and for an original.
     const dump = io.files.get("dump.kopje")!;
     const changed = dump.slice();
     changed[changed.length - 30] = (changed[changed.length - 30] ?? 0) ^ 1;
@@ -1710,7 +1655,6 @@ describe("backup restore path (DATA-10)", () => {
     expect(badMedia.code).toBe(1);
     expect(badMedia.err).toContain(`media: media/${key} does not match`);
 
-    // A truncated dump, and a manifest that was not decrypted.
     io.files.set("dump.kopje", dump.slice(0, 100));
     expect((await verify(io, ["manifest.json", "dump.kopje"])).err).toContain("the manifest says");
     io.files.set("manifest.age", h.s3.objects.get((await backupState(h.store)).lastSuccess!.manifest)!);
@@ -1725,9 +1669,7 @@ describe("backup restore path (DATA-10)", () => {
     for (const key of [...io.files.keys()].filter((k) => k.startsWith("media/") || k.startsWith("dump."))) {
       io.files.delete(key);
     }
-    // Index-only: no dump and no media on disk yet.
     expect((await verify(io, ["manifest.json", "--index", "media-index.json"])).code).toBe(0);
-    // A replaced index (validly encrypted, but not the manifest's) is refused before anything uses it.
     const index = JSON.parse(new TextDecoder().decode(io.files.get("media-index.json"))) as { objects: IndexEntry[] };
     index.objects[0]!.source = "originals/../../../home/operator/.profile";
     io.files.set("media-index.json", new TextEncoder().encode(JSON.stringify(index)));
@@ -1745,7 +1687,6 @@ describe("backup restore path (DATA-10)", () => {
       objects: IndexEntry[];
     };
     const entry = original.objects[0]!;
-    // Even an index whose digest matches the manifest (as if the manifest were forged too) is validated entry by entry.
     const cases: [Partial<IndexEntry>, string][] = [
       [{ source: "../../etc/passwd" }, "names something other than originals/<18-digit id>"],
       [{ source: `${entry.source}/../../x` }, "names something other than originals/<18-digit id>"],
@@ -1768,7 +1709,6 @@ describe("backup restore path (DATA-10)", () => {
       const result = await verify(io, ["forged-manifest.json", "--index", "forged-index.json", "--media", "media"]);
       expect(result.code).toBe(1);
       expect(result.err).toContain(message);
-      // The first error stops verification: one line.
       expect(result.err.trim().split("\n")).toHaveLength(1);
     }
   });
@@ -1786,13 +1726,10 @@ describe("backup restore path (DATA-10)", () => {
     const otherRun = "2026-10-01-0badc0de";
     const attempt = /\/([0-9a-f]{16})\//.exec(first.key!)![1]!;
     const cases: [IndexEntry[], string][] = [
-      // A well-formed key under another run than the entry names.
       [[{ ...first, key: first.key!.replace(/\/media\/[^/]+\//, `/media/${otherRun}/`) }, second], "not under its run"],
       [[{ ...first, run: otherRun }, second], "not under its run"],
-      // Malformed attempts: too short, upper case.
       [[{ ...first, key: first.key!.replace(attempt, attempt.slice(1)) }, second], "not under its run"],
       [[{ ...first, key: first.key!.replace(attempt, attempt.toUpperCase()) }, second], "not under its run"],
-      // The first entry is valid, the second is not.
       [[first, { ...second, source: "originals/../../etc/passwd" }], "originals/<18-digit id>"],
     ];
     for (const [objects, message] of cases) {
@@ -1858,8 +1795,7 @@ describe("backup restore path (DATA-10)", () => {
   });
 
   it("verifies the whole restore set after retention removed the backup that copied an original", async () => {
-    // Retention 1: day 1 copies X; day 2 copies nothing and deletes day 1's manifest and index. Day 2's index
-    // still names X's object and digests, so a replaced X is caught.
+    // Retention 1: day 2's index still names X's object and digests after day 1's manifest goes.
     const h = await harness({ env: backupEnv({ BACKUP_RETENTION: "1" }) });
     const x = await addMedia(h.store, snowflake(NOW - DAY), new TextEncoder().encode("original X"));
     expect(await h.run()).toBe("done");
@@ -1871,7 +1807,6 @@ describe("backup restore path (DATA-10)", () => {
 
     const io = await download(h);
     expect((await verify(io, [...ALL, "--media", "media"])).code).toBe(0);
-    // Someone with bucket access and the public key replaces X with a valid encryption of other bytes.
     const index = JSON.parse(new TextDecoder().decode(io.files.get("media-index.json"))) as { objects: IndexEntry[] };
     const entry = index.objects.find((e) => e.source === x)!;
     expect(entry.key).not.toContain(manifest.id);
@@ -1917,8 +1852,8 @@ describe("public /health with backups", () => {
 });
 
 describe("SigV4 (independent vectors)", () => {
-  // AWS's published examples for S3 header authorization (Signature Version 4, "Examples of signature
-  // calculations"): the mock's verifier and aws4fetch, which signs the backup's requests, must both reproduce them.
+  // AWS's published SigV4 examples ("Examples of signature calculations"): the mock's verifier and aws4fetch must both
+  // reproduce them.
   const CREDENTIALS = {
     accessKeyId: "AKIAIOSFODNN7EXAMPLE",
     secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
@@ -2002,12 +1937,8 @@ describe("SigV4 (independent vectors)", () => {
   }
 });
 
-// G6-4 (#1828 PR6 T12, T12o): a custom thumbnail (media_attachments.thumbnail_of) is backed up while current, and the
-// sweep and the capture are ordered by the Store: a captured child the copying run holds pending is held, and a child
-// the sweep selected is never captured again.
 describe("backup of thumbnails (#1828 PR6)", () => {
   const PARENT = snowflake(NOW - 3 * DAY);
-  // The video upload the thumbnails belong to; its original is not in R2.
   async function parent(store: StoreStub): Promise<void> {
     await sql(
       store,
@@ -2023,7 +1954,6 @@ describe("backup of thumbnails (#1828 PR6)", () => {
     await sql(store, "UPDATE media_attachments SET thumbnail_of = ? WHERE id = ?", PARENT, id);
     return source;
   }
-  // Replaced and due: url cleared, gc_at past the Store's time (as retireThumbnail and THUMBNAIL_KEEP_MS leave it).
   async function retire(store: StoreStub, id: string, gcAt = Date.now() - 1000): Promise<void> {
     await sql(store, "UPDATE media_attachments SET url = '', gc_at = ? WHERE id = ?", new Date(gcAt).toISOString(), id);
   }
@@ -2031,7 +1961,6 @@ describe("backup of thumbnails (#1828 PR6)", () => {
     (await store.expiredMedia(BUILD, { limit: 10 })).map((row) => row.id).toSorted();
   const gcAt = async (store: StoreStub, id: string) =>
     (await sql<{ gc_at: string }>(store, "SELECT gc_at FROM media_attachments WHERE id = ?", id))[0]!.gc_at;
-  // A run paused in its media stage after its first copy: each media PUT takes the rest of the invocation.
   function pauseAfterFirstCopy(h: Harness): void {
     h.s3.before = (op, key) => {
       if (op === "put" && key?.includes("/media/") === true) {
@@ -2072,7 +2001,6 @@ describe("backup of thumbnails (#1828 PR6)", () => {
     pauseAfterFirstCopy(h);
     expect(await h.run()).toBe("paused");
     expect((await backupState(h.store)).run).toMatchObject({ stage: "media" });
-    // The child is replaced and falls due while its copy waits: the sweep holds it and moves it back.
     await retire(h.store, id);
     expect(await expired(h.store)).toEqual([]);
     expect(Date.parse(await gcAt(h.store, id))).toBeGreaterThan(Date.now() + 30 * MINUTE);
@@ -2080,7 +2008,6 @@ describe("backup of thumbnails (#1828 PR6)", () => {
     h.clock.now += 16 * MINUTE;
     expect(await h.run()).toBe("done");
     expect((await restore(h)).index.find((e) => e.source === source)).toMatchObject({ state: "copied" });
-    // Copied, it is taken at its due time.
     await retire(h.store, id);
     expect(await expired(h.store)).toEqual([id]);
   });
@@ -2090,16 +2017,12 @@ describe("backup of thumbnails (#1828 PR6)", () => {
     await parent(h.store);
     await addMedia(h.store, snowflake(NOW - DAY, 1), new TextEncoder().encode("first"));
     const source = await child(h.store, snowflake(NOW - DAY, 2), new TextEncoder().encode("selected"));
-    // An original after the child, which keeps the second run in its media stage.
     await addMedia(h.store, snowflake(NOW - DAY, 3), new TextEncoder().encode("last"));
     const id = source.slice("originals/".length);
     expect(await h.run()).toBe("done");
     expect((await restore(h)).index.find((e) => e.source === source)).toMatchObject({ state: "copied" });
-    // Replaced and due: the sweep selects it.
     await retire(h.store, id);
     expect(await expired(h.store)).toEqual([id]);
-    // A capture to a new destination turns the old copied entry pending, outside the new run's membership; the
-    // copying run does not hold the selected child.
     h.env = backupEnv({ BACKUP_S3_PREFIX: "moved/" });
     h.clock.now = NOW + DAY;
     pauseAfterFirstCopy(h);
@@ -2108,7 +2031,6 @@ describe("backup of thumbnails (#1828 PR6)", () => {
     const due = await gcAt(h.store, id);
     expect(await expired(h.store)).toEqual([id]);
     expect(await gcAt(h.store, id)).toBe(due);
-    // The sweep's delete and purge, then the run ends with no entry for the child.
     await env.MEDIA.delete(source);
     expect(await h.store.purgeMedia(BUILD, { ids: [id] })).toBe(1);
     h.clock.now += 16 * MINUTE;

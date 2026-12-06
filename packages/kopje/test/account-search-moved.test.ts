@@ -7,15 +7,11 @@ import { mastodonActor, serveWebFinger } from "./inbox-helpers";
 import { ACCOUNT_SEARCHES, type Acct, ALICE, setup, type Setup } from "./inbox-status-helpers";
 import { DANGLING, moveTo, purge, seedNumberedAccounts, SHOWN_TARGETS, targetOf, UNSHOWN_TARGETS } from "./moved-lists";
 
-// Account search's own results leave out an account that has moved (Account::Search's moved_to_account_id IS NULL,
-// app/models/concerns/account/search.rb:61,84,102 in Mastodon v4.7.5), read as the presenter reads a move
-// (accountSearchListedSql: a stored target movedTargetShownSql shows), unless the query is its exact address, as
-// parseAddress reads one (AccountSearchService#exact_match). Search resolution (resolve=true, a URL) answers a moved
-// account (findableBySql, R14). Both forms: GET /api/v1/accounts/search and GET /api/v2/search?type=accounts.
+// Mastodon v4.7.5 account/search.rb:61,84,102 (moved_to_account_id IS NULL), unless the query is the exact address
+// (AccountSearchService#exact_match). R14: search resolution answers a moved account.
 
 const [V2, V1] = ACCOUNT_SEARCHES;
 
-// The accts each form answers, v1 first, which must agree, for the query `q` and the extra parameters.
 async function both(t: Setup, q: string, extra = ""): Promise<string[]> {
   const params = `q=${encodeURIComponent(q)}${extra}`;
   const answers: string[][] = [];
@@ -36,7 +32,6 @@ async function v1(t: Setup, q: string, extra = ""): Promise<string[]> {
   return V1.accounts(body).map((account) => account.acct);
 }
 
-// Bob on remote.example, and the target he moves to.
 async function bobWorld(displayName = "") {
   const t = await setup();
   const bob = await seedAccount(t.store, { username: "bob", domain: "remote.example", displayName });
@@ -55,7 +50,6 @@ describe("account search and moved accounts", () => {
     const target = await seedAccount(t.store, { username: "target", domain: "to.example" });
     await seedFollow(t.store, ALICE, other);
     const queries = ["bob", "bo", "bob@remote.example"];
-    // The guarded branch runs: each finds the account before it moves.
     for (const q of queries) {
       expect(await both(t, q), q).toContain("bob@remote.example.other");
       expect(await both(t, q, "&following=true"), q).toContain("bob@remote.example.other");
@@ -76,10 +70,7 @@ describe("account search and moved accounts", () => {
       expect(await both(t, q), q).toEqual(["bob@remote.example"]);
     }
     expect(await both(t, "bob@bücher.example")).toEqual(["bob@xn--bcher-kva.example"]);
-    // The other moved bob is left out of each, as a non-exact match.
     expect(await both(t, "bob@xn--bcher-kva.example")).toEqual(["bob@xn--bcher-kva.example"]);
-    // A query the parser refuses (a second @, a space) is never an exact address, though the display name holds it:
-    // found before the move, left out after.
     const malformed = ["bob@remote.example@staff", "bob@remote.example@kopje.test", "bob@remote.example x"];
     await moveTo(t.store, bob, null);
     for (const q of malformed) {
@@ -99,15 +90,11 @@ describe("account search and moved accounts", () => {
     expect(await both(t, "bob@remote.example", "&following=true")).toEqual(["bob@remote.example"]);
   });
 
-  // One ranked sequence, cut by LIMIT and OFFSET: the moved exact address keeps its rank on whichever page it falls,
-  // once across the pages, and no page skips an account (Mastodon lists it at offset 0 only:
-  // docs/mastodon-deviations.md, Search).
+  // Mastodon lists a moved exact address at offset 0 only (docs/mastodon-deviations.md, Search).
   it("lists a moved exact address once across the pages, early or late", async () => {
     const { t, bob, target } = await bobWorld();
     await moveTo(t.store, bob, target);
-    // Early: ranked first (the exact username, then followers).
     expect(await both(t, "bob@remote.example", "&limit=1")).toEqual(["bob@remote.example"]);
-    // Late: outranked by matches with more followers, each holding the query text.
     const outranking = ["bob@remote.example.other", "bob@remote.example.net", "bob@remote.example.org"];
     for (const [i, domain] of ["remote.example.other", "remote.example.net", "remote.example.org"].entries()) {
       await seedAccount(t.store, { username: "bob", domain, followersCount: 10 - i });
@@ -136,7 +123,6 @@ describe("account search and moved accounts", () => {
       expect(await both(t, "bob"), kind).toContain("bob@remote.example");
     }
     expect(DANGLING).toMatch(/^\d+$/);
-    // A move being resolved is no move.
     await moveTo(t.store, bob, null);
     await sql(t.store, "UPDATE accounts SET move_pending = 1 WHERE id = ?", bob);
     expect(await both(t, "bob")).toContain("bob@remote.example");
@@ -154,11 +140,8 @@ describe("account search and moved accounts", () => {
     expect(await both(t, "bob")).toContain("bob@remote.example");
   });
 
-  // Exhaustion at the cap is as on main: an eligible account outside every candidate window is not found, and one
-  // inside a window full of moved accounts is.
   it("finds an eligible account behind moved prefix matches only when a window admits it", async () => {
-    // `fillers` moved accounts whose username starts with "xq" and sorts before E's (xqa..., E is "xqz"); E itself;
-    // then `newer` accounts that match nothing, newer than E.
+    // `fillers` moved accounts whose username sorts before E's ("xqz"), then `newer` accounts that match nothing.
     const build = async (fillers: number, newer: number) => {
       const t = await setup();
       const target = await seedAccount(t.store, { username: "target", domain: "to.example" });
@@ -183,20 +166,16 @@ describe("account search and moved accounts", () => {
       expect(counts).toEqual([{ moved: fillers, newer }]);
       return t;
     };
-    // Full prefix window of moved accounts, E past the newest window: not found, as on main.
     const full = await build(ACCOUNT_PREFIX_LIMIT, ACCOUNT_RECENT_LIMIT);
     expect(await v1(full, "xq")).toEqual([]);
-    // One filler fewer: the prefix window admits E, and the moved fillers take no place in the page.
     expect(await v1(await build(ACCOUNT_PREFIX_LIMIT - 1, ACCOUNT_RECENT_LIMIT), "xq")).toEqual(["xqz@e.test"]);
-    // E among the newest: the recent window admits it.
     expect(await v1(await build(ACCOUNT_PREFIX_LIMIT, ACCOUNT_RECENT_LIMIT - 1), "xq")).toEqual(["xqz@e.test"]);
   }, 120_000);
 });
 
 describe("search resolution and moved accounts", () => {
-  // A, stored as alias@canonical.example and moved to T, resolved from the address alias@alternate.example, whose
-  // WebFinger names A; A's display name holds the query text, so unmoved it is also a non-exact match. B and C hold
-  // it too and rank after A.
+  // A is stored as alias@canonical.example and resolved from alias@alternate.example, whose WebFinger names A; B and C
+  // rank after A.
   async function resolveWorld(moved: boolean, webfinger = true) {
     const t = await setup();
     const target = await mastodonActor(t.web, "t", { origin: "https://to.example" });
@@ -206,13 +185,11 @@ describe("search resolution and moved accounts", () => {
     });
     if (moved) {
       t.web.serve(target.uri, { ...target.document, alsoKnownAs: [a.uri] });
-      // T is stored first, so A's document names a held destination.
       expect((await t.api(`/api/v2/search?q=${encodeURIComponent(target.uri)}&resolve=true`)).status).toBe(200);
     }
     if (webfinger) {
       serveWebFinger(t.web, "acct:alias@alternate.example", "acct:alias@canonical.example", a.uri);
     }
-    // A stored through its own address.
     const stored = await t.api<{ accounts: Acct[] }>(
       `/api/v2/search?q=${encodeURIComponent("alias@canonical.example")}&resolve=true&type=accounts`,
     );
@@ -265,8 +242,6 @@ describe("search resolution and moved accounts", () => {
     expect((await pages(t, "alias@alternate.example"))[0]).toEqual(["bee@b.example"]);
   });
 
-  // The repeat main has: an outranking match B and moved A queried by A's own address, at limit=1, answer A at offset
-  // 0 (resolved, prepended) and again at offset 1 (found [B, A], A the exact address).
   it("answers a moved canonical exact address at offsets 0 and 1 behind an outranking match", async () => {
     const { t } = await resolveWorld(true);
     await seedAccount(t.store, { username: "alias", domain: "canonical.example.other", followersCount: 5 });

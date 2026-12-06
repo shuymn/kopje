@@ -1,7 +1,5 @@
-// Width and height from an image's header, for `kopje-admin images-export`: PNG (IHDR), JPEG (the first SOF segment),
-// GIF (the logical screen) and WebP (VP8, VP8L and VP8X). It reads lengths and fixed fields only, within the bytes it
-// is given, so a damaged or hostile file gives null instead of a size. The type comes from Kopje's own signature check
-// (sniffImageType); a type it does not read (AVIF) gives null as well.
+// Width and height from an image's header (PNG, JPEG, GIF, WebP), reading lengths and fixed fields only within the
+// bytes given, so a damaged or hostile file gives null. A type it does not read (AVIF) gives null as well.
 
 /**
  * @param {Uint8Array} bytes

@@ -26,11 +26,8 @@ import {
 } from "./mention-helpers";
 import { jobsRung, withoutCollections } from "./move-helpers";
 
-// Posting, scheduling and editing resolve the unknown `@user@host` addresses of their text before the write (#1558,
-// domain/mention-addresses.ts, federation/resolve.ts createAddressResolver), as Mastodon 4.7.5's ProcessMentionsService
-// resolves them, but for the departures docs/mastodon-deviations.md lists under Posting: only the typed address's own
-// account is mentioned, at most MENTION_ADDRESSES_PER_POST a request, a domain the author blocks is not fetched, a
-// scheduled post resolves when it is scheduled, and a 410 deletes nothing. A failed resolution never fails the post.
+// Mastodon 4.7.5's ProcessMentionsService, but for the departures docs/mastodon-deviations.md lists under Posting. A
+// failed resolution never fails the post.
 
 const MINUTE = 60_000;
 const at = (ms: number) => new Date(ms).toISOString();
@@ -48,7 +45,6 @@ function hold(w: MentionWorld, url: string) {
   return held;
 }
 
-// The world with the named Store call failing once, as `error` makes it fail, before the call reaches the Store.
 function failingOnce(name: string, error: () => Error): StoreWrap {
   let failed = false;
   return (store) =>
@@ -66,7 +62,7 @@ function failingOnce(name: string, error: () => Error): StoreWrap {
     });
 }
 
-// The accounts a status mentions, by address (the API orders them by id).
+// The API orders mentions by id.
 const accts = (status: { mentions: { acct: string }[] }) => status.mentions.map((m) => m.acct).toSorted();
 
 const mentionRows = (w: MentionWorld, statusId: string) =>
@@ -119,13 +115,11 @@ describe("an unknown address of a post", () => {
       const status = await posted(w.post({ status: text }));
       expect(status.mentions, text).toEqual([]);
       expect(status.content, text).toBe(`<p>${text}</p>`);
-      // The requests were made, and nothing was handed to the write.
       expect(w.t.web.fetched.length, text).toBeGreaterThanOrEqual(3);
       expect(w.resolvedSent(), text).toEqual([[]]);
     }
     expect(await accountCount(w.t.store, ali.uri)).toBe(0);
     expect(await accountCount(w.t.store, bob.uri)).toBe(0);
-    // Control: the canonical address typed is mentioned.
     w.reset();
     const status = await posted(w.post({ status: "@ali@nice.example" }));
     expect(status.mentions.map((m) => m.acct)).toEqual(["ali@nice.example"]);
@@ -134,7 +128,6 @@ describe("an unknown address of a post", () => {
 });
 
 describe("an address that does not resolve (P4)", () => {
-  // A text naming `first` then bob@mastodon.example, which resolves: the first stays text, bob is mentioned.
   async function thenBob(w: MentionWorld, first: string) {
     await plainActor(w.t.web, "bob");
     const status = await posted(w.post({ status: `${first} @bob@mastodon.example` }));
@@ -182,7 +175,6 @@ describe("an address that does not resolve (P4)", () => {
     const status = await posted(w.post({ status: text }));
     expect(accts(status)).toEqual(names.map((n) => `${n}@mastodon.example`));
     expect(w.dns).not.toContain("blocked.example");
-    // Control: unblocked, it is requested (and takes the first slot).
     await sql(w.t.store, "DELETE FROM domain_blocks");
     w.reset();
     const again = await posted(w.post({ status: text }));
@@ -241,9 +233,7 @@ describe("an address that does not resolve (P4)", () => {
     expect(await sql(w.t.store, "SELECT count(*) AS n FROM statuses")).toEqual([{ n: 0 }]);
   });
 
-  // OPS-8: a Store call refused for maintenance while an address resolves (here the first address's actorState, made
-  // after its WebFinger answer) stops the resolution: no later address starts. The same fixture without the refusal
-  // reaches the second address.
+  // OPS-8.
   it.each([
     ["stops at a Store refusal of the first address's actor read (T7, OPS-8)", true],
     ["reaches the second address without the refusal (T7, OPS-8)", false],
@@ -314,7 +304,6 @@ describe("what the write judges of the resolved accounts", () => {
     expect(warned.mentions).toEqual([]);
     expect(w.calls()).not.toContain("postMentionGate");
     expect(w.t.web.fetched).toEqual([]);
-    // The guarded branch: a blank text without a quote takes the warning, which is resolved.
     const blank = await posted(w.post({ status: "", spoiler_text: "@bob@mastodon.example" }));
     expect(blank.mentions.map((m) => m.acct)).toEqual(["bob@mastodon.example"]);
   });
@@ -350,7 +339,6 @@ describe("a request the write would refuse fetches nothing (T14, plan 16)", () =
     }
     await refused(w, () => w.post({ status: text, scheduled_at: at(day + 30 * MINUTE) }), 422);
     await refused(w, () => w.post({ status: "", spoiler_text: `${text} ${"x".repeat(500)}` }), 422);
-    // Control: a valid request fetches.
     w.reset();
     await posted(w.post({ status: text }));
     expect(w.t.web.fetched).not.toEqual([]);
@@ -379,7 +367,6 @@ describe("a request the write would refuse fetches nothing (T14, plan 16)", () =
     );
     await refused(w, () => w.edit(limited.id, { status: text }), 422);
     await refused(w, () => w.edit(own.id, { status: text, media_ids: ["100000000000000098"] }), 422);
-    // Control: an edit of an own status fetches.
     w.reset();
     expect((await w.edit(own.id, { status: text })).status).toBe(200);
     expect(w.t.web.fetched).not.toEqual([]);
@@ -387,8 +374,6 @@ describe("a request the write would refuse fetches nothing (T14, plan 16)", () =
 });
 
 describe("a quote of an account that moved to the address typed", () => {
-  // bob of old.example, stored as bob@old.example with his public status, which anyone may quote; then old.example names
-  // bob@new.example, which names him.
   async function movedQuote(w: MentionWorld) {
     const bob = await mastodonActor(w.t.web, "bob", { origin: "https://old.example" });
     const note = mastodonNote(bob, { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } });
@@ -432,7 +417,6 @@ describe("a quote of an account that moved to the address typed", () => {
     await sql(w.t.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, 'new.example')", ALICE);
     held.release();
     expect((await response).status).toBe(404);
-    // The guarded branch ran: the account was resolved and stored under its new address.
     expect(w.resolvedSent()).toEqual([["bob@new.example"]]);
     expect(await accountAt(w.t.store, "bob", "new.example")).toMatchObject({ uri: bob.uri });
     expect(await quoteRequests(w)).toEqual([]);
@@ -534,7 +518,6 @@ describe("an Idempotency-Key repeat (T16, plan 16)", () => {
 });
 
 describe("a scheduled post (T17, P8, P14, plan 23)", () => {
-  // The cron's publication at `now`, its requests counted.
   async function publish(w: MentionWorld, now: number) {
     const before = w.t.web.fetched.length;
     storeClock(now);
@@ -577,8 +560,7 @@ describe("a scheduled post (T17, P8, P14, plan 23)", () => {
     const w = await mentionWorld();
     const due = NOW + 10 * MINUTE;
     expect((await w.post({ status: "@nobody@gone.example", scheduled_at: at(due) })).status).toBe(200);
-    // Rows as an earlier release wrote them: one naming an unstored address, and one counting 501 characters within
-    // the raw bound.
+    // As an earlier release wrote them.
     const params = (text: string) =>
       JSON.stringify({
         text,
@@ -647,7 +629,6 @@ describe("the times a post is judged at (T18, plan 4)", () => {
 });
 
 describe("the Store's write of the resolved accounts (6.4)", () => {
-  // The accounts the resolver answers for `text`.
   async function resolvedFor(w: MentionWorld, text: string) {
     return w.resolver()(w.h.env, await w.start(text));
   }
@@ -677,7 +658,6 @@ describe("the Store's write of the resolved accounts (6.4)", () => {
     const answer = await write(w, "@bob@mastodon.example", resolved, { mediaIds: ["100000000000000098"] });
     expect(answer).toMatchObject({ status: "ok", value: { status: "invalid" } });
     expect(await accountCount(w.t.store, bob.uri)).toBe(0);
-    // Control: without the media, it is stored.
     expect(await write(w, "@bob@mastodon.example", resolved)).toMatchObject({ value: { status: "ok" } });
     expect(await accountCount(w.t.store, bob.uri)).toBe(1);
   });
@@ -711,7 +691,6 @@ describe("the Store's write of the resolved accounts (6.4)", () => {
       resolved,
     };
     const answer = await runInDurableObject(w.t.store, (_instance, state) => {
-      // carol's account row is refused as it is inserted.
       const failing = new Proxy(state.storage.sql, {
         get: (target, property) =>
           property === "exec"
@@ -734,10 +713,7 @@ describe("the Store's write of the resolved accounts (6.4)", () => {
   });
 });
 
-// A resolved account whose store asks for its collection sync (StoredActor.syncWaiting) rings the jobs queue from the
-// write's answer, whatever the write answers once the account is stored: a post, a scheduled post, an edit, and a post
-// refused afterwards (allowed_mentions, which keeps the account stored). An account naming no collection rings for
-// none. Fails if the write's stores of mentioned accounts leave their syncs to the next cron.
+// StoredActor.syncWaiting.
 describe("the jobs round for a mentioned account's collection sync", () => {
   const syncsOf = (w: MentionWorld) =>
     sql<{ uri: string }>(
@@ -760,7 +736,6 @@ describe("the jobs round for a mentioned account's collection sync", () => {
     expect(jobsRung(w.h.queue)).toBe(listed);
   });
 
-  // The first account's store rings; the second is stored and asks for its sync all the same.
   it("stores every mentioned account after the first rings", async () => {
     const w = await mentionWorld();
     const bob = await plainActor(w.t.web, "bob");
@@ -770,8 +745,7 @@ describe("the jobs round for a mentioned account's collection sync", () => {
     expect(jobsRung(w.h.queue)).toBe(true);
   });
 
-  // An account whose savepoint fails at its sync's write is stored with nothing of it (isolated): no sync waits, and
-  // nothing rings. The post itself is written, the address left as text.
+  // The account's savepoint is isolated: it is stored with nothing of it.
   it("rings for none when the account's savepoint fails at its sync's write", async () => {
     const w = await mentionWorld();
     const bob = await plainActor(w.t.web, "bob");

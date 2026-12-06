@@ -554,7 +554,7 @@ describe("convert and verify-conversion with --images", () => {
   });
 
   // A focalPoint in a mapped source (an avatar, an unattached image, an image only an earlier version shows, an earlier
-  // version's attachment) is not carried either (#1778), and the check FAILs on any focus a row or a version holds.
+  // version's attachment) is not carried either, and the check FAILs on any focus a row or a version holds.
   it("carries no focalPoint into a mapped row or a version, and the check FAILs on any", async () => {
     const { ok, dumpPath, exportPath, imagesDir } = await converted({ focalPoints: true });
     expect(ok).toBe(true);

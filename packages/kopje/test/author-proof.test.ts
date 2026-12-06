@@ -52,9 +52,7 @@ import { ALICE, AS, create, followed, mastodonNote, nextId, PUBLIC, setup } from
 import { contexts } from "./quote-helpers";
 
 // ID-1: an author proof is considered only on a body in one of the sender profiles (federation/author-proof.ts
-// PROFILES): its @context one profile's, verbatim, and every key at every level one its sender writes, so its JSON-LD
-// meaning is its literal JSON. Each profile passes as its sender builds it; every other form is refused with a
-// signature that verifies, including each exploit found against reading the body apart from the verified graph.
+// PROFILES), so its JSON-LD meaning is its literal JSON.
 
 type Json = Record<string, unknown>;
 
@@ -76,12 +74,10 @@ async function world() {
   return { web, bob, fep, status };
 }
 
-// Whether `body` proves the Delete of `object` by `actor`, its id the literal one, for a request received at `at`.
 function proves(body: Json, actor: TestActor, object: string, at = NOW): Promise<boolean> {
   return verifyAuthorProof(body, { id: body.id as string, actor: actor.uri, object }, actor.document, at);
 }
 
-// The actor's document at its URI (any fragment), every context at its own.
 function actorLoader(actor: TestActor): DocumentLoader {
   return (url) =>
     url.split("#")[0] === actor.uri
@@ -89,29 +85,21 @@ function actorLoader(actor: TestActor): DocumentLoader {
       : contexts(url);
 }
 
-// Whether Fedify alone, given the actor's document and every context, accepts `body`'s signature or proof: so that a
-// refusal of `verifyAuthorProof` comes from Kopje's clause alone.
 async function fedifyAccepts(body: Json, actor: TestActor): Promise<boolean> {
   const options = { documentLoader: actorLoader(actor), contextLoader: contexts };
   return "proof" in body ? (await verifyObject(Delete, body, options)) !== null : verifyJsonLd(body, options);
 }
 
-// A refusal by Kopje's clause alone: Fedify accepts `body`'s signature or proof, and verifyAuthorProof refuses it at
-// `at`.
 async function refused(body: Json, actor: TestActor, object: string, message?: string, at = NOW): Promise<void> {
   expect(await fedifyAccepts(body, actor), message).toBe(true);
   expect(await proves(body, actor, object, at), message).toBe(false);
 }
 
-// A signature altered after signing: Fedify alone refuses it, and so does verifyAuthorProof (its profile and time
-// checks pass, so only the signature fails).
 async function forged(body: Json, actor: TestActor, object: string, message?: string): Promise<void> {
   expect(await fedifyAccepts(body, actor), message).toBe(false);
   expect(await proves(body, actor, object), message).toBe(false);
 }
 
-// The network, as Fedify's default loaders and any fetch reach it: every request recorded and answered from `served`
-// (404 otherwise), so a verification that fell back to it would be seen, and would find what it asked for.
 function network(served: Record<string, unknown>) {
   return vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new Request(input, init).url;
@@ -260,7 +248,6 @@ describe("a Delete whose embedded object has its own id", () => {
 });
 
 describe("a body outside every profile is refused, its signature valid (ID-1)", () => {
-  // bob's Mastodon status Delete with `change` made before signing.
   async function variant(change: (body: Json) => Json) {
     const { bob, status } = await world();
     return { bob, status, body: await mastodonSigned(change(mastodonDelete(bob, status)), bob) };
@@ -320,7 +307,6 @@ describe("a body outside every profile is refused, its signature valid (ID-1)", 
 
   it("a signature in the other sender's shape", async () => {
     const { bob, status } = await world();
-    // Mastodon's context with Fedify's signature (its own @context), and Kopje's with Mastodon's (none).
     await refused(await fedifySigned(mastodonDelete(bob, status), bob), bob, status);
     const signing = deleteSigning({ uri: status, actorUri: bob.uri, visibility: "public" });
     const kopje = (signing as { activity: Json }).activity;
@@ -387,7 +373,6 @@ describe("a body outside every profile is refused, its signature valid (ID-1)", 
         expect(await proves({ ...unsigned, proof: [valid, second] }, fep.actor, status)).toBe(false);
         expect(await proves({ ...unsigned, proof: [second, valid] }, fep.actor, status)).toBe(false);
       }
-      // A second copy of the valid proof, which Fedify accepts: refused by the single-proof clause alone.
       await refused({ ...unsigned, proof: [valid, valid] }, fep.actor, status);
       expect(await proves({ ...unsigned, proof: [valid] }, fep.actor, status)).toBe(true);
       expect(await proves({ ...unsigned, proof: [] }, fep.actor, status)).toBe(false);
@@ -434,9 +419,8 @@ function fedifyShape(json: Json) {
   };
 }
 
-// S4, P10 (§2.J of #1969): a Delete Fedify signs with both an FEP-8b32 proof and an LD signature (sendActivity, a
-// sender with an Ed25519 and an RSA key), as its author sends it or a Mastodon 5.0 forwards it from the author, and the
-// same without `signature`, as a Mastodon 5.0 forwards it from a relay: proven by its proof alone, in each cohort.
+// A Delete Fedify signs with both an FEP-8b32 proof and an LD signature, as its author or a Mastodon 5.0 sends it,
+// proven by its proof alone.
 describe("a Delete Fedify signs with both a proof and an LD signature (fedifyBoth*, ID-1)", () => {
   async function bodies() {
     const { fep } = await world();
@@ -500,7 +484,6 @@ describe("a Delete Fedify signs with both a proof and an LD signature (fedifyBot
           creator: `${RELAY}/users/mallory#main-key`,
         },
       };
-      // The changed value alone makes the LD signature fail; the proof alone proves the Delete.
       const changed = { ...body, signature: { ...altered.signature, creator: signature.creator } };
       expect(
         await verifyJsonLd(changed, { contextLoader: contexts, documentLoader: actorLoader(fep.actor) }),
@@ -520,7 +503,6 @@ describe("a Delete Fedify signs with both a proof and an LD signature (fedifyBot
         ...resigned,
         signature: { ...(resigned.signature as Json), "@context": (body.signature as Json)["@context"] },
       };
-      // The LD signature verifies on its own; the proof does not.
       expect(await verifyJsonLd(ld, { contextLoader: contexts, documentLoader: actorLoader(fep.actor) }), name).toBe(
         true,
       );
@@ -542,7 +524,6 @@ describe("a Delete Fedify signs with both a proof and an LD signature (fedifyBot
       const expected = { id: signed.id as string, actor: fep.actor.uri, object: status };
       expect(await verifyAuthorProof(signed, expected, fep.actor.document, NOW, verifiers)).toBe(false);
       expect(calls).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
-      // The same body proven by erin's own key passes.
       const own = await fedifySigned(await fep.sign(body), fep.actor);
       expect(await verifyAuthorProof(own, expected, fep.actor.document, NOW, verifiers)).toBe(true);
       expect(calls).toEqual({ verifyObject: 1, verifyJsonLd: 0 });
@@ -610,7 +591,6 @@ describe("a Delete Fedify signs with both a proof and an LD signature (fedifyBot
     expect(relayedOnward(mastodon)).toBe(mastodon);
     const forwarded = mastodonForwarded(await mastodon47Signed(mastodonDelete(bob, status), bob));
     expect(relayedOnward(forwarded)).toBe(forwarded);
-    // A body in no profile, signature and all, goes as received (it is never proven).
     const unknown = { ...forms[0]!.body, published: "2026-11-13T00:00:00Z" };
     expect(relayedOnward(unknown)).toBe(unknown);
   });
@@ -621,9 +601,8 @@ function withoutProof(json: Json): Json {
   return rest;
 }
 
-// `body` with an mldsa44-jcs-2024 proof as Mastodon 4.7 verifies one (ObjectIntegrityProof.verify_mldsa44_jcs_2024: a
-// single proof, its options without @context, which the verifier takes from the body), by an ML-DSA-44 key of
-// `actor`; its proofValue is a multibase of no signature, since no verifier Kopje uses reaches it.
+// An mldsa44-jcs-2024 proof as Mastodon 4.7 verifies one (ObjectIntegrityProof.verify_mldsa44_jcs_2024); its
+// proofValue is a multibase of no signature, since no verifier Kopje uses reaches it.
 function mldsaProof(body: Json, actor: TestActor): Json {
   return {
     ...body,
@@ -638,7 +617,6 @@ function mldsaProof(body: Json, actor: TestActor): Json {
   };
 }
 
-// Fedify's verifiers of an LD signature and an FEP-8b32 proof, each call counted.
 function countingVerifiers() {
   const calls = { verifyObject: 0, verifyJsonLd: 0 };
   const verifiers: ProofVerifiers = {
@@ -721,7 +699,6 @@ describe("each exploit found against the proof is refused (ID-1)", () => {
     const { bob, status } = await world();
     const remote = `${RELAY}/context.jsonld`;
     const document = { "@context": { ostatus: "http://ostatus.org#", atomUri: "ostatus:atomUri" } };
-    // Signed by a loader that serves the remote context, so the signature verifies over it.
     const loader: DocumentLoader = (url) =>
       url === remote ? Promise.resolve({ document, documentUrl: url, contextUrl: null }) : contexts(url);
     const unsigned = { ...mastodonDelete(bob, status), "@context": [AS, remote, SECURITY] };
@@ -751,8 +728,6 @@ describe("contexts come from the preloaded set alone (ID-1)", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
-  // The actor's document is read by its projection (remote-actor.ts actorProjection), which applies no context it
-  // names: one that is not preloaded is never loaded, and the key it embeds proves.
   it("verifies against an actor document naming a context that is not preloaded, fetching nothing", async () => {
     const { bob, status } = await world();
     const remote = `${RELAY}/actor-context.jsonld`;
@@ -767,8 +742,7 @@ describe("contexts come from the preloaded set alone (ID-1)", () => {
   });
 });
 
-// RES-2: the proof's actor document is read by its projection (remote-actor.ts actorProjection): no context it names
-// is applied, and its keys are its first MAX_PUBLIC_KEYS legacy keys.
+// RES-2: the proof's actor document is read by its projection: no context applied, its first MAX_PUBLIC_KEYS keys.
 describe("the author proof reads its actor's document within a generous time (RES-2, ID-1)", () => {
   const GENEROUS_MS = 1_000;
 
@@ -813,29 +787,23 @@ describe("the author proof reads its actor's document within a generous time (RE
         handed.stop();
       }
       expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
-      // What the verifier's key loader was handed: the document's projection, its first ten keys.
       expect(handed.seen, label).toEqual([
         { path: "authorProof", url: signer.keyId, document: await actorProjection(document), contextUrl: null },
       ]);
       expect(answer, label).toBe(proven);
-      // The verifier ran in both cases.
       expect(calls.verifyJsonLd, label).toBe(1);
     }
   });
 });
 
-// A Mastodon 4.4 to 4.7 holding a boost or quote forwards a signed Delete compacted under its full_context
-// (ActivityPub::ProcessCollectionService, ProcessActivityService from 4.7), and a Mastodon 5.0 one it received from
-// another server than its author's: the forwarded profiles accept one release line's MASTODON_NAMED_CONTEXTS and one
-// object of MASTODON_CONTEXT_TERMS (src/federation/mastodon-context.ts), with the senders' keys. A Delete Mastodon 5.0
-// received from its author it forwards as received, in its author's own profile.
+// Mastodon 4.4 to 4.7 forwards a signed Delete compacted under its full_context (ProcessCollectionService), and 5.0
+// one it received from another server than its author's (src/federation/mastodon-context.ts).
 describe("a Delete a Mastodon forwards (ID-1)", () => {
   const STAMP = (bob: TestActor, status: string) => ({
     uri: `${bob.uri}/quote_authorizations/1`,
     quoting: "https://quoter.example/notes/1",
     quoted: status,
   });
-  // `body` in the form a Mastodon forwards it, under 4.7.5's context unless another is given.
   const forwarded = (body: Json, context: unknown = MASTODON_47_FORWARDED_CONTEXT) => mastodonForwarded(body, context);
 
   it("passes for Mastodon's and Kopje's status Deletes, under the context each Mastodon release line forwards", async () => {
@@ -889,7 +857,6 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     }
   });
 
-  // Each signed in its forwarded form, so that Fedify alone accepts it: the stamp profiles' own clauses refuse it.
   it.each([
     [
       "Mastodon's stamp with one more key in its QuoteAuthorization",
@@ -946,8 +913,7 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     }
   });
 
-  // Each signed in its forwarded form, so that Fedify alone accepts it (its verifier drops the undefined key's statement
-  // from the graph it hashes, as the signer did); the same body with the term defined proves.
+  // Fedify's verifier drops the undefined key's statement from the graph it hashes, as the signer did.
   it.each([
     ["status Delete whose @context leaves atomUri undefined, as Mastodon 4.7.7", "atomUri", false],
     ["stamp Delete whose @context leaves interactingObject undefined, as Mastodon 4.7.7", "interactingObject", true],
@@ -1022,7 +988,6 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
   });
 
   it("allows no term that is, or aliases, one the decision reads, in the list, webfinger or cid/v1", () => {
-    // The keys and classes the decision reads, and what they expand to.
     const decision = new Set([
       "id",
       "type",
@@ -1045,8 +1010,6 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
       "https://w3id.org/security#signature",
       "https://w3id.org/security#proof",
     ]);
-    // The keys and types a profile body may carry at any level (author-proof.ts PROFILES), none of which may bring a
-    // scoped context into it.
     const profileNames = new Set(
       [
         ["@context", "id", "type", "actor", "object", "to", "cc", "signature", "proof", "atomUri"],
@@ -1066,8 +1029,6 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
           .filter(([term]) => term !== "@protected")
           .map(([term, definition]) => [term, [definition]]),
       ) as Record<string, readonly unknown[]>;
-    // Prefixes: those a term defines as an IRI ending in # or /, in any context checked, and activitystreams' and
-    // security/v1's.
     const prefixes: Record<string, string> = { as: `${AS}#`, sec: "https://w3id.org/security#" };
     const sets = { list: MASTODON_CONTEXT_TERMS, [WEBFINGER]: asTerms(WEBFINGER), [CID]: asTerms(CID) };
     for (const terms of Object.values(sets)) {
@@ -1088,10 +1049,7 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
       typeof definition === "string"
         ? expand(definition)
         : { ...(definition as Json), "@id": expand((definition as Json)["@id"] as string) };
-    // What activitystreams, security/v1, webfinger and cid/v1 define, each term compared after expansion.
     const inheritedFrom = (urls: string[]): Json => Object.assign({}, ...urls.map((url) => defined(url))) as Json;
-    // Every violation of the rule among `terms`, which come after `before`; `datatypes` admits a datatype IRI as @type
-    // (webfinger's xsd:string), and `scoped` the terms whose definition may carry a scoped context.
     const violations = (
       terms: Record<string, readonly unknown[]>,
       before: string[],
@@ -1145,16 +1103,14 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     expect(
       Object.keys(sets[CID]).filter((term) => (defined(CID)[term] as Json | undefined)?.["@context"] !== undefined),
     ).toEqual(scoped);
-    // The check flags an alias of a decision term, and a scoped context elsewhere.
     expect(violations({ actor: ["as:object"] }, [AS, SECURITY])).not.toEqual([]);
     expect(violations({ sensitive: ["as:object"] }, [AS, SECURITY])).not.toEqual([]);
     expect(violations({ service: [{ "@id": "as:service", "@context": {} }] }, [AS, SECURITY])).not.toEqual([]);
   });
 });
 
-// LinkedDataSignature#sign! writes `expires` from 4.7.0 (two days after `created`): a Mastodon signature may carry it,
-// in that form, and it is judged at the time the request reached the inbox (receivedAt), as Mastodon's verify_actor!
-// refuses a past one. Fedify covers it with the signature but compares it with no clock.
+// LinkedDataSignature#sign! writes `expires` from Mastodon 4.7.0 and verify_actor! refuses a past one, judged at
+// receivedAt; Fedify covers it with the signature but compares it with no clock.
 describe("a Mastodon signature's expires (ID-1, OPS-1)", () => {
   it("refuses an expires one second earlier than receivedAt, and passes one equal to it", async () => {
     const { bob, status } = await world();
@@ -1186,12 +1142,9 @@ describe("a Mastodon signature's expires (ID-1, OPS-1)", () => {
     const signed = await mastodon47Signed((signing as { activity: Json }).activity, bob);
     const body = { ...signed, signature: { "@context": IDENTITY, ...(signed.signature as Json) } };
     await refused(body, bob, status);
-    // Without expires, the same body in Fedify's form passes.
     expect(await proves(await fedifySigned((signing as { activity: Json }).activity, bob), bob, status)).toBe(true);
   });
 
-  // The actor document is served to Fedify only through the loader its key lookup calls, so its reads witness whether
-  // Fedify's verification ran.
   it("runs no Fedify verification for an expired proof", async () => {
     const { bob, status } = await world();
     const counted = () => {
@@ -1218,8 +1171,7 @@ describe("a Mastodon signature's expires (ID-1, OPS-1)", () => {
   });
 });
 
-// A signature whose expires is changed, added or removed after signing, without signing again: Fedify hashes the
-// signature's options with expires under identity/v1, so it fails, and verifyAuthorProof refuses it with it.
+// Fedify hashes the signature's options with expires under identity/v1.
 describe("a signature altered after signing (ID-1)", () => {
   it.each([
     ["Mastodon 4.7's own form", (signed: Json) => signed],
@@ -1246,12 +1198,8 @@ describe("a signature altered after signing (ID-1)", () => {
   });
 });
 
-// #1672: Fedify parses an actor document whose icon or followers is not of the type it expects only in the view
-// Kopje hands it (federation/remote-actor.ts actorProjection), so the author proof's key is found in that view, as
-// the HTTP signature's is, and is still one the actor's document embeds.
+// Fedify parses an actor whose icon or followers is not of the type it expects only in actorProjection's view.
 describe("the author proof reads the actor's document as the HTTP signature does (#1672, ID-1)", () => {
-  // erin of fepActor (an RSA key for HTTP and LD signatures, an Ed25519 Multikey for FEP-8b32 proofs), her document's
-  // icon and followers typed Document, served on `web`.
   async function documentActor(web: RemoteWeb, username = "erin") {
     const fep = await fepActor(web, username);
     const { uri } = fep.actor;
@@ -1264,7 +1212,6 @@ describe("the author proof reads the actor's document as the HTTP signature does
     return { ...fep, actor: { ...fep.actor, document } };
   }
 
-  // erin's Deletes of `status`, one in each proof form: Mastodon's RsaSignature2017, and Fedify's FEP-8b32 proof.
   async function deletes(erin: Awaited<ReturnType<typeof documentActor>>, status: string): Promise<[string, Json][]> {
     return [
       [
@@ -1282,8 +1229,6 @@ describe("the author proof reads the actor's document as the HTTP signature does
     for (const [form, body] of await deletes(erin, status)) {
       expect(await proves(body, erin.actor, status), form).toBe(true);
     }
-    // Through the inbox: relayed by dan, the Delete applies; as her own, it is proven, so it is forwarded through
-    // alice's boost of the status (inbox.ts recordForwards).
     for (const index of [0, 1]) {
       for (const route of ["relayed", "own"] as const) {
         const t = await setup();
@@ -1326,7 +1271,6 @@ describe("the author proof reads the actor's document as the HTTP signature does
     const erin = { ...fep, actor: { ...fep.actor, document } };
     const status = `${erin.actor.uri}/statuses/1`;
     for (const [form, body] of await deletes(erin, status)) {
-      // Fedify alone, given the document as served, refuses it.
       expect(await fedifyAccepts(body, erin.actor), form).toBe(false);
       expect(await proves(body, erin.actor, status), form).toBe(true);
     }
@@ -1337,15 +1281,11 @@ describe("the author proof reads the actor's document as the HTTP signature does
     const erin = await documentActor(web);
     const other = await fepActor(web, "other");
     const status = `${erin.actor.uri}/statuses/1`;
-    // Keys at erin's URL that her document does not embed: other's RSA and Ed25519 keys.
     const rsaId = `${erin.actor.uri}#other-key`;
     const edId = `${erin.actor.uri}#other-ed25519-key`;
     const ld = await mastodonSigned(mastodonDelete(erin.actor, status), { ...other.actor, keyId: rsaId });
     const { proof: _proof, ...unsigned } = await erin.fedify(`${status}#delete`, status);
     const fep = await other.sign(unsigned, { extra: { verificationMethod: edId } });
-    // A document of erin's that embeds them, without the members Fedify refuses, which the network answers: a
-    // verification that read anything but the document it was given would find them, and Fedify alone, given it,
-    // accepts both.
     const multikey = [other.actor.document.assertionMethod].flat()[0] as Json;
     const embedding = {
       ...(await actorProjection(erin.actor.document)),
@@ -1361,7 +1301,6 @@ describe("the author proof reads the actor's document as the HTTP signature does
       expect(await proves(body, erin.actor, status), form).toBe(false);
     }
     expect(fetched).not.toHaveBeenCalled();
-    // A key id at another actor is refused before any verifier runs.
     const { verifiers, calls } = countingVerifiers();
     for (const body of [
       await mastodonSigned(mastodonDelete(erin.actor, status), other.actor),
@@ -1371,7 +1310,6 @@ describe("the author proof reads the actor's document as the HTTP signature does
       expect(await verifyAuthorProof(body, expected, erin.actor.document, NOW, verifiers)).toBe(false);
     }
     expect(calls).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
-    // The control: erin's own proofs run each verifier once and pass.
     for (const [, body] of await deletes(erin, status)) {
       const expected = { id: body.id as string, actor: erin.actor.uri, object: status };
       expect(await verifyAuthorProof(body, expected, erin.actor.document, NOW, verifiers)).toBe(true);
@@ -1380,10 +1318,8 @@ describe("the author proof reads the actor's document as the HTTP signature does
   });
 });
 
-// RES-2: a signatureValue past SIGNATURE_VALUE_MAX or a proofValue past PROOF_VALUE_MAX is refused with the profile,
-// before the actor's document is read and before any verifier runs; the longest valid one of each verifies.
+// RES-2: an overlong signatureValue or proofValue is refused before the document is read or any verifier runs.
 describe("a signatureValue or proofValue longer than any valid one is refused (RES-2)", () => {
-  // The DER SPKI of an RSA public key whose modulus has `bits` bits (the top one set, odd) and exponent 65537, as PEM.
   function rsaPublicPem(bits: number): string {
     const der = (tag: number, body: number[]): number[] => {
       const n = body.length;
@@ -1411,14 +1347,12 @@ describe("a signatureValue or proofValue longer than any valid one is refused (R
   it("derives PROOF_VALUE_MAX from the longest base58btc of an Ed25519 signature's 64 bytes", () => {
     const multibase = (bytes: Uint8Array) => new TextDecoder().decode(encodeMultibase("base58btc", bytes));
     expect(multibase(new Uint8Array(64).fill(0xff))).toHaveLength(PROOF_VALUE_MAX);
-    // Each leading zero byte is one digit, the bytes after it at their largest.
     for (let zeros = 0; zeros <= 64; zeros++) {
       const bytes = new Uint8Array(64).fill(0xff).fill(0, 0, zeros);
       expect(multibase(bytes).length, `${zeros} leading zeros`).toBeLessThanOrEqual(PROOF_VALUE_MAX);
     }
   });
 
-  // The actor's document, counting every read of its members: none when the body is refused before it is projected.
   function watched(document: Json): { document: Json; reads: () => number } {
     let reads = 0;
     const count = <T>(value: T): T => {
@@ -1480,12 +1414,10 @@ describe("a signatureValue or proofValue longer than any valid one is refused (R
     const { verifiers, calls } = countingVerifiers();
     expect(await verifyAuthorProof(signed, expected, fep.actor.document, NOW, verifiers)).toBe(true);
     expect(calls).toEqual({ verifyObject: 1, verifyJsonLd: 0 });
-    // At the limit, not a signature: the verifier runs and refuses it.
     const other = `z${"z".repeat(PROOF_VALUE_MAX - 1)}`;
     const forms = (proofValue: string) => ({ ...signed, proof: { ...proof, proofValue } });
     expect(await verifyAuthorProof(forms(other), expected, fep.actor.document, NOW, verifiers)).toBe(false);
     expect(calls).toEqual({ verifyObject: 2, verifyJsonLd: 0 });
-    // One past the limit, the valid value with a digit more, alone or as the single proof of an array.
     const past = `${proof.proofValue as string}1`;
     const document = watched(fep.actor.document);
     for (const body of [forms(past), { ...signed, proof: [{ ...proof, proofValue: past }] }]) {
@@ -1496,15 +1428,12 @@ describe("a signatureValue or proofValue longer than any valid one is refused (R
   });
 });
 
-// RES-2: a Delete in its profile whose signatureValue or proofValue fills the rest of an inbound body
-// (INBOX_BODY_LIMIT), within the JSON bounds, is answered within a generous time: refused by the length check, before
-// any verifier or the actor's document.
+// RES-2: a value filling the rest of INBOX_BODY_LIMIT is refused by the length check within a generous time.
 describe("a signatureValue or proofValue as long as an inbound body is refused within a generous time (RES-2)", () => {
   const GENEROUS_MS = 1_000;
   const SIZES = [100_000, INBOX_BODY_LIMIT];
   const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
-  // `body` with `set` giving it the longest value of `digit` that keeps it within `size` bytes.
   function filled(body: Json, set: (value: string) => Json, digit: string, prefix: string, size: number): Json {
     const room = size - bytes(set(prefix));
     const value = `${prefix}${digit.repeat(room - (room % 4))}`;
@@ -1565,7 +1494,6 @@ describe("a signatureValue or proofValue as long as an inbound body is refused w
       );
       expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
       expect(answer, label).toBe(false);
-      // Refused by the length check: no verifier ran and the actor's document was not read.
       expect(calls, label).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
       expect(reads, label).toBe(0);
     }

@@ -33,15 +33,12 @@ import {
 import { contexts, deliveryDeps, quoting } from "./quote-helpers";
 import { outbound } from "./status-helpers";
 
-// Being quoted (VIS-28): remote servers' QuoteRequests for local
-// statuses, answered by R36 in the inbox's final Store round; Kopje's stamps; their revocation with an LD-signed Delete
-// and the Rejects of the requests answered; quoters' reach; Notes advertising the real policy. Interleavings use the
-// remote web's gates (RemoteWeb.hold) and gated delivery POSTs, never timers.
+// Being quoted (VIS-28, R36): remote servers' QuoteRequests for local statuses, Kopje's stamps, their revocation and
+// quoters' reach. Interleavings use RemoteWeb.hold and gated delivery POSTs, never timers.
 
 const FEP = "https://w3id.org/fep/044f#QuoteRequest";
 const PRESENT = { origin: LOCAL };
 
-// `actor`'s Note quoting `target` (no stamp), served at its id.
 function quoteNote(t: Setup, actor: TestActor, target: string, extra: Record<string, unknown> = {}): Note {
   const note = quoting(actor, target, null, extra);
   t.web.serve(note.id, { "@context": AS, ...note });
@@ -115,7 +112,6 @@ async function statusId(t: Setup, uri: string): Promise<string> {
   return (await sql<{ id: string }>(t.store, "SELECT id FROM statuses WHERE uri = ?", uri))[0]!.id;
 }
 
-// alice's public status (default policy public), and bob, a Mastodon account that follows nobody here.
 async function world() {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -123,7 +119,6 @@ async function world() {
   return { t, bob, mine };
 }
 
-// bob's quote of alice's status, accepted through a QuoteRequest: its Note, the request and the stamp.
 async function accepted(t: Setup, bob: TestActor, target: string) {
   const note = quoteNote(t, bob, target);
   const request = quoteRequest(bob, target, note.id);
@@ -138,7 +133,6 @@ async function accepted(t: Setup, bob: TestActor, target: string) {
   };
 }
 
-// Delivery rounds until nothing is due, every POST answered by `answer` (202 unless it says otherwise).
 async function deliver(t: Setup, answer: (url: string, body: string) => Promise<number> | number = () => 202) {
   const answering = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -157,8 +151,6 @@ async function deliver(t: Setup, answer: (url: string, body: string) => Promise<
   throw new Error("delivery did not settle");
 }
 
-// The activities sent to inboxes starting with `prefix` (one inbox, or a server's origin) in delivery rounds until
-// nothing is due.
 async function sentTo(t: Setup, prefix: string): Promise<Record<string, unknown>[]> {
   const sent: Record<string, unknown>[] = [];
   await deliver(t, (url, body) => {
@@ -179,11 +171,8 @@ function label(activity: Record<string, unknown>): string {
   return `${String(activity.type)} ${idOf(activity.object)}`;
 }
 
-// Mastodon 4.5.11 as a receiver of the quote it stored for its current request `current`, applying `activities` with
-// Delete first, then each Accept, then each Reject: a Delete matches the quote by its stamp (Delete#revoke_quote); an
-// Accept or Reject by its object's id against the current request (quote_request_from_object), an Accept only while
-// pending. A Reject whose embedded QuoteRequest matches no request falls into reject_embedded_quote_request, which
-// raises a NameError (app/lib/activitypub/activity/reject.rb:39): modelled as a throw.
+// Mastodon 4.5.11 as the receiver (Delete#revoke_quote, quote_request_from_object); a Reject matching no request
+// raises a NameError in reject_embedded_quote_request (reject.rb:39), modelled as a throw.
 function mastodonReceiver(current: string, activities: Record<string, unknown>[]) {
   const receiver = { state: "pending", approval: null as string | null };
   const ordered = ["Delete", "Accept", "Reject"].flatMap((type) => activities.filter((a) => a.type === type));
@@ -207,9 +196,7 @@ function mastodonReceiver(current: string, activities: Record<string, unknown>[]
   return receiver;
 }
 
-// What a Mastodon server holds of status `uri` after `activities`, in order: `held` its version before (V1, fetched),
-// or null for none. A Create of a status it has changes nothing (Create#create_status finds it) and stores one it
-// lacks; an Update replaces one it has and is ignored otherwise.
+// A Create of a status Mastodon has changes nothing (Create#create_status); an Update of one it lacks is ignored.
 function holdsAfter(activities: Record<string, unknown>[], uri: string, held: string | null = "V1"): string | null {
   let content = held;
   for (const activity of activities) {
@@ -265,7 +252,6 @@ describe("QuoteRequest for a local status (QuoteRequest#perform)", () => {
         result,
       },
     ]);
-    // To bob's shared inbox, as an activity without `to`; its subject is the stamp it grants.
     expect(await deliveries(t)).toEqual([
       expect.objectContaining({ type: "Accept", object_uri: result, inbox: `${MASTODON}/inbox` }),
     ]);
@@ -306,7 +292,6 @@ describe("QuoteRequest for a local status (QuoteRequest#perform)", () => {
     expect(await t.post(bob, quoteRequest(bob, mine.uri, note))).toBe(202);
     expect(await quoteOf(t, note.id)).toMatchObject({ state: "accepted" });
     expect(t.web.fetched).not.toContain(note.id);
-    // Another origin's object inlined is not taken: it is fetched, and here it cannot be.
     const carol = await mastodonActor(t.web, "carol", { origin: "https://other.example", key: 2 });
     const theirs = mastodonNote(carol, { quote: mine.uri });
     expect(await t.post(bob, quoteRequest(bob, mine.uri, theirs))).toBe(202);
@@ -333,7 +318,6 @@ describe("QuoteRequest for a local status (QuoteRequest#perform)", () => {
       }),
     ]);
     expect(await sql(t.store, "SELECT activity_uri FROM quote_requests")).toEqual([{ activity_uri: request.id }]);
-    // No answer at all for a private status, a boost, an unknown or a remote object, nor a request of another origin.
     const secret = await localStatus(t, { status: "secret", visibility: "private" });
     const boost = (
       await t.request(`/api/v1/statuses/${mine.id}/reblog`, {
@@ -354,7 +338,6 @@ describe("QuoteRequest for a local status (QuoteRequest#perform)", () => {
     const { t, bob, mine } = await world();
     const bobId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", bob.uri))[0];
     expect(bobId).toBeUndefined();
-    // bob is stored by his first request, refused here as alice blocks him.
     await t.post(bob, quoteRequest(bob, `${LOCAL}/ap/o/none`, "x"));
     const id = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", bob.uri))[0]!.id;
     await sql(
@@ -384,7 +367,6 @@ describe("the silent mention of acceptance", () => {
   it("puts a direct quote in the quoted author’s home when they follow the quoter", async () => {
     const { t, bob, mine } = await world();
     await followed(t, bob);
-    // bob's direct Note quoting alice, addressed to nobody: alice reaches it only through the silent mention.
     const note = quoteNote(t, bob, mine.uri, { to: [], cc: [] });
     expect(await t.post(bob, quoteRequest(bob, mine.uri, note))).toBe(202);
     const quoting = await statusId(t, note.id);
@@ -429,7 +411,6 @@ describe("federation of quotes: edits reach holders, grouped notifications, the 
 
   it("gives a server that never held the status its current version, and later edits as an Update alone", async () => {
     const { t, bob, mine } = await world();
-    // bob follows after the status was posted: nothing delivered it to his server.
     expect(await t.post(bob, follow(bob))).toBe(202);
     await deliver(t);
     await edit(t, mine.id, "first edit");
@@ -445,9 +426,7 @@ describe("federation of quotes: edits reach holders, grouped notifications, the 
     expect(holdsAfter(second, mine.uri, "<p>first edit</p>")).toBe("<p>second edit</p>");
   });
 
-  // The instrument's signer is chosen in the round that asks for it (domain/inbox.ts fetchPreparation, DATA-7): a
-  // suspension committed before that round leaves nothing to fetch, and one committed after it costs that one fetch
-  // alone, as a domain block committed after its verdict does (VIS-30): the next round refuses the request.
+  // DATA-7, VIS-30: the instrument's signer is chosen in the round that asks for it (domain/inbox.ts fetchPreparation).
   const suspendAlice = (t: Awaited<ReturnType<typeof world>>["t"]) =>
     sql(t.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", "2026-10-12T00:00:00.000Z", ALICE);
 
@@ -477,7 +456,6 @@ describe("federation of quotes: edits reach holders, grouped notifications, the 
       (await h.request("/inbox", await signedInit(bob, "/inbox", quoteRequest(bob, mine.uri, note.id)))).status,
     ).toBe(202);
     expect(hooked).toBe(true);
-    // bob is new: his handle's WebFinger asks for its own verdict (fetchRefused).
     expect(calls).toEqual(["inboxGate", "fetchRefused", "receiveActivity"]);
     expect(t.web.fetched).not.toContain(note.id);
     expect(await recorded(t, "Accept")).toEqual([]);
@@ -488,7 +466,6 @@ describe("federation of quotes: edits reach holders, grouped notifications, the 
     const note = quoteNote(t, bob, mine.uri, { to: [ALICE_URI], cc: [] });
     t.web.signedOnly.set(note.id, `${ALICE_URI}#main-key`);
     await seedInstanceKey(t.store);
-    // alice is suspended once the round that asked for the instrument has answered, before the fetch.
     let hooked = false;
     const { stub, calls } = countingStore(t.store, () => {});
     const suspending = new Proxy(stub, {
@@ -512,7 +489,6 @@ describe("federation of quotes: edits reach holders, grouped notifications, the 
       (await h.request("/inbox", await signedInit(bob, "/inbox", quoteRequest(bob, mine.uri, note.id)))).status,
     ).toBe(202);
     expect(hooked).toBe(true);
-    // No signer read: the round's answer carried it. bob is new: his handle's WebFinger asks for its own verdict.
     expect(calls).toEqual(["inboxGate", "fetchRefused", "receiveActivity", "receiveActivity"]);
     expect(t.web.signers[t.web.fetched.lastIndexOf(note.id)]).toBe(`${ALICE_URI}#main-key`);
     expect(await quoteOf(t, note.id)).toBeUndefined();
@@ -549,7 +525,6 @@ describe("federation of quotes: edits reach holders, grouped notifications, the 
 });
 
 describe("receipts and signers: a given-up Create, operator retries, suspended accounts", () => {
-  // Delivery rounds where a Create fails for good (400) and everything else is taken (202); returns what was taken.
   async function failingCreates(t: Setup): Promise<Record<string, unknown>[]> {
     const taken: Record<string, unknown>[] = [];
     await deliver(t, (url, body) => {
@@ -575,7 +550,6 @@ describe("receipts and signers: a given-up Create, operator retries, suspended a
     expect(taken.map((a) => a.type)).toEqual(["Update"]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM outbound_receipts")).toEqual([{ n: 0 }]);
     await edit(t, mine.id, "V3");
-    // The given-up Create of V2 is dropped for the pair of V3: an operator retry cannot install V2 later.
     expect((await deliveries(t)).filter((d) => d.state === "gave_up")).toEqual([]);
     taken.push(...(await sentTo(t, MASTODON)));
     expect(holdsAfter(taken, mine.uri, null)).toBe("<p>V3</p>");
@@ -592,7 +566,6 @@ describe("receipts and signers: a given-up Create, operator retries, suspended a
     expect(await t.store.retryDeliveries(BUILD, { ids: [given!.id], now: NOW })).toMatchObject({ ok: true });
     taken.push(...(await sentTo(t, MASTODON)));
     expect(holdsAfter(taken, mine.uri, null)).toBe("<p>V2</p>");
-    // Its delivery is the receipt: the next edit is an Update alone.
     await edit(t, mine.id, "V3");
     expect((await sentTo(t, MASTODON)).map((a) => a.type)).toEqual(["Update"]);
   });
@@ -640,7 +613,6 @@ describe("concurrency: the test table", () => {
       order.push((JSON.parse(body) as { type: string }).type);
       return 202;
     });
-    // bob's server gets the Accept, then the Delete (its personal and its shared copy), then the Reject of the request.
     expect(order).toEqual(["Accept", "Delete", "Delete", "Reject"]);
     expect((await stamp(t, result)).status).toBe(404);
     expect(await sql(t.store, "SELECT authorization, actor_uri, pending FROM quote_revocations")).toEqual([
@@ -667,7 +639,6 @@ describe("concurrency: the test table", () => {
     const held = t.web.hold(note.id);
     const answering = t.post(bob, quoteRequest(bob, mine.uri, note.id));
     await held.reached;
-    // Meanwhile the Note is delivered (a pending quote) and its author revokes it (rejected).
     expect(await t.post(bob, create(bob, note), { path: "/ap/users/alice/inbox" })).toBe(202);
     expect(await quoteOf(t, note.id)).toMatchObject({ state: "pending", authorization_id: null });
     expect((await revoke(t, mine.id, await statusId(t, note.id))).status).toBe(200);
@@ -702,15 +673,12 @@ describe("concurrency: the test table", () => {
     expect((await recorded(t, "Accept")).length).toBe(1);
     expect(await sql(t.store, "SELECT count(*) AS n FROM quote_requests")).toEqual([{ n: 1 }]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM notifications WHERE type = 'quote'")).toEqual([{ n: 1 }]);
-    // A new id for the accepted quote: the same stamp, nothing else.
     expect(await t.post(bob, quoteRequest(bob, mine.uri, note.id))).toBe(202);
     const accepts = await recorded(t, "Accept");
     expect(accepts.map((a) => a.result)).toEqual([accepts[0]!.result, accepts[0]!.result]);
     expect((await quoteOf(t, note.id))!.authorization_id).toBe(authorization);
     expect(await sql(t.store, "SELECT count(*) AS n FROM notifications WHERE type = 'quote'")).toEqual([{ n: 1 }]);
-    // A replay signed outside the 1 h window is refused before the Store.
     expect(await t.post(bob, quoteRequest(bob, mine.uri, note.id), { at: NOW - 2 * 60 * 60 * 1000 })).toBe(401);
-    // At the per-actor cap a new request is refused for a retry, and no live row is evicted.
     const live = MAX_QUOTE_REQUESTS_PER_ACTOR - 2;
     await sql(
       t.store,
@@ -743,7 +711,6 @@ describe("concurrency: the test table", () => {
     expect(await answering).toBe(202);
     expect(await recorded(t, "Accept")).toEqual([]);
     expect(await quoteOf(t, note.id)).toMatchObject({ state: "pending", authorization_id: null });
-    // After acceptance, an Update with no quote retires the authorization, and sends nothing.
     const second = await accepted(t, bob, mine.uri);
     const dropped = { ...second.note, quote: undefined, _misskey_quote: undefined, quoteUri: undefined };
     const before = (await deliveries(t)).length;
@@ -756,8 +723,7 @@ describe("concurrency: the test table", () => {
     expect((await deliveries(t)).length).toBe(before);
   });
 
-  // C20 of test/quote-model.ts: only Kopje's answer decides a quote of a local status, and Mastodon keeps it too (it
-  // stores no approval for it: quote.rb:40; process_status_update_service.rb:341, verify_quote_service.rb:17).
+  // Only Kopje's answer decides a quote of a local status; Mastodon stores no approval for it (quote.rb:40).
   it("3e: a quote of a local status keeps its state whatever stamp or legacy form an Update names", async () => {
     const { t, bob, mine } = await world();
     const { note, authorization, stamp: served } = await accepted(t, bob, mine.uri);
@@ -773,7 +739,6 @@ describe("concurrency: the test table", () => {
       expect(await quoteOf(t, note.id)).toMatchObject({ state: "accepted", authorization_id: authorization });
       expect((await stamp(t, served)).status).toBe(200);
     }
-    // The newer Update applied: its content is stored, its stamp is not.
     expect(
       await sql(
         t.store,
@@ -794,7 +759,6 @@ describe("concurrency: the test table", () => {
     held.release();
     expect(await answering).toBe(202);
     expect(await recorded(t, "Accept")).toEqual([]);
-    // After acceptance: a Delete whose first batch cannot finish (600 mentions to remove) retires the stamp at once.
     const second = await accepted(t, bob, mine.uri);
     const quoting = await statusId(t, second.note.id);
     await sql(
@@ -835,7 +799,6 @@ describe("concurrency: the test table", () => {
     expect(edited.status).toBe(200);
     const reached = async (type: string) =>
       (await deliveries(t)).filter((d) => d.type === type && d.object_uri === mine.uri).map((d) => d.inbox);
-    // bob's server fetched the status to quote it (no receipt), and ends with the edited version.
     expect(holdsAfter(await sentTo(t, MASTODON), mine.uri)).toBe("<p>quote me, edited</p>");
     const deleted = await t.request(`/api/v1/statuses/${mine.id}`, {
       method: "DELETE",
@@ -866,7 +829,6 @@ describe("concurrency: the test table", () => {
     expect((await recorded(t, "Reject")).length).toBe(1);
     expect(await recorded(t, "Accept")).toEqual([]);
     expect(await quoteOf(t, note.id)).toBeUndefined();
-    // A change after acceptance writes no quote: it stays accepted and its stamp is served.
     const later = await localStatus(t, { status: "later", visibility: "public" });
     const { note: quote, stamp: result } = await accepted(t, bob, later.uri);
     await t.request(`/api/v1/statuses/${later.id}/interaction_policy`, {
@@ -911,7 +873,6 @@ describe("concurrency: the test table", () => {
     const results = await Promise.all([record(a), record(b)]);
     expect(results.map((r) => r.status === "ok" && r.value.status)).toEqual(["ok", "ok"]);
     expect((await recorded(t, "Delete")).length).toBe(1);
-    // Retired between preparation and recording (the quoting status's Delete): nothing is recorded.
     const second = await accepted(t, bob, mine.uri);
     const other = { ...target, quotingId: await statusId(t, second.note.id) };
     const prepared = await t.store.prepareRevoke(BUILD, other);
@@ -938,11 +899,9 @@ describe("concurrency: the test table", () => {
     const note = quoteNote(t, bob, mine.uri);
     expect(await t.post(bob, create(bob, note), { path: "/ap/users/alice/inbox" })).toBe(202);
     const quoting = await statusId(t, note.id);
-    // No work: no round claims it (Defaults 7).
     expect(await sql(t.store, "SELECT verify_after FROM quotes WHERE status_id = ?", quoting)).toEqual([
       { verify_after: null },
     ]);
-    // A round that held it anyway (work made due by hand) and finishes after the acceptance changes nothing.
     await sql(t.store, "UPDATE quotes SET verify_after = ? WHERE status_id = ?", NOW, quoting);
     const claim = await t.store.claimQuotes(BUILD, { now: NOW, limit: 10 });
     expect(claim.ids).toEqual([quoting]);
@@ -960,7 +919,6 @@ describe("concurrency: the test table", () => {
       signer: null,
     });
     expect(await quoteOf(t, note.id)).toMatchObject({ state: "accepted", authorization_id: authorization });
-    // The same after a revoke: it stays revoked.
     expect((await revoke(t, mine.id, quoting)).status).toBe(200);
     await t.store.completeQuote(BUILD, {
       statusId: quoting,
@@ -999,8 +957,7 @@ describe("revoke (QuotesController#revoke, RevokeQuoteService)", () => {
     expect(await t.post(bob, r2)).toBe(202);
     expect((await revoke(t, mine.id, await statusId(t, note.id))).status).toBe(200);
     const sent = await sentTo(t, `${MASTODON}/inbox`);
-    // The Rejects go oldest first, equal times by the request's id as text (answeredRequests): r1 and r2 were answered
-    // at the same time, and their ids come from a counter the worker's suites share.
+    // r1 and r2 were answered at the same time, so their ids as text order them (answeredRequests).
     expect(sent.map(label)).toEqual([
       `Accept ${r1.id}`,
       `Accept ${r2.id}`,
@@ -1016,7 +973,6 @@ describe("revoke (QuotesController#revoke, RevokeQuoteService)", () => {
     const r2 = quoteRequest(bob, mine.uri, note.id);
     expect(await t.post(bob, r2)).toBe(202);
     const earlier = await sentTo(t, MASTODON);
-    // alice's lane to bob's server is full (MAX_LANE_BACKLOG active rows) when she revokes.
     await sql(
       t.store,
       `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, created_at)
@@ -1039,14 +995,12 @@ describe("revoke (QuotesController#revoke, RevokeQuoteService)", () => {
     const rejects = (await deliveries(t)).filter((d) => d.type === "Reject");
     expect(rejects).toHaveLength(2);
     expect(rejects.filter((d) => d.state === "gave_up")).toEqual([]);
-    // The filler goes; the lane's next row becomes its head, as a settled head promotes it.
     await sql(t.store, "DELETE FROM outbound_activities WHERE object_uri = 'filler'");
     await sql(
       t.store,
       "UPDATE deliveries SET state = 'pending' WHERE id = (SELECT min(id) FROM deliveries WHERE account_id = ? AND state = 'queued')",
       ALICE,
     );
-    // alice is suspended before anything more is delivered: the retractions still go.
     await sql(
       t.store,
       "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?",
@@ -1060,7 +1014,6 @@ describe("revoke (QuotesController#revoke, RevokeQuoteService)", () => {
         (id) => `Reject ${id}`,
       ),
     ]);
-    // A receiver that applies the Delete before the Accept of R2 still ends rejected.
     expect(mastodonReceiver(r2.id, [...earlier, ...sent])).toMatchObject({ state: "revoked", approval: result });
   });
 
@@ -1084,7 +1037,6 @@ describe("revoke (QuotesController#revoke, RevokeQuoteService)", () => {
 
   it("signs the Delete once: every destination receives the same bytes, and they verify as the author’s", async () => {
     const { t, bob, mine } = await world();
-    // carol follows alice, so the Delete reaches the quoted status's audience too (a neutral copy at her shared inbox).
     const carol = await mastodonActor(t.web, "carol", { origin: "https://other.example", key: 2 });
     await t.post(carol, {
       "@context": AS,
@@ -1103,7 +1055,6 @@ describe("revoke (QuotesController#revoke, RevokeQuoteService)", () => {
       }
       return 202;
     });
-    // bob's personal copy (the quoter, also in the quoted status's reach) and carol's neutral one (a follower).
     expect([...bodies.keys()].toSorted()).toEqual([`${MASTODON}/users/bob/inbox`, "https://other.example/inbox"]);
     expect(new Set(bodies.values()).size).toBe(1);
     const signed = JSON.parse([...bodies.values()][0]!) as Record<string, unknown>;
@@ -1253,7 +1204,6 @@ describe("revoke (QuotesController#revoke, RevokeQuoteService)", () => {
     for (const field of ["id", "username", "acct", "url", "display_name", "note", "avatar", "header", "created_at"]) {
       expect((body.account as Record<string, unknown>)[field], field).not.toBeNull();
     }
-    // A revoker who may see the quoting status gets it as presented.
     const viewable = await revoke(t, mine.id, quoting);
     expect(viewable.body.id).toBe(quoting);
   });
@@ -1298,7 +1248,6 @@ describe("the stamp endpoint (QuoteAuthorizationsController)", () => {
     );
     expect((await stamp(t, result)).status).toBe(404);
     await sql(t.store, "UPDATE local_accounts SET suspended_at = NULL WHERE account_id = ?", ALICE);
-    // Recorded as retired, though the row still holds it (as no path leaves it): never served again.
     await sql(
       t.store,
       "INSERT INTO quote_revocations (authorization, actor_uri, revoked_at) VALUES (?, ?, ?)",
@@ -1315,8 +1264,6 @@ describe("revoke Rejects bind the quoting author; the stamp hides during a purge
   it("rejects on revoke only the quoting author’s requests: a third party naming the quote’s status changes nothing", async () => {
     const { t, bob, mine } = await world();
     const { note, request } = await accepted(t, bob, mine.uri);
-    // carol, whom alice blocks, asks to quote alice's status with bob's Note as her instrument: refused, and recorded
-    // under carol alone.
     const carol = await mastodonActor(t.web, "carol", { origin: "https://other.example", key: 2 });
     await t.post(carol, quoteRequest(carol, `${LOCAL}/ap/o/none`, "x"));
     const carolId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", carol.uri))[0]!.id;
@@ -1332,7 +1279,6 @@ describe("revoke Rejects bind the quoting author; the stamp hides during a purge
     expect(await sql(t.store, "SELECT actor_uri FROM quote_requests WHERE activity_uri = ?", third.id)).toEqual([
       { actor_uri: carol.uri },
     ]);
-    // An unrefused third party naming bob's Note is not answered at all (the instrument is not hers).
     await sql(t.store, "DELETE FROM blocks");
     const unanswered = quoteRequest(carol, mine.uri, note.id);
     expect(await t.post(carol, unanswered)).toBe(202);
@@ -1382,7 +1328,6 @@ describe("delivery subjects", () => {
       ["Accept", result],
     ]);
     await deliver(t);
-    // The Accept leaves no receipt; the status's own receipts (from a delivered Create) stay through the revoke.
     const edited = await t.request(`/api/v1/statuses/${mine.id}`, {
       method: "PUT",
       headers: { authorization: `Bearer ${t.tokens.alice}`, "content-type": "application/json" },
@@ -1422,7 +1367,6 @@ describe("local Notes", () => {
       canQuote: { automaticApproval: [ALICE_URI] },
     });
     expect(JSON.stringify((await note(pub.id, pub.uri))["@context"])).toContain("gts:canQuote");
-    // bob follows alice and holds her later status (its Create delivered), so a change reaches him as an Update.
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, {
       "@context": AS,
@@ -1450,7 +1394,6 @@ describe("local Notes", () => {
       });
     expect((await policy("nobody")).status).toBe(200);
     await capture();
-    // The same policy again changes nothing, and sends nothing.
     expect((await policy("nobody")).status).toBe(200);
     await capture();
     expect(updates).toHaveLength(1);
@@ -1460,7 +1403,6 @@ describe("local Notes", () => {
     expect((updates[0]!.object as Record<string, unknown>).updated).toBeUndefined();
     expect(await sql(t.store, "SELECT count(*) AS n FROM status_edits")).toEqual([{ n: 0 }]);
     expect(await sql(t.store, "SELECT edited_at FROM statuses WHERE id = ?", later.id)).toEqual([{ edited_at: null }]);
-    // An edit's quote_approval_policy alone does the same.
     const edit = await t.request(`/api/v1/statuses/${later.id}`, {
       method: "PUT",
       headers: { authorization: `Bearer ${t.tokens.alice}`, "content-type": "application/json" },

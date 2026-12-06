@@ -2,8 +2,7 @@ import { preloadedContexts } from "@fedify/fedify";
 import jsonld from "jsonld/dist/jsonld.esm.js";
 
 // Mastodon 4.7.5's compaction of an LD-signed body as jsonld.js computes it, with Fedify's preloaded contexts and no
-// fetch: JsonLdHelper#compact under full_context (the signature put back as received), patch_for_forwarding! and
-// check_jsonld_limits! as JavaScript copies (json_ld_helper.rb). #1717's form 4 holds Kopje's reading to it.
+// fetch: JsonLdHelper#compact, patch_for_forwarding! and check_jsonld_limits! as JavaScript copies (json_ld_helper.rb).
 
 type Json = Record<string, unknown>;
 
@@ -89,13 +88,9 @@ const rubyEqual = (a: unknown, b: unknown): boolean =>
         Object.keys(a).every((key) => Object.hasOwn(b, key) && rubyEqual(a[key], b[key]))
       : (a ?? null) === (b ?? null);
 
-// safe_for_forwarding? (Mastodon 4.7; 5.0 removed it): whether every member of the body as received but @context and
-// signature is the patched compaction's, of the same class and equal, an object into an object and an array element by
-// element (Ruby's zip, the compaction's missing elements nil, as a member the compaction lacks is nil: an own member
-// only, so that `constructor` or `__proto__` reads nothing inherited). Where it is not, 4.7 drops the signature from
-// what its handler reads. Its limit: numbers are compared as JavaScript reads them, so that 1 and 1.0 are one Integer
-// and two integers past 2^53 that parse to the same double are equal, where Ruby tells both apart; Ruby's own
-// safe_for_forwarding? decided every pair of the fixtures alike (inbox-signed-forms.test.ts checks each).
+// safe_for_forwarding? (Mastodon 4.7; 5.0 removed it): every received member but @context and signature equals the
+// patched compaction's, of the same class. Numbers compare as JavaScript reads them, where Ruby tells 1 and 1.0
+// apart; Ruby's own check decided every pair of the fixtures alike (inbox-signed-forms.test.ts).
 export function safeForForwarding(received: Json, compacted: Json): boolean {
   return Object.entries(received).every(([key, value]) => {
     if (key === "@context" || key === "signature") {
@@ -119,15 +114,12 @@ export function safeForForwarding(received: Json, compacted: Json): boolean {
   });
 }
 
-// The compaction under `fullContext` with the signature put back as received (JsonLdHelper#compact); undefined where
-// jsonld.js refuses the body.
 async function compacted(received: Json, fullContext: unknown): Promise<Json | undefined> {
   const { signature, ...unsigned } = received;
   const written = await jsonld.compact(unsigned, fullContext as never, { documentLoader }).catch(() => undefined);
   return written === undefined ? undefined : { ...(written as Json), signature };
 }
 
-// The compaction, patched; undefined where jsonld.js refuses the body.
 export async function compactedAndPatched(received: Json, fullContext: unknown): Promise<Json | undefined> {
   const reading = await compacted(received, fullContext);
   if (reading !== undefined) {

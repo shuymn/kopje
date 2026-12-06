@@ -4,17 +4,13 @@ import { seedAccount, sql } from "./api-helpers";
 import { AP, LOCAL, serveWebFinger } from "./inbox-helpers";
 import { ACCOUNT_SEARCHES, type Acct, type Setup, setup } from "./inbox-status-helpers";
 
-// The instance actor answers WebFinger for its handle (test/federation.test.ts) and is a user nowhere else (ID-5): it
-// has no `accounts` row, which account lookup, account search, mentions and the public pages read; search resolution
-// fetches nothing on the instance's own domain, and an actor document on its origin is never stored as a remote
-// account (ID-3).
+// ID-3, ID-5; the instance actor's WebFinger: test/federation.test.ts.
 
 const ACTOR = `${LOCAL}/actor`;
 const HANDLE = "kopje.test@kopje.test";
 const JRD = "application/jrd+json";
 
-// The remote web answers the instance's own URLs as Kopje does, so a resolution that reached them would find the
-// instance actor there.
+// So a resolution that reached them would find the instance actor there.
 async function servedAsKopje(t: Setup): Promise<void> {
   const actor = await t.request("/actor", { headers: { accept: AP } });
   expect(actor.status).toBe(200);
@@ -42,7 +38,7 @@ describe("the instance actor's handle", () => {
         expect([path, status]).toEqual([path, 200]);
         expect(search.accounts(body), path).toEqual([]);
       }
-      // The same form of a local account is answered from stored data: the address reached the local branch.
+      // The local branch ran for the same form of a local account.
       const local = await t.api(search.path(`resolve=true&q=${encodeURIComponent("carol@kopje.test")}`));
       expect(search.accounts(local.body).map((a: Acct) => a.id)).toEqual([carol]);
     }
@@ -61,14 +57,12 @@ describe("the instance actor's handle", () => {
     );
     expect(status).toBe(200);
     expect(body.accounts).toEqual([]);
-    // The resolution fetched the instance actor's document; the handle it claims is on the instance's own domain, which
-    // the confirmation refuses without a fetch (ID-3), so no account is stored.
+    // ID-3: the confirmation refuses a handle on the instance's own domain without a fetch.
     expect(t.web.fetched).toEqual([
       `https://evil.example/.well-known/webfinger?resource=${encodeURIComponent("acct:mallory@evil.example")}`,
       ACTOR,
     ]);
     expect(await instanceRows(t)).toEqual([{ n: 0 }]);
-    // Nor does a search without resolution find it afterwards.
     for (const search of ACCOUNT_SEARCHES) {
       for (const q of ["kopje.test", HANDLE]) {
         const searched = await t.api(search.path(`q=${encodeURIComponent(q)}`));

@@ -14,10 +14,8 @@ import { scopedToken } from "./read-helpers";
 import { storeWith } from "./setup-helpers";
 import { community, post } from "./status-helpers";
 
-// WEB-5: the security headers of every Mastodon API answer (mastodon/caching.ts apiHeaders), as Mastodon's
-// Api::BaseController (Api::ContentSecurityPolicy) and Rails' default headers send them, and the Deprecation of the
-// routes Mastodon deprecates (DEPRECATED_ROUTES), AUTH-2's 403 excepted. The paths that reach an API answer are those
-// of test/api-caching.test.ts.
+// WEB-5: as Mastodon's Api::BaseController (Api::ContentSecurityPolicy) and Rails' default headers send them.
+// AUTH-2's 403 excepted.
 
 const SECURITY = {
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -35,7 +33,7 @@ function world(wrapStore?: (store: StoreStub) => StoreStub) {
   return community(["alice", "bob"], "read write follow", { wrapStore });
 }
 
-// bob's token is held by a suspended owner (AUTH-2): the row stays until the suspension's tokens job runs.
+// AUTH-2: the row stays until the suspension's tokens job runs.
 async function suspendBob(h: ApiHarness & { users: Record<"bob", { id: string }> }) {
   await sql(
     h.store,
@@ -45,7 +43,6 @@ async function suspendBob(h: ApiHarness & { users: Record<"bob", { id: string }>
   );
 }
 
-// The answer to a request whose Store call fails with `error`, logged as the app logs it.
 async function failing(error: Error, level: "error" | "warn") {
   const h = await world((store) => storeWith(store, { publicTimeline: () => Promise.reject(error) }));
   const logged = vi.spyOn(console, level).mockImplementation(() => {});
@@ -116,7 +113,7 @@ describe("the API's security headers", () => {
       ],
       ["the streaming health check", 200, await h.request("/api/v1/streaming/health")],
       ["a streaming path without an upgrade", 404, await h.request("/api/v1/streaming/public")],
-      // Doorkeeper's answers and the documents outside the API keep their own headers (H4).
+      // Doorkeeper's answers and the documents outside the API keep their own headers.
       ["the token endpoint", 401, await h.request("/oauth/token", json({}))],
       ["NodeInfo", 200, await h.request("/.well-known/nodeinfo")],
     ];
@@ -131,7 +128,6 @@ const deprecationOf = (response: Response) => ({
   deprecation: response.headers.get("deprecation"),
 });
 
-// The suspended owner's 403 (AUTH-2), as its body shows it.
 async function refusedAsSuspended(response: Response) {
   return { ...deprecationOf(response), body: await response.json() };
 }
@@ -190,8 +186,6 @@ describe("Deprecation", () => {
         await h.request("/api/v1/suggestions", bearer(alice.token)),
         { status: 200, deprecation: "@1621123200" },
       ],
-      // Their successors, the alias's own path, a sibling of an index Mastodon deprecates alone, and paths under a
-      // deprecated one.
       ["GET /api/v2/instance", await h.request("/api/v2/instance"), { status: 200, deprecation: null }],
       ["GET /api/v1/instance/rules", await h.request("/api/v1/instance/rules"), { status: 200, deprecation: null }],
       [
@@ -226,14 +220,12 @@ describe("Deprecation", () => {
     expect(
       deprecationOf(await h.request("/api/v1/filters", bearer(readOnly, json({ phrase: "cat", context: ["home"] })))),
     ).toEqual({ status: 403, deprecation: "@1668384000" });
-    // Thrown by the operation's judgment, on a scope route and on a route whose token is optional.
     for (const path of ["/api/v1/filters", "/api/v1/trends"]) {
       expect(await refusedAsSuspended(await h.request(path, bearer(h.users.bob.token))), path).toEqual(SUSPENDED);
     }
   });
 
   it("a suspended owner's replaced answer carries none", async () => {
-    // No deprecated route is anonymous: one is declared for the access middleware's replacement of the answer.
     const h = await world();
     await suspendBob(h);
     const app = new Hono<{ Bindings: Env }>();
@@ -266,7 +258,6 @@ describe("Deprecation", () => {
     expect(() => mastodonApi(deps(store), ROUTES, new Map([["GET /api/v1/instance", "14 November 2022"]]))).toThrow(
       "14 November 2022 is not a date",
     );
-    // The branch ran on the table itself.
     expect(() => mastodonApi(deps(store))).not.toThrow();
   });
 });

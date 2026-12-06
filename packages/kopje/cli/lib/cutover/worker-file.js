@@ -24,7 +24,6 @@ export function workerSource(snapshot, bundle) {
 }
 
 /**
- * The snapshot a generated `_worker.js` carries.
  * @param {string} source
  * @returns {Snapshot}
  */

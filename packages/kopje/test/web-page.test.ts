@@ -41,7 +41,7 @@ const BODY = '<title>Site</title><a rel="me" href="https://actor.example/u/a">me
 
 type Route = (request: Request) => Response | Promise<Response>;
 
-// Deps over a route table that log every step in order: the domain policy, the DNS check and each request.
+// Logs the domain policy, the DNS check and each request, in order.
 function fakeDeps(routes: Record<string, Route>, extra: Partial<WebPageDeps> = {}) {
   const log: string[] = [];
   const requests: Request[] = [];
@@ -274,7 +274,6 @@ describe("web page sink", () => {
     const result = page(await fetchWebPage(PAGE, deps));
     expect(result.limitReached).toBe(true);
     expect(result.cost.bytes).toBe(WEB_PAGE_BODY_LIMIT + 1);
-    // One rel=me in each 64 KiB chunk of the prefix.
     expect(result.scan.relMe).toHaveLength(WEB_PAGE_BODY_LIMIT / chunk.byteLength);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(state.cancelled).toBe(true);
@@ -321,7 +320,7 @@ describe("web page sink", () => {
     const { deps, log } = fakeDeps({ [PAGE]: html() }, { now: () => clock, refusesHost: () => answer.promise });
     const running = fetchWebPage(PAGE, deps, { timeoutMs: 5_000 });
     await Promise.resolve();
-    // The clock passes the deadline while the policy is read; the timer has not fired yet.
+    // The timer has not fired yet.
     clock += 5_000;
     answer.resolve(false);
     expect(failure(await running)).toMatchObject({ kind: "timeout", cost: { storeCalls: 1, subrequests: 0 } });
@@ -329,7 +328,7 @@ describe("web page sink", () => {
   });
 
   it("NET-3: charges DNS lookups, requests and Store calls against a shared budget without overspending", async () => {
-    // Two calls share a budget for one hop and a half: the first holds at its policy read while the second spends.
+    // The first holds at its policy read while the second spends.
     const budget: WebPageBudget = { subrequests: HOP_SUBREQUESTS + 2, storeCalls: 2, deadline: Date.now() + 10_000 };
     const gate = deferred<boolean>();
     let first = true;
@@ -357,7 +356,6 @@ describe("web page sink", () => {
     expect(budget).toMatchObject({ subrequests: 0, storeCalls: 0 });
     expect(requests.map((r) => r.url)).toEqual(["https://two.example/"]);
 
-    // Under a large shared budget, one call still stops at its own ceiling, and spends from the budget only that.
     const large: WebPageBudget = { subrequests: 1000, storeCalls: 1000, deadline: Date.now() + 10_000 };
     const loop = fakeDeps({ [PAGE]: redirect(PAGE) });
     expect(failure(await fetchWebPage(PAGE, loop.deps, { budget: large }))).toMatchObject({ kind: "redirects" });
@@ -366,7 +364,7 @@ describe("web page sink", () => {
       storeCalls: 1000 - WEB_PAGE_MAX_STORE_CALLS,
     });
 
-    // No refund: a call that times out in its DNS check keeps what it was charged.
+    // No refund.
     const kept: WebPageBudget = { subrequests: 100, storeCalls: 100, deadline: Date.now() + 10_000 };
     const slow = fakeDeps({}, { checkHost: () => new Promise<never>(() => {}) });
     expect(failure(await fetchWebPage(PAGE, slow.deps, { budget: kept, timeoutMs: 30 }))).toMatchObject({
@@ -374,7 +372,6 @@ describe("web page sink", () => {
     });
     expect(kept).toMatchObject({ subrequests: 98, storeCalls: 99 });
 
-    // A budget past its deadline starts nothing.
     const spent: WebPageBudget = { subrequests: 100, storeCalls: 100, deadline: Date.now() - 1 };
     const late = fakeDeps({});
     expect(failure(await fetchWebPage(PAGE, late.deps, { budget: spent }))).toMatchObject({ kind: "timeout" });
@@ -456,7 +453,6 @@ describe("web page sink", () => {
     expect(failure(await fetchWebPage("https://f.example/", deps))).toMatchObject({ kind: "status", status: 300 });
     expect(failure(await fetchWebPage("https://g.example/", deps))).toMatchObject({ kind: "not-html" });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    // In the order requested: a, b, h, c, d (read whole), e, f, g.
     expect(tracked.map((body) => body.state.cancelled)).toEqual([true, true, true, true, false, true, true, true]);
   });
 
@@ -499,7 +495,6 @@ describe("web page sink", () => {
     let settled: "resolved" | "rejected" | "pending" = "pending";
     const body = BODY.repeat(Math.ceil((4 * 64 * 1024) / BODY.length));
     const { deps } = fakeDeps({ [PAGE]: html(body) });
-    // The real scanner, held before its second chunk until the call's deadline has passed.
     const heldScanner = createScanner(async (chunk) => {
       pauses.push(chunk);
       if (chunk === 1) {
@@ -524,7 +519,6 @@ describe("web page sink", () => {
     expect(Object.keys(result)).not.toContain("scan");
     held.resolve(undefined);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    // The scan rejected with the abort and pulled no chunk after it.
     expect(settled).toBe("rejected");
     expect(pauses).toEqual([1]);
   });
@@ -561,7 +555,6 @@ describe("web page sink", () => {
     });
     expect(failure(await probeRedirect(PAGE, deps))).toMatchObject({ kind: "policy" });
     expect(log).toEqual([]);
-    // A policy that rejects after the deadline is the deadline's failure.
     let clock = 1_000_000;
     const late = fakeDeps(
       {},
@@ -659,12 +652,11 @@ describe("web page sink: the JSON mode", () => {
   it.each([
     ["an empty body", ""],
     ["invalid JSON", '{"a":'],
-    // Bytes that are not UTF-8: Mastodon reads them (fetch_oembed_service.rb:96 keeps them), so OpenGraph is the card
-    // where Mastodon makes it from the endpoint's answer (docs/mastodon-deviations.md).
+    // Mastodon's fetch_oembed_service.rb:96 keeps bytes that are not UTF-8 (docs/mastodon-deviations.md).
     ["invalid UTF-8", new Uint8Array([0x22, 0xc3, 0x28, 0x22])],
     ["a lone surrogate written raw", new Uint8Array([0x22, 0xed, 0xa0, 0x80, 0x22])],
-    // #1718: Mastodon's JSON.parse (fetch_oembed_service.rb:96) raises on a high one; Kopje refuses a lone low one
-    // too, which Mastodon reads (docs/mastodon-deviations.md, "Reading inbound activities").
+    // Mastodon's JSON.parse (fetch_oembed_service.rb:96) raises on a high surrogate; Kopje refuses a lone low one too
+    // (docs/mastodon-deviations.md, "Reading inbound activities").
     ["a lone high surrogate escape", String.raw`{"html":"\ud800"}`],
     ["a lone low surrogate escape", String.raw`["\udc00"]`],
     ["a key holding a high surrogate escape", String.raw`{"\ud800x":1}`],
@@ -788,7 +780,7 @@ describe("web page sink: the image mode", () => {
         bytes: [1, 2, 3],
         cost: { subrequests: HOP_SUBREQUESTS, storeCalls: 1, hops: 1, bytes: 3 },
       });
-      // A view over the read buffer of maxBytes + 1 bytes, not a copy.
+      // A view over the read buffer, not a copy.
       expect(got.bytes.buffer.byteLength).toBe(LIMIT + 1);
       expect([...(requests[0]?.headers ?? [])]).toEqual([["user-agent", "Kopje/test"]]);
       expect(requests[0]?.redirect).toBe("manual");
@@ -901,7 +893,6 @@ describe("web page sink: the media mode", () => {
       expect([...request.headers]).toEqual([["user-agent", "Kopje/test"]]);
       expect(request.redirect).toBe("manual");
     }
-    // A failure carries the failing hop's host only.
     const failed = fakeDeps({
       [MEDIA]: redirect("https://cdn.example/c"),
       "https://cdn.example/c": answer(null, {}, 404),
@@ -948,7 +939,6 @@ describe("web page sink: the media mode", () => {
       const { deps } = fakeDeps(
         {
           [MEDIA]: () => {
-            // The answer arrives 15 s after the call started, by the injected clock.
             clock += 15_000;
             return new Response(new Uint8Array([1]));
           },
@@ -973,13 +963,11 @@ describe("web page sink: the media mode", () => {
       ["accept-encoding", "identity"],
       ["user-agent", "Kopje/test"],
     ]);
-    // The call stays open while the body is read, and is closed once its consumer has read the last byte.
     expect(requests[0]?.signal.aborted).toBe(false);
     expect(new Uint8Array(await new Response(got.body).arrayBuffer())).toEqual(body);
     expect(got.cost.bytes).toBe(10);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(requests[0]?.signal.aborted).toBe(true);
-    // A body within its prefix.
     const short = fakeDeps({ [MEDIA]: answer(new Uint8Array([7, 8]), { "content-length": "2" }) });
     const small = streamed(await streamWebMedia(MEDIA, short.deps, stream));
     expect(new Uint8Array(await new Response(small.body).arrayBuffer())).toEqual(new Uint8Array([7, 8]));
@@ -1034,13 +1022,11 @@ describe("web page sink: the media mode", () => {
     const reader = got.body.getReader();
     expect((await reader.read()).value).toHaveLength(4);
     expect((await reader.read()).value).toHaveLength(2);
-    // The next read waits on a body that never ends, and is failed by the deadline.
     await expect(reader.read()).rejects.toThrow("timeout");
     expect(Date.now() - started).toBeLessThan(2000);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(tracked.state.cancelled).toBe(true);
     expect(requests[0]?.signal.aborted).toBe(true);
-    // A consumer that is not reading at the deadline finds the stream errored too.
     const idle = trackedStream([new Uint8Array(4)], true);
     const second = fakeDeps({ [MEDIA]: answer(idle.stream, { "content-length": "100" }) });
     const late = streamed(await streamWebMedia(MEDIA, second.deps, { ...stream, timeoutMs: 100 }));
@@ -1076,7 +1062,6 @@ describe("web page sink: the streamed body's lifetime", () => {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const sized = (body: ReadableStream<Uint8Array>, length: number) => () =>
     new Response(body, { headers: { "content-length": String(length) } });
-  // Reads at least `bytes` bytes, or to the end.
   const take = async (reader: ReadableStreamDefaultReader<Uint8Array>, bytes: number) => {
     let read = 0;
     while (read < bytes) {
@@ -1151,7 +1136,6 @@ describe("web page sink: the streamed body's lifetime", () => {
   });
 
   it("settles a pending read and closed when the consumer cancels during a stalled upstream read", async () => {
-    // The prefix, then an upstream that never answers again.
     const tracked = trackedStream([new Uint8Array(MiB)], true);
     const { got, call } = await open(tracked.stream, 2 * MiB, 10_000);
     const reader = got.body.getReader();
@@ -1159,7 +1143,7 @@ describe("web page sink: the streamed body's lifetime", () => {
     const pending = reader.read();
     await pause(20);
     await reader.cancel();
-    // Both settle (workerd rejects a read pending at a cancel, where the Streams spec resolves it as done).
+    // workerd rejects a read pending at a cancel, where the Streams spec resolves it as done.
     const settled = (promise: Promise<unknown>) =>
       Promise.race([
         promise.then(
@@ -1190,7 +1174,6 @@ describe("web page sink: the streamed body's lifetime", () => {
     const { got, call } = await open(failing, 2 * MiB, 10_000);
     const reader = got.body.getReader();
     expect(await take(reader, MiB)).toBe(MiB);
-    // At once, as the network failure, not at the 10 s deadline.
     const started = Date.now();
     await expect(reader.read()).rejects.toThrow("network");
     await expect(reader.closed).rejects.toThrow("network");
@@ -1208,7 +1191,6 @@ describe("web page sink: the streamed body's lifetime", () => {
     }
     expect(read).toBe(2 * MiB);
     await pause(20);
-    // Closed by the success, well before the deadline.
     expect(call()?.aborted).toBe(true);
     await pause(400);
     await expect(reader.closed).resolves.toBeUndefined();
@@ -1217,9 +1199,7 @@ describe("web page sink: the streamed body's lifetime", () => {
 
   it("ends the body at once for an abort that came between the last prefix gate and the handover", async () => {
     for (const size of [100, 2 * MiB]) {
-      // The caller's abort fires inside the clock read of the gate that follows the prefix's last chunk (the second
-      // clock read after the request: the response's gate, then the prefix read's): the gate has already checked
-      // the signal, so the call reaches the handover with its signal aborted.
+      // The abort fires inside the second clock read after the request, after the gate checked the signal.
       const controller = new AbortController();
       const tracked = trackedStream(
         size > MiB ? [new Uint8Array(MiB), new Uint8Array(size - MiB)] : [new Uint8Array(size)],
@@ -1244,11 +1224,9 @@ describe("web page sink: the streamed body's lifetime", () => {
         throw new Error(`failed: ${JSON.stringify(got)}`);
       }
       expect(fired, String(size)).toBe(true);
-      // With nobody reading, the body has already ended: upstream cancelled and the call closed.
       await pause(20);
       expect(requests[0]?.signal.aborted, String(size)).toBe(true);
       expect(tracked.state.cancelled || size <= MiB, String(size)).toBe(true);
-      // A later read gets the abort, never the queued prefix.
       const reader = got.body.getReader();
       const started = Date.now();
       await expect(reader.read(), String(size)).rejects.toThrow("aborted");

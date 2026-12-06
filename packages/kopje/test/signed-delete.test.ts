@@ -29,11 +29,8 @@ import {
 } from "./inbox-status-helpers";
 import { ACCESS, copyConfig, dumpViaRpc, importViaRpc, setAccess } from "./ops-helpers";
 
-// VIS-3, ID-1, RES-6: the Delete of a local public or unlisted original carries its author's RsaSignature2017
-// signature (statuses.ts prepareDelete and deleteStatus, mastodon/statuses.ts deleteStatus, federation/ld-sign.ts),
-// addressed to Public alone and recorded immutable, so every delivery sends the bytes signed; a Delete of any other
-// visibility is unsigned and as it was. The record checks the signed body against its own snapshot before it writes
-// anything, and a DELETE whose Delete cannot be signed writes nothing.
+// VIS-3, ID-1, RES-6: the Delete of a local public or unlisted original carries its author's RsaSignature2017,
+// addressed to Public alone and recorded immutable; a DELETE whose Delete cannot be signed writes nothing.
 
 const PRESENT = { origin: "https://kopje.test" };
 const FANS = "https://fans.example";
@@ -42,7 +39,6 @@ const AP = { headers: { accept: "application/activity+json" } };
 
 type Json = Record<string, unknown>;
 
-// alice, followed by carol (fans.example), and dave, each with the fixture key under the tests' empty USER_KEK.
 async function world() {
   const t = await setup();
   const carol = await mastodonActor(t.web, "carol", { origin: FANS, key: 3 });
@@ -59,8 +55,6 @@ function deleteRequest(t: Setup, id: string, as: "alice" | "dave" = "alice") {
   return t.request(`/api/v1/statuses/${id}`, bearer(t.tokens[as], { method: "DELETE" }));
 }
 
-// alice's record of the DELETE of `id` with `signed`, as a Store operation in its own transaction: its answer and the
-// rows it wrote (total_changes()).
 async function recorded(t: Setup, id: string, signed: Json | null, as: "alice" | "dave" = "alice") {
   const input = {
     credential: await credential(t, as),
@@ -97,7 +91,6 @@ async function counts(store: StoreStub, statusId: string) {
   return row!;
 }
 
-// Every body the delivery rounds send, by inbox, as confirmDelivery gives it, each row completed with 202.
 function sent(store: StoreStub): Promise<SentRow[]> {
   return drainDeliveries(store, (row) => row, { now: NOW, until: "due", rounds: 20 });
 }
@@ -182,7 +175,6 @@ describe("the Delete of a local status carries its author's proof when it is pub
         status: visibility,
         visibility: visibility === "limited" ? "private" : visibility,
       });
-      // carol is mentioned, so a direct or limited Delete reaches her.
       await sql(
         t.store,
         "INSERT INTO status_mentions (status_id, account_id, silent) VALUES (?, ?, 0)",
@@ -232,12 +224,10 @@ describe("the Delete of a local status carries its author's proof when it is pub
       await sql(t.store, "UPDATE statuses SET visibility = ? WHERE id = ?", visibility, status.id);
       expect(await sign(status.id)).toEqual({ sign: null });
     }
-    // A boost of dave's public status: its Undo is never signed.
     const daves = await localStatus(t, { status: "dave's" }, "dave");
     const boosted = await t.request(`/api/v1/statuses/${daves.id}/reblog`, bearer(t.tokens.alice, { method: "POST" }));
     const boost = await boosted.json<{ id: string }>();
     expect(await sign(boost.id)).toEqual({ sign: null });
-    // Not alice's, no such status, and one already deleted: not found, as the DELETE answers.
     expect(await prepared(daves.id)).toMatchObject({ value: { status: "not_found" } });
     expect(await prepared("999999999999999999")).toMatchObject({ value: { status: "not_found" } });
     const gone = await localStatus(t, { status: "gone" });
@@ -272,7 +262,6 @@ describe("the record of a signed Delete checks it before anything is written (A4
       expect(await recorded(t, status.id, signed), name).toEqual({ answer: "stale", wrote: 0 });
     }
     expect(await counts(t.store, status.id)).toEqual({ intents: 0, events: 0, jobs: 0, withdrawn: 0 });
-    // The same record with its own signed body goes ahead.
     const accepted = await recorded(t, status.id, good);
     expect(accepted.answer).toBe("ok");
     expect(accepted.wrote).toBeGreaterThan(0);
@@ -299,7 +288,6 @@ describe("the record of a signed Delete checks it before anything is written (A4
     const boost = await boosted.json<{ id: string }>();
     expect(await recorded(t, boost.id, good)).toEqual({ answer: "stale", wrote: 0 });
     expect(await counts(t.store, priv.id)).toMatchObject({ intents: 0, events: 0, jobs: 0, withdrawn: 0 });
-    // Without one, each goes ahead.
     expect((await recorded(t, priv.id, null)).answer).toBe("ok");
     expect((await recorded(t, boost.id, null)).answer).toBe("ok");
   });
@@ -311,7 +299,6 @@ describe("the record of a signed Delete checks it before anything is written (A4
     const status = await localStatus(t, { status: "before" });
     await sql(t.store, "INSERT INTO status_mentions (status_id, account_id, silent) VALUES (?, ?, 0)", status.id, m!);
     const signed = (await deleteSignature(t.store, await credential(t), status.id))!;
-    // While it is signed: an edit drops the mention (it stays silent) and changes the text, and bob boosts it.
     const edited = await t.request(`/api/v1/statuses/${status.id}`, {
       method: "PUT",
       headers: { authorization: `Bearer ${t.tokens.alice}`, "content-type": "application/json" },
@@ -325,8 +312,6 @@ describe("the record of a signed Delete checks it before anything is written (A4
     expect(await sql(t.store, "SELECT 1 AS x FROM statuses WHERE reblog_of_id = ?", status.id)).toHaveLength(1);
     expect((await recorded(t, status.id, signed)).answer).toBe("ok");
     await settle(t.store);
-    // The mention dropped by the edit and the booster bob, neither named, get a copy of their own (as the unsigned
-    // Delete's addressing placed them); carol's server gets the neutral one.
     expect(await retractionInboxes(t.store, status.uri, "Delete")).toEqual(
       new Set(["https://m1.example/users/u/inbox", "https://mastodon.example/users/bob/inbox", `${FANS}/inbox`]),
     );
@@ -357,7 +342,6 @@ describe("a DELETE whose Delete cannot be signed writes nothing (A1)", () => {
     expect(refused.status).toBe(503);
     expect(await counts(t.store, status.id)).toEqual({ intents: 0, events: 0, jobs: 0, withdrawn: 0 });
     expect((await t.request(`/api/v1/statuses/${status.id}`, bearer(t.tokens.alice))).status).toBe(200);
-    // A signer that throws: the same.
     const throwing = harness(t.store, {}, BUILD, loader, () => NOW, "kopje.test", {
       signAsAuthor: () => Promise.reject(new Error("canonicalization failed")),
     });
@@ -423,7 +407,6 @@ describe("the signed Delete is sent as recorded (VIS-2's exception)", () => {
       "SELECT json_extract(body, '$.activity') AS activity FROM outbound_activities WHERE object_uri = ? AND retracts = 1",
       status.uri,
     );
-    // The silent recipient's target is a copy of its own (addressee), as the unsigned Delete's was.
     const personal = await sql<{ inbox: string; addressee: string }>(
       t.store,
       `SELECT inbox_url AS inbox, addressee FROM deliveries WHERE addressee IS NOT NULL
@@ -444,7 +427,6 @@ describe("the signed Delete is sent as recorded (VIS-2's exception)", () => {
     const status = await localStatus(t, { status: "retried" });
     expect((await deleteRequest(t, status.id)).status).toBe(200);
     await settle(t.store);
-    // Each round an hour on; the Delete's first POST fails (500), every other one is accepted.
     const bodies: string[] = [];
     for (let round = 0; round < 40 && bodies.length < 2; round++) {
       const now = NOW + round * 3_600_000;
@@ -533,8 +515,6 @@ describe("the signed Delete is sent as recorded (VIS-2's exception)", () => {
 });
 
 describe("staging trusts a signed Delete's addressing only as the status's own (VIS-2)", () => {
-  // alice's public status, mentioning m1 (named) and s1 (silent), followed by carol; its DELETE recorded, then its
-  // stored addressing replaced as an import may hold it, before the job stages it. The targets: inbox and addressee.
   async function staged(addressing: unknown, edit?: (t: Setup) => Promise<void>) {
     const { t } = await world();
     const [named, silent] = await remoteAccountsAt(t.store, "6", "m", 2);
@@ -617,7 +597,6 @@ describe("staging trusts a signed Delete's addressing only as the status's own (
     const targets = await staged(undefined, async (t) => {
       await sql(t.store, "UPDATE outbound_activities SET body = json_remove(body, '$.immutable') WHERE retracts = 1");
     });
-    // Its own to is Public alone: nobody is named, so each addressed account gets a copy of its own.
     expect(targets).toEqual(new Set([OWN_M1, OWN_M2, CAROL]));
   });
 
@@ -640,7 +619,6 @@ describe("staging trusts a signed Delete's addressing only as the status's own (
   it("checks and lists the same to and cc when a key is repeated, parsing nothing it did not check", async () => {
     const followers = `"${ALICE_URI}/followers"`;
     const m1 = '"https://m1.example/users/u"';
-    // A second cc that is no array: the one checked is listed, and nothing is parsed as JSON that is not.
     const notJson = await staged(
       undefined,
       rawAddressing(`{"to":["${PUBLIC}"],"cc":[${followers},${m1}],"cc":"not-json"}`),
@@ -668,7 +646,6 @@ describe("staging trusts a signed Delete's addressing only as the status's own (
         "600000000000000001",
         "600000000000000002",
       );
-      // The addressing names m1's stored id byte for byte.
       await sql(
         t.store,
         `UPDATE outbound_activities SET body = substr(body, 1, instr(body, '"addressing":') - 1) || '"addressing":{"to":["'
@@ -678,7 +655,6 @@ describe("staging trusts a signed Delete's addressing only as the status's own (
         "600000000000000001",
       );
     });
-    // m1 is named: its server's shared inbox. m2 is not: its own inbox, never its server's shared one.
     expect([...targets].filter((t) => t.startsWith("https://m1.example/inbox "))).toHaveLength(1);
     expect([...targets].filter((t) => t.startsWith("https://m2.example/users/u/inbox "))).toHaveLength(1);
     expect([...targets].some((t) => t.startsWith("https://m2.example/inbox "))).toBe(false);
@@ -724,9 +700,8 @@ describe("a DELETE's token is checked at each Store call (docs/engineering.md)",
 });
 
 describe("an imported identity that can never be signed is deleted unsigned (A7)", () => {
-  // An import's actor ids and status uris, each spelled so that its Delete can never be signed: a URL that does not
-  // serialize as stored (the creator Fedify writes would never be the one the Store expects), or an id jsonld does not
-  // take as an absolute IRI (its canonicalization refuses it in safe mode), or no http(s) URL.
+  // An import's ids spelled so that its Delete can never be signed: a URL that does not serialize as stored, an id
+  // jsonld does not take as an absolute IRI (refused in safe mode), or no http(s) URL.
   const UNSIGNABLE = [
     ["accounts", "https://KOPJE.test/ap/users/alice", "actor_id"],
     ["accounts", "https://kopje.test:443/ap/users/alice", "actor_id"],
@@ -762,7 +737,6 @@ describe("an imported identity that can never be signed is deleted unsigned (A7)
         `SELECT json_extract(body, '$.activity.signature') AS signature, json_extract(body, '$.activity.cc') AS cc
 				FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Delete'`,
       );
-      // The unsigned form, which names the followers in cc.
       expect(stored!.signature, spelling).toBeNull();
       expect(JSON.parse(stored!.cc!), spelling).toHaveLength(1);
     }
@@ -808,7 +782,6 @@ describe("an imported identity that can never be signed is deleted unsigned (A7)
 
 describe("a Kopje holder of a boost forwards a Kopje author's signed Delete (VIS-3)", () => {
   it("verifies the author's proof and forwards the body as the author's Kopje sent it", async () => {
-    // The author's Kopje: ann on author.example, followed by alice of kopje.test.
     const ANN = "300000000000000001";
     const ANN_URI = "https://author.example/ap/users/ann";
     const authorStore = await migratedStore();
@@ -828,7 +801,6 @@ describe("a Kopje holder of a boost forwards a Kopje author's signed Delete (VIS
       "INSERT INTO follows (account_id, target_account_id, state) VALUES ('400000000000000001', ?, 'accepted')",
       ANN,
     );
-    // The holder: kopje.test, where alice follows ann and carol follows alice.
     const { t } = await world();
     const document = await (await author.request("/ap/users/ann", AP)).json<Json>();
     t.web.serve(ANN_URI, document);
@@ -841,7 +813,6 @@ describe("a Kopje holder of a boost forwards a Kopje author's signed Delete (VIS
       document,
     };
     await followed(t, ann);
-    // Each activity ann's Kopje sends alice's server, POSTed there as sent.
     const relay = async () => {
       await settle(authorStore);
       for (const { inbox, body } of await sent(authorStore)) {
@@ -861,7 +832,6 @@ describe("a Kopje holder of a boost forwards a Kopje author's signed Delete (VIS
     expect(boosted.status).toBe(200);
     await settle(t.store);
     await sent(t.store);
-    // ann deletes it: alice's server verifies her proof and forwards the Delete to carol's.
     const deleting = await author.request(`/api/v1/statuses/${status.id}`, bearer(annToken, { method: "DELETE" }));
     expect(deleting.status).toBe(200);
     await settle(authorStore);

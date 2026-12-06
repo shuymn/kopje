@@ -7,11 +7,8 @@ import { consentPage, decide, registerApp, withAlice } from "./api-helpers";
 import { attr, classes, one, parseHtml, query, text } from "./web-dom";
 import { ICON_LINKS, iconLinksOf, startSignIn } from "./web-helpers";
 
-// The pages of /oauth/authorize (app/authorize.tsx): the private pages' headers and script-free CSP (WEB-2), the
-// shared layout and stylesheet, and the catalogue's text.
+// The pages of /oauth/authorize (app/authorize.tsx): headers and a script-free CSP (WEB-2).
 
-// The private pages' answer: their exact headers (no 'unsafe-inline', no script source; the consent page's have no
-// form-action), the stylesheet, no script.
 async function privatePage(
   response: Response,
   status: number,
@@ -25,10 +22,8 @@ async function privatePage(
   expect(iconLinksOf(html)).toEqual(ICON_LINKS);
   expect(html).not.toContain("<script");
   expect(html).not.toContain("<style");
-  // No instant for the bundle these pages do not load to rewrite (DateTime's data-local).
   expect(html).not.toContain("data-local");
   const doc = parseHtml(html);
-  // Without the site's chrome, the header names the server by the request's host and leads to its root.
   expect(query(one(doc, "header"), "a").map((a) => [attr(a, "href"), text(a)])).toEqual([["/", "kopje.test"]]);
   return doc;
 }
@@ -46,11 +41,8 @@ describe("the OAuth pages", () => {
     const terms = query(doc, "dt").map(text);
     const values = query(doc, "dd").map(text);
     expect(terms).toEqual(["Website", "Account", "Permissions"]);
-    // The website by its host (the whole URL in hidden text), the account by its full address.
     expect(values.slice(0, 2)).toEqual(["client.test (https://client.test)", "@alice@kopje.test"]);
-    // The client's claimed website is never a link (the header's link is to the site's root).
     expect(query(doc, "a").map((a) => attr(a, "href"))).toEqual(["#content", "/"]);
-    // The permissions by group in plain language, the scopes' own names behind a disclosure.
     const scopes = one(doc, "ul", "scopes");
     expect(attr(scopes, "role")).toBe("list");
     expect(query(scopes, "li").map(text)).toEqual([
@@ -61,7 +53,6 @@ describe("the OAuth pages", () => {
     const technical = one(doc, "details", "tech");
     expect(text(one(technical, "summary"))).toBe("Technical scopesShowHide");
     expect(text(one(technical, "p"))).toBe("read write:statuses follow");
-    // No admin scope, no alert.
     expect(query(doc, "div", "alert")).toEqual([]);
     const buttons = query(doc, "button").map((b) => [classes(b).join(" "), attr(b, "value"), text(b)]);
     expect(buttons).toEqual([
@@ -103,7 +94,6 @@ describe("the OAuth pages", () => {
     const app = await registerApp(h, { redirectUri: "urn:ietf:wg:oauth:2.0:oob" });
     const doc = await privatePage(await decide(h, app, "approve"), 200);
     expect(text(one(doc, "h1"))).toBe("Authorization code");
-    // Named "Code", the instruction below it, the value alone (the page runs no script).
     expect(text(one(doc, "p", "flabel"))).toBe("Code");
     const field = one(doc, "div", "copy");
     expect(query(field, "span").map((c) => [classes(c).join(" "), text(c)])).toEqual([
@@ -127,7 +117,6 @@ describe("the OAuth pages", () => {
     const failed = await privatePage(await consentPage(h, app, { scope: "write" }), 400);
     expect(query(failed, "h1").map(text)).toEqual(["Authorization failed"]);
     expect(text(one(one(failed, "main"), "p"))).toBe(`invalid_scope: ${STRINGS.oauth.problems.invalidScope}`);
-    // The redirect's error_description stays the protocol value.
     const redirected = await consentPage(h, await registerApp(h, { scopes: "read" }), { scope: "write" });
     expect(new URL(redirected.headers.get("location")!).searchParams.get("error_description")).toBe(
       "The requested scope is invalid, unknown, or not allowed for this application.",
@@ -150,8 +139,6 @@ describe("the OAuth pages", () => {
     await consentOf("https://client.test/callback");
     await consentOf("com.example.app://oauth/callback");
     await consentOf("urn:ietf:wg:oauth:2.0:oob");
-    // Of several registered URIs, the one the request chose; the decision is validated again, so a URI the client
-    // did not register is refused on the page.
     const app = await consentOf("https://one.test/cb https://two.test/cb", "https://two.test/cb");
     const refused = await privatePage(
       await decide(h, { ...app, redirect_uri: "https://three.test/cb" }, "approve"),

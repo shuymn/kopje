@@ -5,9 +5,8 @@ import { dumpToFile, formatBytes, importFromFile, verifyBackup } from "./command
 // The media processor's execution profiles (src/platform/media-transcoder.ts PROBE_PROFILES).
 const PROBE_PROFILES = ["normalize@standard-4", "still@standard-1"];
 
-// media-rebuild stops after this many answers in a row that are not done and return the cursor they were sent. A call
-// can make durable progress on a row and still give it up (a video's `full` published, its still past the deadline),
-// and a later call finishes it, so one such answer is not a stop; this many in a row with the cursor unmoved is.
+// media-rebuild stops after this many answers in a row that return the cursor unmoved. One is not a stop: a call can
+// make durable progress on a row (a video's `full` published) and still give it up.
 export const NO_PROGRESS_REPEATS = 3;
 
 const USAGE = `Usage: kopje-admin <command> [options]
@@ -324,8 +323,7 @@ function parseArgs(argv) {
 class UsageError extends Error {}
 
 /**
- * convert and verify-conversion: offline, without KOPJE_ADMIN_URL. The cutover modules load node:sqlite, so they are
- * imported only here.
+ * The cutover modules load node:sqlite, so they are imported only here.
  * @param {string} command
  * @param {string[]} rest
  * @param {Record<string, string | true>} flags
@@ -411,7 +409,6 @@ async function cutover(command, rest, flags, { env, print, info }) {
 }
 
 /**
- * images-export: downloads the legacy instance's images from Cloudflare Images (offline but for those downloads).
  * @param {string[]} rest
  * @param {Record<string, string | true>} flags
  * @param {{ env: Record<string, string | undefined>, fetch: import('./client.js').Fetch, print: (value: unknown) => void,
@@ -461,8 +458,6 @@ async function imagesExport(rest, flags, { env, fetch, print, info, progress }) 
 }
 
 /**
- * cutover-preflight, maintenance-worker and fingerprint: offline helpers of the cutover runbook
- * (docs/cutover-runbook.md). They read files only and print configuration, counts and digests.
  * @param {string} command
  * @param {string[]} rest
  * @param {Record<string, string | true>} flags
@@ -596,8 +591,7 @@ function numberFlag(flags, name, min, max) {
   return number;
 }
 
-// Replaces every secret value in a text, as a last line of defense for anything printed. Secrets learned while running
-// (an import session) are added to the same list.
+// Last line of defense for anything printed, including secrets learned while running (an import session).
 /** @param {string[]} secrets */
 function redactor(secrets) {
   /** @param {string} text */
@@ -605,7 +599,6 @@ function redactor(secrets) {
 }
 
 /**
- * Runs one CLI command. Returns the process exit code.
  * @param {RunOptions} options
  */
 export async function run({
@@ -782,7 +775,6 @@ export async function run({
             print(await client.post("/admin/deliveries/retry", { ids }));
             return 0;
           }
-          // Every page of eligible rows, following the cursor.
           const total = { retried: 0, skipped: 0, refused: 0 };
           /** @type {string | null} */
           let after = null;
@@ -832,7 +824,6 @@ export async function run({
         if (rest.length !== 1 || rest[0] !== "retry") {
           throw new UsageError("jobs retry");
         }
-        // Every failing job, a bounded number per call, until none is left.
         let reset = 0;
         for (;;) {
           const page = await client.post("/admin/jobs/retry", {});
@@ -972,7 +963,6 @@ export async function run({
         let after = null;
         /** @type {string | null} */
         let stopped = null;
-        // Answers in a row that returned the cursor they were sent, and why the last stopped, for the message.
         let unmoved = 0;
         /** @type {string | null} */
         let stalled = null;
@@ -1059,9 +1049,7 @@ export async function run({
             }
             throw error;
           }
-          // Each profile's activation probe verdict, recorded for the build ("recorded"; a probe claimed within the
-          // cooldown is not run again and has none). The exit status follows a committed verdict: a claim another
-          // replaced ("stale") recorded none.
+          // Only a probe run now and committed has a verdict: one claimed within the cooldown, or "stale", has none.
           print(result.probe);
           failed ||= result.probe.status !== "recorded" || result.probe.verdict?.outcome !== "pass";
         }

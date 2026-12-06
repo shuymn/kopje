@@ -77,7 +77,6 @@ describe("Sha256", () => {
   });
 
   it("produces the NIST digests when saved and restored at random split points", () => {
-    // A fixed-seed generator keeps failures reproducible.
     let seed = 0x2545f491;
     const random = (max: number) => {
       seed ^= seed << 13;
@@ -120,8 +119,7 @@ describe("dump format", () => {
     expect(await chainDigest("abc", chunk)).toBe(new Sha256().update("abc").update(chunk).hex());
   });
 
-  // The Store bounds a chunk's work by its statements as well as its bytes: many short rows write as many index
-  // entries as a few long ones write pages.
+  // Many short rows write as many index entries as a few long ones write pages.
   it("splits import chunks by statement count as well as by bytes", async () => {
     const line = (n: number) => `INSERT INTO "t" ("a") VALUES (${n});\n`;
     const body = Array.from({ length: 4500 }, (_, n) => line(n)).join("");
@@ -135,7 +133,6 @@ describe("dump format", () => {
     }
     expect(counts).toEqual([2000, 2000, 500]);
     expect(joined).toBe(body);
-    // A single statement over the byte bound still goes alone.
     const long = `INSERT INTO "t" ("a") VALUES ('${"x".repeat(300)}');\n`;
     const io2 = memoryIO(new Map([["c", new TextEncoder().encode(line(1) + long + line(2))]]));
     const sizes: number[] = [];

@@ -21,9 +21,7 @@ import {
   storedLink,
 } from "./trend-helpers";
 
-// GET /api/v1/timelines/link (mastodon/timelines.ts linkTimeline, domain/timelines.ts linkTimeline): Mastodon 4.5's
-// LinkFeed of a trending link, R8 over a raw window of the link's public copies (status_cards_public_link), its 404s,
-// paging and Link headers, the cache headers and the answer budget (RES-3).
+// Mastodon 4.5's LinkFeed; R8, RES-3.
 
 const DAY = 86_400_000;
 const LINK = "https://news.example/a";
@@ -31,13 +29,11 @@ const route = (query = "", link = LINK) => `/api/v1/timelines/link?url=${encodeU
 const ids = (page: Answer<{ id: string }[]>) => page.body.map((item) => item.id);
 const notFound = { error: "Record not found" };
 
-// The link listed (score 5) and approved by its own review.
 async function trending(h: ApiHarness, link = LINK) {
   await storedLink(h.store, link, 5, 5, NOW);
   await reviewLink(h.store, "link", link, true);
 }
 
-// `count` public posts of the link by a discoverable author, a millisecond apart from `at` (a day ago), oldest first.
 async function posts(h: ApiHarness, count: number, { seq = 0, at = NOW - DAY } = {}) {
   const [writer] = await authors(h.store, 1, 700_000_000_000_000_000n + BigInt(seq));
   return linkPosts(
@@ -49,8 +45,6 @@ async function posts(h: ApiHarness, count: number, { seq = 0, at = NOW - DAY } =
   );
 }
 
-// What disagrees with `expected` when the Store's link timeline is walked, anonymously, by the ends its pages return
-// (linkPageProblems).
 async function storePageProblems(h: ApiHarness, expected: readonly string[], limit: number) {
   return runInDurableObject(h.store, (_instance, state) =>
     linkPageProblems(
@@ -108,7 +102,6 @@ describe("GET /api/v1/timelines/link", () => {
     await expectNotFound("rejected by its publisher");
     await reviewLink(h.store, "link", LINK, true);
     await expectShown("its own review over its publisher’s");
-    // Trends off, with no round between: the stored row is still there.
     await setTrendSetting(h.store, "trends", false);
     await expectNotFound("trends off");
     expect(await sql(h.store, "SELECT url FROM trend_links")).toEqual([{ url: LINK }]);
@@ -127,10 +120,8 @@ describe("GET /api/v1/timelines/link", () => {
     );
     await sql(h.store, "UPDATE statuses SET sensitive = 1, spoiler_text = 'cw' WHERE id = ?", sensitive!);
     const expected = [sensitive!, reply!, older!];
-    // Newer than all of them: 1,000 unlisted, 10 private and 10 direct copies of the link (never public members),
-    // public posts of another link, a public boost of each shown post (one with a public copy of the link, as an
-    // import may hold before it links reblog_of_id), and a public post whose copy is held out (public = 0, which
-    // the invariant allows).
+    // An import may hold a public copy of a boost before it links reblog_of_id, and the invariant allows a held-out
+    // copy.
     const [hider] = await authors(h.store, 1, 710_000_000_000_000_000n);
     for (const [visibility, count, seq] of [
       ["unlisted", 1000, 1],
@@ -168,7 +159,7 @@ describe("GET /api/v1/timelines/link", () => {
       const page = await answer(h, route("&limit=40"), token);
       expect(ids(page)).toEqual(expected);
     }
-    // Anyone sees what R2 lets through: the posts of an author being deleted are gone for everyone.
+    // R2.
     await sql(
       h.store,
       "UPDATE accounts SET deleted_at = ? WHERE id = (SELECT account_id FROM statuses WHERE id = ?)",
@@ -191,8 +182,7 @@ describe("GET /api/v1/timelines/link", () => {
       hidden[0]!,
     );
     await linkPosts(h.store, hidden, LINK, NOW - DAY + 60_000, { seq: 1 });
-    // Posts among the hidden ones by authors whose move names no account the presenter shows (an id naming no row, a
-    // target past DOMAIN_BYTES): no move, so they are shown, and the cursors follow them (#1874).
+    // An id naming no row or a target past DOMAIN_BYTES is no move, so these are shown.
     const restoredBy = await authors(h.store, 6, 740_000_000_000_000_000n);
     const far = await overlongTarget(h.store);
     for (const [i, id] of restoredBy.entries()) {
@@ -226,17 +216,12 @@ describe("GET /api/v1/timelines/link", () => {
     // Each page's window is readWindow(2) = 40 candidates: the 500 hidden posts take about 13 pages.
     expect(down.pages).toBeGreaterThan(12);
     const up = await walk(route("&limit=2&min_id=0"), "prev");
-    // Each post once; a page lists its posts newest first, so pages of two run [r0, oldest], [r2, r1], ...
+    // A page lists its posts newest first, so pages of two run [r0, oldest], [r2, r1], ...
     expect(up.seen.toSorted()).toEqual(expected.toSorted());
     expect(up.seen.at(-1)).toBe(newest);
-    // The Store's pages, walked by the ends each returns: empty windows the rule rejects whole are cut, and each
-    // bounds exactly what it consumed.
     expect(await storePageProblems(h, expected, 2)).toEqual([]);
   }, 60_000);
 
-  // An author's move as the presenter reads it (linkFeedAuthorSql, movedRowSql): a stored target it shows (suspended
-  // or deleting too) hides the author's posts; an id naming no row, a target past DOMAIN_BYTES, a target's purge and a
-  // move being resolved do not.
   it("hides the posts of an author whose move names a shown target, and shows them otherwise", async () => {
     const h = await community(["alice"]);
     await trending(h);
@@ -289,14 +274,13 @@ describe("GET /api/v1/timelines/link", () => {
     const page = (query: string, token?: string) => answer(h, route(query), token);
     const link = (cursor: "max_id" | "min_id", id: string, limit = "2") =>
       `/api/v1/timelines/link?url=${encodeURIComponent(LINK)}&limit=${limit}&${cursor}=${id}`;
-    // Other parameters are dropped from the links; a short page links both ways.
     const first = await page("&limit=2&local=true&foo=bar");
     expect([ids(first), first.next, first.prev]).toEqual([
       all.slice(0, 2),
       link("max_id", all[1]!),
       link("min_id", all[0]!),
     ]);
-    // A limit sent without a value is nil: the default, and the links carry none (url_for drops a nil parameter).
+    // Rails' url_for drops a nil parameter.
     const nil = await page("&limit");
     expect([ids(nil), nil.next]).toEqual([
       all.slice(0, 20),
@@ -314,7 +298,7 @@ describe("GET /api/v1/timelines/link", () => {
     expect([ids(up), up.next, up.prev]).toEqual([all.slice(8, 10), link("max_id", all[9]!), link("min_id", all[8]!)]);
     expect(ids(await page(`&limit=2&since_id=${all[10]!}`))).toEqual(all.slice(0, 2));
     expect(ids(await page(`&limit=5&max_id=${all[3]!}&since_id=${all[6]!}`))).toEqual(all.slice(4, 6));
-    // limit as limit_param reads it: 20 by default, at most 40, its absolute value; 0 or unreadable answers [] alone.
+    // As Mastodon's limit_param reads it.
     expect(ids(await page(""))).toEqual(all.slice(0, 20));
     expect(ids(await page("&limit=41"))).toEqual(all.slice(0, 40));
     expect(ids(await page("&limit=-3"))).toEqual(all.slice(0, 3));
@@ -327,9 +311,7 @@ describe("GET /api/v1/timelines/link", () => {
     }
     const empty = await page("&limit=0", h.users.alice.token);
     expect([empty.status, empty.body, empty.link]).toEqual([200, [], null]);
-    // limit=0 is still refused for a link without a timeline.
     expect((await answer(h, route("&limit=0", "https://news.example/b"))).status).toBe(404);
-    // Anonymous answers may be cached for 15 seconds, varying by Authorization; signed-in ones are not.
     const anonymous = await h.request(route());
     expect(anonymous.headers.get("cache-control")).toBe(
       "max-age=15, public, stale-while-revalidate=30, stale-if-error=86400",
@@ -363,14 +345,11 @@ describe("GET /api/v1/timelines/link", () => {
     expect(first.next).toBe(`/api/v1/timelines/link?url=${encodeURIComponent(LINK)}&limit=40&max_id=${shown.at(-1)!}`);
     const rest = await answer(h, first.next!);
     expect([...shown, ...ids(rest)]).toEqual(expected);
-    // The Store's pages, walked by their ends: the cut one continues from its last status.
     expect(await storePageProblems(h, expected, 40)).toEqual([]);
   }, 120_000);
 });
 
-// The link timeline's ceiling: the rows its own reads take before presentation (the token, the trends setting, the
-// gate, the window and the rule over it): 3,257 measured below, with some margin (docs/threat-model.md RES-7 quotes
-// it). Presentation is the presenter's, shared with every status list and bounded there (RES-3, RES-7).
+// 3,257 measured below, with some margin; docs/threat-model.md RES-7 quotes it.
 const LINK_TIMELINE_CEILING = 3_500;
 
 const VIEWER = "900000000000000001";
@@ -378,13 +357,8 @@ const TOKEN = "link-timeline-token";
 const HOST = Array.from({ length: 127 }, () => "a").join(".");
 const WIDE = `https://${HOST}/x`;
 
-// The link timeline's worst reads (RES-7): its link on a 127-label host, allowed by a review of the host's two-label
-// suffix among 10,000 publisher reviews (so the gate walks 126 suffixes); a signed-in viewer with blocks, mutes and
-// domain blocks; authors on their own eight-label domains with actor ids on other eight-label hosts, under 100 active
-// suspend blocks that cover none of them (so each availability walks both keys); the window's `shown` newest public
-// copies by discoverable authors, below them `rejected` by non-discoverable ones, and `older` older public copies;
-// `unlisted` unlisted copies newer than all of them. Statistics are taken before the data grew. With `forty`, the
-// authors' domains and hosts have 40 labels, which the walk reads from their last eight (audience.ts ruledSql).
+// RES-7: a 127-label host allowed by its two-label suffix's review among 10,000 (the gate walks 126 suffixes), and
+// authors on eight-label domains under 100 non-covering suspend blocks. Statistics are taken before the data grew.
 async function timelineStore(shape: {
   shown: number;
   rejected: number;
@@ -405,8 +379,6 @@ async function timelineStore(shape: {
 				'u' || i, ?1 || 'a.b.c.d.e.f.g' || i || '.example', CASE WHEN i < 500 THEN 1 ELSE 0 END FROM n`,
       shape.forty === true ? "z.".repeat(32) : "",
     );
-    // `moves`: every discoverable author moved, to a stored target the presenter shows (on a short domain) or to one past
-    // DOMAIN_BYTES, each sought by key per candidate (movedRowSql).
     if (shape.moves !== undefined) {
       s.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('500000000000001000', 'https://t.example/users/t', 't', ?)",
@@ -464,7 +436,6 @@ async function timelineStore(shape: {
       );
       s.exec("INSERT INTO domain_blocks (account_id, domain) VALUES (?, ?)", VIEWER, `d${i}.example`);
     }
-    // Posts from the newest down: unlisted, shown, rejected, older; each a public or unlisted original with a copy.
     const ranges = [
       { count: shape.unlisted, visibility: "unlisted", author: "i % 500" },
       { count: shape.shown, visibility: "public", author: "i % 500" },
@@ -502,8 +473,6 @@ describe("the link timeline’s reads (RES-7)", () => {
     const input = { credential, now: NOW, url: WIDE, page: { limit: 40 }, present: { origin: "https://kopje.test" } };
     const read = async (shape: Parameters<typeof timelineStore>[0]) => {
       const store = await timelineStore(shape);
-      // One run, every statement in order: those up to the rule's over the window are the timeline's own, the rest
-      // the presenter's.
       const { result: page, plans: statements } = await plannedRun({ store }, /./, linkTimeline, input);
       if (page.status !== "ok" || page.value === null) {
         throw new Error("no page");
@@ -534,16 +503,11 @@ describe("the link timeline’s reads (RES-7)", () => {
         gate: gate?.plan.join(" | ") ?? "",
       };
     };
-    // A full page of 40 from a window of 120; the same with 10,000 older public copies and 10,000 newer unlisted
-    // ones; and a window of 120 that the rule rejects whole, above as many older copies.
     const few = await read({ shown: 120, rejected: 0, older: 0, unlisted: 0 });
     const many = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000 });
     const rejected = await read({ shown: 0, rejected: 120, older: 10_000, unlisted: 10_000 });
-    // The window's authors all moved: to a shown target (the window rejected whole), and to one past DOMAIN_BYTES (each
-    // candidate's target sought, its post shown).
     const movedShown = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, moves: "shown" });
     const movedFar = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, moves: "overlong" });
-    // The authors' keys at 40 labels read what they read at eight.
     const forty = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, forty: true });
     console.log(
       JSON.stringify({
@@ -562,7 +526,6 @@ describe("the link timeline’s reads (RES-7)", () => {
     expect([few.items, many.items, rejected.items, rejected.cut]).toEqual([40, 40, 0, true]);
     expect([movedShown.items, movedShown.cut, movedFar.items]).toEqual([0, true, 40]);
     expect([movedShown.moved, movedFar.moved, many.moved]).toEqual([500, 500, 0]);
-    // Each candidate of the window reads its author's target by key, no more.
     expect(movedFar.rows).toBeGreaterThan(many.rows);
     expect(movedFar.rows - many.rows).toBeLessThanOrEqual(2 * 120 + 10);
     expect(Math.abs(many.rows - few.rows)).toBeLessThanOrEqual(10);
@@ -573,9 +536,6 @@ describe("the link timeline’s reads (RES-7)", () => {
       expect(variant.window).toMatch(
         /SEARCH c USING (?:COVERING )?INDEX status_cards_public_link \(final_url=\? AND status_id>\? AND status_id<\?\)/,
       );
-      // The rule over the window: the author by key (linkFeedAuthorSql), its move's target by key (movedRowSql), and
-      // nothing read whole but the window's ids (c), the availability rule's CTE rows and its probe of the suspend
-      // blocks.
       expect(variant.rule.filter((line) => /^SEARCH (da|pmt)\b/.test(line))).toEqual([
         expect.stringMatching(/^SEARCH da (?:EXISTS )?USING INDEX sqlite_autoindex_accounts_1 \(id=\?\)$/),
         "SEARCH pmt USING INDEX sqlite_autoindex_accounts_1 (id=?)",

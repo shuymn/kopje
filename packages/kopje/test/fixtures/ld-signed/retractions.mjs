@@ -1,8 +1,7 @@
-// LD-signed retractions in the forms Mastodon 4.7.7 applies where Kopje reads them as its compaction writes them
-// (#1717, ld-signed-body.ts RETRACTIONS), each beside its controls (inbox-signed-forms.test.ts). Each entry is
-// { name, signer, body }; retractions.json holds, in this order, what Mastodon 5.0.0's
-// ActivityPub::ProcessActivityService did with each when its signer sent it (retractions.rb), and
-// retractions-4.7.7.json what 4.7.7's did (the same command with the v4.7.7 image). To capture it, from packages/kopje:
+// LD-signed retractions in the forms Mastodon applies where Kopje reads them as its compaction writes them
+// (ld-signed-body.ts RETRACTIONS; inbox-signed-forms.test.ts). retractions.json holds what Mastodon 5.0.0's
+// ActivityPub::ProcessActivityService did with each, in this order, and retractions-4.7.7.json what 4.7.7's did (the
+// same command with the v4.7.7 image). To capture it, from packages/kopje:
 //
 //   node test/fixtures/ld-signed/retractions-in.mjs > retractions-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
@@ -10,9 +9,8 @@
 //     > test/fixtures/ld-signed/retractions.json
 //
 // The signature is a placeholder: Mastodon compacts a body whose signature is an object before it verifies anything,
-// and verifies it only when the compaction's actor is not the signer. The signer is bob on mastodon.example and carol
-// another actor there; alice is local (kopje.test), LOCAL_STATUS stands for a status of hers and OUR_FOLLOW for her
-// follow of bob, which the tests replace with ones they create.
+// and verifies it only when the compaction's actor is not the signer. LOCAL_STATUS and OUR_FOLLOW stand for rows the
+// tests create.
 
 export const AS = "https://www.w3.org/ns/activitystreams";
 const SEC = "https://w3id.org/security/v1";
@@ -21,7 +19,6 @@ export const CAROL = "https://mastodon.example/users/carol";
 export const ALICE = "https://kopje.test/ap/users/alice";
 export const LOCAL_STATUS = "https://kopje.test/ap/o/local-1";
 export const OUR_FOLLOW = "https://kopje.test/ap/follows/1";
-// bob's activities and status the retractions name.
 export const BOB_FOLLOW = `${BOB}/follows/14`;
 export const BOB_LIKE = "https://mastodon.example/likes/1";
 export const BOB_BOOST = `${BOB}/statuses/boost/activity`;
@@ -40,7 +37,7 @@ const SIGNATURE = {
 /** @typedef {Record<string, unknown>} Json */
 /** @typedef {{ name: string, signer: string, body: Json }} RetractionEntry */
 
-// Each retraction as Mastodon 4.7.5's serializers write it, its object embedded where they embed one.
+// As Mastodon 4.7.5's serializers write them.
 export const RETRACTIONS = {
   "Undo(Follow)": { type: "Undo", object: { id: BOB_FOLLOW, type: "Follow", actor: BOB, object: ALICE } },
   "Reject(Follow)": { type: "Reject", object: { id: OUR_FOLLOW, type: "Follow", actor: ALICE, object: BOB } },
@@ -57,7 +54,6 @@ export const RETRACTIONS = {
 let sequence = 0;
 
 /**
- * The retraction `name` as bob sends it, LD-signed, under its own activity id, with `extra` members after its object.
  * @param {Retraction} name
  * @param {Json} [extra]
  * @returns {Json}
@@ -79,7 +75,6 @@ export function retraction(name, extra = {}) {
 const idOf = (value) => (typeof value === "string" ? value : /** @type {Json} */ (value).id);
 
 /**
- * `body` with the members of `before`, and then its object as a one-element array, after its other members.
  * @param {Json} body
  * @param {Json} before
  * @returns {Json}
@@ -89,7 +84,6 @@ export function objectAfter(body, before) {
   return { ...rest, ...before, object: [object], ...(signature === undefined ? {} : { signature }) };
 }
 
-// The forms (#1717), each a change of a retraction as bob sends it.
 export const FORMS = {
   /** @param {Json} body */
   "actor as a one-element array": (body) => ({ ...body, actor: [body.actor] }),
@@ -102,8 +96,7 @@ export const FORMS = {
 /** @typedef {keyof typeof FORMS} Form */
 
 /**
- * bob's Delete of BOB_STATUS under the ActivityStreams context alone, its object and each of `n` other IRIs in cc given
- * as {"@id": …}: 13 + 2n values as received, and two fewer for each read as an IRI.
+ * 13 + 2n values as received, and two fewer for each read as an IRI.
  * @param {number} n
  * @returns {Json}
  */
@@ -220,8 +213,7 @@ export function retractionEntries() {
     type: "Create",
     object: { "@id": `${BOB}/statuses/created` },
   });
-  // The rules the forms leave as they are (D4): rule (3) refuses a keyword as a key, rule (5) a type as a compact IRI
-  // and an inline definition no sender writes.
+  // Rule (3) refuses a keyword as a key, rule (5) a type as a compact IRI and an inline definition no sender writes.
   const follow = RETRACTIONS["Undo(Follow)"].object;
   add("Undo(Follow), its Follow typed by @type", {
     ...retraction("Undo(Follow)"),
@@ -232,9 +224,7 @@ export function retractionEntries() {
     ...retraction("Undo(Follow)"),
     "@context": [AS, SEC, { mood: "https://other.example/ns#mood" }],
   });
-  // A reference in an embedded node, under a name typed @id or not, is read as its IRI; one in a language map, whose
-  // keys are language tags, is not (JSON-LD refuses the map, and Mastodon reads the body as received). A two-element
-  // array after the patch's stop stays an array.
+  // JSON-LD refuses a language map holding a reference, and Mastodon reads the body as received.
   add('Undo(Follow), its Follow\'s object as {"@id": its id}', {
     ...retraction("Undo(Follow)"),
     object: { ...follow, object: { "@id": follow.object } },
@@ -255,14 +245,13 @@ export function retractionEntries() {
     object: [tombstone, { id: BOB_OTHER_STATUS, type: "Tombstone", atomUri: BOB_OTHER_STATUS }],
     signature,
   });
-  // A reference beside its type, which rule (3) refuses: Mastodon's compaction writes it as a node, and deletes.
+  // Rule (3) refuses it: Mastodon's compaction writes it as a node, and deletes.
   add('Delete(status), object as {"@id": its id} with its type', {
     ...status(),
     object: { "@id": BOB_STATUS, type: "Tombstone" },
   });
-  // An object in an array beside a null, which the patch stops at and leaves as the compaction's IRI: Mastodon's inbox
-  // raises on the array of a Delete typed by its plain name whose actor is present, before the service reads it, and
-  // not on one typed as an IRI or of a blank actor.
+  // Mastodon's inbox raises on the array of a Delete typed by its plain name whose actor is present, before the service
+  // reads it, and not on one typed as an IRI or of a blank actor.
   const beside = { ...status(), object: [null, BOB_STATUS] };
   add("Delete(status), object as an IRI in an array beside a null", beside);
   add("Delete(status) typed as an absolute IRI, object as an IRI in an array beside a null", {
