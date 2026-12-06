@@ -3,11 +3,11 @@
 The pages Kopje serves to people who are not using a client: profiles, posts, tags and the pages around them. This page
 states the rules every page follows.
 
-Every page reads as an anonymous viewer whatever session the browser holds (VIS-4), so what needs a signed-in account
-is not a page: home, notifications, compose and lists stay in Mastodon clients, as do private, direct and limited
-posts, which no anonymous viewer may see (VIS-1). No page shows the federated timeline or browses remote accounts or
-posts, and remote items link to their origin; those pages are not built, until an operator wants visitors to read
-remote content here.
+Every public page (profiles, posts, tags) reads as an anonymous viewer whatever session the browser holds (VIS-4), so
+private, direct and limited posts, which no anonymous viewer may see (VIS-1), stay in Mastodon clients. Only sign-in
+and settings use a signed-in session. Home, notifications, compose and lists are not pages, nor is the federated
+timeline or browsing remote accounts or posts, and remote items link to their origin: Mastodon clients serve these, and
+they are not built until an operator wants them on the web.
 
 - **Full pages, no client-side navigation.** Every link and tab loads a whole server-rendered page. No page swaps part
   of itself with fetched HTML, and no page routes on the client.
