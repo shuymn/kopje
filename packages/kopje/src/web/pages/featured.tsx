@@ -21,29 +21,21 @@ import { featuredPath, profileTabs } from "./profile";
 
 export type FeaturedView = {
   account: Account;
-  // The fields of each FeaturedTagLink the page shows.
   tags: (Pick<FeaturedTagLink, "key"> & { featured: Pick<FeaturedTag, "name" | "statuses_count"> })[];
-  // The endorsed accounts, by account id, newest first.
   accounts: Account[];
   cursor: PageCursor;
   paging: Paging;
   site: Site;
-  // Mastodon serves its web app's shell at this URL (app/public-pages.tsx mastodonShell).
   shell: boolean;
 };
 
-// /@username/featured: the profile's head and tabs, the account's featured hashtags, then the accounts it endorses,
-// paged both ways.
 export const FeaturedPage: FC<FeaturedView> = ({ account, tags, accounts, cursor, paging, site, shell }) => {
   const { m } = useUi();
   const { domain } = site;
   const base = featuredPath(account.username);
-  // A page with a cursor names its cursor-less page as canonical.
   const canonical = `https://${domain}${base}`;
-  // The page's emoji allowance, spent in document order: the profile card, then the endorsed accounts.
   const allowance = emojiAllowance();
   const view = accountView(account, domain, allowance);
-  // The follow dialog's title, charged after the card and before the endorsed accounts, as the page orders them.
   const followTarget = accountTarget(account, domain, allowance);
   const pager = newestFirstPager(base, cursor, paging);
   return (

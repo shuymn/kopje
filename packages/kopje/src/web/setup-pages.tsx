@@ -4,8 +4,7 @@ import type { SetupView } from "../domain/setup";
 import { Alert, type AlertStatus, BackLink, Card, Csrf } from "./components/basics";
 import { Layout } from "./components/layout";
 
-// The /setup wizard's pages, in the web UI's style: server-rendered, no script, every value escaped by hono/jsx.
-// The Cloudflare API token field is never filled in (SETUP-4): a page never contains a token.
+// The /setup wizard's pages: server-rendered, no script. The Cloudflare API token field is never filled in (SETUP-4).
 
 type CheckStatus = "pass" | "warn" | "fail";
 
@@ -16,7 +15,6 @@ export type SetupStep = "domain" | "access" | "images" | "queue" | "bot" | "admi
 const STATUS_LABEL: Record<CheckStatus, string> = { pass: "Pass", warn: "Warning", fail: "Fail" };
 const ALERT_STATUS: Record<CheckStatus, AlertStatus> = { pass: "ok", warn: "warn", fail: "fail" };
 
-// A step's status in the list at the top: its status word, or "Not run".
 const Chip: FC<{ status: CheckStatus | null }> = ({ status }) => (
   <span class={`chip ${status === null ? "none" : ALERT_STATUS[status]}`}>
     {status === null ? "Not run" : STATUS_LABEL[status]}
@@ -25,12 +23,10 @@ const Chip: FC<{ status: CheckStatus | null }> = ({ status }) => (
 
 const ORDER: CheckStatus[] = ["pass", "warn", "fail"];
 
-// The worse of two outcomes (the queue's and the cron's, one step).
 function worst(a: CheckResult, b: CheckResult): CheckResult {
   return ORDER.indexOf(b.status) > ORDER.indexOf(a.status) ? b : a;
 }
 
-// A check's outcome: its status word, then what it found and what to do.
 const Result: FC<{ result: CheckResult | undefined }> = ({ result }) =>
   result === undefined ? null : (
     <Alert status={ALERT_STATUS[result.status]} title={STATUS_LABEL[result.status]}>
@@ -67,7 +63,7 @@ export const SetupLoginPage: FC<{ problem: string | null }> = ({ problem }) => (
   </Layout>
 );
 
-// After bootstrap, for anyone who is not the signed-in admin (SETUP-2): SETUP_TOKEN no longer opens anything.
+// SETUP-2.
 export const SetupDonePage: FC = () => (
   <Layout title="Setup complete" chrome={null}>
     <h1>Setup complete</h1>
@@ -88,7 +84,6 @@ export const SetupDonePage: FC = () => (
 export type SetupPageProps = {
   mode: "setup" | "admin";
   host: string;
-  // Why the host cannot be the instance domain, or null.
   hostProblem: string | null;
   csrf: string;
   view: SetupView;
@@ -143,7 +138,6 @@ export const SetupPage: FC<SetupPageProps> = ({
         ? { status: "pass" as const, text: "" }
         : undefined);
   const queueResult = worst(results.queue ?? queue, cron);
-  // Each step's outcome so far, for the list at the top; a step not run has none.
   const steps: { step: SetupStep; title: string; result: CheckResult | undefined }[] = [
     { step: "domain", title: "Domain", result: domainResult },
     { step: "access", title: "Zero Trust and Access", result: results.access ?? accessState },
@@ -152,8 +146,7 @@ export const SetupPage: FC<SetupPageProps> = ({
     { step: "bot", title: "Bot Fight Mode", result: results.bot },
     ...(admin ? [] : [{ step: "admin" as const, title: "The admin", result: results.admin }]),
   ];
-  // One primary action on the page: the first of the steps that set something up (domain, Access, admin) that has
-  // not passed. A step that passed, and every check, offers its action as a default button.
+  // One primary action on the page: the first setup step that has not passed.
   const next = steps.find(
     ({ step, result }) => ["domain", "access", "admin"].includes(step) && result?.status !== "pass",
   )?.step;

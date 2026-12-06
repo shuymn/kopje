@@ -12,32 +12,25 @@ import { newestFirstPager } from "../view/pager";
 import { StatusFeed } from "./status";
 
 export type TagView = {
-  // The hashtag's normalized name.
   tag: string;
   statuses: Status[];
-  // The first post when it was too large to show here.
   stub: StatusStub | null;
-  // The parents the anonymous viewer may see, by id.
   parents: Record<string, ParentLink>;
   cursor: PageCursor;
   paging: Paging;
   site: Site;
 };
 
-// The cursor-less path of a hashtag's page: its normalized name, percent-encoded, as a post's hashtag links it.
 export function tagPath(tag: string): string {
   return `/tags/${encodeURIComponent(tag)}`;
 }
 
-// /tags/:name: the hashtag's local public posts newest first, paged both ways. A spelling serves the page of its
-// normalized name when the domain admits it (tag-page-name.ts), which serves itself, so the canonical path answers;
-// there is no redirect.
+// A spelling serves its normalized name's page when tag-page-name.ts admits it; there is no redirect.
 export const TagPage: FC<TagView> = ({ tag, statuses, stub, parents, cursor, paging, site }) => {
   const { m } = useUi();
   const { domain } = site;
   const base = tagPath(tag);
-  // A page with a cursor names its cursor-less page as canonical. No page is indexed, as Mastodon's
-  // (tags/show.html.haml).
+  // No page is indexed, as Mastodon's (tags/show.html.haml).
   const canonical = `https://${domain}${base}`;
   const title = m.tag.title(tag);
   const pager = newestFirstPager(base, cursor, paging);

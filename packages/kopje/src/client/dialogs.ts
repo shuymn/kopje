@@ -1,8 +1,5 @@
-// Focus after a dialog opened from a popover: the browser returns focus to the dialog's opener when it closes, but an
-// opener in a post's actions menu is hidden by then (opening the modal closed the menu), so focus would fall to the
-// body. This remembers each dialog's opener from its show-modal command and, when the dialog closes with that opener in
-// a closed popover, focuses the button that toggles the popover ("Share"). It only calls focus(): no HTML sink (WEB-2).
-// Without script the browser's own behaviour stays.
+// The browser returns focus to a dialog's opener when it closes, but an opener in a post's actions menu is hidden by
+// then, so focus would fall to the body: this focuses the button that toggles the popover instead. No HTML sink (WEB-2).
 
 // The parts of a CommandEvent (invoker commands) this reads; the DOM types may not have it yet.
 type Command = Event & { command?: string; source?: Element | null };

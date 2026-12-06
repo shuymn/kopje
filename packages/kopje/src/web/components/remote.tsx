@@ -9,23 +9,15 @@ import { Icon } from "./icon";
 import { L1Context } from "./layout";
 import { InlineText } from "./post";
 
-// Following and interacting from another server (CopyField, RemoteForm, Panel): the profile's and the
-// status's dialogs and the handoff pages share one body, a GET form naming the viewer's server and the address to
-// search for there.
+// Following and interacting from another server: the profile's and the status's dialogs and the handoff pages share one
+// body, a GET form naming the viewer's server and the address to search for there.
 
-// The ids of the dialogs their pages open.
 export const FOLLOW_DIALOG = "follow";
 export const INTERACT_DIALOG = "interact";
 export const EMBED_DIALOG = "embed";
 
-// A value to copy, named by a short `label` with what to do with it in a `hint` below, shown whole and wrapping, with
-// its copy button on a page that loads the L1 bundle (L1Context): rendered hidden and shown by the bundle, its slot
-// reserved so the button appears without moving anything, its result in the field's status element and its failure's
-// note in the hint's place, the space of the longer kept, so nothing moves. A page without the bundle (the handoff
-// pages, the code page) shows the value alone, selected and copied by hand, with no space kept for a control that never
-// runs.
-// `oneLine`: a long value (the embed code) shows one line cut with an ellipsis; the whole of it is still the text
-// that is selected and copied.
+// Its copy button only on a page that loads the L1 bundle (L1Context), rendered hidden with its slot reserved so nothing
+// moves when the bundle shows it; elsewhere the value is copied by hand, with no space kept for it.
 export const CopyField: FC<{ value: string; label: string; hint: string; copyLabel: string; oneLine?: boolean }> = ({
   value,
   label,
@@ -84,9 +76,7 @@ export const CopyField: FC<{ value: string; label: string; hint: string; copyLab
   );
 };
 
-// The form naming the viewer's server: a GET to the target's handoff page. `field` prefixes its ids, unique on the
-// page; `autofocus` only inside a dialog; `problem` when the server given was refused, which the page
-// says with the same bytes whatever was given, so nothing given is shown again.
+// A refused server is said with the same bytes whatever was given, so nothing given is shown again.
 const RemoteForm: FC<{ action: string; field: string; autofocus: boolean; problem?: boolean | undefined }> = ({
   action,
   field,
@@ -128,7 +118,6 @@ const RemoteForm: FC<{ action: string; field: string; autofocus: boolean; proble
   );
 };
 
-// What to search for on another server, as the target's kind names it.
 export const SearchField: FC<{ target: RemoteTarget; hint?: string }> = ({ target, hint }) => {
   const { m } = useUi();
   const account = target.kind === "account";
@@ -142,8 +131,6 @@ export const SearchField: FC<{ target: RemoteTarget; hint?: string }> = ({ targe
   );
 };
 
-// The title of a target's dialog or handoff form, as text for <title> and as its heading (a name with its custom
-// emoji), and its prompt.
 export function remoteTitle(target: RemoteTarget, m: Messages): { title: string; heading: Child; prompt: string } {
   return target.name === null
     ? { title: m.remote.openTitle, heading: m.remote.openTitle, prompt: m.remote.openPrompt }
@@ -154,7 +141,6 @@ export function remoteTitle(target: RemoteTarget, m: Messages): { title: string;
       };
 }
 
-// The body the dialog and the handoff form page share: the prompt, the form, then the address to search for.
 export const RemoteChoice: FC<{ target: RemoteTarget; field: string; autofocus: boolean; problem?: boolean }> = ({
   target,
   field,
@@ -172,8 +158,7 @@ export const RemoteChoice: FC<{ target: RemoteTarget; field: string; autofocus: 
   );
 };
 
-// The profile's follow dialog or the status's: focus on the server field; an outside click closes it, as it
-// closes every dialog.
+// An outside click closes it, as it closes every dialog.
 export const RemoteDialog: FC<{ id: string; target: RemoteTarget }> = ({ id, target }) => {
   const { m } = useUi();
   return (
@@ -183,8 +168,7 @@ export const RemoteDialog: FC<{ id: string; target: RemoteTarget }> = ({ id, tar
   );
 };
 
-// The status's embed code, the oEmbed html as Mastodon's web client offers it: nothing is typed in it,
-// so focus on its heading.
+// The oEmbed html as Mastodon's web client offers it; nothing is typed in it, so focus goes to its heading.
 export const EmbedDialog: FC<{ code: string }> = ({ code }) => {
   const { m } = useUi();
   return (
@@ -194,9 +178,6 @@ export const EmbedDialog: FC<{ code: string }> = ({ code }) => {
   );
 };
 
-// A page for following or interacting: its heading, above its card as every page's is. `oneLine`: a
-// heading that names a server the viewer typed stays one line, cut with an ellipsis (the whole of it stays the
-// heading's text).
 export const Panel: FC<{ title: Child; oneLine?: boolean; children?: Child }> = ({
   title,
   oneLine = false,

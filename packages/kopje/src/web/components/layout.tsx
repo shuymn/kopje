@@ -6,30 +6,24 @@ import { L1_SCRIPT, STYLESHEET } from "../asset-versions";
 import { useUi } from "../ui";
 import { Html } from "./html";
 
-// The page frame: the skip link, the site header, main#content and the footer. Every page but the embed
-// renders in it; `chrome: null` is a page that reads nothing of the site from the Store (app.ts's error pages, OAuth
-// and /setup).
+// The page frame. `chrome: null` is a page that reads nothing of the site from the Store (the error pages, OAuth and
+// /setup).
 
-// Whether the page loads the L1 bundle: its route sets it together with the CSP that names the bundle
-// (l1Page in app/public-pages.tsx), so a page has both or neither.
+// Set by the route together with the CSP that names the bundle, so a page has both or neither.
 export const L1Context = createContext(false);
 
-// The host a page without the chrome is served on, which its route sets from the request (onHost, in the page helpers
-// of app/error-pages.tsx, app/authorize.tsx and app/setup.tsx): the instance's domain, as the consent page's account
-// address takes it, without a Store read. Null only outside a request, where the header names the product.
+// The host a page without the chrome is served on, set from the request without a Store read.
 export const HostContext = createContext<string | null>(null);
 
 export function onHost(url: string, page: Child) {
   return <HostContext.Provider value={new URL(url).host}>{page}</HostContext.Provider>;
 }
 
-// The instance facts the header and footer show, which every page read loads with its page.
 export type Chrome = Site;
 
 type Current = "about";
 
-// Kopje's mark, decorative (the link's name is the text beside it): 20 px, as a disc reads smaller than an 18 px
-// line icon.
+// 20 px: a disc reads smaller than an 18 px line icon.
 const MARK_SIZE = 20;
 const SiteMark: FC = () => <img src={FAVICON_48} width={MARK_SIZE} height={MARK_SIZE} alt="" />;
 
@@ -39,8 +33,6 @@ const SiteHeader: FC<{ chrome: Chrome | null; current?: Current | undefined }> =
   return (
     <header class="bar">
       {chrome === null ? (
-        // Without the site's facts, the host leads to the site's root: no page is a dead end, and the consent page
-        // names the server it authorizes.
         <a class="site quiet-link" href="/">
           <SiteMark />
           <span>{host ?? m.site.product}</span>
@@ -118,9 +110,6 @@ export const Layout: FC<{
   );
 };
 
-// A page's robots meta, as Mastodon 4.7.5 answers the same URL (docs/web-pages.md, "Robots"): `noindex` where it serves
-// its web app's shell there (`shell`: home#index marks every path but `/` noindex, home/index.html.haml:1-3); otherwise
-// none on a first page, as its own page for an account that does not ask for noindex, and `noindex, follow` on a page
-// with a cursor, which it does not serve.
+// As Mastodon 4.7.5 answers the same URL (docs/web-pages.md, "Robots"; home/index.html.haml:1-3).
 export const Robots: FC<{ shell: boolean; paged: boolean }> = ({ shell, paged }) =>
   shell ? <meta name="robots" content="noindex" /> : paged ? <meta name="robots" content="noindex, follow" /> : null;

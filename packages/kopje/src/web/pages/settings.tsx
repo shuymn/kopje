@@ -15,8 +15,7 @@ import { address } from "../view/account";
 import { linkTo } from "../view/link";
 import { scopeGroups } from "../view/scopes";
 
-// The settings page of the signed-in account: profile, images, authorized apps and web sessions. Every form posts
-// with the session's anti-forgery token (WEB-4).
+// The settings page of the signed-in account; every form posts with the session's anti-forgery token (WEB-4).
 
 export type SettingsView = {
   chrome: Chrome;
@@ -27,9 +26,8 @@ export type SettingsView = {
   problems: string[];
 };
 
-// A checkbox that posts false when unchecked: the hidden input before it is read only when the box sent nothing (the
-// last value of a name wins, as Rails' check_box writes the pair). `hint`: a line under the label's text that describes
-// the box; the box is named by the text alone (aria-labelledby) and described by the hint.
+// The hidden input before the box is read only when the box sent nothing: the last value of a name wins, as Rails'
+// check_box writes the pair.
 const Checkbox: FC<{ name: string; checked: boolean; label: string; hint?: string }> = ({
   name,
   checked,
@@ -66,15 +64,12 @@ const VISIBILITIES: Visibility[] = ["public", "unlisted", "private", "direct"];
 const FIELD_NAME = "field-name";
 const FIELD_VALUE = "field-value";
 
-// A text control's native limit for a server limit of `points` code points. `maxlength` counts UTF-16 code units, of
-// which a code point takes at most two, so this lets through every value the server accepts or keeps; the server
-// (accountChanges in mastodon/accounts.ts) decides, answering a longer value with its message, or cutting a field.
+// `maxlength` counts UTF-16 code units, at most two a code point, so this lets through every value the server accepts;
+// the server decides.
 function codeUnitsFor(points: number): number {
   return 2 * points;
 }
 
-// The avatar's or header's section: its heading above its card, the current image, the upload form, then the form of
-// its description, which posts to /settings/profile on its own (descriptions are independent of the images).
 const ImageForm: FC<{ kind: "avatar" | "header"; current: string; description: string; csrf: string }> = ({
   kind,
   current,
@@ -188,7 +183,7 @@ export const SettingsPage: FC<SettingsView> = ({ chrome, account, authorizations
               </label>
               <fieldset class="pairs">
                 <legend>{m.settings.fields}</legend>
-                {/* The columns' visible labels, which name each row's inputs. */}
+                {}
                 <div class="field-row" aria-hidden="true">
                   <span class="flabel" id={FIELD_NAME}>
                     {m.settings.fieldName}
