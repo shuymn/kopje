@@ -48,18 +48,15 @@ its certificate). Plan the window with the rehearsal's numbers, and keep:
 
 Write the start time down at step 3 and the time at the end of every step.
 
-A rollback is not part of this budget: its drain waits for the requests held during maintenance to come back from
-Kopje's Queue (at most the 30-minute requeue delay after journaling starts), then hands them off one at a time, each
-after the legacy consumer acknowledged the previous one.
+A rollback is not part of this budget: its drain can wait up to 30 minutes for held requests before handing them off
+one at a time ("Rolling back").
 
-**Point of no return.** Publishing (step 9) is final. A verified import leaves the Store unpublished: it then refuses
-every write, whatever `MAINTENANCE` says, so nothing is written or delivered (no reply, no Accept, no replayed inbox
-request) until you publish; reads and sign-ins work, for the checks of step 8. `kopje-admin publish --yes` ends that and
-marks the Store published, after which it refuses the cutover reset, every rollback command and any import for good.
-Publication is refused while a rollback is in progress (a drain runs, or the journal holds requests), and on a Store
-that never had a verified import. The daily backup does not start before publication (step 10).
-After publication, never go back to the legacy setup: recover with the Store's point-in-time recovery, an external
-backup, or a fix forward ([upgrade.md](upgrade.md#a-version-that-changed-the-schema)).
+**Point of no return.** Publishing (step 9) is final. A verified import leaves the Store unpublished: it refuses every
+write, whatever `MAINTENANCE` says, so nothing is written or delivered until you publish; reads and sign-ins work, for
+the checks of step 8. Once published, the Store refuses the cutover reset, every rollback command and any import for
+good. Publication is refused while a rollback is in progress and on a Store that never had a verified import. After
+publication, never go back to the legacy setup: recover with the Store's point-in-time recovery, an external backup,
+or a fix forward ([upgrade.md](upgrade.md#a-version-that-changed-the-schema)).
 
 **Retention.** Keep the legacy setup (Pages project, consumer, DO Worker, Queue, KV, D1) untouched and read-only for
 14 days after publishing, as a reference. Delete nothing during that time, and nothing before a restore from a Store
@@ -83,10 +80,9 @@ preflight lists the writers it can see (`barrier`), and the steps close them:
 | The legacy consumer                                                          | Step 4: removed from the Queue after it drained                                   |
 | Any other Worker bound to the D1                                             | Step 1: find them in the dashboard (D1, the database, its bindings) and stop them |
 
-An export is not a writer, but `wrangler d1 export` makes the D1 unavailable while it runs. Wrangler asks before it
-does, and in a non-interactive shell (a script, the `export_d1` function below run from one, CI) it answers that prompt
-with yes itself. Inside the window nothing uses the D1 any more, so that is harmless; an export taken while the legacy
-instance still serves (preparation step 2, the rehearsal) makes its requests fail for the export's duration.
+An export is not a writer, but `wrangler d1 export` makes the D1 unavailable while it runs (in a non-interactive
+shell Wrangler confirms that itself): an export taken while the legacy instance still serves (preparation step 2, the
+rehearsal) makes its requests fail for the export's duration.
 
 ## Placeholders
 
@@ -130,9 +126,7 @@ kopje-admin fingerprint sequence-file <work>/seq.json > "<dir>/sqlite_sequence.s
 ```
 
 `kopje-admin fingerprint export <dir>` refuses an export whose notification counter is missing (`sequence-missing`).
-
-For `sqlite_sequence`, `wrangler d1 export` writes no `CREATE TABLE` but a `DELETE FROM sqlite_sequence;` before the
-counter rows: the tools accept that statement as D1 writes it, so leave the file as it is.
+Leave the `sqlite_sequence` file as D1 writes it.
 
 ## Before the cutover
 
@@ -165,20 +159,17 @@ None of this affects the legacy instance.
      deployment has one: a value the check does not name does not unwrap the keys, and every local key would fail;
    - when it names `userKEK` or `USER_KEY`, set `USER_KEK` to that secret's value.
 
-   The keys move wrapped as they are (DATA-14). Under the empty KEK they are wrapped under a known value, so at rest
-   they are as readable as the Store's data. After publication, move them to a new KEK with `kopje-admin keys rewrap`
-   (see "Rotating the KEK" in [setup.md](setup.md#rotating-the-kek)). Do not set `USER_KEK` before then: changing it
-   alone makes every key fail to unwrap until the rewrap has run.
+   The keys move wrapped as they are (DATA-14); under the empty KEK they are as readable as the Store's data. After
+   publication, move them to a new KEK with `kopje-admin keys rewrap` (see "Rotating the KEK" in
+   [setup.md](setup.md#rotating-the-kek)); changing `USER_KEK` alone makes every key fail to unwrap.
 
 3. **Deploy Kopje** from the instance template ([deploy/README.md](../../../deploy/README.md)), with:
    - `MAINTENANCE=full` as a plain-text variable, before anything can reach it;
    - `USER_KEK` as step 2 says: the KEK it names, or unset when it names `empty`;
-   - `VAPID_JWK`, which Web Push needs: the legacy instance's own `VAPID_JWK` (the Pages variable of that name, which
-     the preflight lists), not a new key. The legacy OAuth applications are carried over, and clients keep the
-     `vapid_key` their registration answered (Elk caches it for a week, many apps for good), so they subscribe with
-     the legacy key; a push signed with another key is refused by the push service, and Kopje then ends the
-     subscription. Make a new key ([deploy/README.md](../../../deploy/README.md) shows how) only when the legacy
-     instance has none. Subscriptions themselves are not carried over: clients register again at step 8;
+   - `VAPID_JWK`: the legacy instance's own (the Pages variable the preflight lists), not a new key. Clients keep the
+     `vapid_key` their carried-over application answered (Elk for a week, many apps for good), and the push service
+     refuses a push signed with another key. Make a new key ([deploy/README.md](../../../deploy/README.md)) only when
+     the legacy instance has none;
    - `IMPORT_TOKEN` set to a fresh random value of at least 32 characters (`openssl rand -base64 33`). Never set
      `SETUP_TOKEN` and never run `/setup`, which would create an account and make the Store non-empty;
    - its Queue's dead-letter queue (`wrangler queues create <kopje-queue>-dlq`);
@@ -187,10 +178,9 @@ None of this affects the legacy instance.
      certificate rule, since the Worker tells the CLI's token from a certificate only by Access's claims (AUTH-5). Add
      `<domain>/admin` to the same application later, at step 7, so its AUD does not change;
    - for a rollback: Queue producer bindings `LEGACY_QUEUE` to `<legacy-queue>` and `LEGACY_DLQ` to
-     `<legacy-queue>-dlq` in the instance's `wrangler.jsonc`, and the legacy instance's `VAPID_JWK` as the secret
-     `LEGACY_VAPID_JWK`. Only `kopje-admin cutover drain` uses them: it sends to `LEGACY_QUEUE`, and reads the backlog
-     of both (a Queue binding is the only way a Worker reads a Queue's backlog; nothing is ever sent to `LEGACY_DLQ`).
-     Also bind Kopje's own dead-letter queue as `KOPJE_DLQ`, read the same way by `kopje-admin cutover close`.
+     `<legacy-queue>-dlq` in the instance's `wrangler.jsonc`, `KOPJE_DLQ` to Kopje's own dead-letter queue, and the
+     legacy instance's `VAPID_JWK` as the secret `LEGACY_VAPID_JWK`. `kopje-admin cutover drain` sends to
+     `LEGACY_QUEUE` and reads the backlog of both legacy Queues; `kopje-admin cutover close` reads `KOPJE_DLQ`'s.
 
    Then check it with the token: `KOPJE_ADMIN_URL=https://<admin-host> kopje-admin health --import-token` (with
    `KOPJE_IMPORT_TOKEN`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` set). The Store is empty and in bootstrap.
@@ -198,9 +188,8 @@ None of this affects the legacy instance.
    `kopje-admin catalog --import-token > <work>/catalog.json`.
 
 4. **Configure the Store with the token, then retire the token.** Set the domain and the Access values while the Store
-   is in bootstrap; this ends bootstrap, so from here on everything, the import and a rollback included, goes through
-   Access, and the token opens nothing. The import and every rollback command then need the same authority, and no
-   command gains authority it does not already have:
+   is in bootstrap; this ends bootstrap, and from here on everything, the import and a rollback included, goes through
+   Access:
 
    ```sh
    kopje-admin config --import-token domain=<domain> access_team_domain=<team>.cloudflareaccess.com \
@@ -236,11 +225,10 @@ None of this affects the legacy instance.
      --account-id <account-id>
    ```
 
-   Without `--account-id` and the token it downloads the delivery URLs the data names instead, which may be resized
-   variants. It prints counts; `missing.total` must be 0, or each missing image accepted (the cutover then needs
-   `--accept-missing-images`, and the references are left out). An interrupted run continues where it stopped when run
-   again. `<work>/images` holds the originals, EXIF and location included: keep it with the exports. Step 6 runs it
-   again on the final export, which downloads only images uploaded since.
+   Without `--account-id` and the token it downloads the delivery URLs instead, which may be resized variants.
+   `missing.total` must be 0, or each missing image accepted (the cutover then needs `--accept-missing-images`). An
+   interrupted run continues when run again. `<work>/images` holds the originals, EXIF and location included: keep it
+   with the exports. Step 6 runs it again on the final export.
 
 8. **Rehearse** (below) and plan the window with its timings.
 
@@ -294,17 +282,13 @@ wrangler pages deploy <work>/maintenance --project-name <project> --branch <bran
 ```
 
 `maintenance-worker` refuses unless one KEK unwraps every local key and every actor document it renders publishes
-exactly that actor's legacy public key, and it reports digests of what it captured (`snapshotSha256`, `keysSha256`).
-The worker it writes:
+exactly that actor's legacy public key. The worker it writes:
 
-- serves the actor documents and WebFinger answers exactly as Kopje will serve them after the import (Kopje's own
-  code rendered them; same URLs, keys and headers; WebFinger in any case; 404 for an unknown actor);
-- spools every inbox POST, shared and personal, to `KOPJE_QUEUE` in Kopje's spool format, refusing what Kopje would
-  refuse (404 for an unknown personal inbox, 415 for other media types, 413 over 1 MiB) and a request without an HTTP
-  signature naming an https key (401); it answers 429 over the optional rate limit and 503 when it cannot spool or
-  Kopje's Queue holds 10,000 messages or 256 MiB, or when that backlog cannot be read (it fails closed: on a runtime
-  without Queue metrics it spools nothing, and the window relies on senders retrying, as with any outage; the
-  rehearsal checks this);
+- serves the actor documents and WebFinger answers exactly as Kopje will serve them after the import;
+- spools every inbox POST to `KOPJE_QUEUE` in Kopje's spool format, refusing what Kopje would refuse (404, 415, 413
+  over 1 MiB) and a request without an HTTP signature naming an https key (401); it answers 429 over the optional rate
+  limit and 503 when it cannot spool, when Kopje's Queue holds 10,000 messages or 256 MiB, or when that backlog cannot
+  be read (fail closed: senders retry, as with any outage);
 - answers everything else with 503 and `Retry-After: 600`. It never reads or writes the legacy bindings.
 
 Check, from outside:
@@ -337,16 +321,14 @@ wrangler queues consumer remove <legacy-queue> <legacy-consumer>   # once the ba
 ```
 
 - **Go:** the legacy Queue's backlog is empty: 0 messages and 0 bytes (dashboard, Queue metrics; a retry waiting out its
-  delay shows only in the bytes); every message in the log ended (acked or retried
-  to the end); the DLQ's count is known; the consumer is removed. A delivery in the DLQ is an outbound send a remote
-  server refused ten times, as the legacy instance would have dropped it. An inbox message in the DLQ is an activity
-  the legacy D1 never got: write the count down and decide; it is not in the export.
+  delay shows only in the bytes); every message in the log ended; the DLQ's count is known; the consumer is removed. A
+  delivery in the DLQ is an outbound send a remote server refused ten times. An inbox message in the DLQ is an activity
+  the legacy D1 never got and is not in the export: write the count down and decide.
 - **Rollback:** Rollback A (it adds the consumer back).
 
 ### 5. Confirm that writes stopped (2–3 min)
 
-Export twice, at least a minute apart, and compare the fingerprints. Every row of every table, `sqlite_sequence`
-included, is hashed whole, so any change to any row shows; the output holds table names, counts and digests only.
+Export twice, at least a minute apart, and compare the fingerprints, which hash every row of every table.
 
 ```sh
 export_d1 <work>/export-a
@@ -395,21 +377,16 @@ kopje-admin maintenance-worker-check <work>/export-b --domain <domain> --worker 
     showed ([cutover.md](cutover.md#what-the-conversion-does)). Do not pass it blindly: run without it first, read
     `conversion.dropped` in the manifest, and add it only when every code there is one cutover.md lists, with counts you
     expect;
-  - the comparison with `--manifest` passes: the conversion read exactly the fingerprinted rows and notification
-    counter (it refuses a file that is not a complete conversion manifest);
-  - both `verify-conversion` runs are `PASS`, the second on the Store's own dump after the import. They compute their
-    expectations from the export by a separate code path and compare every record by hash;
+  - the comparison with `--manifest` passes: the conversion read exactly the fingerprinted rows;
+  - both `verify-conversion` runs are `PASS`, the second on the Store's own dump after the import;
   - `maintenance-worker-check` says `current`: the deployed snapshot is what the final export holds. If it says
     `stale`, generate the worker from `<work>/export-b`, deploy it as in step 3, and continue.
 - The import runs through Access (the token was retired in the preparation); an interrupted one is reset with
   `kopje-admin import-reset <work>/out/kopje.dump --yes`.
-- The originals go to `originals/<media id>` in `<media-bucket>`, where Kopje keeps every original; nothing serves them.
-  **Go:** the block prints `put <n> originals` with `n` equal to `images.originals` in the manifest; otherwise run the
-  whole block again (a put replaces the same key). Do not import before it passes: a row whose original is not in R2 has
-  nothing to rebuild its files from (`media-rebuild` reports such rows as `original-missing`). The images' served files
-  are made from these originals by `kopje-admin media-rebuild` in step 8; until then the moved avatars, headers and
-  attachments answer 404. A rollback leaves the originals in the bucket; a later conversion with the same `images.json`
-  and base time writes the same keys again.
+- **Go** for the originals: the block prints `put <n> originals` with `n` equal to `images.originals` in the manifest;
+  otherwise run the whole block again (a put replaces the same key). Do not import before it passes: a row without its
+  original has nothing to rebuild its files from (`original-missing`). Until step 8's `media-rebuild`, the moved
+  avatars, headers and attachments answer 404. A rollback leaves the originals in the bucket.
 - **Rollback:** before the import is verified, Rollback A; after, Rollback B.
 
 ### 7. Put Kopje on the domain in full maintenance (1–10 min)
@@ -446,12 +423,10 @@ went to R2 in step 6), so they are served at publication:
 kopje-admin media-rebuild
 ```
 
-It works as in a restore ([backup.md](backup.md), restore step 6), and also corrects each row's sizes in `meta` (the
-conversion took them from the image header, which ignores EXIF rotation). Its writes are the only ones the unpublished
-Store admits, and only for the Access admin; an unpublished import needs no 20-minute wait. While a call holds its lease
-the Store refuses `import`, `import-reset`, `cutover reset`, `publish` and leaving maintenance (`rebuild-in-progress`;
-wait until the command has finished, at most until the 10-minute lease expires). Do not change `MAINTENANCE` while it
-runs. Because it changes `meta` and the blurhash, a dump taken after it differs from the conversion there: step 6's
+It works as in a restore ([backup.md](backup.md), restore step 6), and also corrects each row's sizes; an unpublished
+import needs no 20-minute wait. While it runs the Store refuses `import`, `import-reset`, `cutover reset`, `publish`
+and leaving maintenance (`rebuild-in-progress`, at most until its 10-minute lease expires); do not change `MAINTENANCE`
+meanwhile. A dump taken after it differs from the conversion in `meta` and the blurhash, which is why step 6's
 `verify-conversion` runs before it.
 
 ```sh
@@ -471,12 +446,9 @@ kopje-admin fingerprint export <work>/export-c > <work>/fp-c.json
 kopje-admin fingerprint compare <work>/fp-b.json <work>/fp-c.json
 ```
 
-- **Go:** `media-rebuild` exits 0 (every local image is served); health has no failing check; sign-in works; the data
-  looks right, images included; Push registration succeeds; the fingerprints match. `media-rebuild` exits 3 with the
-  rows that need a decision (`original-missing`, `type-mismatch`, `failed`), when the Images quota or the monthly
-  budget stopped it, or when three calls in a row made no progress (`no-progress`, [backup.md](backup.md), restore
-  step 6): publishing then leaves those images unserved (404) until it is run again and succeeds, a decision for the
-  owner.
+- **Go:** `media-rebuild` exits 0; health has no failing check; sign-in works; the data looks right, images included;
+  Push registration succeeds; the fingerprints match. When `media-rebuild` exits 3 ([backup.md](backup.md), restore
+  step 6), publishing leaves those images unserved (404) until it succeeds: a decision for the owner.
 - **Rollback:** as step 7.
 
 ### 9. Publish (2 min) — the point of no return
@@ -486,12 +458,11 @@ kopje-admin pitr bookmark > <work>/bookmark-before-publish.json
 kopje-admin publish --yes
 ```
 
-With `--images`, publication also queues one `Update(Person)` for each local account whose avatar or header the
-conversion changed, to its followers, so their servers show the new profile images (`profileUpdates` in the output
-counts them; a repeated `publish` queues none). They are delivered once maintenance is off.
+With `--images`, publication also queues an `Update(Person)` to the followers of each local account whose avatar or
+header the conversion changed (`profileUpdates` counts them), delivered once maintenance is off.
 
-Set `MAINTENANCE=off` (or remove it). Spooled inbox requests are replayed by Kopje's Queue consumer, each verified
-against the time it was spooled; ones held during maintenance come due within 30 minutes. Then:
+Set `MAINTENANCE=off` (or remove it). Spooled inbox requests are replayed, each verified against the time it was
+spooled; ones held during maintenance come due within 30 minutes. Then:
 
 - post a test status, and see it arrive at a test account you control on another server (sending);
 - from that account, like the test status, and see the notification on Kopje, with its Web Push (receiving and Push
@@ -512,26 +483,21 @@ Afterwards: re-enable nothing on the legacy side. Keep it read-only for 14 days,
 
 ## After the cutover: repoint the domain's DNS record
 
-If step 7 moved `<domain>` with a Worker route, the zone's DNS record for `<domain>` still points at the Pages
-project: a proxied CNAME to `<project>.pages.dev`. The route takes precedence, so Kopje serves the domain. But once the
-Pages project is deleted, the record points at a name that no longer exists. Before deleting the project, replace the
-record in place with a proxied `AAAA <domain> 100::`, a placeholder that only anchors the proxied name, so the route
-keeps serving it. A CNAME cannot sit beside another record of the same name, so the change replaces one record with
-the other. Make it in one API request rather than a delete and a separate add: the batch endpoint
-(`POST /zones/<zone>/dns_records/batch`, with the CNAME's id in `deletes` and the AAAA in `posts`), or, where the API
-still accepts it, overwriting the record with the new type (`PUT /zones/<zone>/dns_records/<id>`). Either way the change
-reaches resolvers as it propagates, so it is not guaranteed to be seamless. Delete the Pages project only after the
+If step 7 moved `<domain>` with a Worker route, the zone's DNS record for `<domain>` is still a proxied CNAME to
+`<project>.pages.dev`, which stops resolving once the Pages project is deleted. Before deleting the project, replace
+it with a proxied `AAAA <domain> 100::` placeholder, so the route keeps serving the name, in one API request (a CNAME
+cannot sit beside another record of the same name): the batch endpoint (`POST /zones/<zone>/dns_records/batch`, the
+CNAME's id in `deletes` and the AAAA in `posts`), or `PUT /zones/<zone>/dns_records/<id>` with the new type where the
+API accepts it. The change propagates, so it is not guaranteed to be seamless. Delete the Pages project only after the
 name resolves to Cloudflare's addresses and `https://<domain>/api/v1/timelines/public` answers 200.
 
 A custom domain swap in step 7 needs none of this: the Worker's custom domain owns the record.
 
 ## After the cutover: retire Cloudflare Images
 
-The converted Store no longer names the legacy instance's Cloudflare Images, but other servers do: their copies of old
-statuses keep the old `imagedelivery.net` URLs. Kopje does not send an `Update` for the old statuses (Mastodon would
-mark every one of them as edited). Changed avatars and headers reach followers' servers at publication (step 9); a
-server that follows no local account, or that has not processed its Update, shows the old profile images until it
-fetches the actor again.
+Other servers' copies of old statuses keep the old `imagedelivery.net` URLs: Kopje sends no `Update` for them, since
+Mastodon would mark every one as edited. Changed avatars and headers reach followers' servers at publication (step 9);
+other servers show the old profile images until they fetch the actor again.
 
 1. Once `media-rebuild` has run (step 8), check that the instance shows its avatars, headers and attachments
    from `https://<domain>/media/`.
@@ -545,52 +511,42 @@ fetches the actor again.
 ## Rolling back
 
 Rolling back before step 9 returns the legacy instance to service with everything it had, plus every inbox request
-accepted during the window, each once and in the order it arrived, before anything newer. Spooled requests are never
-left in Kopje's Queue: the legacy instance gets them first, so an Undo or Delete it receives later applies on top of
-them, and a later cutover cannot replay them. Everything below runs through Access (preparation, step 4).
+accepted during the window, each once and in the order it arrived, before anything newer. Everything below runs
+through Access (preparation, step 4).
 
-`kopje-admin cutover drain --worker <work>/maintenance` hands the journal to the legacy Queue through an ordered lane:
+`kopje-admin cutover drain --worker <work>/maintenance` hands the journal to the legacy Queue:
 
-- **Collection barrier.** Nothing is sent while Kopje's Queue holds any message: the requests held during maintenance
-  come back after the requeue delay (at most 30 minutes after journaling starts) and enter the journal in spool order
-  first. The Queue's message count leaves delayed messages out, so the Queue counts as empty only when its byte count
-  is 0 too. The drain waits meanwhile, up to 45 minutes per run.
-- **One at a time.** The next request goes only when the legacy Queue's backlog is empty (no message and no bytes,
-  which a retry waiting out its delay still shows): the legacy consumer has acknowledged the previous one, retries
-  included, so nothing overtakes a request it is still retrying. A request in
-  the legacy dead-letter queue stops the drain (`legacy-dlq`) until you reconcile it: decide, redrive or purge the DLQ.
-- **Verified, to a legacy account.** Each request is verified against the time it was spooled, by Kopje's rule, and goes
-  to a legacy local account from the maintenance worker's snapshot, never one named only by the request. One that fails
-  for good (`unverified`), or addresses no legacy account and no `--fallback <username>` is given (`noRecipient`), is
-  kept: inspect with `kopje-admin sql "SELECT spool_id, spooled_at FROM inbound_spool"`, then
-  `kopje-admin cutover discard-kept --yes` once decided. The drain fetches keys unsigned, so a Mastodon 5.0 server in
-  its default `actors` mode answers its key fetch 401, which counts as failing for good: its requests are kept as
-  `unverified`, legitimate ones included, until the drain signs its fetches (#1988). Decide them as above.
-- **As Kopje would read it.** A request without the ActivityStreams context, a string id, a type or an actor is kept
-  (`unverified`): Kopje's inbox would ignore it, so the legacy instance does not get it either.
-- **Fail closed.** A Queue backlog that cannot be read stops the drain (`metrics-unavailable`); a key that cannot be
-  fetched now stops it (`key-unavailable`; run it again). The legacy Queue is read before its dead-letter queue.
-- **One drain at a time.** A drain holds a lease for its round and stops (`lease-expiring`) when too little of it is
-  left. A send to the legacy Queue that does not finish in 10 seconds is given up (`legacy-queue-timeout`); after
-  either, the lease is kept until it expires (5 minutes), and a later round sends the request again. A send given up
-  this way may still reach the legacy Queue later, and the legacy consumer does not deduplicate: the legacy instance
-  may then process a request twice, or out of order with the one after it.
-- **At least once.** A request is marked as being sent before the send; a drain interrupted between the two sends it
-  again, so the legacy instance may process it twice (a second Accept, a second notification).
+- **Collection barrier.** Nothing is sent while Kopje's Queue holds any message (by message count and byte count): the
+  requests held during maintenance come back within 30 minutes of journaling and enter the journal first. The drain
+  waits up to 45 minutes per run.
+- **One at a time.** The next request goes only when the legacy Queue's backlog is empty, so nothing overtakes a
+  request the legacy consumer is still retrying. A request in the legacy dead-letter queue stops the drain
+  (`legacy-dlq`) until you decide, redrive or purge it.
+- **Verified, to a legacy account.** Each request is verified against the time it was spooled, by Kopje's rule, and
+  goes to a legacy local account from the maintenance worker's snapshot. One that fails for good, or lacks what Kopje's
+  inbox needs (the ActivityStreams context, a string id, a type or an actor), is kept as `unverified`; one that
+  addresses no legacy account without `--fallback <username>` is kept as `noRecipient`. Inspect them with
+  `kopje-admin sql "SELECT spool_id, spooled_at FROM inbound_spool"`, then `kopje-admin cutover discard-kept --yes`
+  once decided. **Known limitation:** the drain fetches keys unsigned, so requests from a Mastodon 5.0 server in its
+  default `actors` mode are kept as `unverified`, legitimate ones included.
+- **Fail closed.** An unreadable Queue backlog stops the drain (`metrics-unavailable`), and so does a key that cannot be
+  fetched now (`key-unavailable`; run it again).
+- **One drain at a time, at least once.** A drain holds a 5-minute lease and stops (`lease-expiring`) when too little of
+  it is left; a send not finished in 10 seconds is given up (`legacy-queue-timeout`) and sent again by a later round. A
+  request is marked before its send, so an interrupted or given-up send can reach the legacy instance twice or out of
+  order (a second Accept, a second notification).
 - **Receipts.** A handed-off request leaves a receipt outside the Store's data, so no copy of it is journaled or
-  replayed again, also after an import, a reset, or with `CUTOVER_ROLLBACK` removed. `kopje-admin cutover close --yes`
-  removes the receipts once Kopje's Queue and its dead-letter queue are both empty, by message count and byte count (no
-  copy is left to arrive or to be redriven), which ends the rollback.
+  replayed again. `kopje-admin cutover close --yes` removes the receipts once Kopje's Queue and its dead-letter queue
+  are both empty, which ends the rollback.
 - **Bounded.** The journal holds at most 10,000 requests and 128 MiB (lower with `CUTOVER_JOURNAL_MAX_ENTRIES` and
   `CUTOVER_JOURNAL_MAX_BYTES`); when full, requests stay in Kopje's Queue, whose backlog makes the maintenance worker
-  refuse new ones (503). Kept requests count until discarded. If valid requests alone exceed the quota while the
-  barrier waits for the rest, the drain stops with `journal-full`: raise `CUTOVER_JOURNAL_MAX_*` (up to those ceilings),
-  or discard kept requests, and keep the spool rate limit on. If neither frees room (at the ceilings, with only valid
-  requests), `kopje-admin cutover drain --worker <dir> --unordered --yes` sends the journal's head past the collection
-  barrier, which lets the Queue's requests come in: those may then overtake an older request (ordinary delivery
-  reordering, as between any two servers). It has effect only while the journal is full, and only after a drain
-  stopped on `journal-full` with the journal unchanged since: a first `--unordered` drain stops and reports it too,
-  and running the command again sends the head.
+  refuse new ones (503). Kept requests count until discarded.
+  - If valid requests alone exceed the quota while the barrier waits, the drain stops with `journal-full`: raise
+    `CUTOVER_JOURNAL_MAX_*` (up to those ceilings) or discard kept requests, and keep the spool rate limit on.
+  - If neither frees room, `kopje-admin cutover drain --worker <dir> --unordered --yes` sends the journal's head past
+    the barrier, so later requests may overtake an older one. It acts only after a drain stopped on `journal-full` with
+    the journal unchanged since; a first `--unordered` drain stops and reports it too, and running it again sends the
+    head.
 
 ### Rollback A: before the import is complete
 
@@ -625,11 +581,10 @@ As Rollback A, without step 2, and before step 9:
 kopje-admin cutover reset --yes   # needs MAINTENANCE=full and nothing pending, being sent or kept in the journal
 ```
 
-The reset applies only to a verified import that is not published yet. It takes the Store back to empty, keeping its
-configuration (domain and Access), through the same bounded reset an interrupted import uses; an interrupted reset is
-continued with `kopje-admin import-reset --yes`. The next attempt imports through Access. The reset is refused once the
-Store is published (`published`), during an import (`import-exists`: use `import-reset`) and while the journal holds
-requests (`journal-not-empty`).
+The reset takes a verified, unpublished import back to an empty Store, keeping its configuration (domain and Access);
+an interrupted reset is continued with `kopje-admin import-reset --yes`. It is refused once the Store is published
+(`published`), during an import (`import-exists`: use `import-reset`) and while the journal holds requests
+(`journal-not-empty`).
 
 ## Kopje's dead-letter queue
 
@@ -653,12 +608,9 @@ The rehearsal runs steps 5 and 6 against a copy, while the legacy instance keeps
 measures how long they take on the real data and proves the conversion passes before the window is planned.
 
 1. Deploy a second, temporary Kopje Worker (its own name, Queue, dead-letter queue and Store; `MAINTENANCE=full`; an
-   `IMPORT_TOKEN` for its configuration; an Access-protected admin hostname) as in the preparation, steps 3 and 4.
-   The rehearsal needs Access as well as the token: with `--import-token` the CLI runs only `import`, `import-reset`,
-   `config`, `health`, `version`, `catalog` and `publish`, so `capacity`, `dump` (and with it the second
-   `verify-conversion`) and the rollback commands go through Access. Access cannot protect a `workers.dev` address,
-   so give the temporary Worker a custom domain or a route on your zone for its admin hostname, with its own Access
-   application, and configure the Store with `config --import-token` as in preparation step 4.
+   `IMPORT_TOKEN`) as in the preparation, steps 3 and 4, with an admin hostname on your zone behind its own Access
+   application: `dump`, `capacity` and the rollback commands need Access, which cannot protect a `workers.dev`
+   address.
 2. Time each command of steps 5 and 6 with `time`:
    - one export of every table (`export_d1`), and `fingerprint export` of it (on a live instance two fingerprints may
      differ; only the time matters);
@@ -691,10 +643,9 @@ The rehearsal also confirms what only the real platform can show:
   binding afterwards (the write barrier);
 - that `wrangler deploy` keeps a DLQ consumer added from the CLI, and that the Deploy button creates the DLQ.
 
-Already established on the platform: a Queue's message count leaves delayed messages out (a request requeued with a
-delay, a retry waiting out its delay) while its byte count includes them, so the collection barrier, the drain's checks
-of the legacy Queue and its DLQ, and `kopje-admin cutover close` count a Queue as empty only when both are 0.
-`wrangler queues info` shows no backlog figure: read the backlog, messages and bytes, on the dashboard (Queue metrics).
+Already established on the platform: a Queue's message count leaves delayed messages out while its byte count includes
+them, so every check here counts a Queue as empty only when both are 0. `wrangler queues info` shows no backlog figure:
+read messages and bytes on the dashboard (Queue metrics).
 
 ## Permissions
 
