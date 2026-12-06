@@ -24,27 +24,25 @@ import { domainJobRunning, suspendRemote, unsuspendRemote } from "./remote-suspe
 import { reportStatusIds, resolveReport } from "./reports";
 import { suspendLocal, unsuspendLocal } from "./suspension";
 
-// Accounts as the Mastodon admin API shows them to the OAuth admin (R37): their entity, the list and its filters, an
-// account by id and the actions that change nothing; and the Access admin's repair of the OAuth admin's match.
+// Accounts as the Mastodon admin API shows them to the OAuth admin (R37), and the Access admin's repair of the OAuth
+// admin's match.
 
-// One admin entity, a unit (RES-2); undefined for an id with no account.
+// A unit (RES-2).
 function presentAdminAccount(db: Db, id: string, adminId: string, present: PresentInput): AdminAccount | undefined {
   return adminAccountStream(db, [id], adminId, present, 1).next().value;
 }
 
-// The longest email set-email takes (RFC 5321's path limit).
+// RFC 5321's path limit.
 const MAX_EMAIL_LENGTH = 254;
 
 export type SetEmailResult =
   | { ok: true; username: string; email: string }
   | { ok: false; code: "wrong-authority" | "account-not-found" | "invalid-email" | "email-taken"; message: string };
 
-// POST /admin/accounts/email (`kopje-admin account set-email`), Access only (AUTH-5): sets a local account's email,
-// trimmed, which signs it in through Access and makes it the OAuth admin when it alone matches admin_email (VIS-29).
-// It is how the operator repairs an admin match that is missing or ambiguous. An email that another local account's
-// matches by the sign-in's rule (login-email.ts loginEmailMatchSql, which the OAuth admin's match uses too) is refused, so
-// the repair never makes a match ambiguous. Logged in the moderation log with the Access identity, in the same
-// transaction.
+// `kopje-admin account set-email`, Access only (AUTH-5): how the operator repairs a missing or ambiguous admin match.
+// The email signs the account in through Access and makes it the OAuth admin when it alone matches admin_email
+// (VIS-29). An email another local account's matches by the sign-in's rule (login-email.ts loginEmailMatchSql) is
+// refused, so the repair never makes a match ambiguous. Logged in the moderation log in the same transaction.
 export const setAccountEmail = writeOperation<
   { authority: ImportAuthority; username: string; email: string; now: number },
   SetEmailResult
@@ -67,7 +65,7 @@ export const setAccountEmail = writeOperation<
     return { ok: false, code: "invalid-email", message: "expected an email address" };
   }
   // A scan of local_accounts (no index serves lower(email)), operator-sized (a deployment assumption of about 10
-  // accounts), as the admin match reads it.
+  // accounts).
   const taken = db.first(
     `SELECT 1 AS found FROM local_accounts WHERE account_id != ? AND ${loginEmailMatchSql("email")} LIMIT 1`,
     account.id,
@@ -86,10 +84,9 @@ export type UnsuspendResult =
   | { ok: true; username: string }
   | { ok: false; code: "wrong-authority" | "account-not-found" | "not-suspended"; message: string };
 
-// POST /admin/accounts/unsuspend (`kopje-admin account unsuspend`), Access only (AUTH-5): unsuspends a local account as
-// the admin API does (domain/suspension.ts unsuspendLocal; its credential epoch stays). It is how the operator
-// recovers a suspended OAuth admin, whom no OAuth admin can unsuspend. Logged in the moderation log with the Access
-// identity, in the same transaction.
+// `kopje-admin account unsuspend`, Access only (AUTH-5): how the operator recovers a suspended OAuth admin, whom no
+// OAuth admin can unsuspend. As the admin API does (its credential epoch stays); logged in the moderation log in the
+// same transaction.
 export const unsuspendAccount = writeOperation<
   { authority: ImportAuthority; username: string; now: number },
   UnsuspendResult
@@ -115,23 +112,21 @@ export const unsuspendAccount = writeOperation<
   return { ok: true, username: account.username };
 });
 
-// ---- The admin's accounts (Api::V1::Admin::AccountsController and Api::V2::Admin::AccountsController, app/controllers/
-// api/v{1,2}/admin/accounts_controller.rb; AccountFilter, app/models/account_filter.rb; Api::V1::Admin::
-// AccountActionsController and Admin::AccountAction). The routes need manage_users. adminAccountOperations builds them
-// over any admin guard (adminReadOperation and adminWriteOperation outside tests).
+// ---- Api::V1 and Api::V2::Admin::AccountsController, AccountFilter, Api::V1::Admin::AccountActionsController and
+// Admin::AccountAction. The routes need manage_users.
 
 export const ADMIN_ACCOUNTS_LIMIT = 100;
 export const MAX_ADMIN_ACCOUNTS_LIMIT = 200;
-// The most candidates a search reads (a username, display name or domain range); one more is read to see that there
-// are more, which answers 'too_broad' rather than a page out of id order or an empty one.
+// A search reads one more to see there are more, which answers 'too_broad' rather than a page out of id order or an
+// empty one.
 export const ADMIN_ACCOUNT_CANDIDATES = 2_000;
 
 export type AdminAccountStatus = "active" | "pending" | "disabled" | "silenced" | "suspended" | "sensitized";
 
-// AccountFilter's keys after the controller's translation (mastodon/admin.ts maps both versions' names); null if unsent
-// or blank (AccountFilter skips blanks). Values as AccountFilter reads them: by_domain/display_name/email trimmed,
-// username stripped of spaces and a leading @, by_domain lowercased (Kopje stores domains so). roleIds: '3' = OAuth
-// admin (Owner), '-99' = other locals (everyone); staff and permissions=staff become ['3'], the manage_reports role.
+// AccountFilter's keys after the controller's translation (mastodon/admin.ts); null if unsent or blank. by_domain,
+// display_name and email trimmed, username stripped of spaces and a leading @, by_domain lowercased (Kopje stores
+// domains so). roleIds: '3' = OAuth admin (Owner), '-99' = other locals (everyone); staff and permissions=staff become
+// ['3'].
 export type AdminAccountFilter = {
   origin: "local" | "remote" | null;
   status: AdminAccountStatus | null;
@@ -146,16 +141,13 @@ export type AdminAccountFilter = {
 
 export type AdminAccountList =
   | ({ status: "ok"; more: boolean } & Page<AdminAccount>)
-  // More than ADMIN_ACCOUNT_CANDIDATES accounts in the searched range: 422, never an unordered or empty page.
+  // 422, never an unordered or empty page.
   | { status: "too_broad" }
-  // A list of active or suspended accounts while the domain job runs: 503 with Retry-After, never a short or empty
-  // page (R38).
+  // R38: 503 with Retry-After, never a short or empty page.
   | { status: "moderating" };
 
-// What a filter reads of an account: its id and flags only. unavailable is R1's rule (availableSql): a suspended
-// account, local or remote (R38), or a remote one whose deletion has started; the admin entity shows each as
-// suspended, and the filter agrees. No text is read (a converted row may keep legacy's username or display name, of
-// any length, RES-2): the filter's text predicates are evaluated in SQL (textMatches).
+// Ids and flags only. unavailable is R1's rule (availableSql), which the admin entity shows as suspended. No text is
+// read (a converted row may keep legacy's username or display name, of any length, RES-2): text predicates run in SQL.
 type Candidate = {
   id: string;
   local: number;
@@ -164,8 +156,7 @@ type Candidate = {
 
 const CANDIDATE_COLUMNS = `a.id, a.domain IS NULL AS local, NOT ${availableJoinedSql("a", "l")} AS unavailable`;
 
-// The least string above every string that starts with `prefix`, in SQLite's BINARY order (UTF-8 bytes, which is code
-// point order): the prefix with its last code point incremented, null when every code point is the highest.
+// In SQLite's BINARY order (UTF-8 bytes, code point order); null when every code point is the highest.
 function prefixEnd(prefix: string): string | null {
   const points = [...prefix].map((point) => point.codePointAt(0)!);
   while (points.length > 0) {
@@ -178,13 +169,13 @@ function prefixEnd(prefix: string): string | null {
   return null;
 }
 
-// The roles that match nothing in Kopje: every local account has one of '3' and '-99', and a remote account none.
+// Every local account has one of '3' and '-99', and a remote account none.
 function noRole(roleIds: readonly string[]): boolean {
   return !roleIds.includes(OWNER_ROLE.id) && !roleIds.includes(EVERYONE_ROLE.id);
 }
 
-// Whether no account can match, so the list answers [] without reading: no account is pending, disabled, silenced or
-// sensitized, Kopje records no IPs and no invites, and every local account's role is Owner or everyone.
+// No account is pending, disabled, silenced or sensitized, Kopje records no IPs and no invites, and every local
+// account's role is Owner or everyone.
 function matchesNothing(filter: AdminAccountFilter): boolean {
   return (
     (filter.status !== null && filter.status !== "active" && filter.status !== "suspended") ||
@@ -194,8 +185,6 @@ function matchesNothing(filter: AdminAccountFilter): boolean {
   );
 }
 
-// AccountFilter's scopes over an account the plan read: its flags in memory, and `texts`, the candidates whose
-// username, domain, display name and email pass the filter's text predicates (textMatches), when it has any.
 function matches(
   filter: AdminAccountFilter,
   adminId: string,
@@ -214,8 +203,8 @@ function matches(
   );
 }
 
-// A cursor as an 18-digit account id (ids are 18 digits, so their text order is their number order): an upper bound
-// above every id is no bound, a lower one is the highest id.
+// Ids are 18 digits, so text order is number order. An upper bound above every id is no bound; a lower one is the
+// highest id.
 function idBound(cursor: string | undefined, upper: boolean): string | null {
   if (cursor === undefined) {
     return null;
@@ -239,7 +228,6 @@ function boundsOf(page: PageQuery): Bounds {
 const inBounds = (bounds: Bounds, id: string) =>
   (bounds.max === null || id < bounds.max) && (bounds.min === null || id > bounds.min);
 
-// A complete set's matches inside the cursor, in the page's order.
 function ordered(
   db: Db,
   rows: readonly Candidate[],
@@ -253,10 +241,9 @@ function ordered(
     .toSorted((a, b) => (a.id < b.id === bounds.ascending ? -1 : 1));
 }
 
-// The candidates that pass the filter's text predicates, tested in SQL so no text is read into the isolate (null when
-// it has none): the username, display name and email start with the filter's (ASCII letters folded on both sides,
-// as sqliteLower and SQLite's lower() fold alike), each the range from the prefix to its successor in BINARY order
-// that searchRange reads; by_domain equals the domain.
+// In SQL so no text is read into the isolate: username, display name and email prefixes (ASCII letters folded on both
+// sides, as sqliteLower and SQLite's lower() fold alike), each the BINARY range searchRange reads; by_domain equals the
+// domain.
 function textMatches(db: Db, rows: readonly Candidate[], filter: AdminAccountFilter): Set<string> | null {
   const conditions: string[] = [];
   const values: SqlStorageValue[] = [JSON.stringify(rows.map((row) => row.id))];
@@ -286,8 +273,7 @@ function textMatches(db: Db, rows: readonly Candidate[], filter: AdminAccountFil
   return new Set(found.map((row) => row.id));
 }
 
-// The values of `expression` that start with `value` (ASCII letters folded): the range from the folded prefix to its
-// successor (prefixEnd) in BINARY order, none above when it has none, with its parameters numbered from `at`.
+// ASCII letters folded; parameters numbered from `at`.
 function prefixRange(expression: string, value: string, at: number): { where: string; values: string[] } {
   const lower = sqliteLower(value);
   const end = prefixEnd(lower);
@@ -297,12 +283,10 @@ function prefixRange(expression: string, value: string, at: number): { where: st
   };
 }
 
-// The range of an id walk inside the cursor, for a query whose ?1 and ?2 are the bounds.
 const ID_RANGE = "a.id < coalesce(?1, char(58)) AND a.id > coalesce(?2, char(47))";
 
-// The plan's matches inside the cursor, in the page's order: all of them, or at least limit + 1 when there are more;
-// 'too_broad' when a search range holds more than ADMIN_ACCOUNT_CANDIDATES accounts. The first rule that applies
-// drives the read; the other filters are applied to what it read.
+// All matches inside the cursor, or at least limit + 1 when there are more; 'too_broad' when a search range holds more
+// than ADMIN_ACCOUNT_CANDIDATES. The first rule that applies drives the read; the other filters apply to what it read.
 function readMatches(
   db: Db,
   filter: AdminAccountFilter,
@@ -311,7 +295,7 @@ function readMatches(
   limit: number,
 ): Candidate[] | "too_broad" | "moderating" {
   if (filter.origin === "local" || filter.email !== null || filter.roleIds !== null) {
-    // The local accounts, an operator-sized set (a deployment assumption of about 10 accounts).
+    // Operator-sized (a deployment assumption of about 10 accounts).
     return ordered(
       db,
       db.all<Candidate>(
@@ -333,14 +317,14 @@ function readMatches(
     return rows.length > ADMIN_ACCOUNT_CANDIDATES ? "too_broad" : ordered(db, rows, filter, adminId, bounds);
   }
   const order = bounds.ascending ? "ASC" : "DESC";
-  // The plans below walk indexes that read the domain marks (accounts_suspended, accounts_active), which lag the
-  // blocks while the domain job runs (R38, remote-suspension.ts): no page is answered from them meanwhile.
+  // R38: these plans walk indexes that read the domain marks, which lag the blocks while the domain job runs: no page
+  // is answered from them meanwhile.
   if ((filter.status === "suspended" || filter.status === "active") && domainJobRunning(db)) {
     return "moderating";
   }
   if (filter.status === "suspended") {
-    // The suspended local accounts (operator-sized), and the remote accounts the instance suspended or whose deletion
-    // has started, as one range of accounts_suspended and one of accounts_deleted in id order; merged by id.
+    // Suspended local accounts (operator-sized), and remote ones suspended or being deleted, as one range of
+    // accounts_suspended and one of accounts_deleted, merged by id.
     const local = db.all<Candidate>(
       `SELECT ${CANDIDATE_COLUMNS} FROM local_accounts l CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = l.account_id
 			WHERE NOT ${availableLocalSql("l")}`,
@@ -358,11 +342,9 @@ function readMatches(
     const merged = new Map([...local, ...remote].map((row) => [row.id, row]));
     return ordered(db, [...merged.values()], filter, adminId, bounds).slice(0, limit + 1);
   }
-  // No search: the accounts by id, newest first. Active accounts walk accounts_active (migration
-  // 0045_remote_suspension), which holds no account suspended by the instance or whose deletion has started, so the
-  // walk skips only the suspended local accounts; others walk the primary key. The residual skips the local accounts
-  // (remote) and the suspended local accounts (active), operator-sized sets: once the domain job has run, every
-  // account a block covers is marked or individually suspended, so none is in accounts_active.
+  // Active accounts walk accounts_active, which holds no account suspended by the instance or being deleted, so the
+  // walk skips only suspended local accounts; others walk the primary key. The residual skips operator-sized sets only:
+  // once the domain job has run, every account a block covers is marked or individually suspended.
   const active = filter.status === "active";
   const residual = [
     filter.origin === "remote" ? "a.domain IS NOT NULL" : "1",
@@ -378,9 +360,8 @@ function readMatches(
   );
 }
 
-// The index range a search reads, or null when the filter searches nothing: a username prefix (within a domain when
-// by_domain is given), a display name prefix, or a domain. Each is a range of lowercased text from the prefix to its
-// successor (prefixEnd), compared in BINARY order as the index stores it.
+// A username prefix (within a domain with by_domain), a display name prefix, or a domain: each a range of lowercased
+// text to its successor (prefixEnd), in BINARY order as the index stores it.
 function searchRange(filter: AdminAccountFilter): { index: string; where: string; values: SqlStorageValue[] } | null {
   if (filter.username !== null) {
     if (filter.byDomain !== null) {
@@ -405,23 +386,20 @@ function searchRange(filter: AdminAccountFilter): { index: string; where: string
 export type AdminAccountResult =
   | { status: "ok"; account: AdminAccount }
   | { status: "not_found" }
-  // Mastodon's policy refusal for this account (403 "This action is not allowed").
   | { status: "not_allowed" };
 
-// The actions on an account that change nothing in Kopje (Api::V1::Admin::AccountsController): enable, unsilence and
-// unsensitive log the action and return the account, as Mastodon does for an account not in that state (Kopje has no
-// disabled, silenced or sensitized account); enable needs a local account (require_local_account!). approve and reject
-// are refused (403) for every account: require_local_account! refuses a remote one, and the policy (UserPolicy#approve?,
-// #reject?) an approved user, which every local account is.
+// Kopje has no disabled, silenced or sensitized account, so enable, unsilence and unsensitive log the action and return
+// the account, as Mastodon does for an account not in that state; enable needs a local account
+// (require_local_account!). approve and reject are 403 for every account: require_local_account! refuses a remote one,
+// and UserPolicy an approved user, which every local account is.
 export type AdminAccountAction = "enable" | "unsilence" | "unsensitive" | "approve" | "reject";
 
 type AdminDeclare = ReturnType<typeof adminGuarded>;
 
 export function adminAccountOperations(read: AdminDeclare, write: AdminDeclare) {
-  // GET /api/v1/admin/accounts and /api/v2/admin/accounts: newest first by id, paged by max_id, since_id and min_id
-  // (Paginable#to_a_paginated_by_id). Each page is read through a plan whose range is in id order or from a set that is
-  // operator-sized or capped (ADMIN_ACCOUNT_CANDIDATES), so a successful page is empty only at the true end, and
-  // `more` says whether there is an older match (an ascending min_id page offers the next whenever it has accounts).
+  // Paginable#to_a_paginated_by_id. Each page reads through a plan whose range is in id order or from a set
+  // operator-sized or capped (ADMIN_ACCOUNT_CANDIDATES), so a successful page is empty only at the true end; an
+  // ascending min_id page offers the next whenever it has accounts.
   const listAdminAccounts = read<
     { filter: AdminAccountFilter; page: PageQuery; present: PresentInput },
     AdminAccountList
@@ -434,8 +412,7 @@ export function adminAccountOperations(read: AdminDeclare, write: AdminDeclare) 
     if (found === "too_broad" || found === "moderating") {
       return { status: found };
     }
-    // The page's accounts in its order, within ANSWER_BYTES (RES-3): cut there, the page ends at its last admitted
-    // account, and `more` offers the next.
+    // RES-3: within ANSWER_BYTES; cut there, `more` offers the next.
     const read = found.slice(0, page.limit).map((row) => row.id);
     const admitted = admit(adminAccountStream(db, read, admin.accountId, present), ARRAY_ANSWER_BYTES, true);
     const ids = read.slice(0, admitted.consumed);
@@ -455,7 +432,6 @@ export function adminAccountOperations(read: AdminDeclare, write: AdminDeclare) 
     };
   });
 
-  // GET /api/v1/admin/accounts/:id (Account.find: 404 for an id that is no account's).
   const getAdminAccount = read<{ id: string; present: PresentInput }, AdminAccountResult>(
     ADMIN_PERMISSION.manageUsers,
     (db, { id, present }, admin) => {
@@ -464,7 +440,6 @@ export function adminAccountOperations(read: AdminDeclare, write: AdminDeclare) 
     },
   );
 
-  // POST /api/v1/admin/accounts/:id/{enable,unsilence,unsensitive,approve,reject}.
   const actOnAdminAccount = write<
     { id: string; action: AdminAccountAction; present: PresentInput },
     AdminAccountResult
@@ -480,23 +455,19 @@ export function adminAccountOperations(read: AdminDeclare, write: AdminDeclare) 
     return { status: "ok", account };
   });
 
-  // POST /api/v1/admin/accounts/:account_id/action (Admin::AccountAction#save!), in its order: the account (404), the
-  // type (422), the text (422: Kopje's bound, WARNING_TEXT_BYTES), the policy (403: no action targets the OAuth
-  // admin's own account, as Mastodon's role.overrides? refuses the Owner acting on the Owner), the warning preset (404:
-  // Kopje has none, so any is unknown, as AccountWarningPreset.find raises), then the report named (404); each before
-  // any write, as Mastodon's transaction rolls back.
-  //   - none warns a local target when `notify` (send_email_notification) is set: a warning (account-warnings.ts,
-  //     logged) and its moderation_warning notification, sent by the target itself, which R15 drops for a suspended
-  //     target (DropCondition#drop?, unavailable) while the warning stays, as the strike does. Eligibility is judged in
-  //     this transaction, where Mastodon judges it when LocalNotificationWorker runs. Then it resolves the report
-  //     named, if any (process_reports!).
-  //   - suspend on a local account suspends it (domain/suspension.ts): its reports, frozen at the suspension, are
-  //     resolved by the suspension job, as process_reports! resolves every unresolved report on the target.
-  //   - suspend on a remote account suspends it (remote-suspension.ts, R38): its reports, frozen at the suspension, are
-  //     resolved by its job, which then ends its follows of local accounts.
-  //   - disable, sensitive and silence answer 422 as a type outside the list would, so the client sees a failed action
-  //     rather than a silent no-op: Kopje has no disabling, sensitizing or silencing.
-  //   - suspend and a remote target keep no warning (account-warnings.ts).
+  // Admin::AccountAction#save!, checked in its order before any write, as Mastodon's transaction rolls back: the
+  // account (404), the type (422), the text (422, WARNING_TEXT_BYTES), the policy (403: no action targets the OAuth
+  // admin's own account, as role.overrides? refuses the Owner acting on the Owner), the warning preset (404: Kopje has
+  // none), then the report (404).
+  // - none warns a local target when `notify` is set: a warning and its moderation_warning notification from the target
+  //   itself, which R15 drops for a suspended target while the warning stays. Eligibility is judged in this
+  //   transaction, where Mastodon judges it when LocalNotificationWorker runs. Then it resolves the report named
+  //   (process_reports!).
+  // - suspend on a local account (domain/suspension.ts) or a remote one (remote-suspension.ts, R38): its reports,
+  //   frozen at the suspension, are resolved by the suspension job.
+  // - disable, sensitive and silence answer 422 as an unknown type would, so the client sees a failed action rather
+  //   than a silent no-op.
+  // - suspend and a remote target keep no warning (account-warnings.ts).
   const actOnAccount = write<
     {
       id: string;
@@ -557,10 +528,8 @@ export function adminAccountOperations(read: AdminDeclare, write: AdminDeclare) 
     return { status: "ok" };
   });
 
-  // POST /api/v1/admin/accounts/:id/unsuspend (AccountPolicy#unsuspend?: a suspension of this instance's only): an
-  // account that is not suspended, or a remote one unavailable for another reason (its deletion has started), is
-  // refused (403). A remote account is not fetched again, as Mastodon's UnsuspendAccountService does. The OAuth admin
-  // is never suspended (it is no admin then).
+  // AccountPolicy#unsuspend?: only this instance's suspension; anything else is 403. A remote account is not fetched
+  // again, as Mastodon's UnsuspendAccountService does. The OAuth admin is never suspended (it is no admin then).
   const unsuspendAdminAccount = write<{ id: string; present: PresentInput }, AdminAccountResult>(
     ADMIN_PERMISSION.manageUsers,
     (db, { id, present }, admin) => {
@@ -583,7 +552,6 @@ export type AccountActionResult =
   | { status: "ok" }
   | { status: "not_found" }
   | { status: "not_allowed" }
-  // 422 with Mastodon's validation message.
   | { status: "invalid"; error: string };
 
 export const { listAdminAccounts, getAdminAccount, actOnAdminAccount, actOnAccount, unsuspendAdminAccount } =

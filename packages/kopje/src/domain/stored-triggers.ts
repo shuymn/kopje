@@ -51,14 +51,12 @@ import { THUMBNAIL_TRIGGERS } from "./media-thumbnails";
 import { heldFullSql, paramsPastBoundSql } from "./scheduled-statuses";
 import { pinsFullSql } from "./status-actions";
 
-// The triggers in force that hold a stored bound or a cap of stored-bounds.ts (RES-2, RES-4), each as the last
-// migration that defines it wrote it, built from the predicates its writers share, so that a writer drops what its
-// trigger would refuse (docs/engineering.md, "Stored values"). test/migrations.test.ts holds every trigger of the
-// migrated schema equal to emitTriggers' text, or listed there as written by hand. A new migration that adds or
-// recreates one registers it here and writes emitTriggers' output for it.
+// The triggers in force that hold a stored bound or cap of stored-bounds.ts (RES-2, RES-4), each as the last migration
+// defining it wrote it, built from the predicates its writers share so a writer drops what its trigger would refuse
+// (docs/engineering.md, "Stored values"). test/migrations.test.ts holds every migrated trigger equal to emitTriggers'
+// text or listed as hand-written. A migration that adds or recreates one registers it here and writes emitTriggers'
+// output.
 
-// The BEFORE INSERT and BEFORE UPDATE OF `watched` triggers `<prefix>_insert` and `<prefix>_update` on `table` that
-// abort with `message` when `when` holds of the NEW row.
 function boundTriggers(prefix: string, table: string, watched: string, when: string, message: string): string[] {
   const body = `BEGIN\n  SELECT RAISE(ABORT, '${message}');\nEND;`;
   return [
@@ -67,9 +65,8 @@ function boundTriggers(prefix: string, table: string, watched: string, when: str
   ];
 }
 
-// The BEFORE INSERT and BEFORE UPDATE OF `owner` triggers `<prefix>_insert` and `<prefix>_update` on `table` that abort
-// with `message` when `full` holds of the NEW row, the update's only when `owner` changes: a cap per owner, which a row
-// passes by an insert or by moving to another owner (0089, 0109).
+// A cap per owner, which a row passes by an insert or by moving to another owner: the update's trigger fires only when
+// `owner` changes.
 function ownerCapTriggers(prefix: string, table: string, owner: string, full: string, message: string): string[] {
   const body = `BEGIN\n  SELECT RAISE(ABORT, '${message}');\nEND;`;
   const moved = `NEW.${owner} IS NOT OLD.${owner}`;
@@ -79,7 +76,7 @@ function ownerCapTriggers(prefix: string, table: string, owner: string, full: st
   ];
 }
 
-// A cap trigger that refuses only a new key when `table` holds `max` rows (0057's shape).
+// Refuses only a new key (0057's shape).
 function capTrigger(table: string, key: string, max: number): string {
   return `CREATE TRIGGER ${table}_cap BEFORE INSERT ON ${table}
 WHEN NOT EXISTS (SELECT 1 FROM ${table} WHERE ${key} = NEW.${key}) AND (SELECT count(*) FROM ${table}) >= ${max}
@@ -88,8 +85,7 @@ BEGIN
 END;`;
 }
 
-// True when the stored column `column` is not a fixed point of its projection: P(x) IS NOT x, with JSON-bounded
-// columns short of a sixth of their bound skipped before P (0048_stored_bounds).
+// P(x) IS NOT x, with JSON-bounded columns short of a sixth of their bound skipped before P.
 function pastBoundSql(
   { projection, jsonBytes }: { projection: (column: string) => string; jsonBytes?: number },
   column: string,
@@ -100,8 +96,7 @@ function pastBoundSql(
     : `CASE WHEN length(CAST(${column} AS BLOB)) <= ${Math.floor((jsonBytes - 2) / 6)} THEN 0 ELSE ${moved} END`;
 }
 
-// True when a row named `name` holding `value` is not a fixed point of its name's P (0049_instance_bounds); 0 for a
-// name INSTANCE_SETTING_BOUNDS does not cover.
+// 0 for a name INSTANCE_SETTING_BOUNDS does not cover.
 function settingPastBoundSql(name: string, value: string): string {
   const cases = INSTANCE_SETTING_NAMES.map(
     (n) => `WHEN '${n}' THEN (${INSTANCE_SETTING_BOUNDS[n].projection(value)}) IS NOT ${value}`,
@@ -111,7 +106,6 @@ function settingPastBoundSql(name: string, value: string): string {
 
 const SETTING_REFUSED = "instance_settings: a value past its stored bound";
 
-// The columns each update trigger watches, as it names them.
 const CARD_COLUMNS =
   "status_id, url, due_at, enqueued_at, claim, attempts, generation, title, description, author_name, " +
   "author_url, provider_name, provider_url, language, published_at, fetched_at, card_type, width, " +
@@ -128,7 +122,6 @@ const REMOTE_MEDIA_OBJECT_COLUMNS =
   "token, slot_id, state, charge, kind, content_type, still_type, hosts, claimed_at, stored_at, due_at, " +
   "delete_attempts";
 
-// A link review table's triggers (0071_link_trends): its bounds, keyed by `key`, and its cap.
 function reviewTriggers(table: string, key: "url" | "domain"): string[] {
   return [
     ...boundTriggers(
@@ -145,12 +138,11 @@ function reviewTriggers(table: string, key: "url" | "domain"): string[] {
 const PIN_CAP_REFUSED = "status_pins: more pins than the account may keep";
 const HELD_CAP_REFUSED = "media_attachments: more media than a scheduled status may hold";
 
-// A count trigger of 0103_collections and 0120_tagged_collections: `<name>` refuses an insert, and `<name>_move` an
-// update of `key` that moves a row to another parent, when the parent holds `max` rows already. The count reads at most
-// `max` entries of the parent's index. `exclusion`: the move's term leaving the moved row out of the count, which
-// 0103 wrote (` AND id <> OLD.id`) and a table without an `id` column cannot (status_collections: SQLite accepts the
-// trigger, then fails every key-changing update with "no such column: id"); none is needed, since the guard fires the
-// move only when the key changes, and the moved row then still holds OLD's key, outside the counted parent.
+// `<name>` refuses an insert, and `<name>_move` an update of `key` moving a row to another parent, when the parent
+// holds `max` rows already; the count reads at most `max` entries of the parent's index. `exclusion` leaves the moved
+// row out of the count: a table without an `id` column cannot take 0103's (SQLite accepts the trigger, then fails every
+// key-changing update with "no such column: id"), and none is needed, since the moved row still holds OLD's key,
+// outside the counted parent.
 function countTriggers(
   name: string,
   table: string,
@@ -168,13 +160,12 @@ function countTriggers(
   ];
 }
 
-// 0103's exclusion of the moved row, as it wrote it.
 const BY_ID = " AND id <> OLD.id";
 
 const LIVE = " AND state IN (0, 1)";
 const LIVE_REFUSED = "collection_items: past the live bound";
 
-// Each trigger's statement, by the migration that last defines it.
+// By the migration that last defines each.
 const STATEMENTS: readonly string[] = [
   // 0048_stored_bounds: a write where P(NEW.x) IS NOT NEW.x. media_attachments' pair is as
   // 0105_media_description_bytes made it again, over its description's P.
@@ -552,7 +543,6 @@ END;`,
   ),
 ];
 
-// Each registered trigger's statement by its name.
 export const STORED_TRIGGERS: ReadonlyMap<string, string> = (() => {
   const triggers = new Map<string, string>();
   for (const statement of STATEMENTS) {
@@ -565,8 +555,7 @@ export const STORED_TRIGGERS: ReadonlyMap<string, string> = (() => {
   return triggers;
 })();
 
-// The text a migration writes for the registered triggers `names`, in order: each statement, a blank line between
-// them, and a final newline.
+// Each statement, a blank line between them, and a final newline.
 export function emitTriggers(names: readonly string[]): string {
   const statements = names.map((name) => {
     const statement = STORED_TRIGGERS.get(name);

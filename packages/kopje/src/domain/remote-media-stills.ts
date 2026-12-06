@@ -23,31 +23,29 @@ import {
   usage,
 } from "./remote-media";
 
-// Remote video stills (#1828 PR5; MEDIA-7 in docs/threat-model.md; migration 0122_remote_media_stills): the Store's
-// operations on remote_media_stills, one row per cached remote video or gifv whose still is queued or recorded, keyed by
-// its object's token. The queue (remote-media.ts queueStill, in recordRemoteMedia), the doom delay, the deletion's keys
-// and the sweep's rule for unnamed keys (stillKeyKept) are the cache's own transitions, in remote-media.ts.
+// Remote video stills (MEDIA-7 in docs/threat-model.md): the Store's operations on remote_media_stills, one row per
+// cached remote video or gifv whose still is queued or recorded, keyed by its object's token. The queue, the doom
+// delay, the deletion's keys and the sweep's rule for unnamed keys (stillKeyKept) are the cache's own transitions, in
+// remote-media.ts.
 //
-// A key per attempt (F9-A): each claim draws an attempt nonce (STILL_ATTEMPT), and its still is put at
-// remote/<token>/s<attempt> and served at /media/r/<token>/s<attempt>.webp once a record names it (the slot's still_key).
-// A key no row names is garbage: never charged, presented or adopted, and swept (remote-media.ts stillKeyKept).
+// A key per attempt (F9-A): each claim draws an attempt nonce (STILL_ATTEMPT); its still is put at
+// remote/<token>/s<attempt> and served at /media/r/<token>/s<attempt>.webp once a record names it (the slot's
+// still_key). A key no row names is garbage: never charged, presented or adopted, and swept.
 //
 // Transitions, each one transaction at the Store's time; every charge move requires the object stored and changes the
 // ledger row's charge, the row's still_charge, and usage and the audit accumulator (chargeObject) by one delta:
 // - claim (claimRemoteStill): a reservation of STILL_OUTPUT_LIMIT (net of an unsettled earlier one), one unit of the
-//   stills budget, a fresh attempt, and the lease (remote_still_lease) to it;
+//   stills budget, a fresh attempt, and the lease (remote_still_lease);
 // - admission (admitRemoteStill) before the put: one put;
 // - record (recordRemoteStill): the slot names the still, the reservation becomes the WebP's bytes;
 // - failure (failRemoteStill): the attempt settled once (retry or park), its reservation released;
-// - the claim's walk deletes a row that no longer qualifies and releases its charge.
-// On a doomed object nothing settles and nothing is charged: its row keeps its attempt and charge until the deletion's
-// cascade, and confirmRemoteMediaDeleted subtracts the whole charge. The restore marker is read only where a restore
-// changes an answer (withMarker): an attempt claimed at or before the last restore can neither be admitted, record nor
-// settle.
+// - the claim's walk deletes a row that no longer qualifies and releases its charge. On a doomed object nothing settles
+//   and nothing is charged: its row keeps its attempt and charge until the deletion's cascade, and
+//   confirmRemoteMediaDeleted subtracts the whole charge. The restore marker is read only where a restore changes an
+//   answer (withMarker): an attempt claimed at or before the last restore can neither be admitted, record nor settle.
 
-// The claim's walk: the most due rows it reads.
 export const STILL_CLAIM_WALK = 64;
-// The lease a claim takes: past the next 5-minute cron tick, so a round whose stop is unknown holds the next one off.
+// Past the next 5-minute cron tick, so a round whose stop is unknown holds the next one off.
 export const STILL_LEASE_MS = 600 * 1000;
 
 const isTime = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -65,7 +63,7 @@ function lease(db: Db): Lease | null {
   }
 }
 
-// Releases the lease when `attempt` holds it; a stale release (a newer lease) changes nothing.
+// A stale release (a newer lease) changes nothing.
 function release(db: Db, attempt: string): void {
   if (lease(db)?.holder === attempt) {
     db.run("DELETE FROM kopje_state WHERE name = ?1", STATE.stillLease);
@@ -90,8 +88,7 @@ function rowOf(db: Db, token: unknown): Row | undefined {
     : undefined;
 }
 
-// Whether the object `token` is stored and its slot is its current one, eligible (remote-media.ts slotEligibleSql) and
-// qualifying (stillQualifiesSql): the ledger row by its key, then the slot by its rowid (slotRowHolds).
+// Stored, and its slot current, eligible (remote-media.ts slotEligibleSql) and qualifying (stillQualifiesSql).
 function slotHolds(db: Db, token: string): boolean {
   const object = db.first<{ slot_id: number | null }>(
     "SELECT slot_id FROM remote_media_objects WHERE token = ?1 AND state = 'stored'",
@@ -100,8 +97,8 @@ function slotHolds(db: Db, token: string): boolean {
   return object?.slot_id != null && slotRowHolds(db, object.slot_id, token);
 }
 
-// Whether the slot `slot` names `token` and is eligible and qualifying: one seek of its rowid, its eligibility evaluated
-// in the projection on that row alone, so the planner cannot turn the terms' EXISTS into joins that walk remote_media.
+// One seek of the slot's rowid, eligibility evaluated in the projection on that row alone, so the planner cannot turn
+// the terms' EXISTS into joins that walk remote_media.
 function slotRowHolds(db: Db, slot: number, token: string): boolean {
   return (
     db.first<{ holds: number }>(
@@ -117,32 +114,27 @@ function objectState(db: Db, token: string): string | undefined {
   return db.first<{ state: string }>("SELECT state FROM remote_media_objects WHERE token = ?1", token)?.state;
 }
 
-// Whether the claim `claimedAt` follows the last restore (the marker read here: an attempt from before a restore may
-// be one the restored Store gave again).
+// An attempt from before a restore may be one the restored Store gave again.
 function afterRestore(claimedAt: number, restoredAt: Marker): boolean {
   const restore = restoreTime(restoredAt);
   return restore === null || claimedAt > restore;
 }
 
 export type RemoteStillClaim =
-  // Nothing to do, decided before the marker: the cap off, stills inactive, the month's unit spent, the lease held by
-  // another attempt, or no row due.
+  // Decided before the marker.
   | { status: "idle"; reason: "cap" | "inactive" | "spent" | "leased" | "none" }
   // A restore younger than REMOTE_SETTLE_MS, or one whose validation has not finished.
   | { status: "restoring" }
-  // The walk claimed none: rows deleted (no longer qualifying) and deferred (the cap).
   | { status: "walked"; deleted: number; deferred: number }
   | { status: "claimed"; token: string; attempt: string; claims: number; deleted: number; deferred: number };
 
-// The claim of the next due still (at most one a call). Before the marker: `idle` for the cap (`cap`,
-// REMOTE_MEDIA_CACHE_BYTES, below REMOTE_MEDIA_CACHE_MIN_BYTES), stills inactive (remote-media.ts stillsActive), the
-// month's unit spent, a live lease, or no due row (one seek of remote_media_stills_due). Then the marker: a restore
-// younger than REMOTE_SETTLE_MS or not yet validated (remote_media_validated_at) refuses. Then at most STILL_CLAIM_WALK
-// due rows by due_at: one whose object is doomed is skipped (its deletion removes it); one whose slot is no longer
-// current, eligible or qualifying is deleted and its charge released; one whose net reservation (STILL_OUTPUT_LIMIT less
-// an unsettled earlier reservation it replaces) does not fit under the cap less LANE1_HEADROOM is deferred by DEFER_MS
-// (reclamation never makes room for a still); the first other is claimed: one unit, the reservation, claims + 1, a
-// fresh attempt, due again LATE_PUT_MS later (none after the STILL_CLAIMS-th), and the lease to it.
+// At most one a call. Before the marker: `idle` (cap off or below REMOTE_MEDIA_CACHE_MIN_BYTES, stills inactive, the
+// month's unit spent, a live lease, or no due row by one seek of remote_media_stills_due). Then the marker: a restore
+// younger than REMOTE_SETTLE_MS or not yet validated refuses. Then at most STILL_CLAIM_WALK due rows by due_at: a
+// doomed object's skipped (its deletion removes it); one no longer current, eligible or qualifying deleted and its
+// charge released; one whose net reservation does not fit under the cap less LANE1_HEADROOM deferred by DEFER_MS
+// (reclamation never makes room for a still); the first other claimed: one unit, the reservation, claims + 1, a fresh
+// attempt, due again LATE_PUT_MS later (none after the STILL_CLAIMS-th), and the lease.
 export const claimRemoteStill = writeOperation.atStoreTime("now")<
   StillsActivation & { cap: number; now: number; restoredAt: Marker },
   RemoteStillClaim
@@ -235,7 +227,6 @@ export const claimRemoteStill = writeOperation.atStoreTime("now")<
   return { status: "walked", deleted, deferred };
 });
 
-// Whether `attempt` is the row's current, unsettled attempt on a queued row of the stored object `token`.
 function current(row: Row | undefined, attempt: unknown): row is Row & { claimed_at: number; attempt: string } {
   return (
     row !== undefined &&
@@ -248,9 +239,9 @@ function current(row: Row | undefined, attempt: unknown): row is Row & { claimed
   );
 }
 
-// Admission right before the put of `attempt`'s still: a write (refused in any maintenance, a dump or an import), for
-// the row's current, unsettled attempt that holds the live lease, the object stored and its slot current, eligible and
-// qualifying, and the claim after the last restore (the marker). Its commit authorizes one put.
+// Right before the put: a write (refused in any maintenance, a dump or an import), for the row's current, unsettled
+// attempt holding the live lease, the object stored and its slot current, eligible and qualifying, the claim after the
+// last restore. Its commit authorizes one put.
 export const admitRemoteStill = writeOperation.atStoreTime("now")<
   { token: string; attempt: string; now: number; restoredAt: Marker },
   { admitted: boolean }
@@ -271,12 +262,10 @@ export const admitRemoteStill = writeOperation.atStoreTime("now")<
 
 export type RemoteStillFacts = { bytes: number; blurhash: string | null };
 
-// The record of `attempt`'s still put at remote/<token>/s<attempt>: `recorded` for a repeat of a committed record before
-// the marker; refused unless the attempt is the row's current, unsettled one on a queued row before claimed_at +
-// STILL_ROUND_MS (Store time), the object stored and its slot current, eligible and qualifying, the bytes from 1 to
-// STILL_OUTPUT_LIMIT, and the claim after the last restore. Then the slot names the still (still_ext webp, still_key,
-// its blurhash as storedBlurhash keeps it), the row is stored, its charge becomes the bytes (the ledger and usage by
-// bytes − STILL_OUTPUT_LIMIT), and the lease is released.
+// `recorded` for a repeat of a committed record before the marker; refused unless the attempt is the row's current,
+// unsettled one before claimed_at + STILL_ROUND_MS (Store time), the object stored and its slot current, eligible and
+// qualifying, the bytes from 1 to STILL_OUTPUT_LIMIT, and the claim after the last restore. Then the slot names the
+// still (blurhash as storedBlurhash keeps it), the charge becomes the bytes, and the lease is released.
 export const recordRemoteStill = writeOperation.atStoreTime("now")<
   { token: string; attempt: string; facts: RemoteStillFacts; now: number; restoredAt: Marker },
   { status: "recorded" | "refused" }
@@ -317,20 +306,17 @@ export const recordRemoteStill = writeOperation.atStoreTime("now")<
 
 export type RemoteStillFailure =
   | { status: "settled"; outcome: "retry" | "park" }
-  // The object is doomed: nothing settles, the row keeps its attempt and charge until the deletion (the lease is
-  // released all the same on a confirmed stop).
+  // Nothing settles; the row keeps its attempt and charge until the deletion (the lease is released all the same on a
+  // confirmed stop).
   | { status: "doomed" }
-  // Not the row's current attempt, or one claimed at or before the last restore.
   | { status: "stale" };
 
-// The failure of `attempt` (design 4.14's outcomes, the round's classification): fenced on the attempt alone (the
-// row's current one, unsettled, queued, claimed after the last restore), with no record deadline and no qualification
-// check, so a late failure still releases a live reservation. A doomed object answers `doomed` and settles nothing,
-// its charge left to the deletion, the lease released as below. On a stored object the first call settles the attempt: its outcome, its reservation released (the ledger and usage by
-// −still_charge), and due again at max(claimed_at + LATE_PUT_MS, now + RETRY_DELAYS_MS[claims − 1]) for a retry, never
-// for a park or after the STILL_CLAIMS-th claim, and the lease released when the attempt holds it and `keepLease` is
-// false (no container started, or its stop confirmed). A replay answers the recorded outcome and writes nothing, the
-// lease included, whatever its `keepLease`: a lease a settlement kept lapses at its expiry.
+// Fenced on the attempt alone (current, unsettled, queued, claimed after the last restore), with no record deadline and
+// no qualification check, so a late failure still releases a live reservation. On a stored object the first call
+// settles the attempt: its outcome, its reservation released, and due again at max(claimed_at + LATE_PUT_MS, now +
+// RETRY_DELAYS_MS[claims − 1]) for a retry, never for a park or after the STILL_CLAIMS-th claim; the lease released
+// when the attempt holds it and `keepLease` is false (no container started, or its stop confirmed). A replay answers
+// the recorded outcome and writes nothing, whatever its `keepLease`: a kept lease lapses at its expiry.
 export const failRemoteStill = writeOperation.atStoreTime("now")<
   { token: string; attempt: string; outcome: "retry" | "park"; keepLease: boolean; now: number; restoredAt: Marker },
   RemoteStillFailure
@@ -353,8 +339,7 @@ export const failRemoteStill = writeOperation.atStoreTime("now")<
     return { status: "stale" };
   }
   if (objectState(db, token) !== "stored") {
-    // The doomed object's charge is the deletion's to release; the lease goes with a confirmed stop all the same, so
-    // the next tick can claim another video.
+    // The lease goes with a confirmed stop even when doomed, so the next tick can claim another video.
     if (!keep) {
       release(db, attempt);
     }

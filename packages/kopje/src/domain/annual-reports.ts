@@ -15,47 +15,41 @@ import { tagNameSql } from "./status-bounds";
 import { presentation, presentStatusesWithin, type Status } from "./status-presenter";
 import { listedTagName, TAG_NAME_JSON_BYTES } from "./tag-bounds";
 
-// Annual reports (Wrapstodon) as Mastodon 4.7.5 makes them (AnnualReport, Api::V1::AnnualReportsController), its
-// four sources (Archetype, TopStatuses, TimeSeries, TopHashtags) computed from the owner's statuses of the year's id
-// range and stored as schema 2 (annual_reports, migration 0093). Who sees a report and which statuses count: R44
-// (audience.ts annualReportOwnSql, annualReportCountedSql).
+// Annual reports (Wrapstodon) as Mastodon 4.7.5 makes them (AnnualReport, Api::V1::AnnualReportsController): its four
+// sources computed from the owner's statuses of the year's id range and stored as schema 2. Who sees a report and which
+// statuses count: R44 (audience.ts).
 //
-// The campaign (campaignYear) is December 10 to 31 of the Store clock's UTC year while the operator's `wrapstodon`
-// setting is not 'false'. Every operation that judges it, or stamps a time, takes the Store's own time (atStoreTime),
-// so one clock decides the gate and records when a report was computed. A report is a record, not a cache: it is never
-// recomputed, and once the owner's report for a year exists, `state` answers `available` and `generate` writes nothing
+// The campaign (campaignYear) is December 10 to 31 of the Store clock's UTC year while the `wrapstodon` setting is not
+// 'false'. Every operation that judges it or stamps a time takes the Store's own time (atStoreTime). A report is a
+// record, not a cache: never recomputed; once it exists, `state` answers `available` and `generate` writes nothing
 // whatever the campaign, the switch or the year's statuses.
 //
-// Generation runs within the `generate` request, in one Store write operation, and `state` decides in one read: both
-// read the year through the same bounded statements, so their work has a ceiling derived from the caps below (RES-7).
-// Each cap counts raw candidates (cap + 1, so passing it is seen without reading further), checked in cost order:
-// the year's statuses (YEAR_STATUSES_SQL), the accepted followers (FOLLOWERS_SQL), then the hashtag uses and their
-// name bytes (TAG_USES_SQL). An account past a cap gets no report: `state` answers `ineligible`, `generate` writes
-// nothing, and the operation logs kopje.annual_reports.capped (docs/mastodon-deviations.md, "Annual reports").
-// TAG_USES_SQL counts in the same transaction, over a superset of the rows TOP_HASHTAG_SQL groups, the name bytes the
-// grouping takes in: the runtime backstop of that memory (REPORT_HASHTAG_BYTES).
+// RES-7: `generate` runs in one Store write and `state` in one read, both through the same bounded statements. Each cap
+// counts raw candidates (cap + 1), in cost order: statuses, followers, then hashtag uses and their name bytes. An
+// account past a cap gets no report: `state` answers `ineligible`, `generate` writes nothing, and
+// kopje.annual_reports.capped is logged (docs/mastodon-deviations.md, "Annual reports"). TAG_USES_SQL counts, in the
+// same transaction, over a superset of TOP_HASHTAG_SQL's rows, the name bytes its grouping takes in: the runtime
+// backstop of that memory.
 
 // ---- Bounds
 
 // The caps are the largest of 20,000, 50,000, 100,000 and 200,000 for which `state` and then `generate` on the all-caps
-// witness run within 1,000 ms together (test/bench/annual-report.bench.ts; the figures are in RES-7).
+// witness run within 1,000 ms together (test/bench/annual-report.bench.ts; figures in RES-7).
 
-// The owner's statuses in the year's id range, raw: boosts, every visibility and withdrawn rows included.
+// Raw: boosts, every visibility and withdrawn rows included.
 export const REPORT_YEAR_STATUSES = 200_000;
-// status_tags rows of those statuses, raw.
 export const REPORT_HASHTAG_USES = 200_000;
-// The UTF-8 bytes of those rows' names, summed: what TOP_HASHTAG_SQL groups at most.
+// What TOP_HASHTAG_SQL groups at most.
 export const REPORT_HASHTAG_BYTES = 8 * 1024 * 1024;
-// Accepted follows naming the owner, raw (any year).
+// Raw, any year.
 export const REPORT_FOLLOWERS = 200_000;
-// The most used names TOP_HASHTAG_SQL orders and returns; the first that listedTagName admits is the report's.
+// The first that listedTagName admits is the report's.
 export const REPORT_TAG_CANDIDATES = 32;
-// Pending reports GET /api/v1/annual_reports lists, newest year first (Mastodon lists all, unordered).
+// Mastodon lists all, unordered.
 export const REPORTS_LISTED = 40;
 
-// The JSON of one presented report at its bounds, in UTF-8 bytes: the year's four digits, an archetype of at most
-// eight bytes, counts of at most 16 digits (SAFE_INTEGER_MAX), 18-digit ids and a name of at most
-// TAG_NAME_JSON_BYTES escaped (test/annual-report-bounds.test.ts measures a report at it).
+// One presented report at its bounds: counts of at most 16 digits (SAFE_INTEGER_MAX), 18-digit ids and a name of at
+// most TAG_NAME_JSON_BYTES escaped.
 export const REPORT_JSON_BYTES =
   jsonBytes({
     year: 9999,
@@ -72,8 +66,8 @@ export const REPORT_JSON_BYTES =
 
 // ---- The campaign
 
-// S1: whether the operator's `wrapstodon` setting is on: off only when stored 'false' (read through its bound,
-// WRAPSTODON_SETTING_BOUNDS); no row is on, Mastodon's default (config/settings.yml). One key read.
+// Off only when stored 'false' (read through WRAPSTODON_SETTING_BOUNDS); no row is on, Mastodon's default
+// (config/settings.yml).
 export const WRAPSTODON_SQL = `SELECT ${settingProjectionSql("wrapstodon", "value")} AS value FROM instance_settings
 	WHERE name = 'wrapstodon'`;
 
@@ -81,26 +75,22 @@ export function wrapstodonOn(db: Db): boolean {
   return db.first<{ value: string | null }>(WRAPSTODON_SQL)?.value !== "false";
 }
 
-// AnnualReport.current_campaign: the UTC year of `now` while it is December 10 to 31 of that year and the setting is
-// `on`, else null. Mastodon's month-and-day test written as a time range, so that each boundary is one comparison:
-// `year` is the year of the latest December 10 at or before `now`, and the campaign runs until the next January 1.
-// `now` is the Store's own time: every operation that judges the campaign is declared atStoreTime.
+// AnnualReport.current_campaign written as a time range so each boundary is one comparison: `year` is the year of the
+// latest December 10 at or before `now`, and the campaign runs until the next January 1.
 export function campaignYear(now: number, on: boolean): number | null {
   const utcYear = new Date(now).getUTCFullYear();
   const year = now >= Date.UTC(utcYear, 11, 10) ? utcYear : utcYear - 1;
   return on && now < Date.UTC(year + 1, 0, 1) ? year : null;
 }
 
-// The year a path's id names (Ruby's to_i, as ids.ts requestedId reads it): 1 to 9999, the years a report row may
-// hold; anything else names no report.
+// Ruby's to_i (ids.ts requestedId): 1 to 9999, the years a report row may hold.
 function reportYear(requested: string): number | null {
   return /^[1-9][0-9]{0,3}$/.test(requested) ? Number(requested) : null;
 }
 
-// The year's bounds: the ids of its statuses from `start` (inclusive) to `end` (exclusive), as 18-digit TEXT (DATA-6;
-// (ms << 16) has 18 digits for every year from 2019 to 2453, and only a campaign year, by the Store's clock, is read),
-// and the stored times from `from` to `to` likewise. Mastodon's bounds fall at random within the year's first and last
-// second (Mastodon::Snowflake.id_at); Kopje's are the UTC year exactly.
+// Ids as 18-digit TEXT (DATA-6; (ms << 16) has 18 digits for every year from 2019 to 2453, and only a campaign year is
+// read). Mastodon's bounds fall at random within the year's first and last second (Mastodon::Snowflake.id_at); Kopje's
+// are the UTC year exactly.
 function yearRange(year: number): { start: string; end: string; from: string; to: string } {
   const first = Date.UTC(year, 0, 1);
   const next = Date.UTC(year + 1, 0, 1);
@@ -123,38 +113,32 @@ function isoAt(ms: number): string {
   return time;
 }
 
-// ---- The year's statements (RES-7). ?1 is the owner, ?2 and ?3 the year's range (or its times, FOLLOWERS_IN_YEAR).
-// Every one pins its index and join order; every stage that bounds raw candidates is a LIMIT subquery, and every
-// residual condition (withdrawn, visibility, counts, the follow's time, the name's bound) is applied outside it.
+// ---- The year's statements (RES-7). ?1 is the owner, ?2 and ?3 the year's range (or its times). Each pins its index
+// and join order; every stage bounding raw candidates is a LIMIT subquery, and every residual condition is applied
+// outside it.
 
-// The owner's rows of the year in id order, raw, with what the sources read of each (`w` in the statements).
 const YEAR_ROWS_SQL = `SELECT s.id, s.withdrawn, s.visibility, s.reblog_of_id, s.in_reply_to_uri, s.in_reply_to_id,
 		s.in_reply_to_account_id, s.replies_count, s.reblogs_count, s.favourites_count
 	FROM statuses s INDEXED BY statuses_account WHERE s.account_id = ?1 AND s.id >= ?2 AND s.id < ?3
 	ORDER BY s.id LIMIT ${REPORT_YEAR_STATUSES + 1}`;
 
-// C1: the year's rows, counted up to REPORT_YEAR_STATUSES + 1 on the covering index.
 export const YEAR_STATUSES_SQL = `SELECT count(*) AS n FROM (SELECT 1 FROM statuses INDEXED BY statuses_account
 	WHERE account_id = ?1 AND id >= ?2 AND id < ?3 LIMIT ${REPORT_YEAR_STATUSES + 1})`;
 
-// C2: the accepted followers, counted up to REPORT_FOLLOWERS + 1 on the covering index.
 export const FOLLOWERS_SQL = `SELECT count(*) AS n FROM (SELECT 1 FROM follows INDEXED BY follows_target
 	WHERE target_account_id = ?1 AND state = 'accepted' LIMIT ${REPORT_FOLLOWERS + 1})`;
 
-// C3: the year's hashtag uses up to REPORT_HASHTAG_USES + 1, their name bytes, and whether a counted status has one.
 export const TAG_USES_SQL = `SELECT count(*) AS uses, coalesce(sum(bytes), 0) AS bytes,
 		coalesce(max(${annualReportCountedSql("u")}), 0) AS tagged
 	FROM (SELECT w.withdrawn, octet_length(t.name) AS bytes FROM (${YEAR_ROWS_SQL}) w
 		CROSS JOIN status_tags t ON t.status_id = w.id LIMIT ${REPORT_HASHTAG_USES + 1}) u`;
 
-// C4: whether a counted status of the year is public or unlisted (TopStatuses#eligible?, boosts included).
+// TopStatuses#eligible?, boosts included.
 export const DISTRIBUTABLE_YEAR_SQL = `SELECT EXISTS (SELECT 1 FROM (${YEAR_ROWS_SQL}) w
 	WHERE ${annualReportCountedSql("w")} AND w.visibility IN ${DISTRIBUTABLE_SQL}) AS distributable`;
 
-// G1: the counted statuses (TimeSeries) and the Archetype's counts. Standalone: not a reply to another account
-// (Status.without_replies: in_reply_to_uri, Mastodon's `reply`, read for every reply, resolved or not) and not a
-// boost; replies: a resolved reply to another account (not_replying_to_account, so an unknown parent author counts in
-// neither); a poll is a polls row, probed for counted rows only.
+// Standalone: not a reply to another account (Status.without_replies: in_reply_to_uri, read for every reply, resolved
+// or not) and not a boost; replies: a resolved reply to another account, so an unknown parent author counts in neither.
 export const ARCHETYPE_SQL = `SELECT count(*) AS statuses,
 		count(CASE WHEN w.reblog_of_id IS NULL AND (w.in_reply_to_uri IS NULL OR w.in_reply_to_account_id = ?1)
 			THEN 1 END) AS standalone,
@@ -164,35 +148,31 @@ export const ARCHETYPE_SQL = `SELECT count(*) AS statuses,
 			THEN 1 END) AS polls
 	FROM (${YEAR_ROWS_SQL}) w WHERE ${annualReportCountedSql("w")}`;
 
-// G2: TopStatuses#most_reblogged_status: the counted public or unlisted original with the most boosts among those
-// with a reply, boost or favourite (Kopje's stand-in for a status_stats row), ties to the lowest id. A boost row never
-// has counts, so leaving boosts out changes nothing Mastodon would pick.
+// TopStatuses#most_reblogged_status among originals with a reply, boost or favourite (Kopje's stand-in for a
+// status_stats row), ties to the lowest id. A boost row never has counts, so leaving boosts out changes nothing
+// Mastodon would pick.
 export const TOP_STATUS_SQL = `SELECT w.id FROM (${YEAR_ROWS_SQL}) w
 	WHERE ${annualReportCountedSql("w")} AND w.reblog_of_id IS NULL AND w.visibility IN ${DISTRIBUTABLE_SQL}
 		AND (${presentedCountSql("w.replies_count")} > 0 OR ${presentedCountSql("w.reblogs_count")} > 0
 			OR ${presentedCountSql("w.favourites_count")} > 0)
 	ORDER BY ${presentedCountSql("w.reblogs_count")} DESC, w.id LIMIT 1`;
 
-// G3: TopHashtags: the counted statuses' names within tagNameSql's bound, grouped by name, more than one use
-// (MINIMUM_TAGGINGS), most used first, ties by name (BINARY); only the REPORT_TAG_CANDIDATES first, as hex keys. The
-// caller stores the first that listedTagName admits (the SQL bound only prefilters).
+// TopHashtags: names within tagNameSql's bound, more than one use (MINIMUM_TAGGINGS), most used first, ties by name
+// (BINARY), as hex keys. The caller stores the first listedTagName admits (the SQL bound only prefilters).
 export const TOP_HASHTAG_SQL = `SELECT hex(name) AS key, uses FROM (SELECT name, count(*) AS uses
 		FROM (SELECT w.withdrawn, ${tagNameSql("t.name")} AS name FROM (${YEAR_ROWS_SQL}) w
 			CROSS JOIN status_tags t ON t.status_id = w.id LIMIT ${REPORT_HASHTAG_USES + 1}) u
 		WHERE ${annualReportCountedSql("u")} AND name IS NOT NULL GROUP BY name HAVING uses > 1)
 	ORDER BY uses DESC, name LIMIT ${REPORT_TAG_CANDIDATES}`;
 
-// G4: TimeSeries' followers: accepted follows of the owner whose stored time (the acceptance's, isoTimeSql) lies in
-// the year, ?2 to ?3, as Mastodon's; one accepted before 0.10.0 keeps its request's (docs/mastodon-deviations.md,
-// "Annual reports").
+// TimeSeries' followers: accepted follows whose stored time (the acceptance's) lies in the year; an older follow keeps
+// its request's (docs/mastodon-deviations.md, "Annual reports").
 export const FOLLOWERS_IN_YEAR_SQL = `SELECT count(*) AS n FROM (SELECT f.created_at FROM follows f
 		INDEXED BY follows_target WHERE f.target_account_id = ?1 AND f.state = 'accepted' LIMIT ${REPORT_FOLLOWERS + 1})
 	WHERE ${isoTimeSql("created_at")} >= ?2 AND ${isoTimeSql("created_at")} < ?3`;
 
-// A1: whether the owner's report for the year ?2 exists.
 export const REPORT_EXISTS_SQL = `SELECT 1 AS x FROM annual_reports r WHERE ${annualReportOwnSql("r", "?1")} AND r.year = ?2`;
 
-// G5: the report, its name copied as the stored bytes.
 export const INSERT_REPORT_SQL = `INSERT INTO annual_reports (account_id, year, archetype, statuses, followers,
 		top_status_id, top_hashtag, top_hashtag_uses, viewed_at, created_at)
 	VALUES (?1, ?2, ?3, ?4, ?5, ?6, CAST(unhex(?7) AS TEXT), ?8, NULL, ?9)`;
@@ -200,14 +180,12 @@ export const INSERT_REPORT_SQL = `INSERT INTO annual_reports (account_id, year, 
 const ANNUAL_REPORT_COLUMNS = `r.year, r.archetype, r.statuses, r.followers, r.top_status_id, hex(r.top_hashtag) AS top_hashtag,
 	r.top_hashtag_uses`;
 
-// One report by its key (show).
 const REPORT_SQL = `SELECT ${ANNUAL_REPORT_COLUMNS} FROM annual_reports r WHERE ${annualReportOwnSql("r", "?1")} AND r.year = ?2`;
 
-// A2: the owner's pending reports, newest year first (index).
 export const PENDING_REPORTS_SQL = `SELECT ${ANNUAL_REPORT_COLUMNS} FROM annual_reports r INDEXED BY annual_reports_pending
 	WHERE ${annualReportOwnSql("r", "?1")} AND r.viewed_at IS NULL ORDER BY r.year DESC LIMIT ${REPORTS_LISTED}`;
 
-// GeneratedAnnualReport#view!: the owner's report of ?2 marked read at ?3.
+// GeneratedAnnualReport#view!.
 const VIEW_REPORT_SQL = `UPDATE annual_reports SET viewed_at = ?3
 	WHERE ${annualReportOwnSql("annual_reports", "?1")} AND year = ?2`;
 
@@ -215,7 +193,7 @@ const VIEW_REPORT_SQL = `UPDATE annual_reports SET viewed_at = ?3
 
 export type ReportCap = "statuses" | "hashtag_uses" | "hashtag_bytes" | "followers";
 
-// The caps in cost order, the first passed stopping the read; else whether a counted status has a hashtag.
+// The first cap passed stops the read; else whether a counted status has a hashtag.
 function boundedYear(
   db: Db,
   owner: string,
@@ -239,7 +217,7 @@ function boundedYear(
   return { capped: null, tagged: tags?.tagged === 1 };
 }
 
-// The reason code of a refusal past a cap (DATA-5: no account, year, name or id; docs/observability.md).
+// DATA-5: no account, year, name or id (docs/observability.md).
 function logCapped(cap: ReportCap, call: "state" | "generate"): void {
   console.warn({ event: "kopje.annual_reports.capped", cap, call });
 }
@@ -248,10 +226,9 @@ function reportExists(db: Db, owner: string, year: number): boolean {
   return db.first(REPORT_EXISTS_SQL, owner, year) !== undefined;
 }
 
-// Archetype::AVERAGE_PER_YEAR.
 const AVERAGE_PER_YEAR = 113;
 
-// Archetype#archetype, with Ruby's operands (`polls > standalone * 0.1` is the same IEEE double arithmetic).
+// Archetype#archetype with Ruby's operands (`polls > standalone * 0.1` is the same IEEE double arithmetic).
 export function archetypeOf(c: {
   standalone: number;
   replies: number;
@@ -273,7 +250,6 @@ export function archetypeOf(c: {
   return "oracle";
 }
 
-// The first of the most used names listedTagName admits, as its stored bytes' hex key and its uses; null when none is.
 function topHashtag(db: Db, owner: string, range: { start: string; end: string }) {
   for (const row of db.all<{ key: string; uses: number }>(TOP_HASHTAG_SQL, owner, range.start, range.end)) {
     if (listedTagName(row.key) !== null) {
@@ -283,7 +259,7 @@ function topHashtag(db: Db, owner: string, range: { start: string; end: string }
   return null;
 }
 
-// Writes the owner's report of `year` from the four sources (the caps already checked in this transaction).
+// The caps already checked in this transaction.
 function generate(db: Db, owner: string, year: number, storeNow: number): void {
   const range = yearRange(year);
   const counts = db.first<{ statuses: number; standalone: number; replies: number; reblogs: number; polls: number }>(
@@ -313,9 +289,8 @@ function generate(db: Db, owner: string, year: number, storeNow: number): void {
 
 export type AnnualReportState = "available" | "eligible" | "ineligible";
 
-// GET /api/v1/annual_reports/:id/state (AnnualReport#state): `available` when the owner's report exists, whatever
-// the campaign; else `eligible` for the campaign year when every cap holds and the year has a counted public or
-// unlisted status and a counted status with a hashtag (Archetype and TimeSeries are always eligible); else
+// AnnualReport#state: `available` when the report exists, whatever the campaign; else `eligible` for the campaign year
+// when every cap holds and the year has a counted public or unlisted status and a counted status with a hashtag; else
 // `ineligible`. No `generating`: generation finishes within its request. Outside the campaign no status is read.
 export const annualReportState = userReadOperation.atStoreTime("storeNow")<
   { year: string; storeNow: number },
@@ -346,9 +321,8 @@ export const annualReportState = userReadOperation.atStoreTime("storeNow")<
   return read.tagged && distributable?.distributable === 1 ? "eligible" : "ineligible";
 });
 
-// POST /api/v1/annual_reports/:id/generate (AnnualReportsController#generate and AnnualReport#generate): for the
-// campaign year without a report, the report written in this operation when every cap holds; nothing otherwise.
-// Eligibility is not checked, as Mastodon's. The answer is 200 {} either way, so it carries nothing.
+// AnnualReport#generate: for the campaign year without a report, written in this operation when every cap holds.
+// Eligibility is not checked, as Mastodon's. The answer is 200 {} either way.
 export const generateAnnualReport = userWriteOperation.atStoreTime("storeNow")<
   { year: string; storeNow: number },
   void
@@ -370,8 +344,7 @@ export const generateAnnualReport = userWriteOperation.atStoreTime("storeNow")<
 
 // ---- Presentation
 
-// REST::AnnualReportSerializer: `data` of schema 2 in Mastodon's key order, `share_url` null (no share page, MD-9),
-// `account_id` the owner's id.
+// REST::AnnualReportSerializer: schema 2 in Mastodon's key order, `share_url` null (no share page, MD-9).
 type AnnualReport = {
   year: number;
   data: AnnualReportData;
@@ -387,11 +360,9 @@ type AnnualReportData = {
   top_hashtags: { name: string; count: number }[];
 };
 
-// REST::AnnualReportsSerializer.
 export type AnnualReports = { annual_reports: AnnualReport[]; accounts: Account[]; statuses: Status[] };
 
-// A report row as stored (migration 0093's CHECKs bound each column: the counts are safe integers, the archetype one
-// of five words) with its name as the hex of its bytes.
+// Each column bounded by migration 0093's CHECKs; the name as the hex of its bytes.
 type ReportRow = {
   year: number;
   archetype: AnnualReportArchetype;
@@ -402,12 +373,11 @@ type ReportRow = {
   top_hashtag_uses: number | null;
 };
 
-// The JSON of an empty answer: each list's items are counted with a separator, one more than they take.
+// Each list's items are counted with a separator, one more than they take.
 const FRAME_BYTES = jsonBytes({ annual_reports: [], accounts: [], statuses: [] } satisfies AnnualReports);
 
-// The reports, the owner's account when any is listed (AnnualReportsPresenter#accounts), and the top statuses the
-// owner may view (R3, VIS-12: one deleted, withdrawn or not the owner's to see leaves by_reblogs null), newest first,
-// each admitted whole within what STATUS_ANSWER_BYTES leaves (RES-3). No continuation: Mastodon has none.
+// Top statuses the owner may view (R3, VIS-12: one not viewable leaves by_reblogs null), newest first, each admitted
+// whole within STATUS_ANSWER_BYTES (RES-3). No continuation: Mastodon has none.
 function presentReports(
   db: Db,
   rows: readonly ReportRow[],
@@ -457,13 +427,13 @@ function presentReports(
   return { annual_reports: reports, accounts: accounts.items, statuses: statuses.items };
 }
 
-// GET /api/v1/annual_reports: the owner's pending reports (GeneratedAnnualReport.pending), at most REPORTS_LISTED.
+// GeneratedAnnualReport.pending, at most REPORTS_LISTED.
 export const annualReports = userReadOperation<{ present: PresentInput }, AnnualReports>(
   (db, { present }, _v, context) =>
     presentReports(db, db.all<ReportRow>(PENDING_REPORTS_SQL, context.accountId), context, present),
 );
 
-// GET /api/v1/annual_reports/:id: the owner's report of the year, read or not; null for none (Record not found).
+// Read or not; null for none (Record not found).
 export const annualReport = userReadOperation<{ year: string; present: PresentInput }, AnnualReports | null>(
   (db, { year: requested, present }, _viewer, context) => {
     const year = reportYear(requested);
@@ -472,7 +442,7 @@ export const annualReport = userReadOperation<{ year: string; present: PresentIn
   },
 );
 
-// POST /api/v1/annual_reports/:id/read: the owner's report marked read at the Store's time; false for none.
+// False for none.
 export const markAnnualReportRead = userWriteOperation.atStoreTime("storeNow")<
   { year: string; storeNow: number },
   boolean
