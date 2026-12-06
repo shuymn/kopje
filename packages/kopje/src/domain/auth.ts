@@ -6,13 +6,10 @@ import { adminAccountId, adminAccountIdOnce } from "./admin-authority";
 import type { ViewerContext } from "./audience";
 import { mediaDeleteOperation, readOperation, sessionOperation, writeOperation } from "./operation";
 
-// Token validation for API requests, in the same RPC as the operation. A protected
-// operation takes the request's credential and checks it in the transaction that runs the operation, so a token
-// revoked, or an account suspended, before the operation commits cannot act. The Worker's access middleware only
-// reads the bearer token and declares the route's scope.
+// AUTH-1: a credential is checked in the transaction that runs the operation, so a token revoked or an account
+// suspended before the commit cannot act.
 
-// The caller of an API request. accountId is null for an app token (client_credentials). now is the request time
-// (the credential's), which time-bound state such as a mute's expiry is judged at.
+// now: the request time, at which time-bound state such as a mute's expiry is judged.
 export type Viewer = {
   tokenHash: string;
   scopes: string[];
@@ -23,11 +20,8 @@ export type Viewer = {
 
 export type UserViewer = Viewer & { accountId: string };
 
-// What a request presents: the sha256 of its bearer token, the scope its route requires (any one of them if several;
-// null: any valid token, app tokens included), and the request time.
 export type Credential = { tokenHash: string; scope: RequiredScope | null; now: number };
 
-// A route that requires a scope also requires a user.
 export type UserCredential = Credential & { scope: RequiredScope };
 
 export type AuthFailure =
@@ -35,28 +29,20 @@ export type AuthFailure =
   | { status: "suspended" }
   | { status: "insufficient_scope" }
   | { status: "user_required" }
-  // The admin gate's refusal (adminGate): the caller of an admin route is not the OAuth admin. Mastodon's 403
-  // "Forbidden" (Admin::PermissionsConcern).
+  // Mastodon's 403 "Forbidden" (Admin::PermissionsConcern).
   | { status: "admin_forbidden" }
-  // An admin operation's refusal (adminReadOperation): Kopje does not grant the OAuth admin the route's permission.
   // Mastodon's 403 "This action is not allowed".
   | { status: "forbidden" };
 
 export type Authorized<O> = AuthFailure | { status: "ok"; value: O };
 
-// The credential epoch: whether the credential `t` (an oauth_tokens row: an access token, a code or a web session) was
-// issued in its account's current epoch, local_accounts.credential_epoch, read by key. Every insert stamps the
-// account's epoch (CREDENTIAL_EPOCH_SQL) and a suspension increments it, in their transactions, so every credential
-// issued before a suspension is refused from its commit on, also after an unsuspension (which keeps the epoch), with no
-// clock involved, while the tokens job deletes them in rounds (domain/suspension.ts). An app token has no account and
-// no epoch.
+// A suspension increments local_accounts.credential_epoch, so every credential issued before it is refused from its
+// commit on, also after an unsuspension.
 export function currentCredentialSql(t: string): string {
   return `NOT EXISTS (SELECT 1 FROM main.local_accounts fl WHERE fl.account_id = ${t}.account_id
 		AND fl.credential_epoch <> ${t}.epoch)`;
 }
 
-// The epoch a credential of the account bound to `?` is stamped with when it is inserted: its current one, 0 for an
-// app token.
 export const CREDENTIAL_EPOCH_SQL =
   "coalesce((SELECT credential_epoch FROM main.local_accounts WHERE account_id = ?), 0)";
 
@@ -71,9 +57,7 @@ type TokenRow = {
   stale: number;
 };
 
-// One indexed lookup by the token's sha256, then its client and account by key, the join order pinned so stale
-// statistics cannot pick a scan of either (RES-7). The row is read whatever its expiry and epoch, as Doorkeeper 5.9.9
-// finds expired and revoked rows by value.
+// Join order pinned (RES-7). Read whatever its expiry and epoch, as Doorkeeper 5.9.9 finds expired and revoked rows.
 function tokenRow(db: Db, tokenHash: string): TokenRow | undefined {
   return db.first<TokenRow>(
     `SELECT t.scopes, t.account_id, t.expires_at, c.id AS client_id, c.name, c.website, l.suspended_at,
@@ -86,8 +70,6 @@ function tokenRow(db: Db, tokenHash: string): TokenRow | undefined {
   );
 }
 
-// Doorkeeper's checks of a held row whose owner has been judged: an expired row and one of an earlier epoch
-// (currentCredentialSql) are invalid; then the route's scope.
 function validToken(row: TokenRow, credential: Credential): AuthFailure | { status: "ok"; viewer: Viewer } {
   if (row.expires_at !== null && row.expires_at <= new Date(credential.now).toISOString()) {
     return { status: "unauthenticated" };
@@ -116,9 +98,7 @@ function validToken(row: TokenRow, credential: Credential): AuthFailure | { stat
   };
 }
 
-// AUTH-1's order, as Mastodon's Api::BaseController#require_not_suspended! runs before Doorkeeper's checks of the row
-// it finds: a row the Store holds whose owner is suspended is refused as suspended, expired or of an earlier epoch
-// alike; then validToken. A deleted row is no credential.
+// AUTH-1's order, as Mastodon's require_not_suspended! runs before Doorkeeper's checks of the row it finds.
 export function authorize(db: Db, credential: Credential): AuthFailure | { status: "ok"; viewer: Viewer } {
   const row = tokenRow(db, credential.tokenHash);
   if (row === undefined) {
@@ -133,7 +113,6 @@ export function authorize(db: Db, credential: Credential): AuthFailure | { statu
 export type UserContext = ViewerContext & { readonly accountId: string };
 
 // The only place a ViewerContext is made: the viewer a credential names (or none), judged at its request time, another
-// account seen by the OAuth admin (viewerOf), or the anonymous viewer of the public page reads (domain/web-pages/).
 export function contextOf<A extends string | null>(
   accountId: A,
   now: number,
@@ -141,8 +120,7 @@ export function contextOf<A extends string | null>(
   return { accountId, now: new Date(now).toISOString() };
 }
 
-// The tokens of one account's streaming sockets (domain/streaming.ts), checked in the transaction that makes a message
-// (R33, VIS-26): the scopes of each token still valid and still the account's, and the account's context when any is.
+// R33, VIS-26.
 export function authorizeStream(
   db: Db,
   accountId: string,
@@ -169,14 +147,11 @@ function asUser<I extends { credential: UserCredential }, O>(run: UserRun<I, O>)
     if (auth.status !== "ok") {
       return auth;
     }
-    // authorize() refuses a token without an account when a scope is required.
     const viewer = auth.viewer as UserViewer;
     return { status: "ok", value: run(db, input, viewer, contextOf(viewer.accountId, viewer.now)) };
   };
 }
 
-// `.atStoreTime(field)` declares one that also takes the Store's own time in `field` (operation.ts), the credential
-// still judged at its request time.
 function guarded(declare: Declare) {
   const operation = <I, O>(
     run: UserRun<I & { credential: UserCredential }, O>,
@@ -191,15 +166,13 @@ function guarded(declare: Declare) {
   return Object.assign(operation, { atStoreTime });
 }
 
-// Operations of a signed-in user, under the scope of the route.
 export const userReadOperation = guarded(readOperation);
 export const userWriteOperation = guarded(writeOperation);
 // Web Push registration: still served while the Store is readonly, as sign-ins are.
 export const userSessionOperation = guarded(sessionOperation);
 export const userMediaDeleteOperation = guarded(mediaDeleteOperation);
 
-// Operations of a route that declares no scope but serves only a user (Mastodon's require_user! without
-// doorkeeper_authorize!): any valid token of a user, whatever its scopes; an app token answers user_required.
+// Mastodon's require_user! without doorkeeper_authorize!: any valid user token; an app token answers user_required.
 export function tokenUserReadOperation<I, O>(
   run: (db: Db, input: I, viewer: UserViewer, context: UserContext) => O,
 ): StoreOperation<I & { credential: Credential }, Authorized<O>> {
@@ -216,8 +189,7 @@ export function tokenUserReadOperation<I, O>(
   });
 }
 
-// Checks a credential without doing anything else: lets the Worker answer an authentication failure before a
-// request error it found on its own, as Mastodon does.
+// Lets the Worker answer an authentication failure before a request error it found, as Mastodon does.
 export const checkCredential = readOperation<Credential, Authorized<Viewer>>((db, credential) => {
   const auth = authorize(db, credential);
   return auth.status === "ok" ? { status: "ok", value: auth.viewer } : auth;
@@ -225,20 +197,14 @@ export const checkCredential = readOperation<Credential, Authorized<Viewer>>((db
 
 export type Suspended = { status: "suspended" };
 
-// The answer of an operation of an anonymous route (mastodon/access.ts) that judges the token's owner.
 export type Judged<O> = Suspended | { status: "ok"; value: O };
 
-// AUTH-2's anonymous routes, as Mastodon's Api::BaseController#require_not_suspended! on a route that needs no token:
-// a token sent whose row the Store holds and whose owner is suspended is refused, expired or of an earlier epoch alike
-// (authorize's order, AUTH-1); any other token, an unknown, expired or app token included, changes nothing. An
-// operation that can write calls it first, in the transaction of its writes.
+// AUTH-2, as Mastodon's require_not_suspended! on a route that needs no token. An operation that can write calls it
+// first, in the transaction of its writes.
 export function refuseSuspended(db: Db, credential: Credential | null): Suspended | null {
   return credential !== null && authorize(db, credential).status === "suspended" ? { status: "suspended" } : null;
 }
 
-// An anonymous route's read in its operation: the suspended owner's refusal, else what `read` reads for the account of
-// the token sent (null: none, an app token, or one authorize does not accept), run after the judgment in the same
-// transaction.
 export function unlessSuspended<O>(
   db: Db,
   credential: Credential | null,
@@ -254,14 +220,12 @@ export function unlessSuspended<O>(
   return { status: "ok", value: read(auth.status === "ok" ? auth.viewer.accountId : null) };
 }
 
-// The judgment of an anonymous route's answer that no operation judged (the access middleware's after-check).
 export const checkNotSuspended = readOperation<Credential, Suspended | { status: "ok" }>(
   (db, credential) => refuseSuspended(db, credential) ?? { status: "ok" },
 );
 
 type OptionalUserInput = { credential: Credential | null; now: number };
 
-// The credential checked as a route whose token is optional judges it, then `run` with the viewer it names.
 function asOptionalUser<I extends OptionalUserInput, O>(run: (db: Db, input: I, context: ViewerContext) => O) {
   return (db: Db, input: I): Authorized<O> => {
     if (input.credential === null) {
@@ -279,10 +243,7 @@ function asOptionalUser<I extends OptionalUserInput, O>(run: (db: Db, input: I, 
   };
 }
 
-// Operations of a route whose token is optional (Mastodon's authorize_if_got_token!): no credential reads as an
-// anonymous viewer; a credential must be valid and cover the route's scope (if it declares one), and an app token (no
-// user) is anonymous. The context's time is the credential's request time, or the request time the input carries
-// when there is no credential. `.atStoreTime(field)` declares one that also takes the Store's own time in `field`.
+// Mastodon's authorize_if_got_token!: an app token is anonymous.
 export function optionalUserReadOperation<I, O>(
   run: (db: Db, input: I, context: ViewerContext) => O,
 ): StoreOperation<I & OptionalUserInput, Authorized<O>> {
@@ -309,10 +270,7 @@ export const ADMIN_PERMISSION = {
 
 export type AdminPermission = (typeof ADMIN_PERMISSION)[keyof typeof ADMIN_PERMISSION];
 
-// The permissions of the OAuth admin's role: the bits of the route groups Kopje serves. A group's bit is set only
-// once the whole group is served; until then its routes refuse the admin as they refuse everyone. Served: reports
-// (manage_reports), accounts (manage_users, with local and remote suspension), domain blocks and allows
-// (manage_federation) and the dashboard's metrics (view_dashboard, domain/admin-measures.ts): 1080.
+// A group's bit is set only once the whole group is served.
 export const ADMIN_PERMISSIONS: number =
   ADMIN_PERMISSION.manageReports |
   ADMIN_PERMISSION.manageUsers |
@@ -332,8 +290,7 @@ export type Role = {
   collection_limit: number;
 };
 
-// The OAuth admin's role: Mastodon's Owner (id 3 on a default install, db/seeds/03_roles.rb), with exactly the
-// permissions Kopje serves. Not `administrator` (bit 1), which implies every permission (UserRole#can?).
+// Mastodon's Owner (id 3, db/seeds/03_roles.rb), not `administrator` (bit 1), which implies every permission.
 export const OWNER_ROLE: Role = {
   id: "3",
   name: "Owner",
@@ -353,37 +310,24 @@ export const EVERYONE_ROLE: Role = {
   collection_limit: COLLECTION_LIMIT,
 };
 
-// The role a local account's credential account presents: Owner for the OAuth admin, read in the transaction that
-// presents it through the operation's one lookup (adminAccountIdOnce, which its `roles` shares), and the everyone role
-// for every other one.
 export function localRole(db: Db, accountId: string): Role {
   return accountId === adminAccountIdOnce(db) ? OWNER_ROLE : EVERYONE_ROLE;
 }
 
-// The OAuth admin acting through an admin route: its account, the client it acts through, the request time, and the
-// admin as a viewer at that time.
 export type Admin = { accountId: string; clientId: string; now: number; context: UserContext };
 
-// R32's capture (streaming.ts streamDelete): an account listening on a list stream as a viewer at the time of the
-// delete, for its lists' reads positioned at the deleted status.
+// R32.
 export function listenerContext(accountId: string, now: number): UserContext {
   return contextOf(accountId, now);
 }
 
-// R37: another account as a viewer at the admin's request time, for what the admin is shown only while that account
-// may still see it (the statuses a report names, as its reporter sees them: domain/reports.ts).
+// R37.
 export function viewerOf(admin: Admin, accountId: string): UserContext {
   return contextOf(accountId, admin.now);
 }
 
-// The admin gate (VIS-29), in the order of Mastodon's admin controllers: Api::BaseController#require_not_suspended!,
-// then Admin::PermissionsConcern#require_moderator_or_admin_permissions (403 "Forbidden" unless the caller's role
-// has a moderation, administration or devops permission), then authorize_if_got_token!. Doorkeeper finds a held row
-// whatever its expiry, so its owner is judged first: no credential or no row the Store holds is nobody
-// (admin_forbidden); a suspended owner is refused as suspended; an owner other than the OAuth admin (adminAccountId,
-// read here, so tokens follow the current match), an app token's included, is admin_forbidden; then the OAuth admin's
-// token is judged as authorize judges it (validToken). A deleted row of the OAuth admin is nobody's, where Mastodon
-// still finds a revoked one (docs/mastodon-deviations.md, MD-2).
+// The admin gate (VIS-29), in the order of Mastodon's admin controllers. A deleted row of the OAuth admin is nobody's,
+// where Mastodon still finds a revoked one (MD-2).
 function adminGate(db: Db, credential: UserCredential | null): AuthFailure | { status: "ok"; viewer: UserViewer } {
   const row = credential === null ? undefined : tokenRow(db, credential.tokenHash);
   if (credential === null || row === undefined) {
@@ -396,21 +340,15 @@ function adminGate(db: Db, credential: UserCredential | null): AuthFailure | { s
     return { status: "admin_forbidden" };
   }
   const auth = validToken(row, credential);
-  // The row has an account, so validToken cannot answer user_required.
   return auth.status === "ok" ? { status: "ok", viewer: auth.viewer as UserViewer } : auth;
 }
 
-// The admin gate alone: lets the Worker answer a refusal before an answer an admin handler gives without its
-// operation (mastodon/context.ts checkAdminCredential).
 export const checkAdminCredential = readOperation<UserCredential, Authorized<true>>((db, credential) => {
   const gate = adminGate(db, credential);
   return gate.status === "ok" ? { status: "ok", value: true } : gate;
 });
 
-// Operations of the Mastodon admin API (R37, VIS-29): the admin gate, then, in the same transaction, `granted` must
-// hold the route's permission, else `forbidden`, as Mastodon's policies refuse a role without the permission.
-// `granted` is ADMIN_PERMISSIONS outside tests. `.atStoreTime(field)` declares one that also takes the Store's own
-// time in `field` (operation.ts), the credential still judged at its request time.
+// R37, VIS-29.
 export function adminGuarded(declare: Declare, granted: number) {
   const asAdmin =
     <I, O>(
