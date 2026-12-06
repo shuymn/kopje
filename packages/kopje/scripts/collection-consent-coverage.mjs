@@ -1,8 +1,7 @@
-// The drift record of spec/collection-consent/ (coverage.json): the Kopje source files and functions the TLA+
-// specification describes, with the commit at which it was last confirmed to describe them and each file's git blob at
-// that commit. test-node/collection-consent-coverage.test.ts fails, naming the file, once a covered file's blob differs
-// from the record. A change of a covered file then needs a re-look: rerun the specification and the replay, change the
-// specification first, on its own, if the behaviour changed, then move the record forward:
+// The drift record of spec/collection-consent/ (coverage.json): the source files and functions the TLA+ specification
+// describes, with the commit at which it was last confirmed to describe them and each file's git blob there.
+// test-node/collection-consent-coverage.test.ts fails once a covered file's blob differs. Then rerun the specification
+// and the replay, change the specification first, on its own, if the behaviour changed, and move the record forward:
 //
 //   node scripts/collection-consent-coverage.mjs forward
 //       runs both checks, requires each fixture's replay test to have run and passed, then records HEAD and the files'
@@ -37,7 +36,6 @@ export function readRecord() {
 }
 
 /**
- * The git blob id of a file in the working tree, or null when there is none.
  * @param {string} path relative to packages/kopje
  */
 export function blobOf(path) {

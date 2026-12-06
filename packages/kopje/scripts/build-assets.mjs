@@ -1,21 +1,14 @@
-// Publishes the web assets under fingerprinted names: the stylesheet minified from src/web/kopje.css and the L1 script
-// bundle built from src/client/main.ts are written to public/assets/kopje.<hash>.css and kopje.<hash>.js, where <hash>
-// is the first 10 hex characters of the SHA-256 of the bytes, and src/web/asset-versions.ts names those paths for the
-// pages. public/_headers serves both as immutable.
-//
-// public/assets keeps, of each kind, the current file and the one the latest completed release linked, so a page
-// cached before a deploy, or a rollback, still finds its files. That release is the nearest kopje-v* tag reachable
-// from HEAD, leaving out the release being built (releasedAssets); its files are the paths in its tree's
-// asset-versions.ts, or the kind's legacy path for a release before the kind was fingerprinted (/assets/kopje.css
-// for the stylesheet; no script before the bundle). Every other file of the kinds is deleted.
+// Publishes the stylesheet (src/web/kopje.css, minified) and the L1 bundle (src/client/main.ts) as
+// public/assets/kopje.<hash>.{css,js}, <hash> the first 10 hex characters of the bytes' SHA-256, and names them in
+// src/web/asset-versions.ts. public/assets keeps, of each kind, the current file and the one the latest completed
+// release (the nearest kopje-v* tag but the one being built) linked, so a page cached before a deploy, or a rollback,
+// still finds its files; every other file of the kinds is deleted.
 //
 //   node scripts/build-assets.mjs          writes the files (pnpm build runs it first)
 //   node scripts/build-assets.mjs --check  writes nothing and fails when the files differ from what it would write
-//                                          (prepack, test-node/stylesheet.test.ts and test-node/client-assets.test.ts)
 //
-// Without git history or release tags (a shallow clone), the release cannot be read: the build refuses, and --check
-// trusts the PREVIOUS_* paths as recorded, with a warning, unless KOPJE_ASSETS_REQUIRE_TAGS=1 makes it refuse too (the
-// CI job that packs the package and the release workflow check out the whole history).
+// Without git history or release tags (a shallow clone), the build refuses, and --check trusts the PREVIOUS_* paths as
+// recorded, with a warning, unless KOPJE_ASSETS_REQUIRE_TAGS=1 makes it refuse too.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -184,7 +177,6 @@ function field(text, name) {
   return match === null ? undefined : (match[1] ?? match[2] ?? null);
 }
 
-// The paths a versions module records, by kind: { current: { stylesheet, script }, previous: { … } }.
 /**
  * @param {string} text
  * @returns {{ current: Paths, previous: Paths }}
@@ -339,7 +331,6 @@ function releasedBytes(root, released, path) {
   return git(root, ["show", `${released.tag}:${released.prefix}${ASSETS}/${name}`], "buffer");
 }
 
-// The current bytes and fingerprinted path of each kind.
 /**
  * @param {string} [root]
  * @returns {Record<Kind, { bytes: Buffer, path: string }>}

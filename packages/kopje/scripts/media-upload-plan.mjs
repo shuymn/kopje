@@ -1,4 +1,4 @@
-// The checks of spec/media-upload/, the TLA+ specification of a video or audio upload's lifecycle (#1828 PR4), as one
+// The checks of spec/media-upload/, the TLA+ specification of a video or audio upload's lifecycle, as one
 // plan: test-node/media-upload-spec/ runs it under tla-ts. spec/media-upload/checks.json holds each check's expected
 // outcome; this module gives each check the root module and the configuration a checker reads.
 //
@@ -85,7 +85,6 @@ function goalConfig(goal) {
 }
 
 /**
- * Every check of the plan, in the order they run.
  * @param {Plan} plan
  * @returns {Check[]}
  */
