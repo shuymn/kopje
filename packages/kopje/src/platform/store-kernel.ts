@@ -16,23 +16,13 @@ import {
 export type Migration = {
   readonly name: string;
   readonly sql: string;
-  // 'unchanged': a reviewed claim that the file leaves every reference and every referenced key of the Store as it was,
-  // so the whole-Store check after it can be skipped. The Store enforces foreign keys immediately (no migration may
-  // defer them or turn them off: no PRAGMA, no DEFERRABLE), so each statement that writes rows is checked as it runs
-  // and cannot leave a violation behind. That holds because every reference's column has its parent key's declared
-  // type (test/migration-lint.test.ts, "the references of the schema a declared file runs on"): with different
-  // types, an INSERT OR REPLACE can delete a parent that a child still matches by affinity, and only the whole-Store
-  // check finds the orphan. What the check would still find is a reference that went stale without a row
-  // being written: a table created, dropped, rebuilt or renamed under existing references, a reference added over
-  // existing rows, or a key a reference names removed or replaced. A declared file does none of those, except work
-  // tables: a table it creates with no REFERENCES, that no migration names after REFERENCES (so no row refers to it,
-  // and dropping it, which deletes its rows, cascades nothing), and that it drops before it ends, so the schema after
-  // the file holds no trace of it; and an index that is not UNIQUE (no reference can name it) dropped and created again
-  // exactly as it was. test/migration-lint.test.ts holds a declared file to these statements, in a narrow dialect (a
-  // guard against an author's mistake, not a proof against a hostile file: migrations are written and reviewed here),
-  // and applies it to a populated Store, comparing the schema before and after it: no reference names a work table,
-  // none is left, and every index is as it was. Not checksummed. Without it, the upgrade checks every reference in the
-  // Store.
+  // 'unchanged': a reviewed claim that the file leaves every reference and referenced key as it was, so the whole-Store
+  // foreign-key check after it is skipped. Foreign keys are immediate (no migration may defer or disable them), so
+  // only a reference that goes stale without a row written would escape: a table created, dropped, rebuilt or renamed
+  // under references, a reference added over existing rows, or a referenced key removed or replaced. A declared file
+  // does none of these, except work tables (no REFERENCES to or from them, dropped before the file ends) and a
+  // non-UNIQUE index dropped and created again exactly. test/migration-lint.test.ts holds a declared file to this (a
+  // guard against mistakes, not hostile files). Not checksummed.
   readonly foreignKeys?: "unchanged";
 };
 
@@ -40,11 +30,10 @@ export type Migration = {
 //   read    : reads only
 //   session : login and Web Push registration writes, which readonly still lets through
 //   write   : any other write
-//   media-delete : a write that dooms or deletes media or picks R2 objects to delete (delete_media, the sweep and
-//             reconciliation, an upload's cleanup): a write that is also refused while the media rebuild's lease is live
-//   media-rebuild : the writes of the media rebuild only (domain/media-rebuild.ts): the instance's transformation
-//             counter and the meta of the rows it rebuilds. The operator gate (store-flags.ts admitFlags) lets them
-//             through in readonly maintenance and while a verified import is unpublished; nothing else does
+//   media-delete : a write that dooms or deletes media or picks R2 objects to delete, also refused while the media
+//             rebuild's lease is live
+//   media-rebuild : the media rebuild's writes only, which the operator gate (store-flags.ts admitFlags) lets through
+//             in readonly maintenance and while a verified import is unpublished
 export type OperationKind = "read" | "session" | "write" | "media-delete" | "media-rebuild";
 
 // What a held or upgrading Store whose schema is current admits: reads and sessions, and no write, the media rebuild
@@ -58,11 +47,10 @@ const READONLY_ADMITS: Record<OperationKind, boolean> = {
   "media-rebuild": false,
 };
 
-// One domain operation = one RPC = one transactionSync. It runs synchronously over the Store's SQLite and must not
-// do external I/O. Timestamps come from the caller (Date.now() does not advance inside one DO request), except the
-// Store's own time (clock); local IDs are minted in the Store, inside the operation (domain/ids.ts allocateLocalId).
-// savepoint is a nested transactionSync of the same storage (a named savepoint inside the operation's transaction),
-// absent where the caller has none.
+// One domain operation = one RPC = one transactionSync, synchronous over the Store's SQLite, with no external I/O.
+// Timestamps come from the caller (Date.now() does not advance inside one DO request), except the Store's own time
+// (clock); local IDs are minted inside the operation. savepoint is a named savepoint inside the operation's
+// transaction, absent where the caller has none.
 export type StoreOperation<I, O> = {
   readonly kind: OperationKind;
   // The input field that takes the Store's own time (TimedOperation), absent when the caller's time is enough.
@@ -438,9 +426,8 @@ export class StoreKernel {
     return { ok: true, done: schema.status === "current" && upgrading === null };
   }
 
-  // Rescue RPC: the last good document saved under this key (domain/snapshot.ts), or null. It reads kopje_state
-  // directly, which exists whatever the schema state, so it works for any caller build and while the Store refuses
-  // domain operations.
+  // Rescue RPC: the last good document saved under this key, or null. kopje_state exists whatever the schema state, so
+  // it works for any caller build and while the Store refuses domain operations.
   readSnapshot(key: string): RescuedSnapshot | null {
     if (!isSnapshotKey(key)) {
       return null;
@@ -488,15 +475,10 @@ export class StoreKernel {
     this.#ctx.abort("restoring PITR bookmark");
   }
 
-  // Runs one step of the upgrade, in an alarm invocation of its own (docs/upgrade.md, "What happens on deploy"): the
-  // bookmark; one pending file; one table's foreign-key check; or the finish, which deletes the marker. Only the alarm
-  // calls it, and the platform runs one alarm handler at a time per object, so two steps never run at once. A step's
-  // writes, its progress in the marker and the next wake-up commit together (its transaction, then the alarm write with
-  // no yield between), so a lost invocation loses all of them or none, and the next one runs the lost step again. A
-  // counted step (a file or a table) is first reserved in the marker and the reservation flushed, with a recovery
-  // wake-up; the step lost UPGRADE_STEP_ATTEMPTS times holds the Store. A failure in a step holds the Store; when the hold
-  // cannot be read back the error is thrown, so that the platform delivers the alarm again. The state is read from
-  // storage, never from this isolate's cache, so a delivery after a failure judges what is stored.
+  // One step of the upgrade, in an alarm invocation of its own (docs/upgrade.md, "What happens on deploy"). The platform
+  // runs one alarm handler at a time per object, so steps never overlap. A step's writes, its progress in the marker and
+  // the next wake-up commit together (no yield between), so a lost invocation loses all of them or none. The state is
+  // read from storage, never this isolate's cache, so a delivery after a failure judges what is stored.
   async upgrade(): Promise<UpgradeResult> {
     const expected = await this.#expectedMigrations();
     this.#state = undefined;
@@ -777,11 +759,9 @@ export class StoreKernel {
     }
   }
 
-  // Records the hold of a failed step (OPS-3), then reads the state back. A hold read back is answered and schedules
-  // nothing more (the alarm is deleted). A finish the step committed before its error is answered as done. Otherwise
-  // this isolate forgets its state, keeps a wake-up in the slot (the recovery one when the slot is empty), and throws,
-  // so that the platform delivers the alarm again and that delivery judges what is stored: the hold, or the step to
-  // run again.
+  // Records the hold of a failed step (OPS-3) and reads the state back. Unless a hold or a committed finish is read
+  // back, this isolate forgets its state, keeps a wake-up in the slot and throws, so the platform delivers the alarm
+  // again.
   async #fail(
     expected: ExpectedMigration[],
     bookmark: string | null,

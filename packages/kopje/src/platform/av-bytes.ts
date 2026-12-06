@@ -1,54 +1,20 @@
-// Byte-level checks of video and audio (#1828; MEDIA-3, MEDIA-4, RES-2):
-//   - sniffAvUpload: the provisional kind of an upload from its signature (design 4.7 step 2), never from the client's
-//     Content-Type or file name. The verified output corrects it.
-//   - avVerifier, verifyMp4, verifyMp3: the media processor's output, read once as a stream. Every container field is
-//     fixed, bounded or derived from the tables and checked, so a file is published only as the shipped image writes
-//     it. Written apart from the container's own code (container/server/mp4strip.go): only an independent walker found
-//     what ffmpeg leaves behind.
-//   - verifyStill: the processor's PNG still.
+// Byte-level checks of video and audio (MEDIA-3, MEDIA-4, RES-2): sniffAvUpload gives an upload's provisional kind
+// from its signature, never from the client's Content-Type or file name; avVerifier (verifyMp4, verifyMp3) reads the
+// media processor's output once as a stream, every container field fixed, bounded or derived, so a file is published
+// only as the shipped image writes it at ffmpeg n9.0.2; verifyStill checks its PNG still. Written apart from the
+// container's own code (container/server/mp4strip.go): only an independent walker found what ffmpeg leaves behind.
 //
-// The verifier is a TransformStream that passes the bytes through unchanged and settles `verdict` at the end of the
-// stream, or errors the stream at the first refusal, so a caller can tee the same bytes into an R2 multipart upload and
-// complete it only after an accepting verdict. Memory is bounded: an MP4's moov (at most MOOV_LIMIT bytes, before the
-// mdat, as +faststart writes it), the tables derived from it, the first MP3 frame and a few header bytes; the rest is
-// walked as it passes. Work is linear: sample payloads are skipped by their lengths, only NAL headers and MP3 frame
-// headers are read, and the SHA-256 runs in the same pass.
-//
-// MP4 (the shipped image's H.264/AAC output, design 4.10, as the image writes it at ffmpeg n9.0.2):
-//   top level  ftyp, moov, one empty 8-byte free, mdat, nothing after.
-//   moov       mvhd, one avc1 video track and at most one mp4a track. trak: tkhd, edts/elst, mdia/{mdhd, hdlr,
-//              minf/{vmhd|smhd, dinf/dref, stbl}}. stbl: stsd, stts, stss, ctts, stsc, stsz, stco|co64, and on the
-//              audio track only sgpd/sbgp of type roll.
-//   fields     mvhd version 0, times 0, timescale 1000, rate 1, volume 1, identity matrix; tkhd flags 3, times 0,
-//              layer 0, alternate group 0 (video) or 1 (audio) and volume 0 or 1 as the muxer writes them per kind,
-//              identity matrix, the SPS's dimensions; mdhd times 0, language und; hdlr VideoHandler/SoundHandler; one
-//              self-contained url; avc1 with avcC, colr (nclx BT.709 limited range) and pasp 1:1 and nothing else, no
-//              compressor name; avcC High, level <= 4.2, one SPS and one PPS, both parsed to their trailing bits; mp4a
-//              stereo 16-bit 44.1 or 48 kHz with an esds whose descriptors are fixed but for the bitrates, the average
-//              derived from the track (as the muxer computes it) and the maximum the larger of a ladder's audio rate
-//              and that average.
-//   durations  each track's stts sums to its mdhd duration; one media edit (after at most one empty edit) inside the
-//              track's composition span, starting at video's first composition time (at most REORDER_FRAMES of its
-//              longest sample duration) and after at most one AAC frame of audio priming; tkhd = the edit list's total (or one tick more, rounding); mvhd = the longest tkhd;
-//              mvhd, every tkhd and every track's presented samples (mdhd less the media edit's media time) within
-//              VIDEO_DURATION_LIMIT.
-//   tables     equal sample counts; at most VIDEO_SAMPLE_LIMIT video samples; chunk offsets inside the mdat, the
-//              samples tiling it exactly; frame rate and geometry within the caps of the ladder's rung for the longest
-//              track's media edit (OUTPUT_LADDER, with RUNG_SLACK_MS).
-//   payload    each video sample is length-prefixed NAL units of types 1 and 5 filling it. AAC and MP3 frame data are
-//              not parsed (design section 6, residual 1).
-// MP3: no ID3v2, ID3v1, APE, Lyrics3 or VBRI; a first Xing/Info frame whose LAME fields are fixed or derived (its frame
-// and byte counts, the TOC as the muxer computes it, the music length and both CRCs; the delay 576 and a padding under
-// two frames), with the encoder string exactly "Lavf"; then MPEG-1 or MPEG-2 Layer III frames of the Xing frame's
-// version and sample rate and of one channel mode (the Xing frame's is stereo for stereo or joint stereo frames, mono
-// for mono) ending at EOF, whose samples less that delay and padding are at most AUDIO_DURATION_LIMIT.
+// avVerifier passes the bytes through and settles `verdict` at the end, or errors the stream at the first refusal, so a
+// caller can tee them into an R2 multipart upload and complete it only on acceptance. It holds at most the moov
+// (MOOV_LIMIT, before the mdat as +faststart writes it), its tables, the first MP3 frame and a few header bytes, and
+// its work is linear. AAC and MP3 frame data are not parsed.
 
 import { toHex } from "./hex";
 import { ascii, MALFORMED, retainedMetadata, walkPng } from "./image-bytes";
 
 const MIB = 1024 * 1024;
 
-// Output limits (design 4.11). AV_OUTPUT_LIMIT stays below the backup's MAX_MEDIA_BYTES (test/av-bytes.test.ts).
+// AV_OUTPUT_LIMIT stays below the backup's MAX_MEDIA_BYTES (a test pins it).
 export const AV_OUTPUT_LIMIT = 63 * MIB;
 export const STILL_OUTPUT_LIMIT = 2 * MIB;
 export const MOOV_LIMIT = 4 * MIB;
@@ -57,23 +23,18 @@ export const VIDEO_DURATION_LIMIT = 600;
 export const AUDIO_DURATION_LIMIT = 20 * 60;
 // Mastodon 4.7.5's frame limit (app/models/media_attachment.rb), which the encoder also caps.
 export const VIDEO_SAMPLE_LIMIT = 36_000;
-// An AAC track's priming: at most one frame (#1828 A7).
+// An AAC track's priming: at most one frame.
 const AAC_PRIMING_LIMIT = 2048;
-// A bound on an AAC track's packets, for the work and memory of its tables, not a claim about its cadence: the muxer
-// takes sample durations from packet timestamps, which may drift under the encoder's 1024 samples a frame, so the
-// presented time decides the duration. VIDEO_DURATION_LIMIT at 48 kHz in packets as short as 960 samples, and 3 more
-// (the priming's two frames and one split by rounding).
+// Bounds the work and memory of an AAC track's tables, not its cadence (the presented time decides the duration):
+// VIDEO_DURATION_LIMIT at 48 kHz in packets as short as 960 samples, and 3 more.
 export const AUDIO_SAMPLE_LIMIT = Math.ceil((VIDEO_DURATION_LIMIT * 48_000) / 960) + 3;
 // The output ladder's top rung (container/server/plan.go): its frame rate and geometry bound every rung's.
 export const FRAME_RATE_LIMIT = 60;
 export const OUTPUT_LONG_EDGE = 1920;
 export const OUTPUT_SHORT_EDGE = 1080;
-// plan.go's ladder: the first rung whose duration takes the output's longest track (its media edit, without a start
-// delay, as plan.go reads the longest stream's duration) gives its caps. plan.go picks it by the source's duration,
-// which the output may run past by a 30 fps frame and an AAC frame (at 44.1 kHz): RUNG_SLACK_MS, that
-// rounded up to 100 ms, lets an output that long still take its source's rung. plan.go may encode at a lower rung than
-// the duration's (when the estimate does not fit it), whose geometry and frame rate are within these caps and whose
-// AAC bitrate is in AAC_BITRATES.
+// plan.go's ladder: the rung whose duration takes the output's longest track gives its caps. plan.go picks it by the
+// source's duration, which the output may run past by a 30 fps frame and an AAC frame (RUNG_SLACK_MS); a lower rung
+// plan.go may pick is within these caps.
 export const OUTPUT_LADDER = [
   { durationMs: 120_000, longEdge: OUTPUT_LONG_EDGE, shortEdge: OUTPUT_SHORT_EDGE, fps: FRAME_RATE_LIMIT },
   { durationMs: 300_000, longEdge: 1280, shortEdge: 720, fps: 30 },
@@ -91,7 +52,7 @@ const MOVIE_TIMESCALE = 1000;
 const AVC_LEVEL_LIMIT = 42;
 const HIGH_PROFILE = 100;
 
-// Each rule of design 4.10 has its code. "length" and "over_limit" apply to every kind.
+// "length" and "over_limit" apply to every kind.
 export type AvRule =
   | "length"
   | "over_limit"
@@ -174,8 +135,7 @@ export function isFrameRate(value: unknown): value is string {
   return terms !== null && Number.isSafeInteger(Number(terms[1])) && Number.isSafeInteger(Number(terms[2]));
 }
 
-// A video's width or height as the Store stores it (media-processing.ts avMeta: meta.original, meta.small) and shows it
-// (status-presenter.ts): whole pixels from 1 to 65,535.
+// A video's width or height as the Store stores and shows it: whole pixels from 1 to 65,535.
 export function isEdge(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 65_535;
 }
@@ -205,7 +165,6 @@ export class AvRefusal extends Error {
   }
 }
 
-// What a byte walker reports: null to go on, or a refusal.
 type WalkedFacts = Omit<VideoFacts, "sha256"> | Omit<AudioFacts, "sha256">;
 
 interface Walker<F extends WalkedFacts> {
@@ -215,8 +174,6 @@ interface Walker<F extends WalkedFacts> {
   peak(): number;
 }
 
-// The verifier of one output: a TransformStream passing the bytes through, `verdict` settling at its end or at the
-// first refusal (which also errors the stream). `peakHeld` is the most the walker held at once.
 export function avVerifier(
   type: AvType,
   contentLength: number,
@@ -241,7 +198,6 @@ export function avVerifier(
     : type === "video/mp4"
       ? new Mp4Walker(contentLength)
       : new Mp3Walker(contentLength);
-  // The SHA-256 of the stream, fed in the same pass.
   const digest = new crypto.DigestStream("SHA-256");
   const hasher = digest.getWriter();
   const refuse = (rule: AvRule, controller: TransformStreamDefaultController<Uint8Array>) => {
@@ -333,7 +289,7 @@ export function verifyMp3(
   return verifyBody("audio/mpeg", body, contentLength, options);
 }
 
-// ---- The still (design 4.10 "Still")
+// ---- The still
 
 export type StillRefusal = "over_limit" | "malformed" | "metadata" | "geometry";
 
@@ -361,16 +317,14 @@ export function verifyStill(bytes: Uint8Array): StillRefusal | null {
   return width === 0 || height === 0 || Math.max(width, height) > STILL_LONG_EDGE ? "geometry" : null;
 }
 
-// ---- The upload's signature (design 4.7 step 2)
+// ---- The upload's signature
 
 export type AvKind = "video" | "audio";
 
 // ISO-BMFF major brands of audio-only files (M4A, M4B, and 3GPP's audio brand); any other ISO-BMFF is video.
 const AUDIO_BRANDS: ReadonlySet<string> = new Set(["M4A ", "M4B ", "M4P ", "3ga4"]);
 
-// The provisional kind of an upload's first bytes, or null when no accepted signature matches. Video: ISO-BMFF (but
-// the audio brands), Matroska/WebM and Ogg; audio: those brands, MP3 (an ID3v2 tag or a Layer III frame header), FLAC,
-// WAV and ADTS AAC.
+// The provisional kind of an upload's first bytes, or null when no accepted signature matches.
 export function sniffAvUpload(bytes: Uint8Array): AvKind | null {
   const at = (i: number) => bytes[i] ?? -1;
   if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp") {
@@ -704,9 +658,8 @@ function parseMoov(b: Uint8Array, moovEnd: number, fileEnd: number): Mp4Layout {
   check(tracks[0]?.video === true && tracks.slice(1).every((t) => !t.video), "tracks");
   const video = tracks[0] as Track;
 
-  // Durations: the presentation timeline (tkhd from the edit list, checked in parseTrak) gives mvhd, the longest
-  // tkhd; the limit holds on mvhd, so on every tkhd, and on every track's presented samples, those after its media
-  // edit's media time (#1828 A7: an AAC track at exactly the limit holds its priming besides).
+  // Durations: tkhd comes from the edit list (parseTrak) and mvhd is the longest tkhd; the limit holds on mvhd, so on
+  // every tkhd, and on every track's samples after its media edit's media time.
   check(movieDuration === Math.max(...tracks.map((t) => t.tkhdDuration)), "presentation");
   check(movieDuration > 0 && movieDuration <= VIDEO_DURATION_LIMIT * MOVIE_TIMESCALE, "duration_limit");
   for (const t of tracks) {
@@ -1033,8 +986,8 @@ function parseTrak(b: Uint8Array, view: DataView, trak: Box, id: number, mdatSta
         continue;
       }
       check(mediaTime >= 0, "elst");
-      // What the image writes (#1828 A7): video starts at its first composition time, the encoder's reorder delay of
-      // at most REORDER_FRAMES; audio skips at most one AAC frame of priming.
+      // Video starts at its first composition time, the encoder's reorder delay of at most REORDER_FRAMES; audio skips
+      // at most one AAC frame of priming.
       check(
         video ? mediaTime === compStart && mediaTime <= REORDER_FRAMES * maxDelta : mediaTime <= AAC_PRIMING_LIMIT,
         "elst",
@@ -1352,8 +1305,8 @@ const XING_TOC = 100;
 const XING_BAGS = 400;
 // The LAME tag's CRC covers the frame's first 190 bytes (LAME's tag layout).
 const LAME_CRC_SPAN = 190;
-// LAME's encoder delay as the muxer records it, and the padding it may record: under two frames (#1828 A7; an ADTS
-// AAC source, whose priming is decoded, gives more than one).
+// LAME's encoder delay as the muxer records it, and the padding it may record: under two frames (an ADTS AAC source,
+// whose priming is decoded, gives more than one).
 const LAME_DELAY = 576;
 const LAME_PADDING_LIMIT = 2 * 1152;
 
@@ -1459,7 +1412,7 @@ class Mp3Walker implements Walker<Omit<AudioFacts, "sha256">> {
       return this.firstFrame(chunk, i);
     }
     if (this.frameLeft > 0) {
-      // A frame's contents, ancillary data included, are not parsed: LAME writes its version string there (C2).
+      // A frame's contents, ancillary data included, are not parsed: LAME writes its version string there.
       const n = Math.min(chunk.length - i, this.frameLeft);
       this.musicCrc = crc16(this.musicCrc, chunk.subarray(i, i + n));
       this.frameLeft -= n;
@@ -1613,8 +1566,8 @@ class Mp3Walker implements Walker<Omit<AudioFacts, "sha256">> {
         return "xing";
       }
     }
-    // The presented samples: the audio frames' (the Info frame is none; every frame has its version, so its count of
-    // samples), less the delay and padding the LAME tag records, which leave some (#1828 A7).
+    // The presented samples: the audio frames' (the Info frame is none), less the delay and padding the LAME tag
+    // records.
     const presented = this.frames * format.samples - LAME_DELAY - xing.padding;
     if (presented <= 0) {
       return "xing";

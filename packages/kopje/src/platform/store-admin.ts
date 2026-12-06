@@ -83,8 +83,7 @@ import type { StoreKernel } from "./store-kernel";
 export type Refusal = { ok: false; code: string; message: string };
 export type Result<T> = ({ ok: true } & T) | Refusal;
 
-// Fault-injection points for tests. Throwing at a point simulates a failure there; the sql handle lets a test leave
-// a durable write behind as a misbehaving storage layer could.
+// Fault-injection points for tests; the sql handle lets a test leave a durable write behind.
 type AdminFaultPoint = "import-chunk-in-transaction" | "import-chunk-after-commit";
 
 export type AdminOptions = {
@@ -94,17 +93,14 @@ export type AdminOptions = {
   inject?: (point: AdminFaultPoint, sql: SqlStorage) => void;
   log?: LogSink;
   randomId?: () => string;
-  // Rows deleted per reset transaction (tests make it small).
   resetBatchRows?: number;
-  // Runs in the publication's transaction, once the Store is published; returns how many profile Updates it recorded,
-  // or null when the stored list is malformed (store.ts: domain/actor-update.ts announceConvertedProfiles).
+  // Runs in the publication's transaction; returns how many profile Updates it recorded, or null when the stored list
+  // is malformed.
   onPublish?: (sql: SqlStorage, now: number) => number | null;
-  // A row check of the import's verification beside this module's own, given the domain the Store keeps (store.ts:
-  // domain/pending-move-check.ts pendingMoveCheck).
+  // A row check of the import's verification beside this module's own.
   rowCheck?: (sql: SqlStorage, domain: string | null) => RowCheck;
 };
 
-// Who asks for an import or configuration change (see the import section of StoreAdmin).
 // access carries the identity the Worker verified; the Store checks it again where it writes.
 export type ImportAuthority =
   | ({ kind: "access" } & AdminIdentity & AccessBinding)
@@ -136,10 +132,9 @@ export type QueryResult = {
 const DEFAULT_LEASE_MS = 10 * 60 * 1000;
 const MIN_LEASE_MS = 30 * 1000;
 const MAX_LEASE_MS = 60 * 60 * 1000;
-// The work of one RPC is bounded by what it writes, not by the bytes it receives. A chunk of more than one statement
-// holds at most MAX_IMPORT_CHUNK_STATEMENTS statements in IMPORT_CHUNK_WORK_BYTES; a single larger statement (one row,
-// which the platform limits to 2 MB stored) may come alone in up to MAX_IMPORT_CHUNK_BYTES. Staged links and the
-// reset's unlinking rewrite at most LINK_STEP_BYTES of rows per call (store-import.ts).
+// One RPC's work is bounded by what it writes: a chunk holds at most MAX_IMPORT_CHUNK_STATEMENTS statements in
+// IMPORT_CHUNK_WORK_BYTES, or one larger statement (a row, which the platform limits to 2 MB) alone in up to
+// MAX_IMPORT_CHUNK_BYTES.
 const MAX_IMPORT_CHUNK_BYTES = 16 * 1024 * 1024;
 export const IMPORT_CHUNK_WORK_BYTES = 4 * 1024 * 1024;
 export const MAX_IMPORT_CHUNK_STATEMENTS = 2000;
@@ -151,14 +146,14 @@ const MAX_QUERY_BYTES = 4 * 1024 * 1024;
 const STALE_IMPORT_MS = 15 * 60 * 1000;
 const RESET_BATCH_ROWS = 2000;
 const RESET_STEPS = 20;
-// Keys of the cutover's rollback journal in inbound_spool: pending, and kept after a failed verification.
+// Keys of the cutover's rollback journal in inbound_spool, by state (docs/cutover-runbook.md).
 const JOURNAL = { pending: "j:", sending: "s:", unverified: "u:", noRecipient: "n:", done: "d:" } as const;
 // The journal's hard quota (an operator may set lower ones): what it holds that is not handed off yet.
 export const JOURNAL_MAX_ENTRIES = 10_000;
 export const JOURNAL_MAX_BYTES = 128 * 1024 * 1024;
 const DRAIN_LEASE = "cutover_drain";
-// Well above one drain round (verification is bounded in time, a send times out much sooner): a round that ends
-// without releasing it (a send that timed out) keeps others out until any send it began is long gone.
+// Well above one drain round, so a round that never releases it (a timed-out send) keeps others out until that send is
+// long gone.
 export const DRAIN_LEASE_MS = 5 * 60 * 1000;
 // Handoff receipts, in kopje_state (never dumped, imported or reset).
 const RECEIPT = "handoff:";
@@ -193,7 +188,6 @@ export type CutoverStatus = {
 class Rollback extends Error {}
 const ROLLBACK = new Rollback("rollback");
 
-// Where a verification's checksums start: the first row of the first table.
 // The domain the Store keeps through an import, which the import restores once it is verified (its own bootstrap rows).
 function keptDomain(record: ImportRecord): string | null {
   return (record.bootstrap ?? []).find((row) => row.name === "domain")?.value ?? null;
@@ -283,9 +277,8 @@ export class StoreAdmin {
     }
   }
 
-  // What /admin authentication needs from the Store: the Access settings to verify a JWT with (during an import, the
-  // Store's own ones set aside at begin, not imported rows), and whether the Store is in bootstrap, where IMPORT_TOKEN
-  // may read it and configure it. Mutations check their authority again in the transaction that writes.
+  // During an import, the Access settings are the Store's own ones set aside at begin, not imported rows. Mutations
+  // check their authority again where they write.
   async gate(): Promise<{ access: AccessSettings; bootstrap: boolean }> {
     await this.#kernel.state();
     const { import: running } = readFlags(this.#sql);
@@ -423,10 +416,7 @@ export class StoreAdmin {
             return { ok: true as const, header, headerLine: headerLine(header), cursor: initialCursor(running.id) };
           }
         }
-        // No dump starts while upgrade steps run: it would hold a schema between two releases. The scheduled backup's
-        // dump, known by the op id its run saved before asking (backup-state.ts), starts only once the upgrade is
-        // finished: a held or diverged Store can hold a part-applied range no release's catalog lists (docs/upgrade.md,
-        // OPS-5).
+        // No dump starts while upgrade steps run (OPS-5): it would hold a schema between two releases.
         const upgrade = this.#kernel.upgradeStanding();
         const scheduled = opId !== undefined && readBackupState(this.#sql).run?.dump?.opId === opId;
         if (upgrade.running || (scheduled && !upgrade.settled && !upgrade.stuck)) {
@@ -576,8 +566,7 @@ export class StoreAdmin {
     return outcome;
   }
 
-  // Aborts the running dump that was started with this opId, if any: a client that may have lost the start's
-  // response (and so has no cursor) can still release the freeze. Never starts a dump, never touches another one.
+  // Releases the freeze for a client that lost the start's response; never starts or touches another dump.
   async dumpAbort(opId: string): Promise<Result<{ aborted: boolean }>> {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(opId)) {
       return refuse("invalid-op-id", "opId must be 8-64 letters, digits or dashes");
@@ -936,8 +925,7 @@ export class StoreAdmin {
         );
         const results = [...verify.results, ...step.finished];
         if (step.refused !== null) {
-          // A row the Store cannot hold (BoostChainCheck, ThumbnailLinkCheck, the injected check): the import fails
-          // and needs a reset.
+          // A row the Store cannot hold: the import fails and needs a reset.
           const report: VerifyReport = { ok: false, tables: [], foreignKeyViolations: 0, problems: [step.refused] };
           return this.#verifyFailed(record, report);
         }
@@ -1027,16 +1015,13 @@ export class StoreAdmin {
     return { progress: null };
   }
 
-  // Takes the Store back to before the import, without deleteAll(): the import record becomes 'resetting' and the
-  // imported rows are deleted in bounded transactions, children before parents, a few per call; the caller repeats the
-  // call until done. The configuration is never touched: it waits in the import record (written at begin), and the
-  // last transaction writes it back exactly, removes the record and leaves a reset receipt. So an interrupted reset
-  // loses nothing and continues with the next call, and a retried request for the same import gets its receipt.
+  // Takes the Store back to before the import in bounded transactions, children before parents; the caller repeats the
+  // call until done. The configuration waits in the import record and the last transaction writes it back, so an
+  // interrupted reset loses nothing and a retried request gets its receipt.
   //
-  // abandonStale: IMPORT_TOKEN's way back from a token import whose session credential was lost. It may start such a
-  // reset once the import is not verified, its session has had no successful step for STALE_IMPORT_MS, and admin
-  // access is still not usable, and may continue it. This gives the token no new power: on an empty Store in bootstrap
-  // it could begin an import anyway.
+  // abandonStale: IMPORT_TOKEN's way back from a token import whose session credential was lost, once the import is
+  // unverified, idle for STALE_IMPORT_MS and admin access still unusable. It gives the token no new power: on an empty
+  // Store in bootstrap it could begin an import anyway.
   async importReset(
     callerBuild: string,
     authority: ImportAuthority,
@@ -1101,9 +1086,7 @@ export class StoreAdmin {
     }
   }
 
-  // One transaction of a reset: deletes up to resetBatchRows rows of the last table (in catalog order) that still has
-  // rows; when none is left, writes the configuration back, removes the record and leaves the receipt. Returns
-  // whether the reset is complete, or whether the step rewrote rows (unlinked).
+  // One transaction of a reset: whether the reset is complete, or whether the step rewrote rows (unlinked).
   #resetStep(id: string): "done" | "more" | "unlinked" {
     const record = readFlags(this.#sql).import;
     if (record === null || record.id !== id || record.state !== "resetting") {
@@ -1162,10 +1145,8 @@ export class StoreAdmin {
   }
 
   // ---- configuration
-  //
-  // The instance values and the Access authority are set only here, explicitly, never as a side effect of an import:
-  // by an Access admin, or with IMPORT_TOKEN while the Store is in bootstrap (admin access not usable yet). The check
-  // runs in the transaction that writes.
+  // Configuration is set only here, never by an import: by an Access admin, or with IMPORT_TOKEN while the Store is in
+  // bootstrap. The check runs in the transaction that writes.
 
   // During an import the target's configuration is the copy in the import record, not rows of the dump.
   async config(): Promise<{ values: Record<string, string> }> {
@@ -1246,20 +1227,9 @@ export class StoreAdmin {
   }
 
   // ---- cutover (docs/cutover-runbook.md)
-  //
-  // unpublished/published: a verified import leaves the Store unpublished (readonly through the kernel gate);
-  // `publish` clears that and sets the published mark. The cutover reset is allowed only while unpublished.
-  // The rollback journal: while the Worker's CUTOVER_ROLLBACK=journal, its Queue consumer stores every spooled inbox
-  // request here (inbound_spool, one single-part row per request, keyed by the digest of the spool message, which
-  // stays the same across requeues and redeliveries) instead of holding it in the Queue, within a count and a byte
-  // quota; `kopje-admin cutover drain` then hands them to the legacy Queue one at a time, in the order they were
-  // spooled. The key's prefix is the record's state:
-  //   j: pending     s: being sent (marked before the send; resent after a crash: at least once)
-  //   u: kept, failed verification for good     n: kept, no legacy recipient
-  //   d: handed off (a tombstone without the request), so a late redelivery is not journaled again
-  // One drain runs at a time, under a lease.
-  // The cutover reset: after a completed import, while unpublished, takes the Store back to empty through the same
-  // bounded reset an interrupted import uses, keeping the configuration.
+  // A verified import leaves the Store unpublished (readonly through the kernel gate) until publish. The rollback
+  // journal's `s:` is marked before the send, so a crash resends it (at least once); `d:` is a tombstone, so a late
+  // redelivery is not journaled again.
 
   async cutoverStatus(callerBuild: string): Promise<CutoverStatus> {
     await this.#ready(callerBuild);
@@ -1275,12 +1245,9 @@ export class StoreAdmin {
     };
   }
 
-  // Publication: ends the readonly state a verified import leaves (unpublished) and sets the published mark, in one
-  // transaction, which also records the Updates of the profiles a cutover conversion changed (onPublish), so a
-  // repeated publication records none. Idempotent. Refused while a dump holds its freeze. Refused while a rollback is in progress (a drain lease, or requests in the journal): those
-  // requests go to the legacy instance, not to a published Kopje. An Access admin publishes; so does IMPORT_TOKEN while
-  // the Store is in bootstrap (no usable admin access), as it may configure and import into that Store, so a restore
-  // without Access is never left readonly.
+  // Ends the unpublished state and sets the published mark in one transaction, which also records the profile Updates
+  // of a cutover conversion (onPublish), so a repeat records none. Refused while a dump holds its freeze or a rollback
+  // is in progress. IMPORT_TOKEN may publish in bootstrap, so a restore without Access is never left readonly.
   async publish(
     callerBuild: string,
     authority: ImportAuthority,
@@ -1783,7 +1750,6 @@ export class StoreAdmin {
     }
   }
 
-  // The prologue of a call that reads the Store: the caller's build checked, then the schema ready.
   async #ready(callerBuild: string): Promise<void> {
     this.#requireBuild(callerBuild);
     await this.#kernel.state();
@@ -1805,7 +1771,6 @@ export class StoreAdmin {
   }
 }
 
-// 32 random bytes as base64url: the session credential of a token import.
 function randomSecret(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return btoa(String.fromCharCode(...bytes))
@@ -1814,8 +1779,7 @@ function randomSecret(): string {
     .replace(/=+$/, "");
 }
 
-// Compares the SHA-256 digest of the presented secret with the stored one: fixed-size values, compared with the
-// runtime's timingSafeEqual (as security/tokens.ts constantTimeEqual does).
+// Fixed-size digests, compared with timingSafeEqual.
 function sessionMatches(secret: string, sessionHash: string | null): boolean {
   if (sessionHash === null || !/^[0-9a-f]{64}$/.test(sessionHash)) {
     return false;
