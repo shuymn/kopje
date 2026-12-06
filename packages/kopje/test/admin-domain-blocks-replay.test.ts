@@ -6,9 +6,7 @@ import { bearer, json, sql } from "./api-helpers";
 import { jobs, round, world, type World } from "./remote-suspension-helpers";
 
 // Fediblockhole (eigenmagic/fediblockhole c9d7552, src/fediblockhole/__init__.py) replayed against the admin API with
-// its default configuration (max_followed_severity silence, import_fields domain and severity) and its real request
-// shapes, then a block through the admin API end to end: the domain job runs to its end while the lists answer 503,
-// and an unblock clears what it did.
+// its default configuration (max_followed_severity silence, import_fields domain and severity).
 
 const BLOCKS = "/api/v1/admin/domain_blocks";
 
@@ -18,7 +16,6 @@ type Level = keyof typeof LEVEL;
 
 type Block = { domain: string; severity: Level; id?: string };
 
-// What a run did: each request's method, path and status, and what it logged at warning or error level.
 type Run = { requests: string[]; warnings: string[] };
 
 // DomainBlock._asdict (const.py:218-232), the body of add_block and update_known_block.
@@ -37,7 +34,6 @@ async function pushBlocklist(w: World, blocklist: Block[], maxFollowed: Level = 
   const run: Run = { requests: [], warnings: [] };
   const request = async (method: string, path: string, body?: unknown) => {
     const init = body === undefined ? { method } : json(body, { method });
-    // The Link URLs are absolute, on the instance's origin.
     const url = new URL(path, "https://kopje.test");
     const response = await w.h.request(`${url.pathname}${url.search}`, bearer(w.admin, init));
     run.requests.push(`${method} ${url.pathname} ${response.status}`);
@@ -115,7 +111,6 @@ const stored = (w: World) =>
 
 let sequence = 9_000_000_000;
 
-// `n` remote accounts on `domain` that `follower` follows in `state`.
 async function follows(w: World, follower: string, domain: string, state: "accepted" | "pending", n = 1) {
   for (let i = 0; i < n; i++) {
     const id = String(sequence++).padStart(18, "0");
@@ -165,7 +160,6 @@ describe("Fediblockhole, default configuration", () => {
       "Something went wrong: 422",
     );
     expect(await stored(w)).toEqual([{ domain: "quiet.example", severity: "noop" }]);
-    // Once nobody follows it, the raise goes through as a PUT of the whole block.
     await sql(w.h.store, "DELETE FROM follows");
     const raised = await pushBlocklist(w, [{ domain: "quiet.example", severity: "suspend" }]);
     expect(raised.requests.slice(-2)).toEqual([
@@ -221,7 +215,6 @@ describe("a domain block through the admin API, end to end", () => {
   const D = "d.example";
 
   const list = async (w: World, query: string) => {
-    // One page holds them all (at most 200).
     const response = await w.h.request(`/api/v2/admin/accounts?limit=200&${query}`, bearer(w.admin));
     return {
       status: response.status,
@@ -230,7 +223,6 @@ describe("a domain block through the admin API, end to end", () => {
     };
   };
 
-  // Rounds until the remote jobs are done; at each step, the lists that read the marks answer 503.
   async function drain(w: World): Promise<number> {
     let rounds = 0;
     while ((await jobs(w.h.store)).length > 0) {
@@ -253,7 +245,6 @@ describe("a domain block through the admin API, end to end", () => {
     const onD = (
       await sql<{ id: string }>(w.h.store, "SELECT id FROM accounts WHERE domain = ?1 OR domain = 'x.' || ?1", D)
     ).map((row) => row.id);
-    // The other way: accounts on the domain following local accounts, accepted and pending.
     await sql(
       w.h.store,
       `INSERT INTO follows (account_id, target_account_id, state)
@@ -269,7 +260,6 @@ describe("a domain block through the admin API, end to end", () => {
     expect(created.status).toBe(200);
     const { id } = await created.json<{ id: string }>();
     expect(await drain(w)).toBeGreaterThan(2);
-    // Marked and severed both ways: the accounts are listed as suspended, and no follow involves them.
     expect((await list(w, "status=suspended")).ids).toEqual(expect.arrayContaining(onD));
     expect((await list(w, "status=active")).ids).not.toEqual(expect.arrayContaining([onD[0]]));
     expect(

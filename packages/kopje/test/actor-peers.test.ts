@@ -19,12 +19,7 @@ import {
 } from "./inbox-helpers";
 import { ed25519Key, multikeyActor, rfc9421Init, rsaPair } from "./key-forms-helpers";
 
-// The actor and key forms real senders write (docs/threat-model.md ID-1, RES-2), each verified cold through the inbox:
-// an empty key store, a signed Follow by each key the sender signs with. Each case asserts the verdict, the first URL
-// Kopje asks for, the account's columns (display name, bio, inbox), every key stored (id, algorithm, SPKI), and that
-// every document Fedify loads itself while verifying (actorViewLoader) is the projection of a document served. The
-// same file run with the sources before actorProjection gives the same records, but for an actor whose
-// instance-hosted context does not load (Pleroma's litepub), which is now read: no context it names is loaded.
+// The actor and key forms real senders write (ID-1, RES-2), each verified cold through the inbox.
 
 type Json = Record<string, unknown>;
 
@@ -43,7 +38,6 @@ const follow = (uri: string) => ({
   object: ALICE_URI,
 });
 
-// A key a sender signs with, and the init of its signed Follow.
 type Signer = { keyId: string; sign: (activity: unknown) => Promise<RequestInit> };
 type Key = { id: string; pem: string };
 type Peer = { document: Json; signers: Signer[]; keys: Key[] };
@@ -54,7 +48,6 @@ const rfc9421 =
   (keyId: string, privateKey: CryptoKey, algorithm: "Ed25519" | "RSASSA-PKCS1-v1_5") => (activity: unknown) =>
     rfc9421Init(keyId, privateKey, "/inbox", activity, { algorithm });
 
-// An Ed25519 Multikey and an RSA Multikey of `actor`.
 async function multikeysOf(actor: TestActor, index: number) {
   const ed = await ed25519Key(`${actor.uri}#ed25519-key`, index);
   const rsa = await rsaPair(10 + index);
@@ -90,16 +83,13 @@ const PEERS: Record<string, (web: RemoteWeb) => Promise<Peer>> = {
     const bob = await mastodonActor(web, "bob");
     return { document: bob.document, signers: [legacySigner(bob)], keys: [{ id: bob.keyId, pem: bob.pem }] };
   },
-  // Misskey (misskey-dev/misskey develop, packages/backend/src/core/activitypub/ApRendererService.ts renderPerson and
-  // renderKey; ApRequestService.ts signs with the same key id): summary null without a bio, its key embedded at
-  // #main-key.
+  // Misskey (packages/backend/src/core/activitypub/ApRendererService.ts renderPerson, renderKey): key at #main-key.
   Misskey: async (web) => {
     const neko = await misskeyActor(web, "9x0a1b2c3d", "neko");
     const document = { ...neko.document, summary: null };
     web.serve(neko.uri, document);
     return { document, signers: [legacySigner(neko)], keys: [{ id: neko.keyId, pem: neko.pem }] };
   },
-  // The same actor, its key a document of its own at /publickey under the actor's context (the standalone control).
   "Misskey, its key a document of its own": async (web) => {
     const neko = await misskeyActor(web, "9x0a1b2c3d", "neko");
     const keyId = `${neko.uri}/publickey`;
@@ -113,8 +103,7 @@ const PEERS: Record<string, (web: RemoteWeb) => Promise<Peer>> = {
       keys: [{ id: keyId, pem: neko.pem }],
     };
   },
-  // A Mitra-style actor (not taken from Mitra's source): name null, an RSA legacy key and RSA and Ed25519 Multikeys
-  // under ActivityStreams, security/v1 and cid/v1.
+  // Mitra-style, not taken from Mitra's source.
   Mitra: async (web) => {
     const mitra = await mastodonActor(web, "mitra", { origin: "https://mitra.example", key: 3 });
     const multikeys = await multikeysOf(mitra, 6);
@@ -131,9 +120,7 @@ const PEERS: Record<string, (web: RemoteWeb) => Promise<Peer>> = {
       keys: [{ id: mitra.keyId, pem: mitra.pem }, ...multikeys.keys],
     };
   },
-  // Pixelfed (pixelfed/pixelfed dev, app/Transformer/ActivityPub/ProfileTransformer.php and
-  // app/Services/ActorKeyService.php decorateActor): security/v1 and ActivityStreams, multikey/v1 appended before the
-  // inline terms, which define assertionMethod; a legacy key at #main-key and Multikeys.
+  // Pixelfed (ProfileTransformer.php, ActorKeyService.php decorateActor): multikey/v1 before the inline terms.
   Pixelfed: async (web) => {
     const pix = await mastodonActor(web, "pix", { origin: "https://pixelfed.example", key: 4 });
     const multikeys = await multikeysOf(pix, 7);
@@ -175,8 +162,7 @@ const PEERS: Record<string, (web: RemoteWeb) => Promise<Peer>> = {
       keys: [{ id: keyId, pem: gts.pem }],
     };
   },
-  // Friendica (friendica/friendica develop, src/Protocol/ActivityPub/Transmitter.php getProfile, under
-  // src/Protocol/ActivityPub.php CONTEXT, abridged to the terms the members use): a legacy key at #main-key.
+  // Friendica (src/Protocol/ActivityPub/Transmitter.php getProfile), its context abridged to the terms used.
   Friendica: async (web) => {
     const fr = await mastodonActor(web, "fr", { origin: "https://friendica.example", key: 6 });
     const document = {
@@ -204,8 +190,7 @@ const PEERS: Record<string, (web: RemoteWeb) => Promise<Peer>> = {
     web.serve(fr.uri, document);
     return { document, signers: [legacySigner(fr)], keys: [{ id: fr.keyId, pem: fr.pem }] };
   },
-  // Fedify (Person#toJsonLd): an RSA legacy key, Ed25519 and RSA Multikeys, and a legacy key of its own document
-  // (CryptographicKey#toJsonLd under security/v1).
+  // Fedify (Person#toJsonLd, CryptographicKey#toJsonLd).
   Fedify: async (web) => {
     const carol = await multikeyActor(web, "carol", { origin: "https://fedify.example", key: 8 });
     const keyUrl = `${carol.actor.uri}/keys/rsa`;
@@ -230,8 +215,7 @@ const PEERS: Record<string, (web: RemoteWeb) => Promise<Peer>> = {
       ],
     };
   },
-  // Pleroma (lib/pleroma/web/activity_pub/views/user_view.ex, Utils.make_json_ld_header): ActivityStreams, then the
-  // instance's own litepub context. It stands for Akkoma, which renders actors with the same view.
+  // Pleroma (user_view.ex, Utils.make_json_ld_header), also Akkoma's: its own litepub context.
   "Pleroma, its litepub context served": (web) => pleroma(web, true),
 };
 
@@ -262,7 +246,6 @@ async function algorithmOf(pem: string): Promise<string> {
   return (await importSpki(pem)).algorithm.name;
 }
 
-// Each signer's Follow, cold: its verdict, the first URL asked for, the account's columns and every key stored.
 async function verdicts(build: (web: RemoteWeb) => Promise<Peer>) {
   const { signers } = await build(new RemoteWeb());
   const answers: Json[] = [];
@@ -278,8 +261,6 @@ async function verdicts(build: (web: RemoteWeb) => Promise<Peer>) {
     } finally {
       handed.stop();
     }
-    // Each answer actorViewLoader gave Fedify is the projection of the document served at the URL asked for, and a key
-    // Kopje does not find in its owner's document is fetched by Fedify itself, through it.
     const asked = await servedProjections(t.web, handed.seen, "actorViewLoader");
     if (handed.observed && signer.keyId.split("#")[0] !== peer.document.id) {
       expect(asked.length, signer.keyId).toBeGreaterThan(0);
@@ -305,7 +286,6 @@ async function verdicts(build: (web: RemoteWeb) => Promise<Peer>) {
   return answers;
 }
 
-// What a peer's cold Follow by `keyId` must give.
 async function expected(peer: Peer, keyId: string) {
   const text = (value: unknown) => (typeof value === "string" ? value : "");
   return {
@@ -344,7 +324,6 @@ describe("real senders' actor and key forms, verified cold (ID-1, RES-2)", () =>
     expect(answers).toEqual([await expected(peer, "https://pleroma.example/users/pler#main-key")]);
   });
 
-  // A Multikey listed only by reference, its own document under multikey/v1: not fetched, so no signature by it.
   it("refuses a signature by a Multikey listed only by reference", async () => {
     const t = await setup();
     const carol = await multikeyActor(t.web, "carol", { origin: "https://fedify.example", key: 8 });

@@ -32,9 +32,7 @@ import { countingStore, NOW } from "./app-helpers";
 import { BUILD, migratedStore } from "./helpers";
 import { ADMIN_EMAIL } from "./ops-helpers";
 
-// The Mastodon admin API's authority (R37, VIS-29, AUTH-2): one OAuth admin, the local account whose email matches
-// admin_email, failing closed; admin operations check it in their transaction; and every admin route answers as
-// Mastodon answers a role without the route's permission until Kopje serves it.
+// The Mastodon admin API's authority (R37, VIS-29, AUTH-2).
 
 const OWNER = "owner@example.com";
 const ADMIN_SCOPES = "read admin:read admin:write";
@@ -64,8 +62,6 @@ const expire = async (h: ApiHarness, token: string) =>
 const matchOf = (store: StoreStub) =>
   runInDurableObject(store, (_instance, state) => oauthAdmin(new Db(state.storage.sql)));
 
-// Admin operations as a route with manage_reports would declare them, with that bit granted (as a role grants it)
-// or not.
 const granted = adminGuarded(readOperation, ADMIN_PERMISSION.manageReports);
 const reportsRead = granted(ADMIN_PERMISSION.manageReports, (_db, _input: object, admin) => admin);
 const usersRead = granted(ADMIN_PERMISSION.manageUsers, (_db, _input: object, admin) => admin.accountId);
@@ -126,7 +122,6 @@ describe("the OAuth admin (adminAccountId)", () => {
   it("is nobody when no local account has the email", async () => {
     const h = await apiHarness();
     await seedAccount(h.store, { username: "owner", email: OWNER });
-    // A remote account has no email to match.
     await seedAccount(h.store, { username: "owner", domain: "remote.example" });
     await setSetting(h.store, "admin_email", "nobody@example.com");
     const token = await userToken(h, OWNER);
@@ -155,8 +150,7 @@ describe("the OAuth admin (adminAccountId)", () => {
     expect(await run(h.store, reportsRead, token)).toEqual({ status: "admin_forbidden" });
   });
 
-  // AUTH-9's rule (login-email.ts loginEmailMatchSql): each Unicode variant below equals a stored email after JavaScript's
-  // trim() and toLowerCase(), and the sign-in reads it as another email.
+  // AUTH-9: each Unicode variant below equals a stored email after JavaScript's trim() and toLowerCase().
   it("names local accounts by the sign-in’s rule: ASCII case only, with no trim", async () => {
     const store = await migratedStore();
     await seedAccount(store, { username: "kim", email: "kim@example.com" });
@@ -167,9 +161,7 @@ describe("the OAuth admin (adminAccountId)", () => {
       const { status, username } = await matchOf(store);
       return { status, username };
     };
-    // An ASCII case variant is the same email.
     expect(await match("KIM@Example.com")).toEqual({ status: "ok", username: "kim" });
-    // The Kelvin sign U+212A, the capital sharp s U+1E9E, the dotted capital I U+0130 and surrounding whitespace.
     for (const email of [
       "\u212Aim@example.com",
       "STRA\u1E9EE@example.com",
@@ -178,7 +170,6 @@ describe("the OAuth admin (adminAccountId)", () => {
     ]) {
       expect(await match(email), email).toEqual({ status: "none", username: null });
     }
-    // A Unicode case variant stored beside it is another account, so neither match is ambiguous.
     await seedAccount(store, { username: "kelvin", email: "\u212Aim@example.com" });
     expect(await match("kim@example.com")).toEqual({ status: "ok", username: "kim" });
     expect(await match("\u212Aim@example.com")).toEqual({ status: "ok", username: "kelvin" });
@@ -291,7 +282,6 @@ describe("admin operations", () => {
       highlighted: false,
       collection_limit: 10,
     });
-    // The role follows the match: once admin_email names alice, she is the Owner and the owner is not.
     await setSetting(h.store, "admin_email", "alice@example.com");
     expect(await role("alice@example.com")).toMatchObject({ id: "3", name: "Owner" });
     expect(await role(OWNER)).toMatchObject({ id: "-99" });
@@ -306,15 +296,10 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
   const DISABLED = { status: 403, body: { error: "Your login is currently disabled" } };
   const INVALID = { status: 401, body: { error: "The access token is invalid" } };
   const OUTSIDE = { status: 403, body: { error: "This action is outside the authorized scopes" } };
-  // Kinds Kopje stores none of, found by id before Mastodon's policy runs.
   const UNSTORED = /\/admin\/(domain_allows|ip_blocks|email_domain_blocks|canonical_email_blocks)\/:id$/;
   const TRENDS = /^\/api\/v1\/admin\/trends\/(tags|links|statuses)$/;
 
-  // Reports (manage_reports), accounts (manage_users), domain blocks and allows (manage_federation) and the metrics
-  // (view_dashboard) are served: to the admin, with an id that is no record's and no body, the lists (the world's
-  // report, block and local accounts; no allow or dimension), a create without fields (422), measures and retention
-  // without their required parameters (400, params.require) and 404; deleting an account's data (delete_user_data) and
-  // creating a domain allow are not served: 403, as to a role without the permission.
+  // delete_user_data and creating a domain allow are not served: 403, as to a role without the permission.
   const SERVED = /^\/api\/v1\/admin\/(reports|domain_blocks)(\/|$)|^\/api\/v[12]\/admin\/accounts(\/|$)/;
   const LISTS = new Map<string, unknown>([
     ["/api/v1/admin/accounts", expect.arrayContaining([expect.objectContaining({ username: "owner" })])],
@@ -349,7 +334,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
               ? { status: 404, body: { error: "Record not found" } }
               : { status: 403, body: { error: "This action is not allowed" } };
 
-  // The handlers that read a body (withParams), each answering the admin 400 for a malformed one.
   const BODIES = new Set([
     "PUT /api/v1/admin/reports/:id",
     "PATCH /api/v1/admin/reports/:id",
@@ -361,7 +345,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
     "POST /api/v1/admin/retention",
   ]);
 
-  // A request the OAuth admin would have answered as the route's own: a record's id, and the fields of a valid body.
   const VALID_BODIES: Record<string, Record<string, unknown>> = {
     "POST /api/v1/admin/accounts/:account_id/action": { type: "none", text: "a warning" },
     "PUT /api/v1/admin/reports/:id": { category: "other" },
@@ -386,9 +369,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
           ? ids.block
           : "1";
 
-  // Each route's requests: a valid one, one naming an unknown id (routes with an id), malformed parameters (a
-  // malformed body, or the accounts filter's unknown origin and status on a GET), and measures and retention without
-  // their required fields.
   function requests(r: (typeof adminRoutes)[number], ids: Ids): Request[] {
     const at = (id: string) => r.path.replace(/:\w+/g, id);
     const body = VALID_BODIES[route(r)];
@@ -417,8 +397,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
     return list;
   }
 
-  // The owner is the OAuth admin; alice is a local account whose tokens hold admin scopes, one of them expired; a
-  // report and a domain block exist. The Store as the app calls it, counted.
   async function world() {
     let counting: ReturnType<typeof countingStore> | undefined;
     const h = await apiHarness({}, { wrapStore: (store) => (counting ??= countingStore(store)).stub });
@@ -473,9 +451,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
     expect(answers.filter((status) => status === 403)).toHaveLength(22);
   });
 
-  // T9.1, T9.4: no token, an unknown token, an app token and another account's token (valid or expired), each with
-  // admin scopes, get 403 Forbidden on every request, before the token, a lookup or a parameter is judged; no token
-  // makes no Store call. The OAuth admin's same request is answered otherwise, so each reached the gate.
   it("refuse anyone but the OAuth admin with Forbidden first, without a token with no Store call", async () => {
     const { tokens, ids, send, callsOf } = await world();
     const callers: [string, string | null][] = [
@@ -501,7 +476,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
     }
   }, 300_000);
 
-  // T9.2: the suspension's 403 comes before the gate, for an unexpired and an expired token alike.
   it("refuse a suspended owner's held token as disabled before the gate", async () => {
     const { h, alice, tokens, ids, send } = await world();
     expect(await h.store.suspendAccount(BUILD, { accountId: alice, now: NOW })).toEqual({ suspended: true });
@@ -512,8 +486,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
     }
   }, 120_000);
 
-  // T9.3: past the gate, the OAuth admin's token is judged (401, the route's scope), then the route's lookups,
-  // parameters and permission, as before the gate.
   it("answer the OAuth admin's token as the route does: validity, scope, lookups, parameters, permission", async () => {
     const { h, tokens, ids, send } = await world();
     const plain = await userToken(h, OWNER, "read write");
@@ -533,7 +505,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
         });
       }
     }
-    // The accounts filter's 400 (v2 reads origin and status; v1 has none to refuse).
     for (const [query, error] of [
       ["origin=bogus", "Unknown origin: bogus"],
       ["status=bogus", "Unknown status: bogus"],
@@ -543,12 +514,10 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
         body: { error },
       });
     }
-    // admin:read does not cover admin:write.
     const reader = await userToken(h, OWNER, "admin:read");
     const resolve = { label: "", path: `/api/v1/admin/reports/${ids.report}/resolve`, init: { method: "POST" } };
     expect(await send(resolve, reader)).toEqual(OUTSIDE);
-    // A revoked token of the OAuth admin is deleted, so it is nobody's: Forbidden, where Mastodon, which still finds
-    // its owner, answers 401 (MD-2).
+    // MD-2: a revoked token of the OAuth admin is nobody's, so Forbidden, where Mastodon answers 401.
     const app = await registerApp(h, { scopes: ADMIN_SCOPES });
     const revoked = (await login(h, { app, scope: ADMIN_SCOPES, email: OWNER })).token;
     const list = { label: "", path: "/api/v1/admin/reports", init: {} };
@@ -559,7 +528,6 @@ describe("admin routes (AUTH-2, VIS-29)", () => {
       const [valid] = requests(r, ids);
       expect(await send(valid!, revoked), `${route(r)}, revoked`).toEqual(FORBIDDEN);
     }
-    // A stale token (of an earlier credential epoch) is invalid as an expired one is.
     await sql(h.store, "UPDATE local_accounts SET credential_epoch = credential_epoch + 1 WHERE email = ?", OWNER);
     for (const r of gatedRoutes) {
       const [valid] = requests(r, ids);
@@ -579,7 +547,6 @@ describe("GET /admin/health: oauthAdmin", () => {
     const store = await migratedStore();
     await setTeamAccess(store, team);
     const { as } = adminHarness(store, team);
-    // The CLI's service token, so the admin email may be cleared.
     const health = async () => (await as(serviceClaims(), "/admin/health")).json<{ oauthAdmin: unknown }>();
     expect((await health()).oauthAdmin).toEqual({ status: "none", username: null });
     await seedAccount(store, { username: "admin", email: ADMIN_EMAIL });

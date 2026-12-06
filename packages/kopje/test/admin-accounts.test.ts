@@ -20,10 +20,7 @@ import { longestString, observedSql } from "./read-helpers";
 import { storeWith } from "./setup-helpers";
 import { community } from "./status-helpers";
 
-// The Mastodon admin API's accounts (R37, VIS-29; Api::V1::Admin::AccountsController, Api::V2::Admin::AccountsController,
-// AccountFilter and REST::Admin::AccountSerializer of Mastodon 4.5.11). Their routes need manage_users, which Kopje
-// grants now that local suspension is served (admin-suspension.test.ts). A role without it is refused: the same
-// operations built over a guard that lacks the bit (adminGuarded) are put in the Store's place to show it.
+// The Mastodon admin API's accounts (R37, VIS-29; Mastodon 4.5.11 Api::V1/V2::Admin::AccountsController).
 
 const OWNER = "owner@example.com";
 const SCOPES = "read write admin:read admin:write";
@@ -34,7 +31,6 @@ const withoutUsers = adminAccountOperations(
   adminGuarded(writeOperation, WITHOUT),
 );
 
-// The Store with the accounts operations of a role that lacks manage_users.
 function revoke(store: StoreStub): StoreStub {
   const via =
     (operation: { run: (sql: SqlStorage, input: never) => unknown }) =>
@@ -77,8 +73,6 @@ async function call(h: ApiHarness, path: string, token: string | null, method = 
   return { status: response.status, link: response.headers.get("Link"), body: await response.json<unknown>() };
 }
 
-// The owner (the OAuth admin), alice and bob (local, holding admin scopes too), zed (local, suspended); carol and erin
-// on remote.example (erin's deletion has started), dave on other.example. `granted` false takes manage_users away.
 async function world(granted = true) {
   const h = await community(["owner", "alice", "bob"], "read write", granted ? {} : { wrapStore: revoke });
   await setSetting(h.store, "admin_email", OWNER);
@@ -109,14 +103,12 @@ async function world(granted = true) {
 
 type Ids = Awaited<ReturnType<typeof world>>["ids"];
 
-// The ids of a list answer, which must be newest first.
 function idsOf(body: unknown): string[] {
   const ids = (body as AdminAccountBody[]).map((account) => account.id);
   expect(ids).toEqual([...ids].toSorted((a, b) => (BigInt(b) > BigInt(a) ? 1 : -1)));
   return ids;
 }
 
-// The named accounts' ids, newest first.
 const expected = (ids: Ids, names: (keyof Ids)[]) =>
   names.map((name) => ids[name]).toSorted((a, b) => (BigInt(b) > BigInt(a) ? 1 : -1));
 
@@ -156,7 +148,6 @@ describe("admin account routes: who is answered", () => {
         });
       }
     }
-    // Only the admin's three no-ops wrote.
     expect((await logRows(h.store)).map((row) => [row.account_id, row.action])).toEqual([
       [ids.owner, "enable"],
       [ids.owner, "unsilence"],
@@ -175,7 +166,6 @@ describe("admin account routes: who is answered", () => {
         body: { error: "This action is outside the authorized scopes" },
       });
     }
-    // The narrow scopes of the route are enough.
     const narrow = await userToken(h, OWNER, "admin:read:accounts admin:write:accounts");
     for (const route of ROUTES) {
       expect((await call(h, route.path(ids.alice), narrow, route.method)).status).toBe(route.served);
@@ -299,7 +289,6 @@ describe("the admin account list: filters (AccountFilter)", () => {
     const list = async (query: string) => idsOf((await call(h, `/api/v1/admin/accounts${query}`, admin)).body);
     expect(await list("")).toEqual(expected(ids, ["owner", "alice", "bob"]));
     expect(await list("?local=true")).toEqual(expected(ids, ["owner", "alice", "bob"]));
-    // remote wins over local; the last state sent wins.
     expect(await list("?remote=true")).toEqual(expected(ids, ["carol", "dave"]));
     expect(await list("?local=true&remote=true")).toEqual(expected(ids, ["carol", "dave"]));
     expect(await list("?suspended=true")).toEqual(expected(ids, ["zed"]));
@@ -311,16 +300,12 @@ describe("the admin account list: filters (AccountFilter)", () => {
     }
     // sensitized is permitted by v1 but not one of the states it translates: ignored.
     expect(await list("?sensitized=true")).toEqual(expected(ids, ["owner", "alice", "bob"]));
-    // A blank value is not sent.
     expect(await list("?remote=&suspended=")).toEqual(expected(ids, ["owner", "alice", "bob"]));
     expect(await list("?username=@ALI")).toEqual(expected(ids, ["alice"]));
     expect(await list("?display_name=alice%20l")).toEqual(expected(ids, ["alice"]));
     expect(await list("?email=%20Alice@")).toEqual(expected(ids, ["alice"]));
     expect(await list("?ip=127.0.0.1")).toEqual([]);
-    // by_domain within the remote accounts (origin=remote is dropped for it), and nothing local.
     expect(await list("?remote=true&by_domain=Other.example")).toEqual(expected(ids, ["dave"]));
-    // by_domain replaces the origin's condition on the domain (v1's default local one included): that domain's
-    // active accounts, or with a state, that state's.
     expect(await list("?by_domain=other.example")).toEqual(expected(ids, ["dave"]));
     expect(await list("?by_domain=remote.example")).toEqual(expected(ids, ["carol"]));
     expect(await list("?local=true&by_domain=remote.example&suspended=true")).toEqual(expected(ids, ["erin"]));
@@ -349,7 +334,6 @@ describe("the admin account list: filters (AccountFilter)", () => {
     // A scalar role_ids is a v2 name: the v1 names sent with it are not read (else suspended would give zed alone).
     expect(await list("?role_ids=-99&local=true&suspended=true")).toEqual(expected(ids, ["alice", "bob", "zed"]));
     expect(await list("?role_ids[]=-99&remote=true&suspended=true")).toEqual(expected(ids, ["alice", "bob", "zed"]));
-    // by_domain replaces either origin's condition on the domain; an unknown origin is still refused.
     expect(await list("?origin=local&by_domain=other.example")).toEqual(expected(ids, ["dave"]));
     expect(await list("?origin=remote&by_domain=other.example")).toEqual(expected(ids, ["dave"]));
     expect(await call(h, "/api/v2/admin/accounts?origin=elsewhere&by_domain=other.example", admin)).toMatchObject({
@@ -363,7 +347,6 @@ describe("the admin account list: filters (AccountFilter)", () => {
     expect(await list("?by_domain=remote.example")).toEqual(expected(ids, ["carol", "erin"]));
     expect(await list("?by_domain=remote.example&username=e")).toEqual(expected(ids, ["erin"]));
     expect(await list("?origin=remote&by_domain=remote.example&status=active")).toEqual(expected(ids, ["carol"]));
-    // A v2 name present: the v1 names are not read.
     expect(await list("?origin=local&remote=true&suspended=true")).toEqual(
       expected(ids, ["owner", "alice", "bob", "zed"]),
     );
@@ -393,15 +376,13 @@ describe("the admin account list: filters (AccountFilter)", () => {
     expect((await call(h, "/api/v2/admin/accounts?origin=elsewhere", outside)).status).toBe(403);
   });
 
-  // Fedilab sends v1's names to /api/v2/admin/accounts (MastodonAdminService#getAccounts, AdminActionActivity's
-  // filter dialog): its defaults are local, remote and all five states; each choice sets the names below.
+  // Fedilab sends v1's names to /api/v2/admin/accounts (MastodonAdminService#getAccounts).
   it("reads Fedilab's v1 names sent to v2", async () => {
     const { h, ids, admin } = await world();
     const list = async (query: string) => idsOf((await call(h, `/api/v2/admin/accounts?${query}`, admin)).body);
     const states = "active=true&pending=true&disabled=true&silenced=true&suspended=true";
     const all = expected(ids, ["owner", "alice", "bob", "zed", "carol", "erin", "dave"]);
     expect(await list(`local=true&remote=true&${states}&limit=40`)).toEqual(all);
-    // The dialog's "all" states: active, suspended and pending.
     expect(await list("local=true&remote=true&active=true&suspended=true&pending=true")).toEqual(all);
     expect(await list(`local=true&${states}`)).toEqual(expected(ids, ["owner", "alice", "bob", "zed"]));
     expect(await list(`remote=true&${states}`)).toEqual(expected(ids, ["carol", "erin", "dave"]));
@@ -427,7 +408,6 @@ describe("the admin account list: filters (AccountFilter)", () => {
 });
 
 describe("the admin account list: pages", () => {
-  // `count` remote accounts on many.example, named m0, m1, ...
   async function many(store: StoreStub, count: number) {
     await sql(
       store,
@@ -485,7 +465,6 @@ describe("the admin account list: pages", () => {
 
   it("carries Fedilab's v1 names on v2's Link, and v1's own names on v1's", async () => {
     const { h, admin } = await world();
-    // The effective roles: a scalar role_ids is carried as role_ids[].
     const roles = await call(h, "/api/v2/admin/accounts?role_ids=-99&limit=1", admin);
     const nextRoles = new URL(/<([^>]+)>; rel="next"/.exec(roles.link ?? "")![1]!);
     expect([...nextRoles.searchParams.entries()]).toEqual([
@@ -517,14 +496,11 @@ describe("the admin account list: pages", () => {
     const narrow = await call(h, "/api/v2/admin/accounts?username=m200", admin);
     expect(narrow.status).toBe(200);
     expect(idsOf(narrow.body)).toHaveLength(2);
-    // The walks of every account are not candidate sets.
     expect((await call(h, "/api/v2/admin/accounts?origin=remote&limit=5", admin)).status).toBe(200);
   }, 60_000);
 });
 
 describe("the admin account list: converted text of any length (RES-2)", () => {
-  // A converted row keeps legacy's username and display name, of any length: the filter tests text in SQL over ids
-  // and flags, and the entity shows each cut.
   const filterOf = (changes: Partial<AdminAccountFilter>): AdminAccountFilter => ({
     origin: null,
     status: null,
@@ -538,7 +514,6 @@ describe("the admin account list: converted text of any length (RES-2)", () => {
     ...changes,
   });
 
-  // The longest string any statement of the list reads from SQLite.
   async function longestRead(h: ApiHarness, admin: string, filter: AdminAccountFilter): Promise<number> {
     const tokenHash = await sha256Hex(admin);
     return runInDurableObject(h.store, (_instance, state) => {
@@ -563,7 +538,6 @@ describe("the admin account list: converted text of any length (RES-2)", () => {
     const huge = `Alice${"x".repeat(DISPLAY_NAME_LIMIT - 5)}`;
     await sql(h.store, "UPDATE accounts SET display_name = ? WHERE id IN (?, ?)", huge, ids.carol, ids.erin);
     const list = async (query: string) => (await call(h, `/api/v2/admin/accounts?${query}`, admin)).body;
-    // The display name drives the read (its index range), and is a residual of the suspended accounts' read.
     const searched = (await list("origin=remote&display_name=ali")) as AdminAccountBody[];
     expect(idsOf(searched)).toEqual(expected(ids, ["carol", "erin", "dave"]));
     const named = (await list("origin=remote&status=suspended&display_name=alicex")) as AdminAccountBody[];
@@ -582,13 +556,11 @@ describe("the admin account list: converted text of any length (RES-2)", () => {
   it("matches the prefix of a huge username without reading it, and shows it cut", async () => {
     const { h, ids, admin } = await world();
     const huge = `ali${"u".repeat(1_500_000)}`;
-    // One remote account holds an address (0096_remote_handles): erin's ends in one more letter, past the prefixes.
+    // erin's username ends in one more letter, past the prefixes.
     await sql(h.store, "UPDATE accounts SET username = ? WHERE id = ?", huge, ids.carol);
     await sql(h.store, "UPDATE accounts SET username = ? WHERE id = ?", `${huge}e`, ids.erin);
     const list = async (query: string) =>
       (await call(h, `/api/v2/admin/accounts?${query}`, admin)).body as AdminAccountBody[];
-    // The username drives the read (its index range, within a domain too), and is a residual of the suspended
-    // accounts' read; the local alice matches the same prefix.
     expect(idsOf(await list("username=ali"))).toEqual(expected(ids, ["alice", "carol", "erin"]));
     expect(idsOf(await list("username=ALIU&by_domain=remote.example"))).toEqual(expected(ids, ["carol", "erin"]));
     expect(idsOf(await list("origin=remote&status=suspended&username=aliuu"))).toEqual(expected(ids, ["erin"]));
