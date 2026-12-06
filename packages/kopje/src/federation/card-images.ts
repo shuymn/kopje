@@ -60,11 +60,10 @@ import {
 //   I19  stored: files/<token>/full in the media bucket, the row stored and the tombstone deleted in one transaction.
 // A GET: the User-Agent Kopje/<version> (+https://<domain>/) Bot and nothing else, at most 3 redirects, a final 200
 // of any content type, its body without a copy (fetchWebImage). Every hop is admitted as a Store write before and after
-// its DNS check (web-page.ts admittedHops). Bounds (RES-6, test/card-image-rounds.test.ts): per claim one GET of at
-// most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), 4 Images calls, 1 put and 5 own Store calls (4
-// admissions and a record); per round CARD_IMAGE_ROUND_CLAIMS claims and CARD_IMAGE_OWN_STORE_CALLS. Memory: one claim
-// at a time (or one given-up call), test/cron-memory.test.ts. Logs carry the event, the step and the hostname
-// only.
+// its DNS check (web-page.ts admittedHops). Bounds (RES-6): per claim one GET of at most 4 hops (12 subrequests, 4
+// policy reads before DNS and 4 after), 4 Images calls, 1 put and 5 own Store calls (4 admissions and a record); per
+// round CARD_IMAGE_ROUND_CLAIMS claims and CARD_IMAGE_OWN_STORE_CALLS. Memory: one claim at a time (or one given-up
+// call). Logs carry the event, the step and the hostname only.
 //
 // The steps of one claim after its fetch (processCardImage), each Images call under the claim's guard:
 //   I4   a signature that is not JPEG, PNG, GIF or WebP (sniffImageType) is no image;
@@ -200,7 +199,7 @@ async function encodeInput(
 }
 
 // Steps I4 to I15 over a claim's fetched bytes (`input.bytes`, held for both outputs and dropped on every exit after
-// them). See the module's head.
+// them).
 export async function processCardImage(
   codec: ImageCodec,
   input: { bytes: Uint8Array | null },
@@ -297,7 +296,7 @@ function bounded<T>(work: () => Promise<T>, end: number, now: () => number): Pro
 
 type ClaimResult = { outcome: CardImageOutcome | "lost"; stop: boolean; step: string; host?: string | null };
 
-// One round (above). Returns what it did, for the logs and tests.
+// One round (above).
 export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<CardImagesRound> {
   const build = deps.build(env);
   const rpc = storeRpc(deps.store, env);

@@ -617,7 +617,7 @@ function blankInbox(document: unknown): boolean {
 // none by these rules. A presenter then shows the actor id, as Mastodon stores `url || @uri` (:228). Hosts are compared
 // as the URL parser reads them, where Mastodon compares Addressable's raw host ASCII case-insensitively, and a value on
 // which Mastodon raises (a member neither a string, a Link nor an array of them; a href neither a string nor null) is
-// none (docs/mastodon-deviations.md; test/fixtures/profile-url/urls.json holds Mastodon's answer for each form).
+// none (docs/mastodon-deviations.md).
 export function profileUrl(value: unknown, actorId: URL): string | null {
   const list = isObject(value) ? [value] : value;
   const chosen = Array.isArray(list) ? (typeof list[0] === "string" ? list[0] : htmlLink(list)) : list;
@@ -669,12 +669,12 @@ const SPELLING = /^https?:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)(?::([0-9]*))?(
 
 // Whether `value` is a spelling on which Mastodon's delivery URL (Request#initialize, request.rb:97: Addressable
 // 2.9.2's `parse(url).normalize`, :212-214, a query aside) and the URL parser's href are the same URL. Each rule
-// removes a class of spellings on which they differ or are not shown alike (test/fixtures/shared-inbox/spellings.json,
-// captured by its capture.rb): the scheme lower-case with `//`; the host of ASCII letters, digits and hyphens in
-// labels, none empty (a trailing dot), the last beginning with a letter (no IP address, nothing the URL parser reads as
-// one); no userinfo; a port of digits whose value is 1 to 65535 (empty and leading zeros are written alike); a path of
-// pchar literals and `%HH` escapes, no segment `.` or `..`, each escape upper-case, below %80 and not of a pchar literal
-// (neither side decodes, re-cases or re-encodes it); no query or fragment.
+// removes a class of spellings on which they differ or are not shown alike: the scheme lower-case with `//`; the host
+// of ASCII letters, digits and hyphens in labels, none empty (a trailing dot), the last beginning with a letter (no IP
+// address, nothing the URL parser reads as one); no userinfo; a port of digits whose value is 1 to 65535 (empty and
+// leading zeros are written alike); a path of pchar literals and `%HH` escapes, no segment `.` or `..`, each escape
+// upper-case, below %80 and not of a pchar literal (neither side decodes, re-cases or re-encodes it); no query or
+// fragment.
 function sharedInboxSpelling(value: string): boolean {
   const parts = SPELLING.exec(value);
   if (parts === null) {

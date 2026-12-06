@@ -15,10 +15,10 @@ import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor
 // forwarded body whose @context leaves one of its keys undefined is not proven (leavesKeyUndefined). In that form the
 // body's JSON-LD meaning is its literal JSON, so what Fedify verifies is what Kopje reads: no inline term can nest,
 // drop, alias or redefine a key (`@nest`, `null`, `proof`, `type`), and no context resolves differently between
-// verification and parsing. Any other form, a relayed Delete from Misskey or from a
-// Mastodon release with another context included, is answered as a proof that does not verify
-// (docs/mastodon-deviations.md): relayed, dropped with 202 (inbound.ts relayed, proof-invalid); the author's own Delete
-// applies as unproven and forwards nothing (inbound.ts proveDelete).
+// verification and parsing. Any other form, a relayed Delete from Misskey or from a Mastodon release with another
+// context included, is answered as a proof that does not verify (docs/mastodon-deviations.md): relayed, dropped with
+// 202 (inbound.ts relayed, proof-invalid); the author's own Delete applies as unproven and forwards nothing (inbound.ts
+// proveDelete).
 //   - A Mastodon signature's `expires` (LinkedDataSignature#sign! writes it from 4.7.0) is judged at the instant the
 //     request reached the inbox (OPS-1): one earlier does not prove, as Mastodon's verify_actor! refuses a past one.
 //     Fedify covers it with the signature but compares it with no clock.
@@ -138,7 +138,7 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
   },
   // Mastodon 4.7.5's feature authorization Delete: ActivityPub::DeleteFeatureAuthorizationSerializer, its object the
   // FeatureAuthorizationSerializer's (context_helper.rb feature_authorizations), signed as above
-  // (RevokeCollectionItemService), and relayed by the collection's owner to the collection's reach (#1589).
+  // (RevokeCollectionItemService), and relayed by the collection's owner to the collection's reach.
   mastodonFeature: {
     form: "mastodon",
     context: [

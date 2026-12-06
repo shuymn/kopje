@@ -121,7 +121,7 @@ function failedOutcome(failure: RemoteFileFailure, windowEnd: number, now: numbe
   return { kind: "failed", permanent: !failure.transient };
 }
 
-// One round (above). Returns what it did, for the logs and tests.
+// One round (above).
 export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise<RemoteMediaRound> {
   const round: RemoteMediaRound = {
     status: "unset",
@@ -457,8 +457,8 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     };
   };
 
-  // Remote stills (#1828 PR5): the Store queues a still with a video it records only when the processor is bound, the
-  // stills budget positive and still@standard-1 passed for this build (domain/remote-media.ts queueStill).
+  // The Store queues a remote still with a video it records only when the processor is bound, the stills budget
+  // positive and still@standard-1 passed for this build (domain/remote-media.ts queueStill).
   const stills: StillsActivation = {
     binding: (env as Env & { MEDIA_PROCESSOR?: unknown }).MEDIA_PROCESSOR !== undefined,
     budget: config.ok ? config.config.MEDIA_STILL_MONTHLY_JOBS : 0,

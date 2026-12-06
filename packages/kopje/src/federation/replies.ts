@@ -33,21 +33,20 @@ import type { FetchedActor } from "./remote-actor";
 import { createPageItems, createRepliesOf, fetchRemoteStatus, idOf, statusIdentity } from "./remote-status";
 
 // The Worker's part of a walk of a remote replies collection (domain/reply-walks.ts; Mastodon 4.7.5's
-// FetchAllRepliesWorker and FetchReplyWorker), run only by the job rounds (jobs/queue.ts, from the Queue and cron). A
-// round claims up to REPLY_WALKS_PER_ROUND walks one after another and runs up to REPLY_STEPS_PER_WALK steps of each:
+// FetchAllRepliesWorker and FetchReplyWorker), run only by the job rounds (jobs/queue.ts). A round claims up to
+// REPLY_WALKS_PER_ROUND walks one after another and runs up to REPLY_STEPS_PER_WALK steps of each:
 // a step fetches the one document of the node the Store handed out (its status, its replies collection, or a page),
 // and the status's author when the Store asks for it, through the safe loader (NET-1) within a whole fetch budget of
 // its own (RES-6), signed by the instance actor, as Mastodon's representative signs these fetches (DATA-7), and never
 // from the signed-document cache (NET-4); then the Store applies it and hands out the next node, which the step has
 // already been charged for. A step the Store hands out at the stage `store` (a scan of stored replies or a debt's
 // consideration ran in the hand-out: domain/reply-walk-debts.ts) fetches nothing and is one of the turn's steps all the
-// same. Embedded replies and pages are read in the step that holds them, at most
-// REPLY_READ_ENTRIES entries past the step's skip; the Store has the rest read by a step that reads the same document
-// again (RepliesRead). Nothing of this instance's origin is fetched, and a collection or page only on its node's
-// origin. A create walk's steps read as Create#fetch_replies reads (remote-status.ts createRepliesOf): a node's first
-// page only, its first items on the node's origin.
+// same. Embedded replies and pages are read in the step that holds them, at most REPLY_READ_ENTRIES entries past the
+// step's skip; the Store has the rest read by a step that reads the same document again (RepliesRead). Nothing of this
+// instance's origin is fetched, and a collection or page only on its node's origin. A create walk's steps read as
+// Create#fetch_replies reads (remote-status.ts createRepliesOf): a node's first page only, its first items on the
+// node's origin.
 
-// Walks one round runs, and the steps of each.
 export const REPLY_WALKS_PER_ROUND = 2;
 export const REPLY_STEPS_PER_WALK = 8;
 // A walk's turn ends by its steps' deadlines (REQUEST_DEADLINE_MS each), so its claim outlasts it twice over.

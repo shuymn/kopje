@@ -269,10 +269,10 @@ function spelled(route: string, url: URL): boolean {
 const STAMP = /^\/ap\/users\/([A-Za-z0-9_]{1,64})\/quote_authorizations\/([0-9a-f]{32})$/;
 
 // FEP-044f's QuoteAuthorization of an accepted quote of a local status (Mastodon's QuoteAuthorizationsController,
-// QuoteAuthorizationSerializer), from the request's one read (quotes.ts quoteAuthorizationOf): 404 unless it is the current
-// authorization, never retired, of a public or unlisted status of an available `username`. It names only ids, all of
-// public objects, so it is served unsigned to anyone. no-store: a revoke ends it at once, and no cache may answer 200
-// after that (VIS-28); it is never kept as a snapshot either.
+// QuoteAuthorizationSerializer), from the request's one read (quotes.ts quoteAuthorizationOf): 404 unless it is the
+// current authorization, never retired, of a public or unlisted status of an available `username`. It names only ids,
+// all of public objects, so it is served unsigned to anyone. no-store: a revoke ends it at once, and no cache may
+// answer 200 after that (VIS-28); it is never kept as a snapshot either.
 function quoteAuthorization(stamp: QuoteAuthorization | null): Response {
   if (stamp === null) {
     return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -356,8 +356,8 @@ const AUTHORIZATION = new RegExp(`^/ap/users/${USERNAME}/feature_authorizations/
 const EMOJI = /^\/emojis\/(\d{18})$/;
 
 // A local custom emoji as its Emoji object (Mastodon's EmojisController#show,
-// app/controllers/emojis_controller.rb:8-17; domain/local-emojis.ts localEmojiObjectOf), one primary-key read: any local
-// emoji, disabled ones included. It names only public data, so it is served unsigned to anyone, cached for three
+// app/controllers/emojis_controller.rb:8-17; domain/local-emojis.ts localEmojiObjectOf), one primary-key read: any
+// local emoji, disabled ones included. It names only public data, so it is served unsigned to anyone, cached for three
 // minutes as Mastodon's (expires_in 3.minutes, public: true), and never kept as a snapshot. Any other id, or an emoji
 // whose time is not an instant (custom-emojis.ts emojiInstant), answers 404.
 function emojiObject(emoji: EmojiTag | null): Response {
@@ -432,9 +432,9 @@ async function viaFedify(
   return { response, source: canonical ? state.source : null };
 }
 
-// One federation GET through Kopje's Fedify dispatchers, on the fixed domain. Shared by the Worker and the cutover's
-// maintenance worker (src/maintenance-worker.ts), so both render actor documents and WebFinger the same way. A Store
-// failure is left in state.storeError for the caller.
+// One federation GET through Kopje's Fedify dispatchers, on the fixed domain. Shared with the cutover's maintenance
+// worker (src/maintenance-worker.ts), so both render actor documents and WebFinger the same way. A Store failure is
+// left in state.storeError for the caller.
 export async function fetchFederation(
   deps: FederationDeps,
   raw: Request,

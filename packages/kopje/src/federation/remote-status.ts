@@ -260,9 +260,9 @@ function cardLinkOf(object: Json): CardLink | null {
 }
 
 // Create#process_attachments: links (a present href) are preview cards, not media; at most MAX_STATUS_MEDIA with a
-// usable url. Each declared width, height and duration is read and stored on its own, whatever the type (#1896):
-// Mastodon reads none of them and measures the file it downloads, which Kopje does not (NET-3), so these are what a
-// client sees, the edges only as a pair (status-presenter.ts presentedOriginal).
+// usable url. Each declared width, height and duration is read and stored on its own, whatever the type: Mastodon
+// reads none of them and measures the file it downloads, which Kopje does not (NET-3), so these are what a client sees,
+// the edges only as a pair (status-presenter.ts presentedOriginal).
 function mediaOf(object: Json): RemoteMediaInput[] {
   const media: RemoteMediaInput[] = [];
   for (const attachment of asArray(object.attachment)) {
@@ -321,10 +321,10 @@ function tagsOf(object: Json): { mentions: string[]; tags: string[] } {
 // The ids of the Note's FeaturedCollection tags (create.rb's process_tags: a tag whose type is or includes
 // FeaturedCollection, as typeIs reads Hashtag; Mastodon reads only its id), each a URL without its fragment, which no
 // lookup compares, of at most COLLECTION_URI_BYTES UTF-8 bytes (a remote collection's stored id: the cap reads what a
-// lookup compares, so a fragment pads nothing out), distinct, the first MAX_TAG_LINK_CANDIDATES in tag order (#1589's
-// D26). Each goes to the Store's one resolver (domain/collections.ts namedCollection), which names a local collection
-// by any address its routes serve, http included, and applies a remote collection's stored form (https) only to what
-// names a remote one. Nothing of an embedded collection is read: a tag only references a collection Kopje stores.
+// lookup compares, so a fragment pads nothing out), distinct, the first MAX_TAG_LINK_CANDIDATES in tag order. Each
+// goes to the Store's one resolver (domain/collections.ts namedCollection), which names a local collection by any
+// address its routes serve, http included, and applies a remote collection's stored form (https) only to what names a
+// remote one. Nothing of an embedded collection is read: a tag only references a collection Kopje stores.
 function collectionTags(object: Json): string[] {
   const ids = new Set<string>();
   for (const tag of asArray(object.tag)) {
@@ -593,7 +593,7 @@ export function parseRemoteStatus(
   const { mentions, tags } = tagsOf(object);
   const inReplyTo = idOf(object.inReplyTo);
   // Mastodon's `conversation` (ActivityPub::Activity::Create reads it, and not `context`): any identifier, a tag: URI
-  // included, of a bounded length (isConversationId, which the backfill of migration 0009 applies to stored objects).
+  // included, of a bounded length (isConversationId).
   const conversation = isConversationId(object.conversation) ? object.conversation : null;
   return {
     uri,

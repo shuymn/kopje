@@ -44,9 +44,9 @@ import { ACTOR_TYPES, CONVERTED_TYPES, idOf, parseRemoteStatus, STATUS_TYPES } f
 // Search resolution (GET /api/v2/search?resolve=true, and GET /api/v1/accounts/search?resolve=true for addresses):
 // a URL or a user@domain address is fetched through the safe loader (NET-1), signed by the instance actor and never
 // served from the signed-document cache (NET-4), within one request's fetch budget (RES-6), and parsed as inbound
-// documents are (ID-2, ID-8, RES-2). The Store then stores it with inbound validation
-// and answers only what the viewer may see (resolveSearch). Only authenticated requests get here (resolveQuery in
-// mastodon/search.ts checks the token first).
+// documents are (ID-2, ID-8, RES-2). The Store then stores it with inbound validation and answers only what the viewer
+// may see (resolveSearch). Only authenticated requests get here (resolveQuery in mastodon/search.ts checks the token
+// first).
 //
 // As Mastodon's ResolveURLService and ResolveAccountService, with these differences: a URL that answers 200 with
 // another type is followed to its alternate as FetchResourceService follows it (alternateOf: the Link header's, then a

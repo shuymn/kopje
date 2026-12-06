@@ -22,7 +22,7 @@ import { jsonTextMalformed } from "../platform/json-bounds";
 import { isActivityPubMediaType, type MediaType, parseMediaType } from "../platform/media-type";
 
 // The document loader every remote fetch goes through, unsigned or signed. Fedify's default allows http, 16 MiB
-// bodies and 10 s per call, so it is replaced. The rules, each from a legacy security fix:
+// bodies and 10 s per call, so it is replaced. The rules:
 //   - https only; localhost, single-label and literal-IP hosts are refused, and checkHost refuses names that resolve to
 //     private addresses (Fedify's DNS check by default)
 //   - the body is read bounded at 1 MiB, or a caller's tighter cap (DocumentCaps)
@@ -150,9 +150,8 @@ export function requestBudget(now: number): FetchBudget {
 }
 
 // The most requests one mention address costs on its plain path (federation/resolve.ts createAddressResolver): its
-// WebFinger, the actor, and a split-domain account's two confirming WebFingers (test/mention-resolution-store-calls.test.ts
-// measures it). A post's or an edit's resolution of unknown mention addresses spends one budget for at most
-// MENTION_ADDRESSES_PER_POST of them (RES-6).
+// WebFinger, the actor, and a split-domain account's two confirming WebFingers. A post's or an edit's resolution of
+// unknown mention addresses spends one budget for at most MENTION_ADDRESSES_PER_POST of them (RES-6).
 const ADDRESS_MAX_FETCHES = 4;
 
 export function mentionBudget(now: number): FetchBudget {
@@ -213,9 +212,8 @@ export type HostResolution =
 // message nor a missing code tells a confirmed no-address from a resolver failure. Non-IP entries are ignored, as
 // Fedify ignores workerd's CNAME rows (cloudflare/workerd#6886), and every IP address is judged by Fedify's
 // isValidPublicIPv4Address and isValidPublicIPv6Address, so the check stays fail-closed: only `public` lets the POST
-// go, and it is never `public` for a lookup validatePublicUrl refuses (test-node/delivery-host-resolution.test.ts). An
-// IP literal or localhost is judged without a lookup, as Fedify judges them (the sink's assertPublicShape refuses
-// them first).
+// go, and it is never `public` for a lookup validatePublicUrl refuses. An IP literal or localhost is judged without a
+// lookup, as Fedify judges them (the sink's assertPublicShape refuses them first).
 export async function resolveDeliveryHost(url: URL): Promise<HostResolution> {
   const literal = url.hostname.startsWith("[") && url.hostname.endsWith("]");
   const hostname = literal ? url.hostname.slice(1, -1) : url.hostname;
@@ -601,8 +599,7 @@ async function readDocument(
   }
   // A cheap pre-filter only: it sees the literal id and @id, not a JSON-LD alias of @id. The identity that counts is
   // the parsed object's id, which Fedify's consumers compare with this documentUrl (fetchKey for signature keys,
-  // lookupObject's crossOrigin check for objects; test/remote-identity.test.ts). Code that parses fetched documents
-  // itself must make the same check.
+  // lookupObject's crossOrigin check for objects). Code that parses fetched documents itself must make the same check.
   const id = documentId(remote.document);
   if (id !== undefined && originOf(id) !== final.origin) {
     throw new UnusableDocumentError(final, `Document id ${id} is not on ${final.origin}`);

@@ -36,7 +36,7 @@ import { ACTOR_TYPES, idOf } from "./remote-status";
 //
 // Rule (5) is the primary guard against a form neither reader expects, where Ruby's json-ld and jsonld.js part or a
 // proof's expansion grows: rule (4) and the proof's comparison (comparableProof) are a second layer under it, refusing
-// or reading as named the forms it already refuses, and test/ld-signed-proof-shapes.test.ts holds that layer alone.
+// or reading as named the forms it already refuses.
 //
 // Then every name of the vocabulary means what full_context makes it, no other name or keyword alias reaches one of its
 // IRIs, and no base or vocabulary is set: no key Kopje reads is renamed, aliased or given another meaning by the
@@ -48,13 +48,12 @@ import { ACTOR_TYPES, idOf } from "./remote-status";
 // Kopje reads the body so named (namedAsCompacted); it also drops nulls, flattens arrays, and drops or renames what the
 // vocabulary does not define, and the readers on each side read some shapes differently. Those differences are listed
 // by form in the deviations page. The tables are built once from the preloaded contexts and Mastodon 4.7.7's extension
-// object (the last definition of each of MASTODON_CONTEXT_TERMS), with no JSON-LD processing;
-// test/ld-signed-vocabulary.test.ts holds them to jsonld.js's processing of Mastodon 4.7.7's full_context and of each
-// preloaded context. jsonld.js expands only a data-integrity proof, to tell whether Mastodon reads the body as received
-// (proofExpandsToSomething), and compacts only an actor's Update of itself whose collections URL the reading renamed,
-// within PROOF_CONTEXT_LIMIT's contexts, to tell whether Mastodon's limits refuse its compaction (compactedPastLimits).
-// Kopje reads, from an activity, no name outside the vocabulary that Mastodon also reads (EmojiReact and EmojiReaction,
-// which Kopje reads as a favourite, Mastodon reads in no form; test/inbox-signed-forms.test.ts).
+// object (the last definition of each of MASTODON_CONTEXT_TERMS), with no JSON-LD processing. jsonld.js expands only a
+// data-integrity proof, to tell whether Mastodon reads the body as received (proofExpandsToSomething), and compacts
+// only an actor's Update of itself whose collections URL the reading renamed, within PROOF_CONTEXT_LIMIT's contexts, to
+// tell whether Mastodon's limits refuse its compaction (compactedPastLimits). Kopje reads, from an activity, no name
+// outside the vocabulary that Mastodon also reads (EmojiReact and EmojiReaction, which Kopje reads as a favourite,
+// Mastodon reads in no form).
 
 type Json = Record<string, unknown>;
 
@@ -154,8 +153,8 @@ const VOCABULARY_IRIS: ReadonlySet<string> = new Set(ACTIVITY_VOCABULARY.values(
 // The name the compaction under full_context writes for a type whose IRI is one of the vocabulary's (IRI Compaction
 // with no value, then Term Selection): a name with no container or a @set one, typed @id or untyped; a name with
 // another container, another type or a language is never written. No two such names share an IRI (JSON-LD would rank
-// them by container, type, length and order); test/ld-signed-vocabulary.test.ts holds every IRI to jsonld.js.
-// Mastodon's extension object comes last in full_context, so its definition holds.
+// them by container, type, length and order). Mastodon's extension object comes last in full_context, so its
+// definition holds.
 function typeNames(): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const [name, iri] of ACTIVITY_VOCABULARY) {
@@ -401,7 +400,7 @@ function namedThroughout(values: unknown[]): boolean {
 // A member of an array is held to its key's rule, as JSON-LD expands it under the same term (its type coercion
 // included); an object is a node under any other key.
 // A retraction's body (RETRACTIONS) may hold more, each of a shape both Mastodon's compaction (test/fixtures/ld-signed/
-// forms.json, "form 4") and jsonld.js's write without an error and alike (#1717):
+// forms.json, "form 4") and jsonld.js's write without an error and alike:
 //   - an inline context of definitions real senders write (SENDER_DEFINITIONS, rule 5), which JSON-LD processes as
 //     Mastodon's own and Fedify's bodies are processed: each value of a name it types @id is held to the rule above
 //     too, as the compaction writes it as an IRI (one over a prefix only full_context defines raises);
@@ -637,8 +636,7 @@ const iriAsGiven = (value: unknown): value is string =>
   !FULL_CONTEXT_NAMESPACES.some((namespace) => value.startsWith(namespace));
 
 // The name the compaction under full_context writes for a type's IRI, of every name it defines (TYPE_NAMES is the
-// vocabulary's). No two such names share an IRI (JSON-LD would rank them by length and order);
-// test/ld-signed-vocabulary.test.ts holds every one to jsonld.js.
+// vocabulary's). No two such names share an IRI (JSON-LD would rank them by length and order).
 function fullTypeNames(): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const [name, { iri, typeName }] of FULL_CONTEXT_MEANINGS) {
@@ -663,7 +661,7 @@ const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 // Whether the compaction under full_context writes one value under a name that means there what it means in the body
 // (Term Selection): one typed @id takes a string (an IRI) or an object (a node), one typed with a datatype anything but
 // an object (a scalar becomes a value of that type), an untyped one any value. Any other value it writes under the
-// name's IRI, which no reader reads. test/ld-signed-vocabulary.test.ts holds every name of full_context to jsonld.js.
+// name's IRI, which no reader reads.
 function takes(meaning: Meaning | undefined, value: unknown): boolean {
   const coercion = meaning?.coercion ?? null;
   if (coercion === "@id" || coercion === "@vocab") {
@@ -978,10 +976,7 @@ const PROOF_IRI = "https://w3id.org/security#proof";
 // a value, a list and a bare node reference, and the value of a name no context defines expands as one of `proof` but
 // for that container and its @id typing (which only makes a string a node reference, kept either way). Where the proof
 // is not comparable or the expansion raises, the body is read as named, less than Mastodon reads where it reads it as
-// received. Mastodon's 1,000 values (checked first) and PROOF_CONTEXT_LIMIT bound the expansion (RES-6):
-// test/inbox-signed-forms.test.ts holds its time at those bounds on each path a context applies by, and
-// test/ld-signed-proof-shapes.test.ts its result to Mastodon's reading of each proof to depth 3 and of a proof holding
-// each keyword of JSON-LD 1.1 and its framing.
+// received. Mastodon's 1,000 values (checked first) and PROOF_CONTEXT_LIMIT bound the expansion (RES-6).
 async function proofExpandsToSomething(json: Json): Promise<boolean> {
   const left = PROOF_CONTEXT_LIMIT - contextEntries(json["@context"]) - contextEntries(json.type);
   const proof = left < 0 ? undefined : comparableProof(json.proof, { left });
@@ -1195,7 +1190,7 @@ export type Rules = { senderShapes?: boolean; retractions?: boolean };
 // Rules (3) and (4).
 const keysAndTypesReadable = (json: Json) => bodyKeysReadable(json) && typesSortable(json);
 
-// The retractions (#1717): an LD-signed Reject, Undo, Block or Delete, by the name its type is read as (D5), is read
+// The retractions: an LD-signed Reject, Undo, Block or Delete, by the name its type is read as (D5), is read
 // in the forms below as Mastodon's compaction writes them, where Kopje shows the compaction succeeds
 // (mastodonCompacts); anywhere else it is read as received. Each ends what its signer did or holds (a follow, a block,
 // a favourite, a boost, a status, its account, its acceptance of a follow) or lifts its own block, and the envelope
@@ -1575,7 +1570,7 @@ function inboxRaises(json: Json): boolean {
 
 // The patched reading `read` as Mastodon reads what an Undo undoes; any other activity, and an Undo of anything else,
 // as it is. Refused (null), where Mastodon applies nothing and Kopje's handler would end nothing either (ID-6), so that
-// the reading stays Mastodon's (test/inbox-signed-forms.test.ts):
+// the reading stays Mastodon's:
 //   - a Follow, a Block, a Like or an Accept whose `object` is an array, where Mastodon's reading has one too
 //     (patchedAsMastodon: the patch puts back each array whose length the compaction kept, an array in it as the
 //     compaction's value): undo.rb seeks what to end by it (target_uri, value_or_id), which raises on an array;

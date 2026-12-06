@@ -87,8 +87,7 @@ import {
 // the claims share CARD_SUBREQUESTS DNS and HTTP subrequests and CARD_STORE_CALLS pre-DNS policy reads, charged by
 // the sink, and make at most CARD_ADMISSIONS post-DNS admissions (one per hop, at most WEB_PAGE_MAX_REDIRECTS + 1 per
 // chain); the round's own Store calls are one claim and at most CARD_ROUND_CLAIMS records or releases
-// (CARD_OWN_STORE_CALLS); memory, test/link-card-rounds.test.ts. Logs carry the event, the chain, the sink's failure
-// kind and reason, and the hostname only.
+// (CARD_OWN_STORE_CALLS). Logs carry the event, the chain, the sink's failure kind and reason, and the hostname only.
 
 export const CARD_ROUND_MS = 60_000;
 const CARD_FINISH_MS = 10_000;
@@ -174,8 +173,8 @@ function pageOutcome(page: WebPage | WebPageFailure, admissionFailed: boolean, s
 const FALLBACK_FAILURES = new Set<WebPageFailure["kind"]>(["status", "encoding", "unparsable"]);
 
 // An endpoint chain's outcome (T3-T15), or null for a fallback to the page's OpenGraph. A card's final URL is
-// `finalUrl` (its trend identity, migration 0071_link_trends): the cold path's page after redirects, or the claim URL
-// on the cached path, which fetched no page.
+// `finalUrl` (its trend identity): the cold path's page after redirects, or the claim URL on the cached path, which
+// fetched no page.
 function endpointOutcome(
   answer: WebJson | WebPageFailure,
   endpoint: string,
@@ -199,7 +198,7 @@ function endpointOutcome(
   };
 }
 
-// One round (above). Returns what it did, for the logs and tests.
+// One round (above).
 export async function linkCardsRound(env: Env, deps: LinkCardsDeps): Promise<LinkCardsRound> {
   const build = deps.build(env);
   const rpc = storeRpc(deps.store, env);

@@ -26,8 +26,7 @@ import { fetchRemoteStatus, idOf } from "./remote-status";
 import { confirmedInput } from "./resolve";
 
 // The Worker's part of verifying a received quote (domain/quotes.ts, Mastodon's ActivityPub::VerifyQuoteService), run
-// only by the job rounds (jobs/queue.ts, after the Store's inbound jobs, from the Queue and cron; an inbox request that
-// made work due asks the Queue for one). A round claims QUOTE_ROUND quotes oldest due first, leasing them, and goes
+// only by the job rounds (jobs/queue.ts). A round claims QUOTE_ROUND quotes oldest due first, leasing them, and goes
 // through each one's stages: the quoted status when it is not stored, that status's author when the Store does not have
 // it or its stored document is a day old, the status again once its author is stored, and the stamp
 // (QuoteAuthorization), one document each, fetched through the safe loader (NET-1) within a whole fetch budget of its
@@ -121,11 +120,10 @@ async function loadStamp(uri: string, origin: string, loader: DocumentLoader): P
   return stamp === null ? { kind: "unusable" } : { kind: "ok", value: stamp };
 }
 
-// The quoted status's author, or a replies walk's (replies.ts), parsed as any actor (none of this instance's origin is
-// fetched), its claim confirmed (confirmedInput) against the handle `stored` read before the fetch: an author with no
-// stored row whose claim WebFinger refuses is unusable, and one whose confirmation may pass later is transient; a
-// stored author keeps its handle either way. With it, the fetch's own outcome when the author is gone (a 410 at its URI
-// deletes a stored author, actor-gone.ts).
+// An actor parsed as any actor (none of this instance's origin is fetched), its claim confirmed (confirmedInput)
+// against the handle `stored` read before the fetch: an author with no stored row whose claim WebFinger refuses is
+// unusable, and one whose confirmation may pass later is transient; a stored author keeps its handle either way. With
+// it, the fetch's own outcome when the author is gone (a 410 at its URI deletes a stored author, actor-gone.ts).
 export async function loadActor(
   uri: string,
   origin: string,
@@ -169,7 +167,6 @@ async function verifyQuote(
   run: { generation: number; state: FederationState; settle: SettleGone; progress: { pending: boolean } },
 ): Promise<boolean> {
   const { progress } = run;
-  // The quoted status, its author, the status again (now storable), the stamp, and the decision.
   for (let stage = 0; stage < QUOTE_STAGES; stage++) {
     const work = await rpc((s) => s.quoteWork(build, { statusId, now: now() }));
     if (work === null) {

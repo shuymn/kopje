@@ -37,7 +37,7 @@ import { rubyStrip } from "../platform/strip";
 
 // What the card's scan collects: the metas, the <link> elements (for an oEmbed endpoint, federation/card-oembed.ts; the
 // canonical URL is not read), the JSON-LD scripts, the title and lang; no rel=me. At most CARD_OUTPUT_MAX_UNITS UTF-16
-// code units of strings (test/link-details.test.ts recomputes it): html-scan.ts OUTPUT_MAX_UNITS less the rel=me term.
+// code units of strings: html-scan.ts OUTPUT_MAX_UNITS less the rel=me term.
 export const CARD_SCAN: Partial<ScanLimits> = Object.freeze({ relMe: 0 });
 export const CARD_OUTPUT_MAX_UNITS = outputMaxUnits({ ...SCAN_LIMITS, ...CARD_SCAN });
 
@@ -50,8 +50,8 @@ type Json = Record<string, unknown>;
 const SUPPORTED_TYPES = new Set(["NewsArticle", "WebPage"]);
 // CDATA_JUNK_PATTERN (:10-18): a line holding only a CDATA opening or closing in comment style. Ruby's ^ and $ match at
 // line boundaries, and its \s* may span blank lines before it, as JavaScript's does with the m flag. removeCdataJunk
-// removes what that pattern with the m flag replaces (JavaScript's \s and line terminators; test/link-details.test.ts
-// holds it to CDATA_JUNK_PATTERN), in time linear in the text's length.
+// removes what that pattern with the m flag replaces (JavaScript's \s and line terminators), in time linear in the
+// text's length.
 const SPACE = /\s/;
 
 const isLineEnd = (text: string, at: number): boolean => {

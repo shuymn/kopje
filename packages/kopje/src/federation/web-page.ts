@@ -36,7 +36,7 @@ export const WEB_PAGE_MAX_STORE_CALLS = WEB_PAGE_MAX_REDIRECTS + 1;
 /** @alias */
 export const REDIRECT_PROBE_MAX_SUBREQUESTS = HOP_SUBREQUESTS;
 export const REDIRECT_PROBE_MAX_STORE_CALLS = 1;
-// A GET and its HEAD probe together, for a caller's load-time budget check (as federation/collections.ts NETWORK_CAPS).
+// A GET and its HEAD probe together, for a caller's load-time budget check.
 export const WEB_PAGE_PAIR_MAX_SUBREQUESTS = WEB_PAGE_MAX_SUBREQUESTS + REDIRECT_PROBE_MAX_SUBREQUESTS;
 export const WEB_PAGE_PAIR_MAX_STORE_CALLS = WEB_PAGE_MAX_STORE_CALLS + REDIRECT_PROBE_MAX_STORE_CALLS;
 
@@ -812,10 +812,9 @@ export async function streamWebMedia(
 
 // The body of a streamed answer, and the one owner of the call from the handover on: a stream whose source states
 // `expectedLength` as `length`, so an R2 put takes it as a stream of known length (workerd's own extension of the
-// Streams API; test/remote-file.test.ts puts one). It hands out `first` (the prefix and the rest of its last chunk),
-// then the upstream reader's chunks read under the call's guard, one chunk a pull: with a high-water mark of 0 a pull
-// runs only for a pending read, so each enqueued chunk is taken by the consumer at once and nothing waits in the
-// stream.
+// Streams API). It hands out `first` (the prefix and the rest of its last chunk), then the upstream reader's chunks
+// read under the call's guard, one chunk a pull: with a high-water mark of 0 a pull runs only for a pending read, so
+// each enqueued chunk is taken by the consumer at once and nothing waits in the stream.
 // The chunk that completes the length is held back until upstream confirms its end, so a consumer that stops at the
 // length never takes a complete body that was in fact longer. The call ends on exactly one terminal path, `end`, which
 // settles the stream (closed, or errored; a cancel has settled it already), cancels the upstream reader and closes the
