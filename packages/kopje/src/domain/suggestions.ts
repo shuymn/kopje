@@ -16,20 +16,17 @@ export const SUGGESTIONS_KEPT = 40;
 export const SUGGESTIONS_DEFAULT_LIMIT = 40;
 export const SUGGESTIONS_MAX_LIMIT = 80;
 
-// The v2 entity (REST::SuggestionSerializer): friends_of_friends is shown with the legacy source past_interactions.
+// REST::SuggestionSerializer: friends_of_friends is shown with the legacy source past_interactions.
 export type Suggestion = { source: "past_interactions"; sources: ["friends_of_friends"]; account: Account };
 
 export type SuggestionsInput = { version: 1 | 2; offset: number; limit: number; present: PresentInput };
 
-// The id of the `n`th accepted follow of `owner` from the newest (1 the newest), or 0 when it has fewer: the lower end
-// of its window in follows_following.
 function windowStartSql(owner: string, n: number, alias: string): string {
   return `coalesce((SELECT id FROM follows ${alias} INDEXED BY follows_following
 		WHERE ${alias}.account_id = ${owner} AND ${alias}.state = 'accepted'
 		ORDER BY ${alias}.id DESC LIMIT 1 OFFSET ${n - 1}), 0)`;
 }
 
-// ?1 the viewer, ?2 the time R12 judges mutes at.
 const KEPT_SQL = `WITH
 	edges(x) AS (
 		SELECT e.target_account_id
@@ -51,8 +48,7 @@ WHERE ${listedForSql("grouped.x", "?1", "?2")}
 ORDER BY frequency DESC, followers_count ASC, x DESC
 LIMIT ${SUGGESTIONS_KEPT}`;
 
-// The page `offset`, `limit` of the kept suggestions, within ANSWER_BYTES (RES-3): fewer accounts past it (an offset
-// endpoint, docs/response-inventory.md). An offset at or past SUGGESTIONS_KEPT reads nothing.
+// Within ANSWER_BYTES (RES-3).
 export const suggestions = userReadOperation<SuggestionsInput, Account[] | Suggestion[]>(
   (db, { version, offset, limit, present }, _viewer, { accountId: viewerId, now }) => {
     if (offset >= SUGGESTIONS_KEPT || limit <= 0) {
@@ -75,8 +71,6 @@ function* suggestionsOf(accounts: Iterable<Account | undefined>): Generator<Sugg
   }
 }
 
-// DELETE /api/v1/suggestions/:id (AccountSuggestions#remove): the viewer dismisses an account they know by id (a
-// legacy id resolves); an unknown id or a repeat stores nothing. Kept until the account's purge.
 export const dismissSuggestion = userWriteOperation<{ target: string; now: number }, Record<string, never>>(
   (db, { target, now }, _viewer, { accountId: viewerId }) => {
     const id = resolveAccountId(db, target);

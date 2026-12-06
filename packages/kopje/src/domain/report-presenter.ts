@@ -19,8 +19,6 @@ export type Report = {
   target_account: Account;
 };
 
-// The reporter's Report entity of report `id`, as an admin.report notification also shows it
-// (REST::NotificationSerializer#report).
 export function presentReport(db: Db, id: string, present: Present): Report | undefined {
   const row = db.first<ReportRow>(`SELECT ${REPORT_COLUMNS} FROM reports WHERE id = CAST(? AS INTEGER)`, id);
   const target = row === undefined ? undefined : presentAccountById(db, row.target_account_id, present);
@@ -35,7 +33,7 @@ export type ReportRow = {
   comment: string;
   category: string;
   rule_ids: string | null;
-  // NULL for none, as on every report filed before migration 0103_collections.
+  // NULL on reports filed before migration 0103_collections.
   collection_ids: string | null;
   forwarded: number;
   created_at: string;
@@ -43,7 +41,6 @@ export type ReportRow = {
   action_taken_by_account_id: string | null;
   assigned_account_id: string | null;
   updated_at: string | null;
-  // The reporter's domain: null for a local reporter.
   reporter_domain: string | null;
 };
 
@@ -51,7 +48,6 @@ export const REPORT_COLUMNS = `CAST(id AS TEXT) AS id, account_id, target_accoun
 	collection_ids, forwarded, created_at, action_taken_at, action_taken_by_account_id, assigned_account_id, updated_at,
 	(SELECT domain FROM accounts WHERE accounts.id = reports.account_id) AS reporter_domain`;
 
-// action_taken once the OAuth admin resolved the report.
 export function userReport(row: ReportRow, targetAccount: Account): Report {
   return {
     id: row.id,

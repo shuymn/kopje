@@ -18,16 +18,7 @@ import {
 import { logAction } from "./moderation-log";
 
 // The Mastodon admin API's domain blocks (R37, VIS-29, VIS-30; Api::V1::Admin::DomainBlocksController of Mastodon
-// 4.5.11) over the instance's blocks (instance-domain-blocks.ts), to the OAuth admin with manage_federation. Every
-// write is logged in its transaction (moderation-log.ts), as Mastodon's log_action
-// (domain_blocks_controller.rb:37, 45, 52). reject_media keeps the domains its block rules out of the remote media
-// cache (R38; remote-media.ts slotEligibleSql).
-//
-// Differences from Mastodon, each answered 422 as a validation failure:
-// - severity silence is not built (R38 has suspend and noop), so it is refused as a value outside the list. It is
-//   Mastodon's default severity (domain_block.rb:11), so a create that sends none is refused too;
-// - a domain of more than MAX_BLOCK_LABELS labels (the label bound of the live predicate, audience.ts);
-// - a comment longer than MAX_BLOCK_COMMENT characters, which bounds an answered page (MAX_DOMAIN_BLOCKS_LIMIT blocks).
+// 4.5.11). Departures, each a 422: docs/mastodon-deviations.md.
 
 export const DOMAIN_BLOCKS_LIMIT = 100;
 export const MAX_DOMAIN_BLOCKS_LIMIT = 500;
@@ -35,8 +26,7 @@ export const MAX_BLOCK_COMMENT = 1_000;
 
 const SEVERITIES: readonly string[] = ["suspend", "noop"] satisfies Severity[];
 
-// The request's fields, as the controller permits them (domain_block_params, resource_params): undefined for a field
-// not sent. A severity sent blank is '' (Mastodon assigns nil, outside the list); a flag sent blank is not sent.
+// A severity sent blank is '' (Mastodon assigns nil, outside the list); a flag sent blank is not sent.
 export type BlockRequest = {
   severity?: string | undefined;
   rejectMedia?: boolean | undefined;
@@ -49,15 +39,12 @@ export type BlockRequest = {
 export type DomainBlockResult =
   | { status: "ok"; block: InstanceDomainBlock }
   | { status: "not_found" }
-  // 422 with Mastodon's validation message (Api::ErrorHandling's RecordInvalid rescue).
   | { status: "invalid"; error: string }
-  // 422 with REST::Admin::ExistingDomainBlockErrorSerializer of `existing`.
   | { status: "exists"; existing: InstanceDomainBlock };
 
 const characters = (text: string) => [...text].length;
 
-// The validation errors of the fields sent, in the order Mastodon's model declares them (the severity enum, then the
-// domain), with Kopje's own after them.
+// In the order Mastodon's model declares them (the severity enum, then the domain), Kopje's own after them.
 function fieldErrors(request: BlockRequest): string[] {
   const errors: string[] = [];
   if (request.severity !== undefined && !SEVERITIES.includes(request.severity)) {
@@ -100,23 +87,19 @@ export const getAdminDomainBlock = adminReadOperation<{ id: string }, DomainBloc
   (db, { id }) => found(db, id),
 );
 
-// An id as Mastodon's find reads it: digits only, within the INTEGER range (isIntegerKey), else no record. Kept as
-// decimal TEXT (DATA-6).
+// As Mastodon's find reads an id (DATA-6).
 function found(db: Db, id: string): DomainBlockResult {
   const block = isIntegerKey(id) ? blockById(db, id) : null;
   return block === null ? { status: "not_found" } : { status: "ok", block };
 }
 
-// POST /api/v1/admin/domain_blocks. As Mastodon's create, a conflicting block is answered first
-// (domain_blocks_controller.rb:31-33), then the validations (save!).
+// As Mastodon's create: a conflicting block is answered first (domain_blocks_controller.rb:31-33), then validations.
 export const createAdminDomainBlock = adminWriteOperation<BlockRequest & { domain?: string }, DomainBlockResult>(
   ADMIN_PERMISSION.manageFederation,
   (db, request, admin) => {
-    // DomainBlock's presence: blank as sent (railsBlank), before blockDomainOf trims and normalizes it.
     const raw = request.domain;
     const named = raw === undefined || railsBlank(raw) ? null : blockDomainOf(raw);
     const severity = request.severity ?? "silence";
-    // The conflict check comes first (see above), only for a domain within the bounds.
     if (named?.ok === true) {
       const existing = conflictingBlock(db, named.domain, {
         severity,
@@ -128,7 +111,6 @@ export const createAdminDomainBlock = adminWriteOperation<BlockRequest & { domai
       }
     }
     const errors = fieldErrors({ ...request, severity });
-    // The domain's errors follow the severity's (domain_block.rb:24-26); Kopje's own follow Mastodon's.
     const domainError =
       named === null
         ? "Domain can't be blank"
@@ -155,7 +137,6 @@ export const createAdminDomainBlock = adminWriteOperation<BlockRequest & { domai
       now: admin.now,
     });
     if (!created.ok) {
-      // Both refusals were answered above; a create only reaches here with an existing block.
       return created.error === "exists"
         ? { status: "exists", existing: created.existing }
         : invalid(["Domain is invalid"]);
@@ -165,7 +146,6 @@ export const createAdminDomainBlock = adminWriteOperation<BlockRequest & { domai
   },
 );
 
-// PUT and PATCH /api/v1/admin/domain_blocks/:id: the fields sent change, the domain stays (domain_block_params).
 // Mastodon checks no conflict on update.
 export const updateAdminDomainBlock = adminWriteOperation<BlockRequest & { id: string }, DomainBlockResult>(
   ADMIN_PERMISSION.manageFederation,
@@ -193,8 +173,6 @@ export const updateAdminDomainBlock = adminWriteOperation<BlockRequest & { id: s
   },
 );
 
-// DELETE /api/v1/admin/domain_blocks/:id (Mastodon's UnblockDomainService): the block's rule ends at this commit, and
-// the domain job clears its marks in rounds (instance-domain-blocks.ts).
 export const deleteAdminDomainBlock = adminWriteOperation<{ id: string }, DomainBlockResult>(
   ADMIN_PERMISSION.manageFederation,
   (db, { id }, admin) => {
@@ -207,8 +185,6 @@ export const deleteAdminDomainBlock = adminWriteOperation<{ id: string }, Domain
   },
 );
 
-// The routes of a permission Kopje grants that read nothing: GET /api/v1/admin/domain_allows (manage_federation; no
-// limited federation mode, so no allow), and POST /api/v1/admin/dimensions and /retention (view_dashboard; no
-// dimension served, no sign-in records). Each answers `[]` to the OAuth admin.
+// Permissions Kopje grants with nothing to read (no limited federation, dimensions or sign-in records): `[]`.
 export const federationGranted = adminReadOperation<object, true>(ADMIN_PERMISSION.manageFederation, () => true);
 export const dashboardGranted = adminReadOperation<object, true>(ADMIN_PERMISSION.viewDashboard, () => true);

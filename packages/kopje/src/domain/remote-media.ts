@@ -53,23 +53,22 @@ import { setState, state, writeState } from "./kopje-state";
 import { probePassed } from "./media-probes";
 import { writeOperation } from "./operation";
 
-// The cache of remote media (MEDIA-7 in docs/threat-model.md; migration 0077_remote_media): the Store's part, the only
-// writer of remote_media (slots), remote_media_objects (the R2 ledger) and remote_media_usage. The Worker's part, the
-// cron round that fetches and puts files and deletes doomed ones, is federation/remote-media.ts. It caches remote
-// accounts' avatars and headers (kinds avatar and header), remote custom emoji (kind emoji, keyed by the domain that
-// named it and its URL) and the icons of remote attachments (kind thumbnail), all lane 0, and the files of remote
-// attachments (kind attachment, lane 1: an image, a video or an audio file, by the attachment's type) within the
-// retention of their arrival.
+// The cache of remote media (MEDIA-7 in docs/threat-model.md): the Store's part, the only writer of remote_media
+// (slots), remote_media_objects (the R2 ledger) and remote_media_usage. The Worker's part, the cron round that fetches
+// and puts files and deletes doomed ones, is federation/remote-media.ts. It caches remote accounts' avatars and headers
+// (kinds avatar and header), remote custom emoji (kind emoji, keyed by the domain that named it and its URL) and the
+// icons of remote attachments (kind thumbnail), all lane 0, and the files of remote attachments (kind attachment, lane
+// 1: an image, a video or an audio file, by the attachment's type) within the retention of their arrival.
 //
 // A slot (one remote file of one owner) is pending (due_at set), failed (failed_at set) or stored (token set: the
-// object it shows). An object (one R2 token: remote/<token>/full, an animated image's still remote/<token>/still, and
-// a video's stills remote/<token>/s<attempt>, one key per attempt, remote-media-stills.ts) is reserved (claimed,
-// recorded before any key exists, MEDIA-2), stored, or doomed (its deletion due at due_at, after any late put of its
-// keys can land: doomObject); it is charged `charge` bytes: a reservation R (the kind's file cap plus its still cap),
-// its actual bytes once stored (plus a video's still_charge), and a doomed one keeps what it had until its deletion is
-// confirmed. remote_media_usage holds bytes (every charge), doomed (the
-// doomed charges) and pending (the slots with due_at set); every transition changes it in the same transaction, here
-// only, so it is exact by construction (the audit only logs drift).
+// object it shows). An object (one R2 token: remote/<token>/full, an animated image's still remote/<token>/still, and a
+// video's stills remote/<token>/s<attempt>, one key per attempt, remote-media-stills.ts) is reserved (claimed, recorded
+// before any key exists, MEDIA-2), stored, or doomed (its deletion due at due_at, after any late put of its keys can
+// land: doomObject); it is charged `charge` bytes: a reservation R (the kind's file cap plus its still cap), its actual
+// bytes once stored (plus a video's still_charge), and a doomed one keeps what it had until its deletion is confirmed.
+// remote_media_usage holds bytes (every charge), doomed (the doomed charges) and pending (the slots with due_at set);
+// every transition changes it in the same transaction, here only, so it is exact by construction (the audit only logs
+// drift).
 //
 // Transitions:
 // - enqueue (syncProfileFiles, in upsertRemoteActor's storing branch; noteEmojiSnapshot, from the three writers of a
@@ -226,14 +225,13 @@ export function usage(db: Db): RemoteMediaUsage {
 
 // ---- Eligibility (one predicate: claim, record, the validity walk, and the presenter's owner and URL part)
 
-// Whether the slot row `r` may be claimed, recorded or kept: its owner and URL part (slotOwnsSql, which holds a
-// profile image's owner_id equal to its account_id, so account_id names the account for every kind but emoji), and
-// its policy: for a profile image the owner account available (R1: not suspended, not being deleted, no domain block covering
-// it), for an emoji no domain block covering the domain that named it (it governs only that
-// domain's slot), for an attachment's file or icon its author available and its status kept (statusKeptSql); no
-// reject_media in the rule of the emoji's domain or of the account's (R38, audience.ts mediaRejectedSql: the
-// nearest block decides); and for every kind neither the slot's host nor any host of its object's fetch covered by a
-// domain block (redirect provenance).
+// Whether the slot row `r` may be claimed, recorded or kept: its owner and URL part (slotOwnsSql, which holds a profile
+// image's owner_id equal to its account_id, so account_id names the account for every kind but emoji), and its policy:
+// for a profile image the owner account available (R1: not suspended, not being deleted, no domain block covering it),
+// for an emoji no domain block covering the domain that named it (it governs only that domain's slot), for an
+// attachment's file or icon its author available and its status kept (statusKeptSql); no reject_media in the rule of
+// the emoji's domain or of the account's (R38, audience.ts mediaRejectedSql: the nearest block decides); and for every
+// kind neither the slot's host nor any host of its object's fetch covered by a domain block (redirect provenance).
 export function slotEligibleSql(r: string): string {
   return `(${slotOwnsSql(r)}
 		AND CASE
@@ -353,7 +351,6 @@ function resetSlot(db: Db, id: string, url: string, host: string, now: number, c
 
 // ---- Enqueue
 
-// The instance's domain (instance_settings), or null before setup.
 function instanceDomain(db: Db): string | null {
   const value = db.first<{ value: SqlStorageValue }>(
     "SELECT value FROM instance_settings WHERE name = 'domain'",
@@ -576,13 +573,13 @@ export function retireStatusMediaSlots(db: Db, statusId: string, budget: { left(
 }
 
 // The custom emoji of a remote snapshot (statuses.emojis or accounts.emojis as stored: an array of [shortcode, url])
-// named by an object of the remote `domain` (its account's), from entry `from` on (the backfill's saved position):
-// each entry's slot, keyed by (domain, url), is inserted pending, due at `due`, when there is
-// none; otherwise its sighting is recorded (seen_at, at most once in EMOJI_SEEN_STEP_MS), and a slot that failed more
-// than FAILED_RESET_MS ago is reset (resetSlot). Nothing for a local or unset domain, one past the stored bound, one a
-// domain block covers or whose media it rejects (R38 reject_media; the validity walk retires its slots), or a URL the
-// fetch refuses. An insert stops at the pending limit: the index of that entry, to
-// resume from; null once every entry is handled. At most MAX_EMOJIS slots, their objects and the usage row written.
+// named by an object of the remote `domain` (its account's), from entry `from` on (the backfill's saved position): each
+// entry's slot, keyed by (domain, url), is inserted pending, due at `due`, when there is none; otherwise its sighting
+// is recorded (seen_at, at most once in EMOJI_SEEN_STEP_MS), and a slot that failed more than FAILED_RESET_MS ago is
+// reset (resetSlot). Nothing for a local or unset domain, one past the stored bound, one a domain block covers or whose
+// media it rejects (R38 reject_media; the validity walk retires its slots), or a URL the fetch refuses. An insert stops
+// at the pending limit: the index of that entry, to resume from; null once every entry is handled. At most MAX_EMOJIS
+// slots, their objects and the usage row written.
 export function noteEmojiSnapshot(
   db: Db,
   snapshot: string | null,
@@ -711,16 +708,17 @@ type Walked = {
   generation: number;
   attempts: number;
   eligible: number;
-  // The slot's id is past the ledger's bound on remote_media_objects.slot_id (1 to 2^53 - 1, migration 0077).
+  // The slot's id is past the ledger's bound on remote_media_objects.slot_id (1 to 2^53 - 1).
   beyond: number;
 };
 
 // See the module's head. `tokens`: the Worker's fresh tokens, one per claim it may start (at most LANE0_CLAIMS are
 // used); `cap`: REMOTE_MEDIA_CACHE_BYTES. First at most EXPIRE_BATCH slots pending more than EXPIRE_PENDING_MS are
 // deleted (never one under an open hold), then at most CLAIM_WALK due slots of lane 0 are walked by (lane, due_at, id),
-// each deleted (ineligible, attempts exhausted, a counter at its end, an id no object may name), deferred by DEFER_MS when its reservation is
-// not admitted (bytes + R past the cap; no attempt charged), or claimed: its earlier object doomed, the token reserved
-// at R (bytes + R), and the slot's claim and attempts counted, due again after REMOTE_MEDIA_HOLD_MS.
+// each deleted (ineligible, attempts exhausted, a counter at its end, an id no object may name), deferred by DEFER_MS
+// when its reservation is not admitted (bytes + R past the cap; no attempt charged), or claimed: its earlier object
+// doomed, the token reserved at R (bytes + R), and the slot's claim and attempts counted, due again after
+// REMOTE_MEDIA_HOLD_MS.
 export const claimRemoteMedia = writeOperation.atStoreTime("now")<
   { now: number; tokens: readonly string[]; cap: number },
   RemoteMediaClaims
@@ -1010,7 +1008,7 @@ function namedStill(db: Db, token: string, attempt: string): { still_charge: num
   );
 }
 
-// The still-only reset after a restore (design 4.8; validation's answer for a named still that is missing, or unknown
+// The still-only reset after a restore (validation's answer for a named still that is missing, or unknown
 // VALIDATION_FAILURES times), on the row namedStill fenced (the object stored, its row stored with the attempt the
 // batch named) in the same transaction, `charge` its still_charge. The slot names no still, the still's charge is
 // released, and the row is queued again, due now, its claims back to 0 (a restore is the operator's, and each claim
@@ -1031,7 +1029,7 @@ function resetNamedStill(db: Db, token: string, charge: number, now: number): vo
   );
 }
 
-// What turns remote stills on, as the caller passes it (#1828 PR5): the media processor bound, the month's stills budget
+// What turns remote stills on, as the caller passes it: the media processor bound, the month's stills budget
 // (MEDIA_STILL_MONTHLY_JOBS) and the running build, whose `still@standard-1` probe must have passed.
 export type StillsActivation = { binding: boolean; budget: number; build: string };
 
@@ -1113,7 +1111,6 @@ export type RemoteMediaDeletion = { token: string; keys: string[] };
 
 export type RemoteMediaMaintenance = {
   status: "settling" | "ready" | "unset";
-  // Doomed objects due, their keys (at most DELETE_BATCH, two keys each).
   // The doomed objects due, in at most two groups the Worker deletes with one R2 call each (dueDeletions).
   deletions: RemoteMediaDeletion[][];
   // PITR validation: the stored objects whose variants to head, at most VALIDATION_HEADS keys, and the restore the
@@ -1150,7 +1147,6 @@ function deletionKeys(token: string, still: { state: string | null; attempt: str
   return still.state === null ? keysOf(token) : [remoteFileKey(token, "full")];
 }
 
-// The doomed objects whose deletion is due at `now`, by due_at, at most DELETE_BATCH.
 // The doomed objects due, in two groups from two seeks: the retried ones (a delete failed) from the oldest
 // RETRY_BATCH due, those of the fewest failed attempts n, at most RETRY_BATCH / 2^(n-1) (one from the ninth), so a
 // delete that keeps failing is tried again in ever smaller groups until it is alone; and the ones never tried, the
@@ -1828,8 +1824,8 @@ export const recordRemoteMediaValidation = writeOperation.atStoreTime("now")<
     reset++;
   };
   // Whether the failed head of `token` is its path's VALIDATION_FAILURES-th (else the walk stops at it): `object`, the
-  // object's (`full` or the legacy still), the other path's count kept; or the named still `variant`'s, the object's cleared
-  // (its heads were observed), a count of another attempt dropped.
+  // object's (`full` or the legacy still), the other path's count kept; or the named still `variant`'s, the object's
+  // cleared (its heads were observed), a count of another attempt dropped.
   const failedOut = (token: string, variant: string): boolean => {
     const held = failures.token === token ? failures : { ...none, token };
     if (variant === "object") {
@@ -1898,9 +1894,9 @@ export const recordRemoteMediaValidation = writeOperation.atStoreTime("now")<
 // than ORPHAN_GRACE_MS ago whose token the ledger does not hold, to delete. Safe because the ledger records every token
 // before its put (MEDIA-2). A video still's key (`s` and an attempt, REMOTE_VARIANT) under a token the ledger holds is
 // decided by stillKeyKept on the Store's clock: kept while a row names it or its attempt can still record, else deleted
-// once uploaded more than LATE_PUT_MS ago. The page is checkpointed (the sweep's time and the list's next cursor) only once nothing of
-// it is left to delete: here when it has no orphan, otherwise by remoteMediaSwept after the Worker's delete returned,
-// so a page whose delete failed or did not run is listed again.
+// once uploaded more than LATE_PUT_MS ago. The page is checkpointed (the sweep's time and the list's next cursor) only
+// once nothing of it is left to delete: here when it has no orphan, otherwise by remoteMediaSwept after the Worker's
+// delete returned, so a page whose delete failed or did not run is listed again.
 export const remoteMediaOrphans = writeOperation.atStoreTime("now")<
   { keys: readonly { key: string; uploaded: number }[]; cursor: string | null; now: number },
   { orphans: string[] }

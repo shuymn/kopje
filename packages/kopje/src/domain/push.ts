@@ -12,28 +12,10 @@ import { COLLECTION_TITLES } from "./notification-fallback";
 import { pushWantedSql } from "./notifications";
 import { writeOperation } from "./operation";
 
-// Web Push (Mastodon 4.5's /api/v1/push/subscription and Web::PushNotificationWorker).
-//
-//   - Subscriptions (PUSH-1): one per access token, read and written only through the request's own token (the
-//     viewer's tokenHash), never by an id. A token's revocation, or its account's suspension, deletes the token and
-//     its subscription with it (ON DELETE CASCADE), and with that its pending pushes.
-//   - Pushes are written with their notification (domain/notifications.ts, VIS-10), one per subscription that wants
-//     it, and sent by the Worker (jobs/push.ts) with the deliveries' discipline: a claim leases due rows for LEASE_MS
-//     and counts an attempt, a completion settles a row only with its lease token, a failure is retried after
-//     retryDelay, and a row is given up after MAX_ATTEMPTS. A push that is sent or given up is deleted; a 4xx other
-//     than 408 and 429 deletes its subscription, as Mastodon 4.5 does.
-//   - PUSH-3: the claim, and again confirmPush right before the POST, check that the notification is still shown to its
-//     recipient (the notification rule, shownSql, and not filtered by the recipient's policy, which notify never queues
-//     a push for), that the subscription still wants it and its token is still valid, and that it is younger than
-//     PUSH_TTL_MS; otherwise the push is dropped unsent. What is sent is read at that last check. A deleted or replaced
-//     notification, or subscription, takes its pushes along.
-//   - The payload is Mastodon's (Web::NotificationSerializer): the Store composes the title, body and icon; the Worker
-//     adds the access token, which the Store holds only sealed (AUTH-7, security/web-push.ts).
+// Web Push (Mastodon 4.5's /api/v1/push/subscription and Web::PushNotificationWorker): PUSH-1, PUSH-3, VIS-10, AUTH-7.
 
-// Mastodon's Notification::TYPES as of 4.7.5, the alerts a subscription may set (data_params,
-// app/controllers/api/v1/push/subscriptions_controller.rb:65-69). Kopje emits only some of them: admin.sign_up,
-// severed_relationships and annual_report are stored and echoed back, and match no notification Kopje writes
-// (pushWantedSql matches by type).
+// Mastodon's Notification::TYPES as of 4.7.5 (subscriptions_controller.rb:65-69); some match no notification Kopje
+// writes.
 export const ALERT_TYPES = [
   "mention",
   "status",
@@ -60,9 +42,7 @@ export type PushPolicy = (typeof POLICIES)[number];
 
 export type PushData = { alerts: Record<string, boolean>; policy: PushPolicy };
 
-// The WebPushSubscription entity without server_key, which the Worker adds from VAPID_JWK. id is a JSON number, as
-// Mastodon's REST::WebPushSubscriptionSerializer emits it: exact up to 2^53, and an imported id beyond is presented
-// rounded, as in Mastodon; the Store's own reads of the id stay exact (DATA-6).
+// id is a JSON number, as Mastodon's serializer emits it (rounded past 2^53); the Store's reads stay exact (DATA-6).
 export type StoredSubscription = {
   id: number;
   endpoint: string;
@@ -147,14 +127,12 @@ export const deletePushSubscription = userWriteOperation<object, null>((db, _inp
 });
 
 // Mastodon's Web::PushNotificationWorker TTL: a push is not sent for a notification older than this, and push
-// services keep it no longer.
 export const PUSH_TTL_MS = 48 * 60 * 60 * 1000;
 
 // Mastodon truncates the body to 140 characters, the omission included.
 const BODY_LENGTH = 140;
 
-// Mastodon's notification_mailer subjects (en), by type; %{name} is the sender's display name or username. The
-// collection types have none (Mastodon's title is a missing-translation text): their fallback titles in plain text
+// Mastodon's notification_mailer subjects (en); the collection types have none, so their fallback titles stand in
 // (docs/mastodon-deviations.md, "Notification fallbacks").
 const TITLES: Record<string, (name: string) => string> = {
   mention: (name) => `You were mentioned by ${name}`,
@@ -176,9 +154,7 @@ export function truncateText(text: string, length: number): string {
   return chars.length <= length ? text : `${chars.slice(0, length - 3).join("")}...`;
 }
 
-// The payload fields the Store composes; the Worker adds access_token. notification_id is a JSON number, as
-// Mastodon's Web::NotificationSerializer emits it: exact up to 2^53, and an imported id beyond is presented rounded,
-// as in Mastodon; the Store's own reads of the id stay exact (DATA-6).
+// notification_id is a JSON number, as Mastodon emits it (rounded past 2^53); the Store's reads stay exact (DATA-6).
 export type PushContent = {
   notification_id: number;
   notification_type: string;
@@ -188,19 +164,16 @@ export type PushContent = {
   body: string;
 };
 
-// A claimed push: its row and the endpoint the Worker checks the host of before anything else.
 export type ClaimedPush = { id: string; endpoint: string };
 
 export type PushClaim = {
   leaseToken: string;
   leaseUntil: number;
-  // The instance's origin, the VAPID subject; null before /setup.
   origin: string | null;
   pushes: ClaimedPush[];
   nextDueAt: number | null;
 };
 
-// What is sent, read at the last moment before the POST (confirmPush).
 export type ConfirmedPush = {
   endpoint: string;
   p256dh: string;
@@ -227,9 +200,7 @@ type TargetRow = {
   content: string | null;
 };
 
-// The push of row `id` if it may still be sent at `now` (PUSH-3): the row, its subscription, token, notification,
-// recipient and status, each by its key (RES-7): the subscription read alone first by the key the row gives (a plan
-// joining it by its integer key walked the table), the notification by the row's other key, then the rest by key.
+// PUSH-3, each row by its key (RES-7): a plan joining the subscription by its integer key walked the table.
 function target(db: Db, id: string, now: number): TargetRow | undefined {
   return db.first<TargetRow>(
     `WITH subscription AS MATERIALIZED (SELECT * FROM push_subscriptions
@@ -256,7 +227,6 @@ function target(db: Db, id: string, now: number): TargetRow | undefined {
 function contentOf(db: Db, row: TargetRow, origin: string): PushContent {
   const from = presentAccountById(db, row.from_account_id, { origin, viewerId: null });
   const name = from === undefined ? "" : from.display_name === "" ? from.username : from.display_name;
-  // The status's content warning, else its text; without a status, the sender's note. Stored HTML is sanitized.
   const spoiler = row.spoiler_text ?? "";
   const text = spoiler !== "" ? spoiler : remoteHtmlText(row.content ?? from?.note ?? "");
   return {
@@ -282,8 +252,6 @@ function nextPushDueAt(db: Db, ownLease: string | null = null): number | null {
   );
 }
 
-// Leases up to `limit` due pushes (an expired lease is due again), dropping those that may no longer be sent or have
-// used up their attempts.
 export const claimPushes = writeOperation<{ now: number; leaseToken: string; limit?: number }, PushClaim>(
   (db, { now, leaseToken, limit }) => {
     const max = Math.max(1, Math.min(limit ?? CLAIM_LIMIT, CLAIM_LIMIT));
@@ -316,10 +284,7 @@ export const claimPushes = writeOperation<{ now: number; leaseToken: string; lim
   },
 );
 
-// PUSH-3 at the moment of sending: called after the host check, right before the POST, with the claim's lease. The
-// push is sent only if its row is still under this lease (so its subscription was neither deleted nor replaced) and
-// it may still be sent now; what is sent is read here, never from the claim. Otherwise the row is dropped and null
-// returned.
+// PUSH-3 at the moment of sending, right before the POST; what is sent is read here, never from the claim.
 export const confirmPush = writeOperation<{ id: string; leaseToken: string; now: number }, ConfirmedPush | null>(
   (db, { id, leaseToken, now }) => {
     const leased = db.first(
@@ -352,14 +317,11 @@ export type PushCompletion = (
   | { status: "delivered" }
   | { status: "retry"; retryAt: number }
   | { status: "gave_up" }
-  // The push service refused the subscription for good: it is deleted, with its pending pushes.
   | { status: "unsubscribed" }
-  // The lease is no longer this one's: the row was claimed again, settled, or deleted.
   | { status: "stale" }
 ) & { nextDueAt: number | null };
 
-// Mastodon 4.5's Web::PushNotificationWorker: any 4xx but a timeout (408) or rate limit (429) means the subscription
-// is invalid or expired. So does an endpoint the sink refuses outright (it no longer passes the host rules).
+// Mastodon 4.5's Web::PushNotificationWorker: any 4xx but 408 or 429 means the subscription is invalid or expired.
 function unsubscribes(outcome: DeliveryOutcome): boolean {
   if (outcome.kind !== "failed") {
     return false;
@@ -370,13 +332,11 @@ function unsubscribes(outcome: DeliveryOutcome): boolean {
   return outcome.status >= 400 && outcome.status < 500 && outcome.status !== 408 && outcome.status !== 429;
 }
 
-// Settles a push: sent, it is deleted; a refusal of the subscription deletes the subscription; anything else (5xx,
-// 408, 429, a redirect, a network error) is retried with the deliveries' backoff until MAX_ATTEMPTS.
 export const completePush = writeOperation<
   { id: string; leaseToken: string; now: number; outcome: DeliveryOutcome },
   PushCompletion
 >((db, { id, leaseToken, now, outcome }) => {
-  // The subscription's id as TEXT, bound back with CAST (DATA-6).
+  // DATA-6.
   const row = db.first<{ subscription_id: string; attempts: number }>(
     `SELECT CAST(subscription_id AS TEXT) AS subscription_id, attempts FROM push_deliveries
 		WHERE id = CAST(? AS INTEGER) AND state = 'leased' AND lease_token = ?`,

@@ -123,8 +123,8 @@ export type MediaAttachment = {
   meta: MediaMeta | null;
   description: string | null;
   blurhash: string | null;
-  // #1560: set only in a page's presentation (PresentInput.page), on an attachment withheld by a domain block's
-  // reject_media (withheldMedia), which the pages link by its remote_url (web/view/media.ts); no API answer has it.
+  // Set only in a page's presentation (PresentInput.page), on an attachment withheld by a domain block's reject_media
+  // (withheldMedia), which the pages link by its remote_url (web/view/media.ts); no API answer has it.
   withheld?: true;
 };
 
@@ -217,8 +217,8 @@ export type Status = {
   mentions: Mention[];
   tags: Tag[];
   emojis: CustomEmoji[];
-  // The collections the status tags that R45 shows the viewer (#1589's D26, collection-presenter.ts
-  // taggedCollectionsOf); [] on a boost wrapper (its reblog shows its original's) and on every page.
+  // The collections the status tags that R45 shows the viewer (collection-presenter.ts taggedCollectionsOf); [] on a
+  // boost wrapper (its reblog shows its original's) and on every page.
   tagged_collections: Collection[];
   quote: Quote | ShallowQuote | null;
   quote_approval: QuoteApproval;
@@ -255,8 +255,8 @@ export type StatusRow = {
   author_domain: string | null;
   application_name: string | null;
   application_website: string | null;
-  // #1560, read live in the row's query (status-rows.ts STATUS_COLUMN_MAP): 1 while a domain block's reject_media rules
-  // the author's stored domain.
+  // Read live in the row's query (status-rows.ts STATUS_COLUMN_MAP): 1 while a domain block's reject_media rules the
+  // author's stored domain.
   author_media_rejected: number;
 };
 
@@ -294,8 +294,8 @@ export type MediaRow = {
   // The cached copies of a remote attachment's file and icon, packed (STATUS_MEDIA_COLUMN_MAP); null for none.
   cached: string | null;
   cached_preview: string | null;
-  // #1560: the reject_media verdict of the attachment's owner when it is not its status's author
-  // (status-rows.ts ownerMediaRejectedSql); null, or absent outside STATUS_MEDIA_COLUMN_MAP, for the author's own.
+  // The reject_media verdict of the attachment's owner when it is not its status's author (status-rows.ts
+  // ownerMediaRejectedSql); null, or absent outside STATUS_MEDIA_COLUMN_MAP, for the author's own.
   owner_media_rejected?: number | null;
   // A local video or audio upload's current thumbnail (media-thumbnails.ts thumbnailOfSql): its preview_url, meta and
   // blurhash as stored; null or absent without one.
@@ -715,13 +715,13 @@ function hydrate(
   const presented = accountsOf(db, authors, presentFor(options, options.viewer.accountId), Math.max(authors.length, 1));
   const accounts = new Map(authors.flatMap(() => presented.next().value ?? []).map((account) => [account.id, account]));
   // At most MAX_STATUS_MEDIA attachments, MAX_STATUS_MENTION_ROWS mentions and MAX_PRESENTED_TAGS hashtags of each
-  // status (each status once), cut in SQL: a converted row may hold more. Each cap reads at most that many rows of
-  // the status through an index that holds only the rows it shows: media_attachments_status (shown attachments by
-  // position), status_mentions_shown (mentions that are not silent, migration 0047) and status_tags (names). A
-  // hashtag name past its bound (tagNameSql) among the first ones read is left out rather than replaced by a later
-  // one, so a status holding one shows one fewer: a remote status stores none, and a local one (a name over 256 code
-  // units, which Mastodon also records) only when it sorts before more than MAX_PRESENTED_TAGS others. Each status's
-  // rows are put in order in JavaScript (by position, account id and name), so no query sorts the chunk's payload.
+  // status (each status once), cut in SQL: a converted row may hold more. Each cap reads at most that many rows of the
+  // status through an index that holds only the rows it shows: media_attachments_status (shown attachments by
+  // position), status_mentions_shown (mentions that are not silent) and status_tags (names). A hashtag name past its
+  // bound (tagNameSql) among the first ones read is left out rather than replaced by a later one, so a status holding
+  // one shows one fewer: a remote status stores none, and a local one (a name over 256 code units, which Mastodon also
+  // records) only when it sorts before more than MAX_PRESENTED_TAGS others. Each status's rows are put in order in
+  // JavaScript (by position, account id and name), so no query sorts the chunk's payload.
   const media = mediaOf(db, notBoostsJson);
   const mentions = groupBy(
     db
@@ -880,7 +880,7 @@ function hydrate(
                 : {}),
             filtered,
           };
-    // #1560: none while a domain block's reject_media withholds the author's media, the shortcodes kept as text.
+    // None while a domain block's reject_media withholds the author's media, the shortcodes kept as text.
     const emojis =
       row.author_media_rejected === 1
         ? []
@@ -1150,28 +1150,28 @@ function statusUrl(row: StatusUrlRow): string {
 
 // MediaAttachment as REST::MediaAttachmentSerializer shows it. URLs are emitted only when they are http(s) (HTML-3);
 // meta carries the stored dimensions (Mastodon's original and small; a playable file's only as whole pixels within
-// av-bytes.ts isEdge, isEdgeSize), a playable file's own facts in its original
-// (presentedOriginal: a video's frame rate, duration and bitrate, an audio file's duration and bitrate; `small` only
-// where a still was stored) and the focal point; a remote attachment without a file of its own shows in its original
-// what its sender declared, by the Document rules (presentedOriginal, #1896). A remote attachment's file
-// and icon are shown from the cache on `origin` when cached (remote-media.ts cachedMediaUrls and cachedImageUrls, the one
-// decision): url its cached file, else its remote url; preview_url its cached icon, else, for an image, its cached
-// file's still (or the file itself), else its remote icon, else url for an image or an unknown file; for a video or
-// gifv its cached icon, else its remote icon when that is not the file itself, else the still Kopje made of its cached
-// file (#1828 PR5), as playablePreview judges it; with that still shown and no blurhash of its own, the still's
-// blurhash. Its remote_url and preview_remote_url are its stored url and icon (null without one), as Mastodon's; a
-// local one's are null, as Mastodon's local? media. Without an origin (an edit's snapshot; an upload's own answers and a
-// scheduled post pass one only for a playable file, for its VIDEO_POSTER) nothing is read from the cache. text_url is always null (MD-6). blurhash: what storedBlurhash keeps
-// of the stored value (a local upload's is its preview's, platform/images.ts processImage, or null). A local video or
-// audio upload with a current thumbnail that thumbnailShown accepts shows it (#1828 PR6, as Mastodon's serializer and
-// populate_meta): preview_url the thumbnail's preview, meta.small its geometry, blurhash its own (null stays null);
-// its own still stays stored, shown again once the thumbnail is removed. While a domain block's reject_media rules the
-// owner's stored domain (#1560), the presenters pass presentMedia's answer without an origin to withheldMedia.
+// av-bytes.ts isEdge, isEdgeSize), a playable file's own facts in its original (presentedOriginal: a video's frame
+// rate, duration and bitrate, an audio file's duration and bitrate; `small` only where a still was stored) and the
+// focal point; a remote attachment without a file of its own shows in its original what its sender declared, by the
+// Document rules (presentedOriginal). A remote attachment's file and icon are shown from the cache on `origin` when
+// cached (remote-media.ts cachedMediaUrls and cachedImageUrls, the one decision): url its cached file, else its remote
+// url; preview_url its cached icon, else, for an image, its cached file's still (or the file itself), else its remote
+// icon, else url for an image or an unknown file; for a video or gifv its cached icon, else its remote icon when that
+// is not the file itself, else the still Kopje made of its cached file, as playablePreview judges it; with that still
+// shown and no blurhash of its own, the still's blurhash. Its remote_url and preview_remote_url are its stored url and
+// icon (null without one), as Mastodon's; a local one's are null, as Mastodon's local? media. Without an origin (an
+// edit's snapshot; an upload's own answers and a scheduled post pass one only for a playable file, for its
+// VIDEO_POSTER) nothing is read from the cache. text_url is always null (MD-6). blurhash: what storedBlurhash keeps of
+// the stored value (a local upload's is its preview's, platform/images.ts processImage, or null). A local video or
+// audio upload with a current thumbnail that thumbnailShown accepts shows it (as Mastodon's serializer and
+// populate_meta): preview_url the thumbnail's preview, meta.small its geometry, blurhash its own (null stays null); its
+// own still stays stored, shown again once the thumbnail is removed. While a domain block's reject_media rules the
+// owner's stored domain, the presenters pass presentMedia's answer without an origin to withheldMedia.
 export function presentMedia(row: MediaRow, origin: string | null = null): MediaAttachment {
   return presentMediaOf(row, origin).media;
 }
 
-// #1560, VIS-30: `media` as presented while a domain block's reject_media rules its owner's stored domain, Mastodon's
+// VIS-30: `media` as presented while a domain block's reject_media rules its owner's stored domain, Mastodon's
 // shape for an attachment received under the rule (MediaAttachment#needs_redownload?, REST::MediaAttachmentSerializer):
 // type unknown, so a client links remote_url and loads nothing; url and preview_url on the instance's
 // /media_proxy/<id>/original and /small, which answer 404 (web/media.ts serveMediaProxy); remote_url,
@@ -1242,10 +1242,10 @@ export function thumbnailOverlay(
   };
 }
 
-// The one decision of whether a thumbnail's stored preview is shown for its parent (#1828 PR6): REST, the Note's icon
-// and S3's facts all ask it, so no surface shows a thumbnail another refuses. The preview as presentedMediaUrl presents
-// it (http(s), within its bounds), and other than the parent's own file, both normalized (otherFile); null otherwise,
-// and the row is then shown as without a thumbnail.
+// The one decision of whether a thumbnail's stored preview is shown for its parent: REST, the Note's icon and S3's
+// facts all ask it, so no surface shows a thumbnail another refuses. The preview as presentedMediaUrl presents it
+// (http(s), within its bounds), and other than the parent's own file, both normalized (otherFile); null otherwise, and
+// the row is then shown as without a thumbnail.
 export function thumbnailShown(preview: unknown, parentUrl: unknown): string | null {
   return distinct(presentedMediaUrl(preview), presentedMediaUrl(parentUrl), null);
 }
@@ -1257,7 +1257,7 @@ function presentOwnMedia(row: MediaRow, origin: string | null): MediaAttachment 
   const file = origin === null ? null : cachedMediaUrls(row.cached ?? null, origin);
   const icon = origin === null ? null : cachedImageUrls(row.cached_preview ?? null, origin);
   const url = file?.image ?? remoteUrl;
-  // A video's or gifv's own icon, cached or remote, keeps precedence over its named still (D20).
+  // A video's or gifv's own icon, cached or remote, keeps precedence over its named still.
   const preview = isVideo(row.type)
     ? (icon?.image ?? distinct(remotePreview, url, remoteUrl) ?? file?.still ?? null)
     : (icon?.image ?? (file !== null && row.type === "image" ? (file.still ?? file.image) : null) ?? remotePreview);
@@ -1396,11 +1396,10 @@ function mediaSize({ width, height }: Size): MediaSize {
 // frame_rate a rational as the verifier states it (av-bytes.ts isFrameRate) and bitrate a positive safe integer. For a
 // local attachment, or a remote one with a file token (only an import makes one: a newer Update of its url writes
 // another row and leaves it as it is, remote-statuses.ts writeMedia), a playable file's edges by isEdge and its
-// duration within the verifier's range (isDuration). For a remote one without (`declared`, #1896), what its sender
-// declared, as Kopje's receiver reads a Document (platform/document-dimension.ts): a playable file's edges by
-// isDocumentDimension and the duration by isDocumentDuration, whatever the type. A lone stored edge is shown as none:
-// Mastodon's web client offers zoom from one edge and computes its scale from both (media_modal.tsx,
-// zoomable_image.tsx, v4.7.5).
+// duration within the verifier's range (isDuration). For a remote one without (`declared`), what its sender declared,
+// as Kopje's receiver reads a Document (platform/document-dimension.ts): a playable file's edges by isDocumentDimension
+// and the duration by isDocumentDuration, whatever the type. A lone stored edge is shown as none: Mastodon's web client
+// offers zoom from one edge and computes its scale from both (media_modal.tsx, zoomable_image.tsx, v4.7.5).
 function presentedOriginal(type: string, original: unknown, declared: boolean): Partial<MediaSize> & PlayableFacts {
   if (typeof original !== "object" || original === null) {
     return {};
@@ -1459,8 +1458,8 @@ function isoSeconds(seconds: number): string {
 }
 
 // An upload still processing, as its owner reads it (Mastodon's not_processed?, the serializer's url nil): url,
-// preview_url, meta and blurhash null (#1828 design 4.13), its type and description as stored. With a thumbnail shown
-// (presentMediaOf's `thumbnail`, #1828 PR6 fork f), its preview_url, meta.small and blurhash stay, and only those.
+// preview_url, meta and blurhash null, its type and description as stored. With a thumbnail shown (presentMediaOf's
+// `thumbnail`), its preview_url, meta.small and blurhash stay, and only those.
 export function processingMedia(
   media: MediaAttachment,
   shown: { thumbnail: boolean } = { thumbnail: false },
