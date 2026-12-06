@@ -13,8 +13,7 @@ import { QueueSim } from "./queue-sim";
 
 export const NOW = Date.parse("2026-10-12T00:00:00.000Z");
 
-// Leaves a persisted readonly hold of this build in a Store whose kernel has not loaded its state yet, as a failed
-// upgrade would. Also completes setup so federation routes are reachable.
+// A persisted readonly hold of this build, as a failed upgrade leaves it; setup completed.
 export async function heldStore(): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
@@ -25,15 +24,12 @@ export async function heldStore(): Promise<StoreStub> {
   return store;
 }
 
-// Remote fetches are refused unless a test injects a fetch.
 export const offline: Required<NonNullable<AppDeps["federation"]>> = {
   keygen: fixtureKeyGen,
   loader: { fetch: () => Promise.reject(new Error("no network in tests")), checkHost: () => Promise.resolve() },
 };
 
-// The real app over a given Store, with env overrides and a simulated queue that enforces the platform limits. A
-// request settles its waitUntil work (snapshot saves) before it returns. Requests go to `host`, which is the stored
-// domain once setup has fixed one (WEB-6). seams: the author signer, for a test that makes it fail or alters it.
+// Requests go to `host`, the stored domain once setup has fixed one (WEB-6).
 export function harness(
   store: StoreStub,
   overrides: Record<string, unknown> = {},
@@ -56,8 +52,6 @@ export function harness(
   return { app, request, send, queue, env: testEnv };
 }
 
-// What the queue consumer needs to replay inbox requests over a given Store, offline unless a loader is given.
-// Deliveries a doorbell starts go to the same fetch, never to the network.
 export function inboxDeps(store: () => StoreStub, loader: InboxDeps["loader"] = offline.loader) {
   return {
     build: () => BUILD,
@@ -69,19 +63,14 @@ export function inboxDeps(store: () => StoreStub, loader: InboxDeps["loader"] = 
   } satisfies InboxDeps & QueueDeps;
 }
 
-// One Store call as countingStore saw it: recorded when it starts, its answer or error filled in when it settles.
 export type StoreCall = { name: string; args: unknown[]; settled: boolean; answer?: unknown; error?: unknown };
 
-// The instance actor's key, stored as its first use leaves it (federation.ts instanceActorKey) under the test env's
-// KEK, so that a count of Store calls leaves out that one-time write.
+// Stored as its first use leaves it, so a count of Store calls leaves out that one-time write.
 export async function seedInstanceKey(store: StoreStub): Promise<void> {
   const config = readConfig(env);
   await instanceActorKey((call) => call(store), BUILD, config.ok ? userKek(config.config) : "", fixtureKeyGen);
 }
 
-// The Store with each call recorded in order, as a request makes them: calls has the method names, records the
-// calls with their arguments and answers. Each call answers or rejects as the Store did; answered(name) runs once a
-// call has answered.
 export function countingStore(store: StoreStub, answered: (name: string) => void = () => {}) {
   const calls: string[] = [];
   const records: StoreCall[] = [];

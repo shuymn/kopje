@@ -50,19 +50,14 @@ import { act, community, domainBlock, mute, post, remoteAccount, seedStatus } fr
 import { setTrendSetting } from "./trend-helpers";
 import { olderOf, postsTab } from "./web-helpers";
 
-// RES-3: one answer that presents statuses is within STATUS_ANSWER_BYTES as serialized, containers included, owned by
-// the Store operation that returns it (docs/response-inventory.md). Items are admitted whole in traversal order, the
-// first whatever its size; a cut page continues from its last admitted item in both directions; a context keeps the
-// nearest ancestors and history the newest revisions; search, an offset endpoint, returns fewer results.
+// RES-3: one answer that presents statuses is within STATUS_ANSWER_BYTES as serialized (docs/response-inventory.md).
 
 type World = Awaited<ReturnType<typeof world>>;
 
 const run = (kind: "V" | "M", n: number) => Array.from({ length: n }, () => kind);
 
-// Alice, a remote author of twenty big statuses (V[0] newest), tagged #big and #needle, which alice follows, lists,
-// bookmarks and favourites; and a muted author whose 135 small public statuses lie between them, newest first:
-// V[0..9], 115 muted, V[10..19], 20 muted. A public page of 40 reads a window of 120 candidates, so its first window,
-// from either end, ends in muted statuses and is cut after ten big statuses, which the answer budget cuts first.
+// V[0..9], 115 muted, V[10..19], 20 muted: a public page of 40 reads a window of 120 candidates, so its first window
+// from either end ends in muted statuses and is cut after ten big statuses, which the budget cuts first.
 async function world() {
   const h = await community(["alice", "bob"]);
   const { alice } = h.users;
@@ -94,7 +89,6 @@ async function world() {
     await sql(h.store, "INSERT INTO bookmarks (account_id, status_id) VALUES (?, ?)", alice.id, id);
     await sql(h.store, "INSERT INTO favourites (account_id, status_id) VALUES (?, ?)", alice.id, id);
   }
-  // Each status's bookmark and favourite id, the cursors of those lists.
   const edges = async (table: string) =>
     new Map(
       (
@@ -116,7 +110,6 @@ async function world() {
   };
 }
 
-// The JSON of one status as the viewer is shown it alone.
 async function bytesOf(h: ApiHarness, token: string, id: string): Promise<number> {
   return (await answer<unknown>(h, `/api/v1/statuses/${id}`, token)).bytes;
 }
@@ -125,7 +118,6 @@ async function statusBytes(w: World, id: string): Promise<number> {
   return bytesOf(w.h, w.alice.token, id);
 }
 
-// The statuses of `ids` presented as one whole, their rows read in one chunk, as a page was before admission.
 function presentedWhole(db: Db, ids: readonly VisibleStatusId[], options: PresentOptions) {
   return presentStatusesWithin(db, presentation(db, ids, options), ids, Infinity, true, Math.max(ids.length, 1)).items;
 }
@@ -134,7 +126,6 @@ describe("admission (RES-3)", () => {
   it("admits whole items while they fit, the first whatever its size", () => {
     const items = ["a".repeat(8), "b".repeat(8), "c".repeat(8)];
     const size = jsonBytes(items[0]) + 1;
-    // Exactly the budget: all; one byte less: the last is the first rejected.
     expect(admit(items, 3 * size, true)).toEqual({ items, bytes: 3 * size, consumed: 3, cut: false });
     expect(admit(items, 3 * size - 1, true)).toEqual({
       items: items.slice(0, 2),
@@ -142,10 +133,8 @@ describe("admission (RES-3)", () => {
       consumed: 2,
       cut: true,
     });
-    // An item past the whole budget is admitted first, and only first.
     expect(admit(items, 1, true)).toEqual({ items: items.slice(0, 1), bytes: size, consumed: 1, cut: true });
     expect(admit(items, 1, false)).toEqual({ items: [], bytes: 0, consumed: 0, cut: true });
-    // Nothing to show is consumed, never admitted.
     expect(admit([undefined, "x", undefined], 4, true)).toEqual({ items: ["x"], bytes: 4, consumed: 3, cut: false });
   });
 
@@ -168,9 +157,7 @@ describe("admission (RES-3)", () => {
     }
   });
 
-  // RES-6: a stream payload's size (stream-hub.ts), without building either string. The strings hold the characters
-  // each encoding treats apart: NUL and U+0001 (\u00XX), short escapes, `"` and `\` (escaped again by the second
-  // encoding), U+2028 (written raw), lone surrogates (\uXXXX), astral pairs and multi-byte characters.
+  // RES-6: a stream payload's size (stream-hub.ts); the strings hold the characters each encoding treats apart.
   it("counts a twice-encoded payload as JSON.stringify(JSON.stringify(v)) writes it, without building it", () => {
     const encodedTwice = (value: unknown) => utf8Length(JSON.stringify(JSON.stringify(value)));
     const unit = fc.oneof(
@@ -223,7 +210,6 @@ describe("admission (RES-3)", () => {
       oldest: "4",
       cut: true,
     });
-    // min_id walks oldest first and shows newest first.
     expect(admittedPage(page, true, (r) => r, two)).toEqual({ items: ["2", "1"], newest: "2", oldest: "0", cut: true });
     const all = (traversal: readonly string[]) => ({ items: [...traversal], bytes: 0, consumed: 5, cut: false });
     expect(admittedPage(page, true, (r) => r, all)).toEqual({ items: rows, newest: "6", oldest: "0", cut: true });
@@ -252,8 +238,6 @@ describe("status pages are answers within ANSWER_BYTES (RES-3)", () => {
         firstPages.next = older.pages[0];
         firstPages.prev = newer.pages[0];
       }
-      // since_id reads newest first above its bound; with max_id, between both, either way: a cut first page is a
-      // prefix of the uncut answer, its link in Mastodon's form.
       const token = alice.token;
       await expectByteCutFirstPage(h, name, `${path}&since_id=${w.small.at(-1)!}`, "next", token, V, size);
       const down = `${path}&max_id=${V[0]!}&since_id=${V[19]!}`;
@@ -261,13 +245,10 @@ describe("status pages are answers within ANSWER_BYTES (RES-3)", () => {
       const up = `${path}&min_id=${V[19]!}&max_id=${V[0]!}`;
       await expectByteCutFirstPage(h, `${name} between`, up, "prev", token, inner.toReversed(), size);
     }
-    // The public timeline's first pages from either end: ten big statuses passed in a window cut at muted statuses,
-    // cut by bytes before them, so the link continues from the last one shown, not from the window's end.
     for (const rel of ["next", "prev"] as const) {
       const first = firstPages[rel];
       expect(first!.shown.length).toBeLessThan(10);
       expect(first!.cursor).toBe(rel === "next" ? first!.shown.at(-1) : first!.shown[0]);
-      // The first rejected status is the one that does not fit.
       expect(first!.bytes + size + 1).toBeGreaterThan(ANSWER_BYTES);
     }
     for (const [name, path, edges] of [
@@ -291,8 +272,7 @@ describe("status pages are answers within ANSWER_BYTES (RES-3)", () => {
   it("answer pinned statuses without paging links, and walk quotes once each", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // Ten of bob's big statuses, pinned in an order unlike their ids': newest pin first is P. X, unpinned, lies
-    // between the newest two by id. bob is remote, whose limit (MAX_REMOTE_PINS, 0089_pin_cap) holds ten pins.
+    // Pinned in an order unlike their ids': X, unpinned, lies between the newest two by id (MAX_REMOTE_PINS is ten).
     const bob = { id: await remoteAccount(h.store, "bob") };
     const posts: string[] = [];
     let X = "";
@@ -314,8 +294,6 @@ describe("status pages are answers within ANSWER_BYTES (RES-3)", () => {
       );
     }
     const size = Math.min(...(await Promise.all(posts.map((id) => bytesOf(h, alice.token, id)))));
-    // Pinned answers carry no paging links (RES-3), cut or not: alice's two small pins, a small limit, a byte cut,
-    // and status-id bounds with a byte cut.
     for (const text of ["one", "two"]) {
       const { id } = await post(h, alice, { status: text });
       await act(h, alice, `/api/v1/statuses/${id}/pin`);
@@ -333,19 +311,16 @@ describe("status pages are answers within ANSWER_BYTES (RES-3)", () => {
     expect(shown).toEqual(P.slice(0, shown.length));
     expect(first.bytes + size + 1).toBeGreaterThan(ANSWER_BYTES);
     expect(first.link).toBeNull();
-    // A max_id that is no pin keeps its status-id ceiling, cut or not.
     const below = await answer(h, `${pinned}&max_id=${X}`, alice.token);
     const under = P.filter((id) => id < X);
     expect(below.body.map((s) => s.id)).toEqual(under.slice(0, below.body.length));
     expect(below.body.length).toBeLessThan(under.length);
     expect(below.link).toBeNull();
-    // min_id pages pins by status id, oldest first, within max_id too.
     const oldest = await answer(h, `${pinned}&min_id=1&max_id=${X}`, alice.token);
     const ascending = oldest.body.map((s) => s.id).toReversed();
     expect(ascending).toEqual(posts.slice(0, ascending.length));
     expect(ascending.length).toBeLessThan(9);
     expect(oldest.link).toBeNull();
-    // Ten big statuses quoting a small one.
     const author = await remoteAccount(h.store, "quoter");
     const quoted = await seedStatus(h.store, { accountId: author, visibility: "public", published: NOW - 2 * DAY });
     const quoting: string[] = [];
@@ -374,8 +349,7 @@ describe("status pages are answers within ANSWER_BYTES (RES-3)", () => {
     });
     expect(one.result).toBe(1);
     expect(page.result).toBeLessThan(w.V.length);
-    // Rows are read in chunks planned by R (PAGE_CHUNKS), at most two of these statuses each: the chunks up to the
-    // first rejected status, no more.
+    // Rows are read in chunks planned by R (PAGE_CHUNKS), at most two of these statuses each.
     const chunks = Math.ceil((page.result + 1) / 2);
     expect(page.largest).toBeLessThanOrEqual(2 * one.largest * 1.01);
     expect(page.bytes).toBeLessThanOrEqual(chunks * 2 * one.bytes * 1.01);
@@ -412,14 +386,12 @@ describe("admission at a chunk boundary (RES-3)", () => {
     expect(result.admitted.items.map((s) => s.id)).toEqual(small);
     expect(result.admitted).toMatchObject({ consumed: 8, cut: true });
     expect(result.admitted.bytes).toBe(result.admitted.items.reduce((sum, s) => sum + jsonBytes(s) + 1, 0));
-    // The answer's JSON stays within the budget, and the boost would pass it.
     expect(jsonBytes(result.admitted.items)).toBeLessThanOrEqual(ANSWER_BYTES);
     expect(result.boost).toBeGreaterThan(1_800_000);
     expect(1 + result.admitted.bytes + result.boost).toBeGreaterThan(ANSWER_BYTES);
   }, 300_000);
 });
 
-// What a read takes out of SQLite as alice: all its bytes and the most one query returns.
 async function sqliteBytes(
   w: World,
   read: (db: Db, viewer: { accountId: string; now: string }) => number,
@@ -453,10 +425,7 @@ describe("status answers within STATUS_ANSWER_BYTES (RES-3)", () => {
     const quoted = await seedStatus(h.store, { accountId: quoter, visibility: "public", published: NOW - DAY });
     const list = nextId();
     await sql(h.store, "INSERT INTO lists (id, account_id, title) VALUES (?, ?, 'edge')", list, alice.id);
-    // The one account a search for needle finds, which a search of every type admits before the statuses.
     const needle = await remoteAccount(h.store, "needle");
-    // Each status by its own discoverable author, whom alice follows and lists, so each trends; each bookmarked,
-    // favourited, quoting one small status and trending above the older ones.
     const { big, edge } = await statusBudgetEdge(async (i, share) => {
       const author = await remoteAccount(h.store, `edge${i}`);
       await sql(h.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", author);
@@ -505,8 +474,6 @@ describe("status answers within STATUS_ANSWER_BYTES (RES-3)", () => {
     );
     expect(found.body.statuses.map((s) => s.id)).toEqual(big);
     expectStatusBudgetCut("search", found.bytes, next);
-    // A search of every type takes STATUS_ANSWER_BYTES from its first admission, the account it finds first: its
-    // statuses fit what the account leaves, and the first it rejects, which ANSWER_BYTES would have admitted, ends it.
     const mixed = await answer<{ accounts: { id: string }[]; statuses: { id: string }[] }>(
       h,
       "/api/v2/search?q=needle&limit=40",
@@ -529,7 +496,6 @@ describe("status answers within STATUS_ANSWER_BYTES (RES-3)", () => {
     const { alice } = h.users;
     const author = await remoteAccount(h.store, "thread");
     const root = await seedStatus(h.store, { accountId: author, visibility: "public", published: NOW - DAY });
-    // Eight big replies, then statusBudgetEdge's third-size one: descendants are in id order.
     const big: string[] = [];
     for (let i = 0; i < 8; i++) {
       big.push(await bigStatus(h, author, NOW - (20 - i) * 60_000, { inReplyToId: root }, STATUS_PAGE_SHARE));
@@ -559,13 +525,11 @@ describe("composite answers within ANSWER_BYTES (RES-3)", () => {
       expect(read.bytes).toBeLessThanOrEqual(ANSWER_BYTES);
       return { ancestors: read.body.ancestors.map((s) => s.id), descendants: read.body.descendants.map((s) => s.id) };
     };
-    // Every status here is the same size: half the budget takes `half`, and the descendants the rest.
     const half = Math.floor(Math.floor((ANSWER_BYTES - frame) / 2) / size);
     const rest = (taken: number) => Math.floor((ANSWER_BYTES - frame - taken * size) / size);
     const middle = await context(7);
     expect(middle.ancestors).toEqual(chain.slice(7 - half, 7));
     expect(middle.descendants).toEqual(chain.slice(8, 8 + rest(half)));
-    // Few ancestors leave the rest to the descendants; no descendants leave the ancestors their half.
     const early = await context(1);
     expect(early.ancestors).toEqual(chain.slice(0, 1));
     expect(early.descendants).toEqual(chain.slice(2, 2 + rest(1)));
@@ -597,7 +561,6 @@ describe("composite answers within ANSWER_BYTES (RES-3)", () => {
     const shown = read.body.map((edit) => Number(edit.spoiler_text));
     expect(shown.length).toBeLessThan(edits);
     expect(shown).toEqual(Array.from({ length: shown.length }, (_, i) => edits - shown.length + i));
-    // The next older revision is the first that does not fit.
     const each = jsonBytes(read.body[0]) + 1;
     expect(read.bytes + each).toBeGreaterThan(ANSWER_BYTES);
   });
@@ -661,22 +624,17 @@ describe("composite answers within ANSWER_BYTES (RES-3)", () => {
       return found.value;
     };
     const found = await search(resolved!);
-    // The resolved account first, then the search's own, within the limit; the statuses that fit what the accounts
-    // left; the hashtag after them.
     expect(found.accounts.map((a) => a.id)).toEqual([resolved, ...needles.slice(0, 39)]);
     expect(found.statuses.map((s) => s.id)).toEqual(w.V.slice(0, found.statuses.length));
     expect(found.statuses.length).toBeGreaterThan(0);
     expect(found.hashtags.map((t) => t.name)).toEqual(["needle"]);
     expect(jsonBytes(found)).toBeLessThanOrEqual(STATUS_ANSWER_BYTES);
-    // The next status is the first rejected: with it, the accounts and statuses alone pass the budget, which a search
-    // that may present statuses takes from its first admission.
     const items = (list: readonly unknown[]) => list.reduce<number>((sum, item) => sum + jsonBytes(item) + 1, 0);
     const taken =
       jsonBytes({ accounts: [], statuses: [], hashtags: [], collections: [] }) +
       items(found.accounts) +
       items(found.statuses);
     expect(taken + (await statusBytes(w, w.V[found.statuses.length]!)) + 1).toBeGreaterThan(STATUS_ANSWER_BYTES);
-    // A resolved account the viewer may not find is not put first.
     expect((await search(blocked)).accounts[0]?.id).toBe(needles[0]);
   }, 300_000);
 
@@ -693,7 +651,6 @@ describe("composite answers within ANSWER_BYTES (RES-3)", () => {
         break;
       }
       if (page === 0) {
-        // Cut by bytes: the next account would pass the budget.
         expect(shown.length).toBeLessThan(needles.length);
         const next = await answer<unknown>(h, `/api/v1/accounts/${needles[shown.length]!}`, alice.token);
         expect(read.bytes + next.bytes + 1).toBeGreaterThan(ANSWER_BYTES);
@@ -720,7 +677,6 @@ describe("composite answers within ANSWER_BYTES (RES-3)", () => {
       if (read.status !== "ok") {
         return;
       }
-      // A public page's budget.
       expect(jsonBytes(read)).toBeLessThanOrEqual(WEB_PAGE_BYTES);
       shown.push(...read.statuses.map((s) => s.id));
       if (olderOf(read) === null) {
@@ -738,8 +694,7 @@ describe("the shared filter allowance (RES-3)", () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     const author = await remoteAccount(h.store, "long");
-    // 60 statuses of 9,000 code units (540,000 in all, past MAX_FILTER_REQUEST_TEXT), each with "needle" at a
-    // different depth, so the level decides which match.
+    // 540,000 code units in all, past MAX_FILTER_REQUEST_TEXT, "needle" at a different depth in each.
     const ids: string[] = [];
     for (let i = 0; i < 60; i++) {
       const depth = 150 * i;
@@ -765,7 +720,6 @@ describe("the shared filter allowance (RES-3)", () => {
       ];
     });
     expect(chunked).toEqual(whole);
-    // The allowance cuts as filterTextLimits gives it over the 60 texts: a needle matches when it ends by its level.
     const [level] = filterTextLimits(Array.from({ length: 60 }, () => 9_008));
     const matched = whole.map((s) => (s.filtered ?? []).length > 0);
     expect(matched).toEqual(ids.map((_, i) => 150 * i + 7 <= level!));
@@ -776,8 +730,7 @@ describe("the shared filter allowance (RES-3)", () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     const author = await remoteAccount(h.store, "passes");
-    // 80 statuses of 10,000 code units, presented three times under one presentation, as a grouped page's
-    // re-admission passes present the groups they keep.
+    // Presented three times, as a grouped page's re-admission passes present the groups they keep.
     const ids: string[] = [];
     for (let i = 0; i < 80; i++) {
       const content = `<p>needle ${"y".repeat(9_993)}</p>`;
@@ -810,9 +763,7 @@ describe("the shared filter allowance (RES-3)", () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     const author = await remoteAccount(h.store, "quoting");
-    // Texts of 10,000 code units, each starting with the keyword, so every one matches.
     const long = `<p>needle ${"y".repeat(9_993)}</p>`;
-    // A chain: the 40 statuses quote `quoted`, which quotes `first`.
     const first = await seedStatus(h.store, { accountId: author, visibility: "public", content: long });
     const quoted = await seedStatus(h.store, { accountId: author, visibility: "public", content: long });
     await acceptQuote(h, quoted, first);
@@ -822,7 +773,6 @@ describe("the shared filter allowance (RES-3)", () => {
       await acceptQuote(h, id, quoted);
       statuses.push(id);
     }
-    // The quoted status also stands at the top, as the first of a chunk after statuses that quote it.
     const ids = [...statuses.slice(0, 2), quoted, ...statuses.slice(2)];
     await h.request("/api/v2/filters", {
       method: "POST",
@@ -839,7 +789,6 @@ describe("the shared filter allowance (RES-3)", () => {
     });
     expect(result.items).toHaveLength(41);
     expect(result.items).toEqual(result.whole);
-    // Every status matches, and so does each quoted status shown: `quoted` in the 40, `first` in `quoted` at the top.
     type Shown = { filtered?: unknown[]; quote: { quoted_status?: Shown | null } | null };
     const matched = (status: Shown | null | undefined) => (status?.filtered ?? []).length > 0;
     const shown = result.items as unknown as Shown[];
@@ -891,7 +840,6 @@ describe("the Store RPC returns a maximal answer (RES-3)", () => {
   it("returns a timeline page, a context and search at the budget, under the 32 MiB RPC limit", async () => {
     const w = await world();
     const { h, alice } = w;
-    // Ten replies under V[11], so its context passes the budget.
     let parent = w.V[11]!;
     for (let i = 0; i < 10; i++) {
       parent = await bigStatus(h, w.author, NOW - 1000 + i, { inReplyToId: parent });
@@ -927,9 +875,7 @@ describe("the Store RPC returns a maximal answer (RES-3)", () => {
   }, 300_000);
 });
 
-// The cache of remote profile images (domain/remote-media.ts cachedImagesOf) adds one statement to each chunk of
-// presented accounts, read outside the row heap: at most 2 × ANSWER_CHUNK ids (the chunk and its moved-to targets), one
-// packed object of CACHED_IMAGE_BYTES a kind, so at most this many bytes a chunk.
+// RES-3: the remote profile images cache adds one statement per chunk of accounts, at most 2 × ANSWER_CHUNK ids.
 describe("the cached images of a chunk of accounts (RES-3)", () => {
   it("reads them with one statement a chunk, within ids × kinds × the packed cap", async () => {
     const h = await community(["alice"]);
@@ -980,7 +926,6 @@ describe("the cached images of a chunk of accounts (RES-3)", () => {
     for (const bytes of reads.statements) {
       expect(bytes).toBeLessThanOrEqual(bound);
     }
-    // A full chunk at the 64-byte token cap: its packed objects are at the bound per id and kind.
     expect(reads.statements[0]).toBe(ANSWER_CHUNK * CACHED_IMAGE_KINDS.length * CACHED_IMAGE_BYTES);
   });
 });
