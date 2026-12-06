@@ -9,7 +9,7 @@ import { deferred } from "./helpers";
 import { TestCodec } from "./media-helpers";
 import { type AvWorld, avWorld, clock } from "./media-processing-helpers";
 
-// The upload route's world (mastodon/media-av.ts): the Store's clock is Date (clock()); the route's is Date plus `skew`.
+// The upload route's world (mastodon/media-av.ts): the Store's clock is Date; the route's is Date plus `skew`.
 
 export type Run = { id: string; token: string; teardownId: string };
 

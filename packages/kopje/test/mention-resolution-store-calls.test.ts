@@ -22,12 +22,8 @@ import {
 } from "./mention-helpers";
 import { remoteAccount } from "./status-helpers";
 
-// The Store calls, requests and DNS checks of a post's or an edit's mention resolution (#1558,
-// domain/mention-addresses.ts, federation/resolve.ts createAddressResolver): after the host check's domain read every
-// API request makes (instanceDomain, WEB-6), the gate (one read, before any network work), then per address the reads
-// whose timing is the guarantee (docs/engineering.md, "How a request talks to the Store"), then the write. The unit of
-// RES-6's mention budget is one address (docs/engineering.md, "Measure a unit's maximum before setting an aggregate
-// budget over it"): its rows are measured here, and mentionBudget is derived from the largest.
+// The Store calls, requests and DNS checks of a mention resolution; RES-6's mentionBudget is derived from the largest
+// address's rows measured here (docs/engineering.md).
 
 const PLAIN = ["instanceDomain", "postMentionGate", "actorState", "fetchRefused", "postStatus"];
 // The confirmation's second WebFinger reads the policy again: it follows an awaited response.
@@ -40,13 +36,11 @@ const CONFIRMED_TWICE = [
   "postStatus",
 ];
 
-// One address's path: what the request made, and whether the address was mentioned.
 async function unit(w: MentionWorld, text: string) {
   const status = await posted(w.post({ status: text }));
   return { calls: w.calls(), fetched: [...w.t.web.fetched], dns: w.dns.length, mentions: status.mentions.length };
 }
 
-// bob, stored as bob@old.example by a search, whose old domain then names bob@new.example, which names him.
 async function movedHandle(w: MentionWorld) {
   const bob = await mastodonActor(w.t.web, "bob", { origin: "https://old.example" });
   const search = await w.t.api(`/api/v2/search?resolve=true&type=accounts&q=${encodeURIComponent("bob@old.example")}`);
@@ -68,7 +62,6 @@ describe("the unit: one address (RES-6)", () => {
       dns: 3,
       mentions: 1,
     });
-    // The first WebFinger spends the gate's verdict and the actor fetch the verdict actorState carries.
     expect(w.gates()).toEqual([
       {
         status: "ok",
@@ -127,7 +120,6 @@ describe("the unit: one address (RES-6)", () => {
       dns: 4,
       mentions: 1,
     });
-    // The account found by the new address it moved to, and stored under it.
     expect(await sql(w.t.store, "SELECT username, domain FROM accounts WHERE uri = ?", bob.uri)).toEqual([
       { username: "bob", domain: "new.example" },
     ]);
@@ -196,8 +188,6 @@ describe("what one resolution shares", () => {
     expect(generated).toBe(1);
   });
 
-  // An actor is read by its projection (remote-actor.ts actorProjection), which loads no context it names: the
-  // context is never fetched, and the resolution makes no context-cache call.
   it("reads an actor naming an uncached JSON-LD context without loading it (U5)", async () => {
     const w = await mentionWorld();
     const context = "https://contexts.example/ns.jsonld";
@@ -235,7 +225,6 @@ describe("the request's bounds (RES-6)", () => {
     const found = await w.resolver()(w.h.env, await w.start(text));
     expect(found.map((entry) => entry.key)).toEqual(names.map((name) => `${name}@nice.example`));
     expect(w.made[0]?.fetches).toBe(0);
-    // The figures of RES-6 derived from the unit and the cap, and the run within them.
     const requests = MENTION_ADDRESSES_PER_POST * unitFetches;
     const loadAttempts = requests + MENTION_ADDRESSES_PER_POST;
     const dnsLookups = 2 * loadAttempts;
@@ -246,7 +235,6 @@ describe("the request's bounds (RES-6)", () => {
     const reads = w.calls();
     expect(reads.filter((name) => name === "actorState").length).toBeLessThanOrEqual(MENTION_ADDRESSES_PER_POST);
     expect(reads.filter((name) => name === "fetchRefused").length).toBeLessThanOrEqual(policyReads);
-    // Each body read stops at the document limit or the bytes left.
     expect(DOCUMENT_BODY_LIMIT).toBeLessThan(REQUEST_MAX_BYTES);
   });
 
@@ -257,7 +245,6 @@ describe("the request's bounds (RES-6)", () => {
       await plainActor(w.t.web, "carol", "other.example");
       return { w, start: await w.start("@bob@mastodon.example @carol@other.example") };
     }
-    // The second address made no policy read, DNS check or request.
     const untouched = (w: MentionWorld) => {
       expect(w.dns).not.toContain("other.example");
       expect(w.t.web.fetched.filter((url) => url.includes("other.example"))).toEqual([]);
@@ -270,7 +257,7 @@ describe("the request's bounds (RES-6)", () => {
       const found = await w.resolver((now) => ({ ...mentionBudget(now), fetches: 3 }))(w.h.env, start);
       expect(found.map((e) => e.key)).toEqual(["bob@mastodon.example"]);
       untouched(w);
-      // Control: with one fetch more, the second address starts, and the one budget it shares stops it (T5, plan 7).
+      // Control: with one fetch more, the second address starts, and the shared budget stops it.
       const again = await twoHosts();
       const more = await again.w.resolver((now) => ({ ...mentionBudget(now), fetches: 4 }))(again.w.h.env, again.start);
       expect(again.w.dns).toContain("other.example");
@@ -293,7 +280,6 @@ describe("the request's bounds (RES-6)", () => {
       w.t.web.delay(webfinger("bob", "mastodon.example"), 300);
       const found = await w.resolver((now) => ({ ...mentionBudget(now), deadline: now + 100 }))(w.h.env, start);
       expect(found).toEqual([]);
-      // The guarded branch ran: the first address was requested.
       expect(w.dns).toContain("mastodon.example");
       untouched(w);
     });
@@ -319,7 +305,6 @@ describe("the gate's selection, by the Store operation (U9)", () => {
     expect(selected(await w.postGate("@alice@kopje.test @bob@mastodon.example"))).toEqual(["bob@mastodon.example"]);
     expect(selected(await w.postGate("@carol@remote.example @bob@mastodon.example"))).toEqual(["bob@mastodon.example"]);
     expect(selected(await w.postGate("@x@blocked.example @bob@mastodon.example"))).toEqual(["bob@mastodon.example"]);
-    // Control: the blocked domain's address is answered for an author who does not block it.
     await sql(w.t.store, "DELETE FROM domain_blocks");
     expect(selected(await w.postGate("@x@blocked.example @bob@mastodon.example"))).toEqual([
       "x@blocked.example",
@@ -327,7 +312,6 @@ describe("the gate's selection, by the Store operation (U9)", () => {
     ]);
     const five = ["a", "b", "c", "d", "e"].map((n) => `@${n}@h${n}.example`).join(" ");
     expect(selected(await w.postGate(five))).toEqual(["a", "b", "c", "d"].map((n) => `${n}@h${n}.example`));
-    // An address spelled twice is answered once, in its first place.
     expect(selected(await w.postGate("@bob@mastodon.example @x@h.example @BOB@Mastodon.Example"))).toEqual([
       "bob@mastodon.example",
       "x@h.example",
@@ -369,7 +353,6 @@ describe("the gate's credential and refusals", () => {
     expect([await status(t.invalid), await status(t.scopeless), await status(t.app)]).toEqual([401, 403, 422]);
     expect(w.calls()).toEqual(Array.from({ length: 3 }, () => ["instanceDomain", "postMentionGate"]).flat());
     expect(w.t.web.fetched).toEqual([]);
-    // Control: a valid token fetches.
     await posted(w.post({ status: "@bob@mastodon.example" }));
     expect(w.t.web.fetched).not.toEqual([]);
   });
@@ -404,13 +387,11 @@ describe("the gate's credential and refusals", () => {
     });
   }
 
-  // An instance key that cannot be parsed: the gate's preparation reads it and fails, so an answer shows the refused gate
-  // never read it.
+  // An instance key that cannot be parsed, so an answer shows the refused gate never read it.
   it("reads no signer under the Store readonly: the refusal is decided before the preparation (U11)", async () => {
     const w = await mentionWorld();
     await plainActor(w.t.web, "bob");
     await sql(w.t.store, "UPDATE instance_settings SET value = 'not json' WHERE name = 'instance_actor_key'");
-    // The guarded branch: with writes admitted, the gate reads the key and fails, and the write answers with text.
     const status = await posted(w.post({ status: "@bob@mastodon.example" }));
     expect(status.mentions).toEqual([]);
     const gate = w.counting.records.find((r) => r.name === "postMentionGate");
@@ -424,7 +405,6 @@ describe("the gate's credential and refusals", () => {
 });
 
 describe("the times the gate and the write take (U12)", () => {
-  // A clock that moves 1 s at each read.
   function ticking() {
     let at = NOW;
     return {

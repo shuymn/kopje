@@ -14,11 +14,9 @@ import { BUILD } from "./helpers";
 import { mastodonActor, type RemoteWeb, serveWebFinger, type TestActor } from "./inbox-helpers";
 import { setup } from "./inbox-status-helpers";
 
-// The world of the mention resolution tests (#1558, domain/mention-addresses.ts): alice and dave of kopje.test, an
-// in-memory web of remote servers, and the app over a Store whose calls are recorded (countingStore), each DNS check
-// recorded and refused for the hosts in `refusedHosts` (NET-1). The instance key is stored unless `cold`.
+// The world of the mention resolution tests (domain/mention-addresses.ts); DNS checks refused for `refusedHosts`
+// (NET-1).
 
-// A Store wrapped by a test (a call held or made to fail).
 export type StoreWrap = (store: StoreStub) => StoreStub;
 
 export type MentionWorldOptions = {
@@ -26,7 +24,6 @@ export type MentionWorldOptions = {
   cold?: boolean;
   keygen?: KeyGen;
   timeoutMs?: number;
-  // Wraps the counted Store (a call held or made to fail).
   wrap?: StoreWrap;
 };
 
@@ -63,7 +60,6 @@ export async function mentionWorld(options: MentionWorldOptions = {}) {
     send("PUT", `/api/v1/statuses/${id}`, body, token);
   // The request's own calls: the day's activity stamp is a session write made after the answer (mastodon/activity.ts).
   const calls = () => counting.calls.filter((name) => name !== "noteActivity");
-  // The answers of the gate calls, and the `resolved` each write was given.
   const gates = () =>
     counting.records
       .filter((r) => r.name === "postMentionGate" || r.name === "editMentionGate")
@@ -84,7 +80,6 @@ export async function mentionWorld(options: MentionWorldOptions = {}) {
     scope: "write:statuses",
     now: clock.now,
   });
-  // The post gate's answer, by the Store operation itself.
   const postGate = async (text: string, extra: Record<string, unknown> = {}) =>
     t.store.postMentionGate(BUILD, {
       credential: await credential(),
@@ -94,8 +89,6 @@ export async function mentionWorld(options: MentionWorldOptions = {}) {
       mediaIds: [],
       ...extra,
     });
-  // A resolver of its own over the counted Store and this world's loader, its budget at its start `budget` (by default
-  // mentionBudget's), the budget it made kept in `made`.
   const made: FetchBudget[] = [];
   const resolver = (budget: (now: number) => FetchBudget = mentionBudget) =>
     createAddressResolver({
@@ -110,7 +103,6 @@ export async function mentionWorld(options: MentionWorldOptions = {}) {
         return value;
       },
     });
-  // The start the post gate answers for `text`, which must be one.
   const start = async (text: string): Promise<MentionStart> => {
     const answer = await postGate(text);
     if (answer.status !== "ok" || answer.value.kind !== "prepared") {
@@ -144,13 +136,10 @@ export type MentionWorld = Awaited<ReturnType<typeof mentionWorld>>;
 export const webfinger = (username: string, host: string) =>
   `https://${host}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${username}@${host}`)}`;
 
-// A Mastodon account `username` of `host`, its WebFinger confirming username@host: the plain path.
 export function plainActor(web: RemoteWeb, username: string, host = "mastodon.example"): Promise<TestActor> {
   return mastodonActor(web, username, { origin: `https://${host}` });
 }
 
-// ali lives on social.example and declares ali@nice.example, which nice.example confirms (the split-domain fixture of
-// test/inbox-canonical-address.test.ts).
 export async function splitDomain(web: RemoteWeb, username = "ali"): Promise<TestActor> {
   const actor = await mastodonActor(web, username, { origin: "https://social.example", key: 3 });
   serveWebFinger(web, `acct:${username}@social.example`, `acct:${username}@nice.example`, actor.uri);
@@ -158,7 +147,6 @@ export async function splitDomain(web: RemoteWeb, username = "ali"): Promise<Tes
   return actor;
 }
 
-// The stored account of an address, or undefined.
 export async function accountAt(store: StoreStub, username: string, domain: string) {
   const [row] = await sql<{ id: string; uri: string; username: string }>(
     store,
@@ -174,7 +162,6 @@ export async function accountCount(store: StoreStub, uri: string): Promise<numbe
   return row?.n ?? 0;
 }
 
-// The inboxes outbound activities were written to: their targets, expanded or not.
 export async function inboxes(store: StoreStub): Promise<string[]> {
   return (
     await sql<{ inbox: string }>(
@@ -192,7 +179,6 @@ export type PostedStatus = {
   visibility: string;
 };
 
-// A post's answer, expected 200.
 export async function posted(response: Promise<Response> | Response): Promise<PostedStatus> {
   const answered = await response;
   expect(answered.status).toBe(200);
