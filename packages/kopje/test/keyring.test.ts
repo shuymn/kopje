@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   bytesToBase64,
@@ -65,16 +65,20 @@ describe("keyring", () => {
     await expect(createKeyring("wrong").signerFor({ ...LEGACY, keyId: KEY_ID })).rejects.toThrow("Decryption failed");
   });
 
-  it("unwraps the stored key on every call, not one remembered for the key id", async () => {
-    const keyring = createKeyring(LEGACY.kek);
-    await expect(keyring.signerFor({ ...LEGACY, keyId: KEY_ID })).resolves.toMatchObject({ keyId: KEY_ID });
-    const altered = LEGACY.privkey.slice();
-    altered[10] = (altered[10] ?? 0) ^ 1;
-    await expect(keyring.signerFor({ ...LEGACY, privkey: altered, keyId: KEY_ID })).rejects.toThrow(
-      "Decryption failed",
-    );
-    await expect(createKeyring("wrong").signerFor({ ...LEGACY, keyId: KEY_ID })).rejects.toThrow("Decryption failed");
-    await expect(keyring.signerFor({ ...LEGACY, keyId: KEY_ID })).resolves.toMatchObject({ keyId: KEY_ID });
+  it("unwraps and imports the private key on every call, never keeping it", async () => {
+    const decrypt = vi.spyOn(crypto.subtle, "decrypt");
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    try {
+      const keyring = createKeyring(LEGACY.kek);
+      await keyring.signerFor({ ...LEGACY, keyId: KEY_ID });
+      await keyring.signerFor({ ...LEGACY, keyId: KEY_ID });
+      await createKeyring(LEGACY.kek).signerFor({ ...LEGACY, keyId: KEY_ID });
+      expect(decrypt).toHaveBeenCalledTimes(3);
+      expect(importKey.mock.calls.filter(([format]) => format === "pkcs8")).toHaveLength(3);
+    } finally {
+      decrypt.mockRestore();
+      importKey.mockRestore();
+    }
   });
 });
 

@@ -803,6 +803,26 @@ describe("Access assertion", () => {
       warn.mockRestore();
     }
   });
+
+  // DATA-5: a failure that is not jose's logs no message either.
+  it("logs a key fetch that fails outside jose as unavailable, without its message", async () => {
+    const h = await withAlice();
+    const app = await registerApp(h);
+    h.team.fetch.mockImplementation(() => Promise.reject(new Error("kopje-marker-net")));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await consentPage(h, app);
+      expect(response.status).toBe(403);
+      expect(h.team.fetch).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledOnce();
+      const [entry] = warn.mock.calls[0] as [{ event: string; reason: string }];
+      expect(entry.reason).toBe("unavailable");
+      expect(entry).toEqual({ event: "kopje.authorize.access-denied", reason: "unavailable" });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("kopje-marker");
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe("PKCE", () => {
