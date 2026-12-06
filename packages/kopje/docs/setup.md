@@ -55,41 +55,36 @@ Some things cannot be done from the wizard. Do these in the Cloudflare dashboard
    down (400 at the default 4,000).
 
    Link card images are off by default. To store them, set `IMAGES_CARD_MONTHLY_TRANSFORMS` (a plain-text variable)
-   to the transformations they may start each UTC month: up to two each (one before the stored WebP, one before the
-   pixels its blurhash is computed from; Images may bill the two as one transformation), counted when each starts, so a
-   start whose output is refused still counts, and the month's stored images are at most that many. Cards never use
+   to the transformations they may start each UTC month, up to two an image, counted when each starts. Cards never use
    `IMAGES_MONTHLY_TRANSFORMS`, so they cannot refuse an upload. Keep the sum of the two ceilings within what the
    account's Images allowance covers (4,000 + 1,000 = 5,000 on the free allowance), counting anything else in the
-   account that transforms images. The images are stored in the media bucket (R2), whose storage and operations are
-   billed apart from Images: at most 512 KiB an image, one write each, and one read per view.
+   account that transforms images. The images are stored in the media bucket (R2): at most 512 KiB an image, one write
+   each, and one read per view.
 
    `MEDIA_UPLOAD_MONTHLY_JOBS` (a plain-text variable, default 0) is how many media processor jobs uploads may start
    each UTC month. Above 0, with the processor's block and a passed probe, the instance takes video and audio uploads,
    each spending one job when it is queued ([media-processor.md](media-processor.md), "Uploads", which gives what a job
-   costs); `kopje-admin media-rebuild` spends one too when it makes a still for a restored video (besides three Images
-   transformations from `IMAGES_MONTHLY_TRANSFORMS`). At 0, or without the processor's block, video and audio uploads
-   are refused and a rebuilt video shows the plain poster instead ([backup.md](backup.md), "Restore").
+   costs); `kopje-admin media-rebuild` spends one, and three Images transformations, for each still of a restored
+   video. At 0, or without the processor's block, video and audio uploads are refused and a rebuilt video shows the
+   plain poster instead ([backup.md](backup.md), "Restore").
 
    `MEDIA_STILL_MONTHLY_JOBS` (a plain-text variable, default 0) is how many still frames of cached remote videos the
    media processor may make each UTC month. Above 0, with the processor's block and a passed probe of
    `still@standard-1`, a remote video or gifv cached from then on without a preview of its own gets a still, each
    claim spending one job ([media-processor.md](media-processor.md), "Remote stills"). Each job may also start two
-   Images transformations (and one metadata call) that `IMAGES_MONTHLY_TRANSFORMS` does not count: keep the Images
-   ceilings plus 2 × `MEDIA_STILL_MONTHLY_JOBS` within what the account's Images allowance covers. At 0, or without the
-   processor's block, such a video shows the plain poster. A value that is not a whole number of 0 or more is a
-   configuration error, as for the other budgets.
+   Images transformations that `IMAGES_MONTHLY_TRANSFORMS` does not count: keep the Images ceilings plus
+   2 × `MEDIA_STILL_MONTHLY_JOBS` within what the account's Images allowance covers. At 0, or without the processor's
+   block, such a video shows the plain poster.
 
    Remote accounts' avatars and headers, remote custom emoji, and remote posts' attachments are cached in the media
    bucket under `remote/` and served from the instance, so clients do not load them from other servers. Nothing needs
    setting: `REMOTE_MEDIA_CACHE_BYTES` (a plain-text variable, default 4294967296, 4 GiB) caps the bytes the cache
    keeps, files awaiting deletion included, and the oldest files are deleted to stay below it. 0 turns caching off:
-   nothing new is cached, and what is cached stays. A positive value below 268435456 (256 MiB) is refused as a
-   configuration error, as any invalid variable is: requests answer 503 and the cron's rounds do not run until it is
-   fixed. A profile image is kept while its account shows it, and an emoji while a post or profile stored within 90 days
-   names it. `MEDIA_CACHE_RETENTION_DAYS` (default 14) is how long a remote post's attachments are cached: those that
-   arrived longer ago are not fetched, and a cached copy is deleted once stored longer; 0 keeps every one. It is also
-   how far back the backfill takes remote posts' attachments and emoji. The cache uses no Images transformation: at most
-   two R2 writes a file, one read per view, and the cron's own deletes, lists and heads.
+   nothing new is cached, and what is cached stays. A positive value below 268435456 (256 MiB) is a configuration
+   error: requests answer 503 and the cron's rounds do not run until it is fixed. A profile image is kept while its
+   account shows it, and an emoji while a post or profile stored within 90 days names it.
+   `MEDIA_CACHE_RETENTION_DAYS` (default 14) is how long a remote post's attachments are cached, and how far back the
+   backfill reaches; 0 keeps every one. The cache uses no Images transformation, only R2 operations.
 
 7. **Turn off Bot Fight Mode** for the zone (Security, Bots). It challenges other servers, which breaks federation,
    and it cannot be skipped for some paths.
@@ -104,8 +99,8 @@ Some things cannot be done from the wizard. Do these in the Cloudflare dashboard
   npm run admin -- health
   ```
 
-  The script runs `node node_modules/kopje/cli/kopje-admin.js`, the copy installed for the instance, by its path:
-  without the install it fails, and it never runs another `kopje-admin` from your `PATH` or npm's cache.
+  The script runs the copy installed for the instance by its path, never another `kopje-admin` from your `PATH` or
+  npm's cache.
 
 - **Anywhere else** (for example in the empty directory of a restore), name the package and its version, the `kopje`
   version in your instance's `package.json`:
@@ -156,24 +151,22 @@ itself is not kept. Then go through the steps:
   - an application `Kopje <domain> sign-in` for `<domain>/oauth/authorize`, with the admin policy;
   - an application `Kopje <domain> admin` for `<domain>/admin`, with both policies.
 
-  Kopje remembers the ids of what it made, and a run again updates those objects, whatever they are called now. Without
-  ids (the first run, or after a restore), it takes over an object of the expected name only if there is exactly one,
-  an application protects the expected path, and a policy is not attached to other applications. Otherwise the step
-  stops before changing anything and says why. Two recovery choices are on the form: take over the objects with
-  Kopje's names whatever they are, or create new objects (delete the old ones in the dashboard afterwards).
+  A run again updates the objects Kopje made, whatever they are called now. Without their ids (the first run, or after
+  a restore), it takes over an object of the expected name only when that is unambiguous, and otherwise stops before
+  changing anything and says why; the form then offers to take over the objects with Kopje's names whatever they are,
+  or to create new ones (delete the old ones in the dashboard afterwards).
 
-  Only one run of this step happens at a time; a run that stops answering holds the step for two and a half minutes. A
-  run that fails, or is interrupted, leaves the step "did not finish", and setup cannot finish until a run completes. If
-  two people run it, only the latest completed run counts, and step 7 must be done from that browser. The API token is
-  used only for that request and is not stored, logged or shown. Delete it once the step has passed.
+  One run of this step happens at a time; a run that stops answering holds it for two and a half minutes, and setup
+  cannot finish until a run completes. If two people run it, step 7 must be done from the browser of the latest
+  completed run. The API token is used only for that request and is not stored, logged or shown. Delete it once the
+  step has passed.
 
 - **Step 4, Images.** Transforms a 1x1 image through the Images binding. Images bills the same transformation once a
   month, so Kopje charges it to the month's budget once, however often you check.
 - **Step 5, Queue and cron.** Sends a probe message through the Queue and shows when the consumer received it. Reload
   the page after a few seconds. The cron's last run is shown too; it runs every 5 minutes.
-- **Step 6, Bot Fight Mode.** A warning, and the setting itself if you give a token that can read it. Kopje reports
-  "off" only when the answer shows it: Bot Fight Mode, Super Bot Fight Mode and a configuration left over from a plan
-  change are all read.
+- **Step 6, Bot Fight Mode.** A warning, and the setting itself if you give a token that can read it (Bot Fight Mode,
+  Super Bot Fight Mode and a configuration left over from a plan change are all read).
 - **Step 7, the admin.** A username and the email Access admits. This writes the domain, the Access configuration and
   the admin account in one step, and ends every setup session.
 

@@ -60,17 +60,14 @@ it with its own (both are the same script, so after the deploy both run the new 
   1. one records the Store's current point-in-time-recovery bookmark (`lastBookmark` in `kopje-admin health`), before
      anything changes;
   2. one applies each pending migration in a transaction and records it by name and checksum;
-  3. one checks the references of each table that has any (`PRAGMA foreign_key_check` for that table). These steps
-     are skipped only when this upgrade recorded the bookmark itself and every migration it applied is declared to
-     preserve references and referenced keys. An upgrade a new deployment takes over, a retry, and an upgrade without
-     that guarantee check every table; on a large Store this dominates upgrade time.
+  3. one checks the references of each table that has any (`PRAGMA foreign_key_check` for that table), unless this
+     upgrade recorded the bookmark itself and every migration it applied is declared `foreignKeys: "unchanged"`
+     (`src/db/migrations.ts`); a takeover by a new deployment or a retry checks every table. On a large Store these
+     checks dominate upgrade time.
 
-  The last step compares the recorded migrations with the code's and leaves readonly. A step is applied whole or not
-  at all, with the record of its progress, so a step that is lost (the invocation stopped, the Store restarted) runs
-  again from the last one that finished. Between migration steps the Store refuses every domain request
-  (`schema-pending`) and spools the inbox; between check steps it serves reads and sign-ins and refuses writes. A
-  request waits only for the step running when it arrives. An upgrade waits for a backup dump or an import that is
-  running, and goes on when it ends.
+  The last step compares the recorded migrations with the code's and leaves readonly. A lost step runs again from the
+  last one that finished. A request waits only for the step running when it arrives. An upgrade waits for a backup dump
+  or an import that is running, and goes on when it ends.
 
 - **Dumps during an upgrade.** A dump (`kopje-admin dump` or the daily backup) is refused (`upgrade-in-progress`) while
   an upgrade's steps run; the daily backup pauses, and its next run resumes once they end. The daily backup dumps the
@@ -84,12 +81,9 @@ it with its own (both are the same script, so after the deploy both run the new 
   `verify-failed`) and logs the reason (`kopje.store.upgrade.failed`; [observability.md](observability.md) says where to
   find it). A held Store refuses every request while `schema.status` is not `current`, and is readonly once it is. The
   hold stays until the next deployment, or until you run `kopje-admin upgrade retry`, which clears it and schedules the
-  upgrade; the upgrade then continues in the background (check `kopje-admin health`). Without a hold, the command only
-  schedules an unfinished upgrade and keeps its progress. A retry that clears a hold on an unfinished upgrade checks
-  every table again from the first, so a table whose check the CPU limit stopped is reached again after the others are
-  repeated, and stops again under the same limit: raise the limit first. One that clears a hold on a finished upgrade
-  answers that it is done. Nothing is lost while the Store holds: the inbox keeps spooling. Fix the
-  cause (or roll back, below), then retry or deploy.
+  upgrade in the background (check `kopje-admin health`). A retry that clears a hold checks every table again from the
+  first, so a table whose check the CPU limit stopped stops again under the same limit: raise the limit first. Nothing
+  is lost while the Store holds: the inbox keeps spooling. Fix the cause (or roll back, below), then retry or deploy.
 - **If the Store's schema has migrations the code does not know** (`schema-diverged`), for example after a rollback
   across a schema change, the Store refuses every request until the code and the schema match again.
 
@@ -187,11 +181,8 @@ The Store runs the older code from then on, and its schema still matches. Then p
 `package.json` (and close or postpone the update pull request), or the next build deploys the newer one again.
 
 Rows the newer code wrote keep their meaning where the older code reads them. One case sends more than the newer code
-would: a release without the signed `Delete` of a public or unlisted status (VIS-3 in
-[threat-model.md](threat-model.md)) ignores the envelope's `addressing` and places that `Delete`'s copies by its own
-`to`, Public alone, so a mentioned account still staging gets a copy of its own at its personal inbox rather than its
-server's shared one. The body goes unchanged to each (it is immutable, which those releases honor), names nobody, and
-reaches no inbox the audience does not hold: more POSTs, never a wider reach.
+would: a release without the signed `Delete` of a public or unlisted status (VIS-3) sends a staged `Delete`'s copies to
+mentioned accounts' personal inboxes rather than their servers' shared ones: more POSTs, never a wider reach.
 
 A page a browser loaded from one version and submits to the other is read by the other's rules. From 0.6.0, which
 reads a repeated parameter's last value as Rails does, the settings page writes each checkbox's hidden `false` before
@@ -218,11 +209,10 @@ days, so the bookmark must be younger than that.
    kopje-admin pitr restore <lastBookmark> --yes
    ```
 
-   The Store restarts to apply it. The call answers `restoring`. A restore is refused while `media-rebuild` runs;
-   after it, a media rebuild waits 20 minutes of maintenance again, and the remote media cache waits 20 minutes before
-   it checks its files again ([backup.md](backup.md)). Once the instance serves again (step 6), run
-   `kopje-admin media-rebuild` ([backup.md](backup.md), "Restore"): a restore can bring back a video or audio upload
-   whose files a sweep deleted after the bookmark, which the rebuild reports as `original-missing`.
+   The Store restarts to apply it, and the call answers `restoring`. A restore is refused while `media-rebuild` runs.
+   Once the instance serves again (step 6), run `kopje-admin media-rebuild` ([backup.md](backup.md), "Restore"): a
+   restore can bring back uploads whose files a sweep deleted after the bookmark (`original-missing` when the original
+   went too).
 
 4. **Run `kopje-admin upgrade retry`.** It resumes an upgrade the restore left unfinished, whatever the restored
    alarm holds, and answers `done: true` when there is none.
