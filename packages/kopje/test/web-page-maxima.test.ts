@@ -42,14 +42,10 @@ import { attr, parseHtml, query, text as textOf } from "./web-dom";
 import { render, SITE } from "./web-fixtures";
 import { olderOf } from "./web-helpers";
 
-// The rendered pages at the maxima: the status page and the feeds with every part a page renders at its stored bound
-// at once, in three fills. `emoji`: every text that can hold emoji is references to the field's own emoji, as many as
-// its bound holds, with short emoji URLs, so each field and the page reach their image counts; `emoji-escaped`: the
-// same with emoji URLs of EMOJI_URL_LIMIT bytes of ampersands so the page reaches its allowance's bytes; `escape`:
-// every rendered text is ampersands, the character HTML escapes the most against its JSON (five bytes for one). In
-// each, the attachments' URLs (MEDIA_URL_LIMIT) are ampersands after their prefix, the emoji snapshots hold as many
-// entries as their bounds allow, and the parts no page renders (mentions, hashtags past one, cards) are left empty, so
-// the JSON holds nothing the HTML does not show.
+// Three fills: `emoji` reaches each field's and the page's image counts; `emoji-escaped` uses emoji URLs of
+// EMOJI_URL_LIMIT ampersands to reach the allowance's bytes; `escape` makes every text ampersands, which HTML escapes
+// the most against JSON (five bytes for one). The parts no page renders are left empty, so the JSON holds nothing the
+// HTML does not show.
 
 type Fill = "emoji" | "emoji-escaped" | "escape";
 
@@ -58,22 +54,17 @@ const KIB = 1024;
 let sequence = 800_000_000_000_000_000n;
 const nextId = () => String(sequence++);
 
-// `length` code units of `fill`: references to the emoji `a` (three code units each, none past the length) or
-// ampersands.
 function text(fill: Fill, length: number): string {
   return fill === "escape" ? "&".repeat(length) : ":a:".repeat(Math.floor(length / 3));
 }
 
-// A URL of exactly `bytes` bytes: the prefix, then a query of ampersands (which normalization keeps, and HTML escapes
-// to five bytes each).
+// Normalization keeps ampersands, and HTML escapes them to five bytes each.
 const ampersands = (prefix: string, bytes: number) => `${prefix}?`.padEnd(bytes, "&");
 
-// The emoji `a` (an account's and a status's alike) at the fill's URL.
 const emojiUrl = (fill: Fill) =>
   fill === "emoji" ? "https://emoji.example/0.png" : ampersands("https://emoji.example/0", EMOJI_URL_LIMIT);
 
-// As many emoji as a snapshot of `bytes` holds (presented bytes 1 + Σ(EMOJI_ENTRY_BYTES + n + 2·url), at most
-// MAX_EMOJIS), each at the fill's URL: names a, b, c, …, then two-letter names.
+// Presented bytes 1 + Σ(EMOJI_ENTRY_BYTES + n + 2·url), at most MAX_EMOJIS.
 function snapshot(fill: Fill, bytes: number): string {
   const url = emojiUrl(fill);
   const pairs: [string, string][] = [];
@@ -94,7 +85,6 @@ function snapshot(fill: Fill, bytes: number): string {
 
 type Harness = Awaited<ReturnType<typeof community>>;
 
-// The account `id` with its name, bio, fields and emoji at their bounds.
 async function maximalAccount(h: Harness, id: string, fill: Fill, local: boolean): Promise<void> {
   await sql(
     h.store,
@@ -119,8 +109,6 @@ async function maximalAccount(h: Harness, id: string, fill: Fill, local: boolean
   }
 }
 
-// A public status of `author` with its warning, content, attachments, poll and emoji at their bounds, carrying the
-// hashtag `walks`.
 async function maximalStatus(h: Harness, author: string, fill: Fill, remote: boolean): Promise<string> {
   const id = nextId();
   await sql(
@@ -166,11 +154,10 @@ async function maximalStatus(h: Harness, author: string, fill: Fill, remote: boo
   return id;
 }
 
-// The status page's tab: its Replies at their first page.
 const REPLIES = { kind: "replies", cursor: null } as const;
 
-// Capped posts on the feeds: more than one answer admits (each post with its quote takes about 0.8 MB of
-// WEB_PAGE_BYTES), so the byte budget, not the page size, stops admission.
+// Each post with its quote takes about 0.8 MB of WEB_PAGE_BYTES, so the byte budget, not the page size, stops
+// admission.
 const CAPPED_POSTS = 4;
 
 async function fixture(fill: Fill) {
@@ -179,7 +166,6 @@ async function fixture(fill: Fill) {
   const bob = await remoteAccount(h.store, "bob");
   await maximalAccount(h, alice.id, fill, true);
   await maximalAccount(h, bob, fill, false);
-  // Each post quotes a remote post at the same bounds, which the page nests.
   const posts: string[] = [];
   for (let i = 0; i < CAPPED_POSTS; i++) {
     const quoted = await maximalStatus(h, bob, fill, true);
@@ -190,9 +176,7 @@ async function fixture(fill: Fill) {
   return { h, posts };
 }
 
-// A post of the compact feed: the most markup for the fewest JSON bytes. Empty warning, one emoji reference as its
-// content, MAX_STATUS_MEDIA attachments of each played type at short URLs without descriptions (each a player), and
-// a poll of MAX_REMOTE_OPTIONS one-character choices (each a row, a share and a fill).
+// The most markup for the fewest JSON bytes.
 async function compactStatus(h: Harness, author: string, remote: boolean): Promise<string> {
   const id = nextId();
   await sql(
@@ -234,8 +218,6 @@ async function compactStatus(h: Harness, author: string, remote: boolean): Promi
   return id;
 }
 
-// alice and the remote bob, each named by one emoji reference, and compactPost: a compact post of an author quoting a
-// compact remote post of bob's, which the page nests.
 async function compactWorld() {
   const h = await community(["alice"]);
   const { alice } = h.users;
@@ -256,9 +238,8 @@ async function compactWorld() {
   return { h, alice, bob, compactPost };
 }
 
-// The HTML ceiling: a page's HTML is at most 5 × its read's JSON + the emoji allowance (332,800 bytes) + 512 KiB, a
-// guard on the Worker's memory and the response's size (the weight targets for ordinary pages are
-// test/web-sizes.test.ts's).
+// A guard on the Worker's memory and the response's size; the weight targets for ordinary pages are
+// test/web-sizes.test.ts's.
 const htmlCeiling = (json: number) => 5 * json + 332_800 + 512 * KIB;
 
 type Measured = {
@@ -275,14 +256,13 @@ async function measure(h: Harness, path: string, json: unknown): Promise<Measure
   return (await measured(h, path, json)).figures;
 }
 
-// The page's figures with the HTML they were read from, as served and parsed, for a test's own checks.
 async function measured(h: Harness, path: string, json: unknown) {
   const response = await h.request(path);
   expect(response.status, path).toBe(200);
   const html = await response.text();
   const doc = parseHtml(html);
   const emoji = query(doc, "img").filter((img) => attr(img, "class") === "emoji");
-  // The most images one rendered field holds: the emoji of each field's element (names, warnings, bodies, choices).
+  // The emoji of each field's element (names, warnings, bodies, choices).
   const fields = [
     ...query(doc, "div", "body"),
     ...query(doc, "span", "spoiler"),
@@ -328,9 +308,7 @@ describe("the pages at the maxima", () => {
         now: NOW,
       });
       const tagRead = await h.store.webTagPage(BUILD, { name: "walks", cursor: null, now: NOW });
-      // The profile's tagged tab at its segment's bound (profilePageWithin), whose heading and links repeat it: `walks`
-      // padded with U+200B, which the read's normalization drops, so the feed is the capped posts' and pages on; and
-      // double quotes, the character the heading escapes the most (`&quot;`), with no post.
+      // U+200B, which the read's normalization drops, pads the segment; double quotes are what the heading escapes the most.
       const longTag = "walks".padEnd(MAX_HASHTAG_NAME_LENGTH, "\u200b");
       const quoteTag = '"'.repeat(MAX_HASHTAG_NAME_LENGTH);
       const taggedRead = (tag: string, maxId: string | null = null) =>
@@ -351,19 +329,16 @@ describe("the pages at the maxima", () => {
       ) {
         throw new Error("a page read failed");
       }
-      // The padded segment's next page, which links both ways: the pager's two copies of the segment.
+      // The padded segment's next page links both ways.
       const middleMaxId = olderOf(longRead) ?? "";
       const middleRead = await taggedRead(longTag, middleMaxId);
       if (middleRead.status !== "ok") {
         throw new Error("a page read failed");
       }
-      // The reads hold what the bound is about: the quote nested, its poll at MAX_REMOTE_OPTIONS choices, and feeds
-      // of posts at their bounds (each page as many as its answer budget admits).
       expect(statusRead.value.quote).toMatchObject({ state: "accepted" });
       expect(statusRead.value.poll?.options).toHaveLength(MAX_REMOTE_OPTIONS);
       expect(statusRead.value.media_attachments).toHaveLength(MAX_STATUS_MEDIA);
-      // Each feed admitted capped posts until its byte budget (WEB_PAGE_BYTES) stopped it, short of its
-      // page size and of the posts seeded, with more to follow.
+      // Each feed's byte budget (WEB_PAGE_BYTES) stopped it short of its page size.
       for (const [read, size] of [
         [profileRead, PROFILE_PAGE_SIZE],
         [tagRead, TAG_PAGE_SIZE],
@@ -386,7 +361,6 @@ describe("the pages at the maxima", () => {
       const longPath = `/@alice/tagged/${encodeURIComponent(longTag)}`;
       const middle = await measured(h, `${longPath}?max_id=${middleMaxId}`, middleRead);
       pages.push(middle.figures);
-      // Its pager links both ways, each with the segment.
       expect(
         query(middle.doc, "a")
           .map((a) => attr(a, "href") ?? "")
@@ -399,8 +373,7 @@ describe("the pages at the maxima", () => {
         ]),
       );
       console.info(`Pages at the maxima, ${fill} fill: ${JSON.stringify(pages)}`);
-      // The quoted segment's page lists nothing, so it reaches no emoji allowance: its ceilings only. Its heading is
-      // the segment, every quote escaped.
+      // The quoted segment's page lists nothing, so it reaches no emoji allowance.
       const quotedPage = await measured(h, `/@alice/tagged/${encodeURIComponent(quoteTag)}`, quoteRead);
       const quoted = quotedPage.figures;
       expect(quotedPage.html).toContain(`<h2>#${"&quot;".repeat(MAX_HASHTAG_NAME_LENGTH)}</h2>`);
@@ -408,33 +381,26 @@ describe("the pages at the maxima", () => {
       expect(quoted.json).toBeLessThanOrEqual(WEB_PAGE_BYTES);
       expect(quoted.html).toBeLessThanOrEqual(htmlCeiling(quoted.json));
       for (const page of pages) {
-        // At most 512 images a page and 64 a field.
         expect(page.images, page.path).toBeLessThanOrEqual(512);
         expect(page.perField, page.path).toBeLessThanOrEqual(64);
         if (fill !== "escape") {
-          // Every field offers more references than the allowance: the page reaches it, by count or by bytes.
           const each = emojiHtml({ shortcode: "a", url: emojiUrl(fill) }).length;
           expect(page.images, page.path).toBe(Math.min(EMOJI_PAGE_IMAGES, Math.floor(EMOJI_PAGE_BYTES / each)));
           expect(page.perField, page.path).toBe(EMOJI_FIELD_IMAGES);
-          // The 1.5× figure holds for emoji fills (a measurement, not a ceiling).
+          // A measurement, not a ceiling.
           expect(page.html, page.path).toBeLessThanOrEqual(1.5 * page.json + 512 * KIB);
         } else {
           expect(page.images, page.path).toBe(0);
         }
-        // The HTML ceiling every fill holds: 5 × the read's JSON (an ampersand is five HTML bytes), the emoji
-        // allowance (332,800 bytes) and 512 KiB for the markup.
         expect(page.html, page.path).toBeLessThanOrEqual(htmlCeiling(page.json));
-        // Every read here is within WEB_PAGE_BYTES (the status page's head too, at about 0.8 MB), so each page is
-        // within the HTML ceiling at WEB_PAGE_BYTES, about 5.8 MiB.
+        // So each page is within the HTML ceiling at WEB_PAGE_BYTES, about 5.8 MiB.
         expect(page.json, page.path).toBeLessThanOrEqual(WEB_PAGE_BYTES);
         expect(page.html, page.path).toBeLessThanOrEqual(htmlCeiling(WEB_PAGE_BYTES));
       }
     }, 600_000);
   }
 
-  // The page's allowance is spent in document order: a profile whose card names alice by one emoji, above posts that
-  // spend the rest. The follow dialog's title sits between the card and the posts, so it keeps its emoji while the
-  // posts run the allowance out.
+  // The allowance is spent in document order; the follow dialog's title sits between the card and the posts.
   it("charge the follow dialog’s title before the posts, emoji fill", async () => {
     const { h } = await fixture("emoji");
     const { alice } = h.users;
@@ -455,9 +421,7 @@ describe("the pages at the maxima", () => {
     expect([emojiIn(query(doc, "h1")[0]!), emojiIn(title)]).toEqual([1, 1]);
   }, 600_000);
 
-  // What a look-up found (/authorize_interaction's answer), rendered from the same reads: the capped post with its
-  // author's Follow, and the capped account with its Follow. Every name, warning, body and choice is at its emoji
-  // bound, so the page reaches the allowance, and nothing it shows twice (the author's name) goes past it.
+  // Nothing the page shows twice (the author's name) goes past the allowance.
   it("bound the look-up result by the emoji allowance, emoji fill", async () => {
     const { h, posts } = await fixture("emoji");
     const read = await h.store.webStatusPage(BUILD, { handle: "alice", id: posts.at(-1)!, now: NOW, tab: null });
@@ -481,10 +445,7 @@ describe("the pages at the maxima", () => {
     }
   }, 600_000);
 
-  // The status page's other tabs with every part at its stored bound: its Quotes tab, the other capped posts quoting
-  // it (each nesting the focal post), and its Boosts and Favourites tabs, accounts at their profile bounds. The head
-  // (about 0.8 MB) leaves no room for a capped quote, which is its stub, and room for some of the 12 accounts, which
-  // the page budget cuts.
+  // The head (about 0.8 MB) leaves no room for a capped quote, which is its stub, and room for some of the 12 accounts.
   for (const fill of ["emoji", "escape"] as const) {
     it(`bound the interaction tabs by the HTML ceiling and their budget, ${fill} fill`, async () => {
       const { h, posts } = await fixture(fill);
@@ -522,7 +483,6 @@ describe("the pages at the maxima", () => {
           throw new Error("a page read failed");
         }
         const { list } = read.thread;
-        // The guarded branches: a capped quote is stubbed; the accounts are cut by the page budget.
         const shown = "accounts" in list ? list.accounts.length : list.stub === null ? -1 : 0;
         expect([kind, shown > ("accounts" in list ? 0 : -1) && shown < 12]).toEqual([kind, true]);
         expect([kind, read.thread.paging.more]).toEqual([kind, true]);
@@ -536,9 +496,7 @@ describe("the pages at the maxima", () => {
     }, 600_000);
   }
 
-  // The status page's thread with its caps filled by compact posts (each quoting a compact remote post): more
-  // ancestors than the walk visits (40) and more replies than a page shows (20), so the page holds as many of each as
-  // its budget admits, in the order docs/response-inventory.md gives.
+  // In the order docs/response-inventory.md gives.
   it("bound a status page with a full compact thread by the HTML ceiling", async () => {
     const { h, alice, bob, compactPost } = await compactWorld();
     const replyTo = (id: string, parent: string) =>
@@ -586,9 +544,8 @@ describe("the pages at the maxima", () => {
     expect(page.html).toBeLessThanOrEqual(htmlCeiling(page.json));
   }, 600_000);
 
-  // An image's description is rendered twice (its alt and its ALT badge's popover), so the read charges the second
-  // copy: a feed of posts each with MAX_STATUS_MEDIA images described by MAX_MEDIA_DESCRIPTION_LENGTH ampersands (five
-  // HTML bytes for one of JSON, twice) stays within the HTML ceiling. Players name themselves by the popover's text, one copy.
+  // An image's description is rendered twice (its alt and its ALT badge's popover), so the read charges the second copy;
+  // players name themselves by the popover's text, one copy.
   it("bound a feed of described images and players by the HTML ceiling", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -603,7 +560,6 @@ describe("the pages at the maxima", () => {
         alice.id,
         new Date(NOW - 60_000).toISOString(),
       );
-      // All images on most posts; on every fourth, one of each played kind too.
       const types = n % 4 === 0 ? ["image", "video", "audio", "image"] : ["image", "image", "image", "image"];
       for (let i = 0; i < MAX_STATUS_MEDIA; i++) {
         await sql(
@@ -631,7 +587,6 @@ describe("the pages at the maxima", () => {
       throw new Error("a page read failed");
     }
     const page = await measure(h, "/@alice", read);
-    // What the read counted: its JSON and the descriptions' second copies, within WEB_PAGE_BYTES.
     const counted = page.json + read.statuses.reduce((sum, status) => sum + altCopyBytes(status), 0);
     console.info(`A feed of described media: ${JSON.stringify({ ...page, counted })}`);
     expect(counted).toBeGreaterThan(page.json);
@@ -642,7 +597,6 @@ describe("the pages at the maxima", () => {
 
   it("bound a full compact feed, stopped by its page size, by the HTML ceiling", async () => {
     const { h, alice, compactPost } = await compactWorld();
-    // More posts than a page holds, each quoting a compact remote post the page nests.
     for (let i = 0; i < PROFILE_PAGE_SIZE + 5; i++) {
       await compactPost(alice.id, false);
     }
@@ -656,7 +610,6 @@ describe("the pages at the maxima", () => {
     if (profileRead.status !== "ok" || tagRead.status !== "ok") {
       throw new Error("a page read failed");
     }
-    // The page size stopped admission: a full page within WEB_PAGE_BYTES, more to follow.
     for (const read of [profileRead, tagRead]) {
       expect(jsonBytes(read)).toBeLessThanOrEqual(WEB_PAGE_BYTES);
       expect(read.statuses).toHaveLength(20);
@@ -666,10 +619,8 @@ describe("the pages at the maxima", () => {
     const pages = [await measure(h, "/@alice", profileRead), await measure(h, "/tags/walks", tagRead)];
     console.info(`A full compact feed: ${JSON.stringify(pages)}`);
     for (const page of pages) {
-      // The repeated markup is on the page: 20 nested quotes, and a fill for each of the 100 choices of the 20 posts'
-      // and the 20 quotes' polls.
+      // 20 nested quotes, and a fill for each of the 100 choices of the 20 posts' and the 20 quotes' polls.
       expect([page.path, page.quotes, page.bars]).toEqual([page.path, 20, 4_000]);
-      // Each post's and quote's 100 choices are shown with their fills: the repeated markup is on the page.
       expect(page.html, page.path).toBeGreaterThan(page.json);
       expect(page.images, page.path).toBeLessThanOrEqual(512);
       expect(page.html, page.path).toBeLessThanOrEqual(htmlCeiling(page.json));
@@ -677,13 +628,8 @@ describe("the pages at the maxima", () => {
   }, 600_000);
 });
 
-// `count` recorded versions of the status `id` (status_edits rows, oldest first, a second apart from NOW). 'content':
-// only the content, at its bound in the escape fill. 'compact': the most markup for the fewest JSON bytes, as the
-// compact feed's posts: one emoji reference as the content, MAX_STATUS_MEDIA videos at short URLs without descriptions
-// and MAX_REMOTE_OPTIONS one-character choices. 'all': every part a version presents at its bound at once, its
-// text of the character JSON escapes the most (U+0001, six bytes): the content and the warning at their JSON bounds,
-// MAX_STATUS_MEDIA attachments with their URLs and descriptions, MAX_REMOTE_OPTIONS choices, the emoji snapshot. The
-// first row is written whole and the others copied from it inside SQLite.
+// 'all' uses U+0001, the character JSON escapes the most (six bytes). The first row is written whole and the others
+// copied from it inside SQLite.
 async function versions(h: Harness, id: string, count: number, parts: "content" | "all" | "compact"): Promise<void> {
   const all = parts === "all";
   const compact = parts === "compact";
@@ -742,8 +688,7 @@ async function versions(h: Harness, id: string, count: number, parts: "content" 
 
 const C = "\u0001";
 
-// The status's versions as the API's edit history presents them (statusHistory, within ANSWER_BYTES), newest first and
-// without their account: the values the page's history must hold whole.
+// statusHistory, within ANSWER_BYTES.
 async function apiVersions(h: Harness, id: string): Promise<Omit<StatusEdit, "account">[]> {
   const response = await h.request(`/api/v1/statuses/${id}/history`);
   expect(response.status).toBe(200);
@@ -754,15 +699,13 @@ async function apiVersions(h: Harness, id: string): Promise<Omit<StatusEdit, "ac
   });
 }
 
-// The page's frame reserves the count of left-out versions at its longest (Number.MAX_SAFE_INTEGER): what a read with
-// `leftOut` holds less than its frame did.
+// The frame reserves the count of left-out versions at its longest (Number.MAX_SAFE_INTEGER).
 const leftOutSlack = (leftOut: number) => String(Number.MAX_SAFE_INTEGER).length - String(leftOut).length;
 
 describe("the edit history at the maxima", () => {
   it("admits whole versions newest first within WEB_HISTORY_BYTES and counts the rest", async () => {
     const h = await community(["alice"]);
-    // A short head, so the share, not the page budget, stops admission: MAX_STATUS_EDITS versions, each with its
-    // content at its bound.
+    // A short head, so the share, not the page budget, stops admission.
     const focal = await maximalStatusHead(h, h.users.alice.id, "short");
     await versions(h, focal, MAX_STATUS_EDITS, "content");
     const read = await h.store.webStatusPage(BUILD, { handle: "alice", id: focal, now: NOW, tab: REPLIES });
@@ -773,7 +716,6 @@ describe("the edit history at the maxima", () => {
     const expected = await apiVersions(h, focal);
     const shown = history.versions.length;
     const taken = history.versions.reduce((sum, version) => sum + itemBytes(version), 0);
-    // Three whole versions, the newest, fit the share; a fourth would pass it.
     expect(shown).toBe(3);
     expect(history.versions).toEqual(expected.slice(0, shown));
     expect(taken).toBeLessThanOrEqual(WEB_HISTORY_BYTES);
@@ -783,7 +725,6 @@ describe("the edit history at the maxima", () => {
     const { figures: page, html, doc } = await measured(h, `/@alice/${focal}`, read);
     const dialog = query(doc, "dialog").filter((d) => attr(d, "id") === "history");
     expect(dialog).toHaveLength(1);
-    // The oldest shown is not the original, and the notice counts the rest.
     expect(query(dialog[0]!, "strong").map((label) => textOf(label))).toEqual([
       "Current version",
       "Earlier version",
@@ -799,7 +740,7 @@ describe("the edit history at the maxima", () => {
     const focal = await maximalStatusHead(h, h.users.alice.id, "short");
     await versions(h, focal, MAX_STATUS_EDITS, "all");
     const [newest] = await apiVersions(h, focal);
-    // The witness: one version at every bound passes the share alone.
+    // One version at every bound passes the share alone.
     expect(itemBytes(newest)).toBeGreaterThan(WEB_HISTORY_BYTES);
     const read = await h.store.webStatusPage(BUILD, { handle: "alice", id: focal, now: NOW, tab: REPLIES });
     expect(read.status === "ok" && read.history).toEqual({ versions: [], leftOut: MAX_STATUS_EDITS });
@@ -818,7 +759,6 @@ describe("the edit history at the maxima", () => {
     const read = await h.store.webStatusPage(BUILD, { handle: "alice", id: focal, now: NOW, tab: REPLIES });
     expect(read.status === "ok" && read.history?.versions.length).toBe(MAX_STATUS_EDITS);
     const { figures: page, doc } = await measured(h, `/@alice/${focal}`, read);
-    // Every version's players and choices are on the page.
     expect(query(doc, "video")).toHaveLength(MAX_STATUS_EDITS * MAX_STATUS_MEDIA);
     expect(query(doc, "ul", "opts").flatMap((list) => query(list, "li"))).toHaveLength(
       MAX_STATUS_EDITS * MAX_REMOTE_OPTIONS,
@@ -830,8 +770,7 @@ describe("the edit history at the maxima", () => {
 
   it("admits no version beside a head past WEB_PAGE_BYTES, and counts them all", async () => {
     const h = await community(["alice"]);
-    // The head at its bounds with its quote, its poll's choices and its attachments' descriptions then filled with
-    // the character JSON escapes the most: the head alone passes the page budget.
+    // The head alone passes the page budget.
     const focal = await maximalStatusHead(h, h.users.alice.id, "capped");
     await sql(
       h.store,
@@ -845,7 +784,6 @@ describe("the edit history at the maxima", () => {
       C.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
       focal,
     );
-    // Versions that would fit anywhere else: a full history of compact ones.
     await versions(h, focal, MAX_STATUS_EDITS, "compact");
     const read = await h.store.webStatusPage(BUILD, { handle: "alice", id: focal, now: NOW, tab: REPLIES });
     if (read.status !== "ok") {
@@ -860,7 +798,7 @@ describe("the edit history at the maxima", () => {
 
   it("takes no more than the page budget leaves beside a head at its bounds", async () => {
     const h = await community(["alice"]);
-    // The head at its bounds with its quote nested: less than the share is left of WEB_PAGE_BYTES.
+    // Less than the share is left of WEB_PAGE_BYTES.
     const focal = await maximalStatusHead(h, h.users.alice.id, "capped");
     await versions(h, focal, MAX_STATUS_EDITS, "content");
     const read = await h.store.webStatusPage(BUILD, { handle: "alice", id: focal, now: NOW, tab: REPLIES });
@@ -875,7 +813,7 @@ describe("the edit history at the maxima", () => {
     expect(WEB_PAGE_BYTES - (json - taken)).toBeLessThan(WEB_HISTORY_BYTES);
     expect(history.versions).toEqual(expected.slice(0, shown));
     expect(history.leftOut).toBe(MAX_STATUS_EDITS - shown);
-    // Within the page budget, and the next version would pass what it left (the frame reserved leftOutSlack more).
+    // The frame reserved leftOutSlack more.
     expect(json).toBeLessThanOrEqual(WEB_PAGE_BYTES);
     expect(json + itemBytes(expected[shown]) + leftOutSlack(history.leftOut)).toBeGreaterThan(WEB_PAGE_BYTES);
     const page = await measure(h, `/@alice/${focal}`, read);
@@ -884,8 +822,6 @@ describe("the edit history at the maxima", () => {
   }, 600_000);
 });
 
-// alice's public status for the history tests: 'short', a one-line post; 'capped', every part at its bound in the
-// escape fill with a quote at the same bounds, as the page maxima above.
 async function maximalStatusHead(h: Harness, alice: string, head: "short" | "capped"): Promise<string> {
   if (head === "capped") {
     const bob = await remoteAccount(h.store, "bob");
@@ -909,9 +845,7 @@ async function maximalStatusHead(h: Harness, alice: string, head: "short" | "cap
   return id;
 }
 
-// A local collection's page (W-T6): the owner and COLLECTION_MAX_ITEMS accepted members, each at its page maxima, a
-// name and a description of ampersands at their bounds and a hashtag of MAX_TAG_LENGTH four-byte characters
-// (TAG_NAME_BYTES). The members admitted stop at WEB_PAGE_BYTES, short of all of them; the page has no pager.
+// The members admitted stop at WEB_PAGE_BYTES, short of all of them; the page has no pager.
 describe("the collection page at the maxima", () => {
   for (const fill of ["emoji", "escape"] as const) {
     it(`bound the HTML by its read and the page budget, ${fill} fill`, async () => {
