@@ -44,12 +44,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "OAuth").
 
-- Breaking for the cutover tools: `kopje-admin maintenance-worker`, `convert` and `verify-conversion` stop with
-  `accounts:local-username-not-route` on a legacy local account whose username is longer than 255 characters or holds
-  a character outside `A-Z a-z 0-9 . _ ~ -` (or is `.` or `..`). `maintenance-worker` stops before it writes anything,
-  while legacy still serves: rename the account in legacy, which changes its actor id, and export again. A Store
-  converted earlier keeps such an account as it is; [docs/cutover.md](docs/cutover.md), "Local usernames", gives a
-  read-only query that lists them (#1888).
+- Breaking for the cutover tools: `kopje-admin maintenance-worker` and `convert` stop with
+  `accounts:local-username-not-route`, and `verify-conversion` fails, on a legacy local account whose username is longer
+  than 255 characters or holds a character outside `A-Z a-z 0-9 . _ ~ -` (or is `.` or `..`). `maintenance-worker` stops
+  before it writes anything, while legacy still serves: rename the account in legacy, which changes its actor id, and
+  export again. A Store converted earlier keeps such an account as it is; [docs/cutover.md](docs/cutover.md), "Local
+  usernames", gives a read-only query that lists them (#1888).
 
 ### Removed
 

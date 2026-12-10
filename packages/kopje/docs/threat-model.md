@@ -284,10 +284,11 @@ against their own instance. TLS is assumed between all parties.
     stamp and the pins read it on the raw path, in its stored spelling alone. The profile page's ActivityPub forward
     reads the decoded handle, drops an optional local domain, and finds the account case-insensitively before it
     builds the actor path from the stored username. The rollback drain takes it too, and the cutover converts no other,
-    stopping before the maintenance snapshot is written. WebFinger answers `acct:` for any stored local username, a
-    route username outside the handle grammar included; only account lookup and mentions keep the handle grammar, so a
-    route username such as `-a` has no handle they resolve. A Store converted or restored earlier may hold another
-    username, which keeps its actor while its collection ids answer 404, or a stored actor id not canonical for its
+    stopping before the maintenance snapshot is written. WebFinger answers `acct:` for a route username, one outside
+    the handle grammar included; only account lookup and mentions keep the handle grammar, so a route username such as
+    `-a` has no handle they resolve. A Store converted or restored earlier may hold another username, whose collection
+    ids answer 404 and whose actor and WebFinger answer only where its spelling survives a URL (`a+b` and `a@b` do
+    not), or a stored actor id not canonical for its
     username (`a%2Db` for `a-b`): the canonical path of its public collection answers 200 with the stored id, whose own
     GET stays 404 (`docs/cutover.md`, "Local usernames"). _Enforced (main):_ `src/platform/identity-bounds.ts`,
     `src/federation/routes.ts`, `src/platform/collection-address.ts`; `test/local-username-routes.test.ts` ("has every
