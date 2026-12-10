@@ -150,8 +150,8 @@ conversion (`statuses:author-changed-audience`).
 
 **Media.** Legacy stored local images (avatars, headers, attachments) in Cloudflare Images and wrote their delivery
 URLs, `https://imagedelivery.net/<account hash>/<image id>/<variant>`, into actors, statuses, earlier versions and
-activities. Without `--images`, those URLs stay and the media works only while the images stay in Cloudflare Images. A
-legacy `focalPoint` is not carried: every media row holds no focus. To move the images into Kopje's own media (R2):
+activities. Without `--images`, those URLs stay and the media works only while the images stay in Cloudflare Images. To
+move the images into Kopje's own media (R2):
 
 1. `kopje-admin images-export <export> --images-account <hash> --out <images dir>` downloads every image under the
    operator's account hash that actor and object properties and earlier versions reference: the original through the
@@ -230,7 +230,8 @@ the conversion leaves out because legacy never showed them, or showed them only 
 
 - notifications owned by a remote account (`notifications:owner-remote`): legacy notified the author of a boosted or
   liked status whoever it was, but listed only a local user's own notifications;
-- attachments without a `url` (`attachments:without-url`): legacy showed an attachment only by its `url`;
+- attachments of a status without a `url` (`attachments:without-url`), and ones that are not objects
+  (`attachments:not-an-object`): legacy showed an attachment only by its `url`;
 - statuses whose author is not among the exported accounts (`statuses:unknown-author`): legacy reached them only by
   fetching the author live when one was shown; and with them the boosts of such statuses
   (`reblogs:unknown-account-or-status`) and the parent link of replies to them (the reply keeps its `inReplyTo` URI);
@@ -238,37 +239,64 @@ the conversion leaves out because legacy never showed them, or showed them only 
 
 Read `conversion.dropped` in the manifest before passing the flag: every code there should be one of these kinds.
 
+**BlurHash and focus.** Legacy kept a remote object whole, so a remote attachment's `blurhash` and `focalPoint` are
+carried as Kopje's inbox reads them, for the attachments the inbox would store: an invalid BlurHash is dropped, the
+focus is clamped, and a version without a `focalPoint` keeps the focus the previous version gave an attachment of the
+same URL. A local image has none until `media-rebuild` makes its BlurHash (runbook step 8).
+
+An earlier version's snapshot carries them only where the conservative bound of what `/history` may present
+(`HISTORY_ANSWER_BYTES`, from `ACCOUNT_OCCURRENCE_JSON_MAX`, `EDIT_ENTRY_JSON_MAX` and `EDIT_FRAME_JSON_MAX` per
+version) shows the whole history fits, and the snapshot with them stays within `EDIT_MEDIA_BYTES`. Otherwise the history
+is written without them, though it may fit, counted per version as `edits:media-values-left-out`, so no version is cut
+and no snapshot reads as empty. An answer that returns several statuses within one byte budget and has no continuation
+(`/context`) can return fewer of them than before, as when a status is received directly.
+
+**Differences from legacy.** A version with more than `MAX_STATUS_MEDIA` attachments is kept whole, and the API shows
+the first four stored, as for a status received directly and on Mastodon; legacy showed all. The four the inbox would
+store can differ from those when a link card comes first: the fifth stored then holds its BlurHash and focus unshown. An
+attachment URL holding a C0 control, DEL or U+FFFD is kept as legacy stored it and shows as none, where legacy showed it
+and a status received directly shows it normalized.
+
 ## Verification
 
 `verify-conversion` computes expected records from the legacy data by its own code path, which shares no mapping with
 the converter (`cli/lib/cutover/verify-expect.js`), and reads actual records from a dump. Both sides call the Worker's
-runtime (`kopje-runtime.js`) for the HTML sanitizers, stored-value normalization, identity checks and the media URL
-form, so a defect in one of those helpers is not caught by the comparison; `test-node/kopje-runtime.test.ts` pins some
-of their output by hand. Records are keyed by AP URIs, never by assigned ids, and compared as exact values:
+runtime (`kopje-runtime.js`) for the HTML sanitizers, stored-value normalization, identity checks, the media URL form,
+and the inbox's focus and BlurHash readers and its choice of the attachments it stores, so a defect in one of those
+helpers is not caught by the comparison; `test-node/kopje-runtime.test.ts` pins some of their output by hand. Records
+are keyed by AP URIs, never by assigned ids, and compared as exact values:
 
-| Category                                                                                                                                                           | Record                                                                                                                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `accounts`                                                                                                                                                         | locality, local username, display name, bio, avatar, header, lock, actor type, discoverability, remote domain, indexability                                                                                     |
-| `profile_updates`                                                                                                                                                  | with `--images`: the local accounts whose avatar or header changed, which publication announces; a repeated one fails                                                                                           |
-| `keys`                                                                                                                                                             | per local account: email, wrapped key bytes, salt bytes, public key, aliases (`alsoKnownAs`), posting visibility, sensitivity and language                                                                      |
-| `raw`                                                                                                                                                              | the legacy JSON of every remote account and status                                                                                                                                                              |
-| `statuses`                                                                                                                                                         | author, content, source, spoiler, sensitivity, time, language, edit time, hashtags                                                                                                                              |
-| `audience`                                                                                                                                                         | legacy visibility, the recipients (silent ones included), and for a non-public status the author legacy authorized with                                                                                         |
-| `replies`, `aliases`                                                                                                                                               | inReplyTo and the linked parent; remote proxy uuid to original URI                                                                                                                                              |
-| `counters`                                                                                                                                                         | the notification counter                                                                                                                                                                                        |
-| `edits`, `attachments`, `media`                                                                                                                                    | versions in order, each with what it shows (URL, preview, description, sizes); URLs and descriptions in order; each old image id with its URL, its owner (the stored author) and the status showing it, or none |
-| `media_focus`                                                                                                                                                      | any focus a media row holds (`focus_x`, `focus_y`, `focus_given`): none expected                                                                                                                                |
-| `media_files`                                                                                                                                                      | with `--images`: per file token, the full and preview URLs, the served type, and the full and preview sizes                                                                                                     |
-| `boosts` (with visibility and recipients), `follows` (Follow record or NULL, reblogs, notify, languages), `favourites` (Like record or NULL)                       | by the URIs of both ends                                                                                                                                                                                        |
-| `bookmarks`, `blocks` (Block record or NULL), `mutes`, `domain_blocks`, `lists` (policy, exclusive), `list_accounts`, `notifications`, `clients` (scopes, website) | by URI or kept id                                                                                                                                                                                               |
-| `legacy_ids`, `settings`                                                                                                                                           | each expected key must resolve to the same value (extra keys allowed)                                                                                                                                           |
+| Category                                                                                                                                                           | Record                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `accounts`                                                                                                                                                         | locality, local username, display name, bio, avatar, header, lock, actor type, discoverability, remote domain, indexability                                                                                                                                                                                  |
+| `profile_updates`                                                                                                                                                  | with `--images`: the local accounts whose avatar or header changed, which publication announces; a repeated one fails                                                                                                                                                                                        |
+| `keys`                                                                                                                                                             | per local account: email, wrapped key bytes, salt bytes, public key, aliases (`alsoKnownAs`), posting visibility, sensitivity and language                                                                                                                                                                   |
+| `raw`                                                                                                                                                              | the legacy JSON of every remote account and status                                                                                                                                                                                                                                                           |
+| `statuses`                                                                                                                                                         | author, content, source, spoiler, sensitivity, time, language, edit time, hashtags                                                                                                                                                                                                                           |
+| `audience`                                                                                                                                                         | legacy visibility, the recipients (silent ones included), and for a non-public status the author legacy authorized with                                                                                                                                                                                      |
+| `replies`, `aliases`                                                                                                                                               | inReplyTo and the linked parent; remote proxy uuid to original URI                                                                                                                                                                                                                                           |
+| `counters`                                                                                                                                                         | the notification counter                                                                                                                                                                                                                                                                                     |
+| `edits`, `attachments`, `media`                                                                                                                                    | versions in order with content, spoiler, sensitivity, poll and each attachment's stored fields, its id as the row it names; each shown attachment's position, owner, type, URL, preview, description, meta, BlurHash and focus; each old image id with its URL, its owner and the status showing it, or none |
+| `media_focus`                                                                                                                                                      | any focus of a media row no status shows (`focus_x`, `focus_y`, `focus_given`): none expected                                                                                                                                                                                                                |
+| `media_files`                                                                                                                                                      | with `--images`: per file token, the full and preview URLs, the served type, and the full and preview sizes                                                                                                                                                                                                  |
+| `boosts` (with visibility and recipients), `follows` (Follow record or NULL, reblogs, notify, languages), `favourites` (Like record or NULL)                       | by the URIs of both ends                                                                                                                                                                                                                                                                                     |
+| `bookmarks`, `blocks` (Block record or NULL), `mutes`, `domain_blocks`, `lists` (policy, exclusive), `list_accounts`, `notifications`, `clients` (scopes, website) | by URI or kept id                                                                                                                                                                                                                                                                                            |
+| `legacy_ids`, `settings`                                                                                                                                           | each expected key must resolve to the same value (extra keys allowed)                                                                                                                                                                                                                                        |
 
 Any missing, extra or changed record FAILs: missing or rewritten content, a dropped relationship, a recipient removed
 or added, a widened visibility, a dropped reply link and a count difference all do (DATA-12). Content over the
 sanitizer's limit fails unless `--accept-truncation` is given (`truncation.overLimit`), and rows the conversion drops
-fail unless `--accept-deletions` is given (`dropped`). An earlier version's attachments (`status_edits.media_json`)
-fail `edits` unless they are in exactly the canonical JSON form the conversion writes, since the history reads them
-with SQLite's JSON functions.
+fail unless `--accept-deletions` is given (`dropped`), the current version's attachments the conversion drops among
+them. An earlier version's attachments (`status_edits.media_json`) fail `edits` unless they are in exactly the canonical
+JSON form the conversion writes, since the history reads them with SQLite's JSON functions.
+
+Not compared: the digits of a snapshot attachment's id that names no media row, which depend on the order the
+conversion draws ids in (they change that history entry's API `id` and its `/media_proxy` URLs, which answer 404 either
+way; an id changed to name a row FAILs); a version's `created_at` (only `published_at` is a compared time); and of a row
+no status shows, its description, type, BlurHash, position and meta beyond its sizes. A row with only a file token is
+compared without its owner and status, one with only a legacy id without its preview and sizes, and rows that share a
+URL and position share one `media_focus` record. The dump's size limit applies to the converted dump, which carried
+values make larger.
 
 Run it twice in a cutover: on the converted dump before importing, and on a `kopje-admin dump` of the Store after the
 import. The second needs `--base-time` with the manifest's `baseTime` (`base-time-required`), since a dump of the
