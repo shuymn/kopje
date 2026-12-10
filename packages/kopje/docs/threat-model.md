@@ -286,16 +286,16 @@ against their own instance. TLS is assumed between all parties.
     case-insensitively before it builds the actor path from the stored username. The rollback drain takes it too, and
     the cutover converts no other, stopping before the maintenance snapshot is written. WebFinger answers `acct:` for a
     route username, one outside Kopje's remote username rule (`isRemoteUsername`: Mastodon's remote syntax, 1 to 255
-    characters) included. The rule widens no place that takes an account by handle: account lookup, the resolution of a
-    local account URL in search, an interaction's account target and the `contact_username` setting require
-    `isRemoteUsername`, so a route username such as `-a` has no handle they resolve; mentions and account search keep
-    their own readers. A Store converted by an earlier release, or restored from such a Store's dump, may hold another
-    username, whose collection ids answer 404, whose actor answers at the path Fedify's router takes for it after the
-    URL parser, if any (`a+b` only as `a%2Bb`), and which WebFinger may or may not find by `acct:` (`a+b` yes, `a@b`
-    no), or a stored actor id not canonical for its username (`a%2Db` for `a-b`): an ActivityPub GET of a collection of
-    it shown to the fetcher, at the path with the stored username, answers 200 with an id built from the stored actor
-    id, and a GET of that id answers 404 (`docs/cutover.md`, "Local usernames"). _Enforced (main):_
-    `src/platform/identity-bounds.ts`, `src/federation/routes.ts`, `src/platform/collection-address.ts`;
+    characters) included. Other places that find an account by its username keep their own rules: account lookup by
+    handle, for one, requires `isRemoteUsername`, so a route username such as `-a` has no handle it resolves. A Store
+    converted by an earlier release, or restored from such a Store's dump, may hold another username, whose collection
+    ids answer 404, whose actor answers at the path Fedify's router takes for it after the URL parser, if any (`a+b`
+    only as `a%2Bb`), and which WebFinger may or may not find by `acct:` (`a+b` yes, `a@b` no), or a stored actor id not
+    canonical for its username (`a%2Db` for `a-b`): an ActivityPub GET of a collection of it shown to the fetcher, at
+    the path with the stored username, answers 200 with an id built from the stored actor id, and where that id spells
+    the username otherwise, as `a%2Db` does, a GET of it answers 404 (`docs/cutover.md`, "Local usernames").
+    _Enforced (main):_ `src/platform/identity-bounds.ts`, `src/federation/routes.ts`,
+    `src/platform/collection-address.ts`;
     `test/local-username-routes.test.ts` ("has every document served under its stored actor id, and none in another
     case", "serves no document of an owner holding 256 letters"), `test-node/route-username.test.ts` ("is exactly a
     segment Fedify routes and builds unchanged"), `test/web-pages.test.ts` ("forwards a route username outside the

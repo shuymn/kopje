@@ -640,7 +640,8 @@ measures how long they take on the real data and proves the conversion passes be
    A local username that is not a route username stops `maintenance-worker` here (`accounts:local-username-not-route`)
    and `convert` (`conversion-refused`, with `accounts:local-username-not-route` in `conversion.problems`), and fails
    `verify-conversion` (`identities.localUsernameNotRoute`; find it on this export as the cutover's step 3 shows):
-   rename it in legacy before the window, which changes its actor id.
+   rename it in legacy before the window, which changes its actor id. An export that fails earlier stops with that
+   failure's report ([cutover.md](cutover.md), "Local usernames").
 
 3. Exercise the rollback on the temporary Worker: `cutover reset --yes` after its import, and a drain into a test Queue
    and a test dead-letter queue bound as `LEGACY_QUEUE` and `LEGACY_DLQ`.

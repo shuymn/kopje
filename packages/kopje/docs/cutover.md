@@ -304,10 +304,11 @@ characters `A-Z a-z 0-9 . _ ~ -`, and not `.` or `..`. `maintenance-worker` (run
 `_worker.js` (one written from an earlier export): it reads that file first, and without it stops with `failed`.
 `maintenance-worker` stops before it creates its output directory, so the legacy instance is still serving and nothing
 is left to deploy: rename the account in legacy and export again, which changes its actor id (its remote followers
-follow the old one). Account lookup, the resolution of a local account URL in search, an interaction's account target
-and the `contact_username` setting take only a username within Kopje's remote username rule, so an account named `-a` or
-`a~b` is served but has no handle they resolve. The tools read the username as the last segment of the legacy actor id,
-and an export that also breaks another rule may stop at that rule first, with its report.
+follow the old one). Other places that find an account by its username keep their own rules: account lookup by handle,
+for one, takes only a username within Kopje's remote username rule, so an account named `-a` or `a~b` is served but has
+no handle it resolves. The tools read the username as the last segment of the legacy actor id, and an export that
+fails earlier stops there, with that stop's report (a username of `.` or `..` stops both `maintenance-worker` and
+`convert` with `failed`).
 
 These ids are served for an account whose stored actor id is `https://<domain>/ap/users/<username>` byte for byte. In a
 cutover, `maintenance-worker`'s snapshot check establishes it: the actor document it renders carries that id, and an
