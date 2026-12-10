@@ -2207,10 +2207,13 @@ R38 in [visibility.md](visibility.md))
   at most 800, within the cursor range and answers up to `limit` matching entries, linking both ways from a nonempty
   page (`Feed#from_redis`). Clients that page by `Link` reach every status; one that stops at a short or empty page
   stops early. Accepted, 2026-12-06.
-- The official iOS app, which sends home's `exclude_*` from its filter menu, loads each older home page only when the
-  list is pulled past its end, and follows `next` past an empty page. A home whose windows the filters empty, such as
-  one where many boosts precede the originals asked for with `exclude_reblogs`, takes one more pull for each empty page
-  before the next status shows. Mastodon 5.0 fills each page from its cached feed. Accepted, PENDING-P3
+- The official iOS app, which sends home's `exclude_*` from its filter menu, loads an older home page on demand, on a
+  pull past the list's end or its Load Older accessibility action, and follows `next` past an empty page. A home whose
+  windows the filters empty, such as one where many boosts precede the originals asked for with `exclude_reblogs`,
+  takes one more such request for each empty page before the next status shows. Mastodon 5.0 answers the matching
+  entries of its cached feed on the first page. Checked on the released app on 2026-12-11 with 600 boosts above 21
+  originals: about five pulls and some ten seconds on Kopje, where the pull's trigger point moves after each load, and
+  none on Mastodon 5.0. Accepted, 2026-12-11.
 - Home's `exclude_replies` leaves out every reply (`in_reply_to_uri IS NULL`). Mastodon 5.0 keeps a reply whose
   `in_reply_to_id` is null or equals the viewer's account id (`feed.rb:30`), so it shows a reply whose parent was
   deleted after it arrived, a reply reaching home through a followed hashtag whose parent it never fetched, the
