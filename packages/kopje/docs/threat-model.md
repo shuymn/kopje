@@ -292,8 +292,8 @@ against their own instance. TLS is assumed between all parties.
     ids answer 404, whose actor answers at the path Fedify's router takes for it after the URL parser, if any (`a+b`
     only as `a%2Bb`), and which WebFinger may or may not find by `acct:` (`a+b` yes, `a@b` no), or a stored actor id not
     canonical for its username (`a%2Db` for `a-b`): an ActivityPub GET of a collection of it shown to the fetcher, at
-    the path with the stored username, answers 200 with an id built from the stored actor id, and where that id spells
-    the username otherwise, as `a%2Db` does, a GET of it answers 404 (`docs/cutover.md`, "Local usernames").
+    the path with the stored username, answers 200 with an id built from the stored actor id, and a GET of the id
+    built from `a%2Db` answers 404 (`docs/cutover.md`, "Local usernames").
     _Enforced (main):_ `src/platform/identity-bounds.ts`, `src/federation/routes.ts`,
     `src/platform/collection-address.ts`;
     `test/local-username-routes.test.ts` ("has every document served under its stored actor id, and none in another
