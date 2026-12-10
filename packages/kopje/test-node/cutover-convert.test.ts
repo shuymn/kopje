@@ -1476,7 +1476,7 @@ describe("the two sides of the check", () => {
   const specifiers = (file: string) =>
     [
       ...readFileSync(fileURLToPath(new URL(`../cli/lib/cutover/${file}`, import.meta.url)), "utf8").matchAll(
-        /^\s*(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gms,
+        /^\s*(?:import|export)\b[^;"=(]*"([^"]+)"/gm,
       ),
     ].map((m) => m[1]);
 
@@ -1620,6 +1620,14 @@ describe("a remote attachment's BlurHash and focus (#1778)", () => {
       ["f.png", 0.6, 0.6, 1],
       ["h.png", 0, 0, 0],
     ]);
+    expect((await verify(exportPath, dumpPath)).ok).toBe(true);
+  });
+
+  it("looks an earlier version's values up by the attachment's index in the list as received", async () => {
+    const { exportPath, dumpPath, versions } = await carried({
+      remote: { versions: [{ attachment: ["not an object", at(C("g"), { blurhash: BH1 })] }], current: [] },
+    });
+    expect(versions[0]!.map(valuesOf)).toEqual([["g.png", BH1, null]]);
     expect((await verify(exportPath, dumpPath)).ok).toBe(true);
   });
 
