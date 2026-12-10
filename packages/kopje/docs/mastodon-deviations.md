@@ -991,71 +991,43 @@ A pull request that fixes a gap removes the exceptions that cite it.
 `JsonLdHelper#collection_items`; RES-6 in [threat-model.md](threat-model.md))
 
 - Kopje reads an account's collections only on its actor's origin, within one request's fetch budget per round
-  (`src/federation/collections.ts`):
-  - the featured collection and its first page, of whose items the first 20 are pinned;
-  - the `featuredTags` collection and at most 3 of its pages;
-  - one document each of the following, followers and outbox collections, for their counts (Accounts, above).
+  (`src/federation/collections.ts`): the featured collection's first page, pinning its first 20 items, at most 3 pages
+  of `featuredTags`, and one document each of the following, followers and outbox collections for their counts. Mastodon
+  4.7.5 reads the whole featured first page, and featured hashtags up to 10 or 10 pages. Accepted, 2026-11-15.
 
-  Mastodon 4.7.5 reads every item of the featured collection's first page, and the featured hashtags until it has 10
-  or has read 10 pages, both only on the actor's host. Accepted, 2026-11-15.
+- A pinned status a sync stores has its quote verified only when the status reaches Kopje another way (a delivery, a
+  boost, an `Add`, a search), so that reading an account's collections leads to no other account (RES-6); Mastodon 4.7.5
+  verifies it as any quote (`fetch_featured_collection_service.rb:34`). Accepted, 2026-11-15.
 
-- A pinned status a sync stores, or finds already stored, has its quote verified only when the status reaches Kopje
-  another way (a delivery, a boost, an `Add`, a search); until then its quote stays pending. Mastodon 4.7.5 verifies a
-  pinned status's quote as any status's (`fetch_featured_collection_service.rb:34`, `create.rb:417-419`) and bounds
-  the fetches that follow from one only per request (`DISCOVERIES_PER_REQUEST`, 1,000 accounts and 1,000 statuses,
-  each count expiring 5 minutes after its last increment). Kopje gives quote verification work only to statuses that a
-  delivery or a user's request brought, so that reading an account's collections leads to no other account (RES-6).
-  Accepted, 2026-11-15.
+- An actor's collection URI is the one Mastodon 4.7.5's `valid_collection_uri` stores
+  (`process_account_service.rb:235-245`), except for a value holding a NUL, a lone surrogate or U+FFFD, or a line feed
+  in its authority or decoded port, which the Store's JSON functions and Ruby's line-anchored expressions read
+  differently. No addressing names such a collection, so a status addressed to it is direct where Mastodon may make it
+  private. In `canQuote` and `canFeature`, entries are read in Mastodon's order (`status_parser.rb:179-196`,
+  `interaction_policy_parser.rb:22-40`), and past such a collection a string adds only the public flag, so no one may
+  quote, feature or ask where Mastodon refuses. Accepted, 2026-11-16.
 
-- An actor's collection (its `followers`, `following`, `featured`, `featuredTags` or `outbox`) is the URI Mastodon
-  4.7.5's `valid_collection_uri` stores for it (`process_account_service.rb:235-245`: Addressable's parse, written back,
-  or `''` for none, which an addressing or quote policy entry `""` matches as in Mastodon), but Kopje cannot tell that
-  URI for a value holding a NUL (PostgreSQL refuses it, so Mastodon stores no account), a lone surrogate or U+FFFD, a
-  line feed in its authority, or a port that percent-decodes to one holding a line feed. Mastodon stores some of these
-  (a line feed in the userinfo as spelled, the port `4%0A` as `:4`). The Store's JSON functions read a lone surrogate's
-  escape as bytes that come back as U+FFFD, so its SQL readers and `JSON.parse` would read two strings, and a line feed
-  moves the splits of Ruby's line-anchored expressions. No addressing names such a collection, so a status addressed to
-  it is direct where Mastodon may make it private. The entries of a quote policy (`canQuote`) and of an actor's
-  `canFeature` are read in Mastodon's order (one spelling of the public collection, then the followers collection, then
-  the following one, then the author itself, each match taken before the next: `status_parser.rb:179-196`,
-  `interaction_policy_parser.rb:22-40`), and past such a collection a string adds nothing but the public collection's
-  flag (the author itself still makes a `canFeature` half that adds nothing `disabled`), while a value that is not a
-  string, which no collection matches, adds `unsupported_policy` as in Mastodon: Mastodon may store the collection as
-  the very string a later entry lists and read the entry as it, so neither a later collection's flag nor
-  `unsupported_policy` for a string (which lets anyone ask to quote) is known to be Mastodon's. Every entry is read,
-  and every string entry compared as Mastodon compares it, whatever its length (a policy's entries are the received
-  object's, within its 1 MiB body bound and 10,000 values; the stored collection compared with them has no fixed
-  bound), so each entry's flags are within Mastodon's, and no one may quote, feature or ask where Mastodon refuses
-  them. Accepted, 2026-11-16.
+- An `Add` or `Remove` of a `Hashtag` aimed at the actor's `featuredTags` collection features or unfeatures it, as one
+  aimed at `featured` does, since both name the actor's featured hashtags; Mastodon 4.7.5 ignores it
+  (`activity/add.rb:8`, `:18`). Accepted, 2026-11-18.
 
-- An `Add` or `Remove` of a `Hashtag` aimed at the actor's `featuredTags` collection features or unfeatures it, as
-  one aimed at its `featured` collection does. Mastodon 4.7.5 reads a hashtag only from one aimed at the `featured`
-  collection (`activity/add.rb:8`, `:18`; `activity/remove.rb` the same) and looks any other target up among the
-  actor's stored collections, so it ignores this one. Both targets name the actor's own featured hashtags. Accepted,
-  2026-11-18.
+- The `Remove` of an imported featured hashtag whose name or account path cannot be written as Mastodon's `href` (`.`,
+  `..`, past the name bound) names it by `name` alone, which is all Mastodon's receiver reads (`activity/remove.rb`);
+  none is sent for a spelling that is malformed or past `REMOVE_SPELLING_UNITS`, or while another featured hashtag holds
+  its normalized name. Accepted, 2026-12-01.
 
-- The `Remove` of a featured hashtag an import stored names it by `name` alone, without `href`, when its stored name is
-  `.`, `..` or past the bound of a hashtag name, or its account's path would not parse back as the tagged route. None
-  is sent when its spelling is malformed or longer than 18,000 UTF-16 code units (`REMOVE_SPELLING_UNITS` in
-  `src/domain/featured-tags.ts`, longer than any spelling a Kopje release sent in an `Add`), or while another featured
-  hashtag of the account is stored under its normalized name. Mastodon 4.7.5 sends `href` and `name`
-  (`HashtagSerializer`) and its receiver reads only `name` (`activity/remove.rb`), removing the featured tag of the
-  normalized name. Accepted, 2026-12-01.
-
-- A remote account keeps at most 20 pins and 10 featured hashtags: an `Add` past either is ignored, with or without an
-  `id`. Mastodon 4.7.5 limits the number only for a local account (`status_pin_validator.rb:10`, `featured_tag.rb:77`)
-  and sets none on the pins and featured hashtags a remote account's `Add` brings. With the sync's window of 20 (above),
-  the cap keeps the pinned read of a remote profile within `MAX_REMOTE_PINS` rows, read by key (RES-4 in
-  [threat-model.md](threat-model.md)). Accepted, 2026-11-18; the reason, 2026-11-29.
+- A remote account keeps at most 20 pins and 10 featured hashtags, ignoring an `Add` past either, so the pinned read of
+  a remote profile stays within `MAX_REMOTE_PINS` rows (RES-4 in [threat-model.md](threat-model.md)); Mastodon 4.7.5
+  limits only local accounts (`status_pin_validator.rb:10`, `featured_tag.rb:77`). Accepted, 2026-11-18; the reason,
+  2026-11-29.
 
 ### Followers synchronisation
 
 (Mastodon's `Collection-Synchronization` header and `/users/:username/followers_synchronization`)
 
-- Kopje neither sends nor reads the header and serves no partial followers collection. A follow one side lost is not
-  repaired by a later delivery; each server keeps delivering and distributing by its own follow records. Mastodon 4.7.5
-  does not send it from 25,000 followers (`app/workers/activitypub/distribution_worker.rb:7,39`, `mastodon#37302`).
-  Accepted, 2026-11-15.
+- Kopje neither sends nor reads the header and serves no partial followers collection, so a follow one side lost is not
+  repaired by a later delivery. This is not built, and is reopened when a follow is reported out of step between
+  servers. Accepted, 2026-11-15.
 
 ### Replies collections
 
@@ -1063,992 +1035,525 @@ A pull request that fixes a gap removes the exceptions that cite it.
 `ContextsController#show`, `FetchAllRepliesWorker`, `AsyncRefresh` and `Create#fetch_replies`; RES-6 in
 [threat-model.md](threat-model.md))
 
-- A signed-in reader's context read of a remote public or unlisted status starts a refresh of its replies, as Mastodon
-  4.7.5's does, from 5 minutes after the status was published and at most every 15 minutes, and answers
-  `Mastodon-Async-Refresh` while it runs. Kopje also starts none while 16 run, where Mastodon has no such cap, nor while
-  the instance does not accept writes (the env's `MAINTENANCE=readonly`, the Store's readonly maintenance, an
-  unpublished import), a state Mastodon does not have; a read then answers as one not due. Kopje starts none for a
-  boost, whose URI names its Announce activity, not a status; Mastodon starts one for a remote boost as for an original
-  (`should_fetch_replies?` does not exclude it), its job fetching the boost's URI, and answers `Mastodon-Async-Refresh`
-  while it runs. Accepted, 2026-11-16.
-- A refresh records at most 200 statuses, the root included, and reads at most 100 collection documents, each fetched
-  at most twice (Mastodon's `FetchAllRepliesWorker`: 1,000 statuses and 500 pages). It reads each collection until it
-  ends or those caps are spent, where Mastodon takes the first 5 items of a reply's collection: the caps bound the
-  work, and the 5-item stop loses replies Mastodon itself means to fetch. Accepted, 2026-11-16.
-- A refresh, or a created status's walk below, stores only the replies its stored rows link to the status, each under a
-  reply it stored or found stored; a status listed whose parent is not such a reply by the walk's end is not stored, and
-  a stored one is judged by its stored parent. Mastodon stores every status a collection lists. A refresh takes items
-  from any server, as Mastodon's, and a created status's walk only from the listing status's own server; both read
-  collections only from the replying status's own server, as Mastodon's (but by origin, below). Accepted, 2026-11-16.
-- Only the refreshed status is paced: the replies a refresh reaches record nothing, so opening one of them later may
-  refresh it at once, where Mastodon skips each fetched status for 15 minutes. A reply a refresh stores verifies its
-  quote one hop short of a delivered status's, so its quoted status is stored with no quote work of its own.
-  Accepted, 2026-11-16.
-- A refresh's id belongs to the status, as Mastodon's: a refresh started again while its record is kept (until an hour
-  after it finished, or a day after a start it never finished) keeps the id, running again with `result_count` 0. Once
-  the record is gone, the next refresh has a new id, where Mastodon's repeats; in between, the id answers 404 in both.
-  `result_count` counts the statuses the latest refresh created, whoever may see them, as Mastodon's. Accepted,
+- A context read starts a refresh as Mastodon 4.7.5's does, but none while `MAX_RUNNING_REFRESHES` run or the instance
+  does not accept writes (a read then answers as one not due), and none for a boost, whose URI names its `Announce`,
+  where Mastodon starts one (`should_fetch_replies?`). Accepted, 2026-11-16.
+- A refresh records at most 200 statuses and reads at most 100 collection documents, each fully (Mastodon: 1,000
+  statuses and 500 pages, the first 5 items of a reply's collection): the caps bound the work, and the 5-item stop loses
+  replies Mastodon itself means to fetch. Accepted, 2026-11-16.
+- A refresh or walk stores only replies whose chain of stored parents reaches the status, where Mastodon stores every
+  status a collection lists. Accepted, 2026-11-16.
+- Only the refreshed status is paced, so a reply a refresh reached may refresh at once when opened, where Mastodon skips
+  each fetched status for 15 minutes; such a reply verifies its quote one hop short of a delivered status's. Accepted,
   2026-11-16.
-- A status Kopje creates from a delivery or a user's request (an inbound `Create` or `Update`, a boost's original, an
-  `Add`'s status, a `QuoteRequest`'s quoting status, a search or `/authorize_interaction`) has the first 5 replies on
-  its own server that its replies collection's first page lists fetched, as Mastodon's `Create` does, and so does each
-  of those replies, up to 20 statuses and 10 collection documents a thread (Mastodon: up to 1,000 statuses a request).
-  A status Kopje stores otherwise (a reply a walk stores, a quoted status a verification stores, a pinned status a
-  profile's sync stores) has none fetched, where Mastodon fetches them for every status it creates: so no chain of
-  replies, quotes and pins starts walks without end. A walk not ended a day after its status arrived is dropped at its
-  next claim, which newer walks may delay. Accepted, 2026-11-16.
-- A created status's walk starts only for a public or unlisted status, where Mastodon's `Create#fetch_replies` checks no
-  visibility: the replies of a private, direct or limited status Kopje creates are not fetched. A created status's walk
-  takes an item only on the origin (scheme, host and port) of the status that lists it, and both walks read a collection
-  document only on the origin of the status whose replies it holds, where Mastodon compares hosts only
-  (`non_matching_uri_hosts?`): an item or document on the same host under another scheme or port is passed over.
-  Accepted, 2026-11-16.
-- Once a node's replies collection has been read, a refresh also fetches the node's stored public replies of remote
-  authors the collection did not list, after its listed ones, as Mastodon's (`fetch_all_replies_service.rb:33-49`), each
-  skipped as Mastodon skips a listed one (published within 5 minutes, or refreshed within 15). Mastodon fetches only
-  those whose author has no local follower or a local follow newer than the reply's last update (`unsubscribed`,
-  `fetch_replies_concern.rb:27-33`); Kopje fetches them whoever follows their authors, since it keeps no status's update
-  time. Kopje examines at most 200 of a node's stored public replies a refresh, in id order from where the node's last
-  examination ended, whichever refresh it was, so a node with more is covered over several refreshes; Mastodon examines
-  all of them each time. A refresh holds 200 statuses where Mastodon's takes up to
-  1,000: what a refresh had no room for (a stored reply it could not admit, the rest of a collection it could not read)
-  is done first at the thread's next refreshes, oldest first, a collection continuing where it stopped, so a reply may
-  wait a few refreshes where Mastodon fetches it at once, and a thread wider than a refresh is covered over several.
-  Depth is a limit: a post's refreshes fetch replies at most 199 links below it, since a refresh holds 200 posts and
-  stores a reply only with its whole chain to the post; Mastodon's takes up to 1,000
-  (`fetch_all_replies_worker.rb:15-17,33-44`), so a chain of 201 replies below a post gets its last two from that post's
-  refreshes in Mastodon and not in Kopje, where only the refreshes of a reply within 199 links of them (its context
-  read) fetch them. Private stored replies are not fetched (they answer the refresh's signer 404 and change nothing in
-  Mastodon). Accepted, 2026-11-16.
+- A refresh's id is the status's while its record is kept (an hour after it finished, a day after an unfinished start),
+  then a new one, where Mastodon's repeats. Accepted, 2026-11-16.
+- A status created from a delivery or a user's request has the first 5 replies its replies collection lists on its
+  server fetched, as Mastodon's `Create` does, and so on up to 20 statuses and 10 documents a thread (Mastodon: 1,000
+  statuses a request); a status Kopje stores otherwise has none fetched, so no chain of replies, quotes and pins starts
+  walks without end. A walk not ended a day after its status arrived is dropped. Accepted, 2026-11-16.
+- A created status's walk runs only for a public or unlisted status (Mastodon checks no visibility) and takes items only
+  on the listing status's origin, and both walks read documents only on the origin of the status whose replies they
+  hold, where Mastodon compares hosts only (`non_matching_uri_hosts?`). Accepted, 2026-11-16.
+- A refresh also fetches a node's stored public replies the collection did not list, as Mastodon does
+  (`fetch_all_replies_service.rb:33-49`), but whoever follows their authors, since Kopje keeps no status's update time,
+  and at most `REPLY_SCAN_ROWS` a refresh, continuing at the next; what a refresh had no room for waits for the next
+  ones, and replies more than 199 links below the post are left to a nearer reply's refresh (Mastodon: 1,000,
+  `fetch_all_replies_worker.rb:15-17`). Accepted, 2026-11-16.
 
 ### Annual reports
 
 (`/api/v1/annual_reports`, `wrapstodon` of `/api/v2/instance`; MD-9)
 
-- Kopje makes the report within the `generate` request and answers 200 `{}`; Mastodon answers 202 with
-  `Mastodon-Async-Refresh` and makes it in a job. `state` never answers `generating`. Accepted, 2026-11-15.
-- An account whose year holds more than 200,000 statuses (`REPORT_YEAR_STATUSES`, boosts and withdrawn ones included),
-  whose statuses of the year hold more than 200,000 hashtag uses (`REPORT_HASHTAG_USES`) or more than 8 MiB of hashtag
-  names (`REPORT_HASHTAG_BYTES`), or that has more than 200,000 followers (`REPORT_FOLLOWERS`) gets no report: `state`
-  answers `ineligible`, `generate` makes none, and Kopje logs `kopje.annual_reports.capped`
-  ([observability.md](observability.md)). Mastodon reads any number. Reports past the caps are tracked by #1601.
+- `generate` makes the report within the request and answers 200 `{}`, and `state` never answers `generating`, where
+  Mastodon answers 202 with `Mastodon-Async-Refresh` and makes it in a job: the caps below keep both calls within one
+  request's work (RES-7 in [threat-model.md](threat-model.md), `BUDGET_MS`). Accepted, 2026-11-15.
+- An account past `REPORT_YEAR_STATUSES`, `REPORT_HASHTAG_USES`, `REPORT_HASHTAG_BYTES` or `REPORT_FOLLOWERS` gets no
+  report (`state` answers `ineligible`) and `kopje.annual_reports.capped` is logged; Mastodon reads any number. Tracked
+  by #1601.
 - The year is the UTC year exactly; Mastodon's bounds fall at random within its first and last second. Accepted,
   2026-11-15.
-- The top status is chosen among public or unlisted originals with a reply, boost or favourite, ties to the oldest;
-  Mastodon chooses among those with a stats row, which stays when the counts fall back to 0, and leaves ties
-  unordered. The top hashtag is counted by its normalized name, ties by name; a name the hashtag bound leaves out (only
-  an imported one can be) is passed over among the 32 most used, and none is shown when all 32 are left out. Accepted,
-  2026-11-15.
-- A follow accepted before Kopje 0.10.0, or converted from legacy wildebeest already accepted, counts in the year its
-  request was made, since no acceptance time was stored for it (a dump keeps the stored time); Mastodon counts the year
-  it was accepted, as Kopje does for a follow accepted since. Accepted, 2026-11-15.
-- `index` lists at most 40 pending reports, newest year first, and the top statuses within the answer budget; Mastodon
-  lists every pending report, unordered. Accepted, 2026-11-15.
-- The campaign runs from December 10 to 31 (UTC) by the Store's clock, and is switched off with
-  `kopje-admin instance wrapstodon=false` (Mastodon's admin setting, on by default). A Mastodon admin can also generate
-  a report by hand from a console, which its owner then reads; Kopje has no such path. Accepted, 2026-11-15.
+- The top status is among public or unlisted originals with a reply, boost or favourite, ties to the oldest, where
+  Mastodon takes any with a stats row and leaves ties unordered; the top hashtag is counted by normalized name, ties by
+  name. Accepted, 2026-11-15.
+- A follow accepted before Kopje 0.10.0, or converted from legacy wildebeest, counts in the year of its request, since
+  no acceptance time was stored. Accepted, 2026-11-15.
+- `index` lists at most `REPORTS_LISTED` (40) pending reports, newest year first, with their top statuses within the
+  answer budget; Mastodon lists all, unordered. Accepted, 2026-11-15.
+- The campaign runs December 10 to 31 (UTC), switched off with `kopje-admin instance wrapstodon=false`. Kopje has no
+  path for an admin to generate a report by hand, as Mastodon's console has. Accepted, 2026-11-15.
 
 ### Collections
 
 (`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`; R45 in [visibility.md](visibility.md))
 
-- An unavailable member is left out of `items` and `accounts`, where Mastodon shows it: Kopje hides an unavailable
-  account everywhere (R1). Accepted, 2026-11-16.
-- Where both servers hold a collection's owner unavailable, `GET /api/v1/collections/:id` of a collection Mastodon
-  still holds answers 404 `Record not found` in Kopje and 403 `This action is not allowed` in Mastodon 4.7.7
-  (`CollectionPolicy#show?`, `app/policies/collection_policy.rb:9`; `concerns/api/error_handling.rb:31-33`). Kopje
-  lists an unavailable owner's collections nowhere (R1), so it does not find one by its id either; a client shows the
-  collection on neither answer. Accepted, 2026-12-05.
-- Which owners are unavailable differs with a suspend domain block. Kopje's block covers an account by its stored domain
-  or its actor's host, by the longest matching block, from the block's commit (R38). Mastodon 4.7.7 marks the accounts
-  of the blocked domain and its subdomains suspended in a job, selecting them by their stored domain. So an account
-  whose actor host alone is blocked, or one covered before the job runs, is still available in Mastodon, and an account
-  under a subdomain that has its own `noop` block, and whose actor host no suspend block covers, is suspended by
-  Mastodon's parent-domain job but available in Kopje. The answers above and below follow each server's own
-  availability. Accepted, 2026-12-05.
-- A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) that is otherwise served
-  is not hidden because the collection's owner is unavailable, where Mastodon 4.7.7 answers 404
-  (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-29`,
-  authorizes the collection's `show?`). Mastodon's verifier (`ActivityPub::VerifyFeaturedItemService`) marks an item
-  rejected when it verifies the authorization and that answers 404, so a peer that re-verified while the owner was
-  suspended here would end the membership the local member granted; the document states only the member's own consent.
+- An unavailable member is left out of `items` and `accounts`, where Mastodon shows it (R1). Accepted, 2026-11-16.
+- `GET /api/v1/collections/:id` of an unavailable owner's collection answers 404, where Mastodon 4.7.7 answers 403
+  (`collection_policy.rb:9`): Kopje finds such a collection nowhere (R1), and a client shows it on neither answer.
   Accepted, 2026-12-05.
-- A request whose signature names the stored key of an account a local collection's owner domain-blocks is answered
-  404 for the collection's documents (`featured_collections` and its pages, the `FeaturedCollection`, a `FeaturedItem`,
-  and a local member's `FeatureAuthorization` of one of its items). Kopje matches the block by the account's stored
-  domain or by its actor id's host (`inDomainSql`, [visibility.md](visibility.md)), where Mastodon 4.7.7 matches the
-  stored domain alone (`Account::Interactions#blocking_or_domain_blocking?`,
-  `app/models/concerns/account/interactions.rb:158-169`). So for a request naming the key of an account whose actor
-  host alone the owner blocked, Kopje answers 404 where Mastodon would otherwise serve the document, and a Mastodon
-  verifier that receives that 404 for the authorization marks its copy of the item rejected
-  (`ActivityPub::VerifyFeaturedItemService#call`, `verify_featured_item_service.rb:6-12`). The block leaves otherwise
-  servable unsigned requests unchanged. The owner's block is honoured when the request identifies the fetcher, and an
-  account confirmed on another domain does not escape a block of the server its actor lives on. Accepted, 2026-12-06.
-- A local member's `FeatureAuthorization`, of a local or a remote collection's item, is also answered 404 to a
-  request whose signature names the stored key of an account the member blocks or domain-blocks (by stored domain or
-  actor host, as above), where Mastodon 4.7.7 checks only the collection's owner
-  (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-28`,
-  `CollectionPolicy#show?`). A Mastodon verifier that receives that 404 marks its copy of the item rejected
-  (`verify_featured_item_service.rb:6-12`). The block leaves otherwise servable unsigned requests unchanged; the
-  member's block is honoured when the request identifies the fetcher. Accepted, 2026-12-06.
-- `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable does not return the
-  collection, where Mastodon 4.7.7 answers 403 to the whole search when its resolution yields the collection and
-  `show?` refuses it for the owner (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, without a rescue).
-  When Mastodon's fetch fails it has no fallback to a stored collection, and both servers fall back as they do for any
-  other URL. Accepted, 2026-12-05.
-- The `Link` headers of `GET /api/v1/accounts/:id/collections` continue while a page is full, step by the page's
-  limit and never carry a negative offset, where Mastodon's `next` stops after the first page (`offset * limit`), its
-  links step by at most 80, and its `prev` can be negative. Accepted, 2026-11-16.
-- `GET /api/v1/accounts/:id/in_collections` lists memberships newest first (Mastodon: no order) and pages by a bounded
-  window of candidates: a page may be short or empty while later memberships exist, and its `Link` headers carry
-  `max_id`/`min_id`, not `offset`; an `offset` is honoured up to 400 and answers an empty page past it. Accepted,
+- A suspend domain block makes owners unavailable by stored domain or actor host from its commit (R38), where Mastodon
+  4.7.7 suspends the domain's and subdomains' accounts by stored domain, in a job; each answer here follows its server's
+  availability. Accepted, 2026-12-05.
+- A local member's `FeatureAuthorization` is served while the owner is unavailable, where Mastodon 4.7.7 answers 404
+  (`feature_authorizations_controller.rb:22-29`): it states only the member's consent, and a 404 makes a Mastodon
+  verifier end the membership. Accepted, 2026-12-05.
+- A request signed by an account a local collection's owner domain-blocks, by stored domain or actor host, gets 404 for
+  the collection's documents, where Mastodon 4.7.7 matches the stored domain alone (`account/interactions.rb:158-169`),
+  so an account confirmed on another domain does not escape a block of its actor's server. Unsigned requests are
+  unchanged. Accepted, 2026-12-06.
+- A local member's `FeatureAuthorization` answers 404 to a request signed by an account the member blocks or
+  domain-blocks, where Mastodon 4.7.7 checks only the owner, so the member's block holds; a Mastodon verifier then marks
+  the item rejected (`verify_featured_item_service.rb:6-12`). Accepted, 2026-12-06.
+- `/api/v2/search` resolving an unavailable owner's remote collection omits it, where Mastodon 4.7.7 answers 403 to the
+  whole search (`resolve_url_service.rb:31-34`). Accepted, 2026-12-05.
+- The `Link` headers of `GET /api/v1/accounts/:id/collections` continue while a page is full, step by its limit and
+  never go negative, where Mastodon's `next` stops after the first page and its `prev` can be negative. Accepted,
   2026-11-16.
-- Creating a collection with more than 25 distinct `account_ids[]` answers the too-many error without looking the
-  accounts up, where Mastodon first answers 404 or 403 for an unknown or refused one. Accepted, 2026-11-16.
-- Creating an 11th collection answers Mastodon's 422 with the message "Collections are too many, no more than 10 are
-  allowed", where Mastodon's message is a missing-translation text (it has no English text for that error). Accepted,
-  2026-11-16.
-- An `Accept` of a feature request changes only a pending membership; a late one after a removal, rejection or
-  revocation is ignored, where Mastodon marks the item accepted whatever its state. A member's `Delete` of its
-  authorization that arrives before the `Accept` naming it is kept for 30 days, as every retraction, and that `Accept`
-  or a check of that authorization then ends the membership as revoked, where Mastodon ignores the `Delete` and accepts;
-  an `Accept` that follows a deletion of another authorization waits for a check of its own against the member's server
-  before the membership is shown. Kopje's `FeatureRequest` names the owner as its `actor`, where Mastodon's carries
-  none, and the removal of a remote member still pending sends no `Remove`, where Mastodon sends one that no server
-  holds an item for. Accepted, 2026-11-18.
-- A post tags only collections Kopje stores: a link to a remote collection Kopje has not stored, and a remote post's
-  tag naming one, are neither resolved nor fetched, where Mastodon fetches them, and a remote post's tag never stores
-  the collection it embeds, the author's own included; such a post shows the tag only after its author edits it once
-  Kopje stores the collection, and so does a post whose remote collection was deleted and stored again: an unchanged
-  refetch of the post leaves its tags as they are (a refetch of a newer version applies them, as an edit does). A
-  remote collection's tags go when Kopje deletes it, a complete read of its owner no longer listing it among them,
-  where Mastodon keeps the collection until a `Remove`. A link to a remote collection's web page tags it only when the
-  link, normalized, is the `url` Kopje stored, as the remote server spelled it, the collection's id and its owner are
-  on the link's origin, and no other stored collection of that origin gives the same `url`: where Mastodon fetches the
-  page, a collection whose server spells its `url` or id otherwise (capitals in the host, an explicit default port, as
-  its operator wrote `WEB_DOMAIN`) is not tagged by a link to it, whatever the spelling of the link itself. A link to a
-  local collection tags it by its ActivityPub id as Kopje gives it, under its owner's actor id, or by its web page or
-  its route on the instance's domain, the route under its owner's username as the route serves it, where Mastodon's
-  route lookup takes the collection's id alone. At most 4 collections are tagged per post, a collection already tagged
-  by 100 posts keeping its slot among the 4 untagged, and only the first 100 posts to tag a collection keep the tag
-  (Mastodon has no number), and a collection whose owner is unavailable takes none of them. `tagged_collections` leaves
-  out a collection the viewer may not see (its owner blocks the viewer or is unavailable), where Mastodon shows it.
-  Kopje's Notes name a tagged collection by its id alone, where Mastodon's embed it whole; Mastodon reads only the id.
+- `GET /api/v1/accounts/:id/in_collections` lists newest first (Mastodon: no order) by a bounded window, so a page may
+  be short or empty before later memberships; its `Link` headers carry `max_id`/`min_id`, and an `offset` past 400 gets
+  an empty page. Accepted, 2026-11-16.
+- Creating a collection with more than 25 `account_ids[]` answers the too-many error before looking them up, where
+  Mastodon first answers 404 or 403 for an unknown or refused one. Accepted, 2026-11-16.
+- An 11th collection answers 422 "Collections are too many, no more than 10 are allowed", where Mastodon's text is a
+  missing translation. Accepted, 2026-11-16.
+- An `Accept` of a feature request changes only a pending membership, where Mastodon accepts whatever the state, and a
+  member's `Delete` arriving before the `Accept` is kept 30 days and ends the membership as revoked, where Mastodon
+  ignores it (ID-7). Kopje's `FeatureRequest` names the owner as `actor` (Mastodon's names none), and removing a pending
+  remote member sends no `Remove`. Accepted, 2026-11-18.
+- A post tags only collections Kopje stores, at most 4, each kept by its first 100 posts (Mastodon fetches what it lacks
+  and has no number):
+  - an unstored remote collection is not fetched, and a remote post's embedded collection is not stored, so the tag
+    shows only after an edit once Kopje stores it; a remote collection's tags go when a complete read stops listing it,
+    where Mastodon waits for a `Remove`;
+  - a link tags a remote collection only when it is the stored `url` as spelled, on the origin of its id and owner, so a
+    server spelling its `url` otherwise is not tagged; a link tags a local collection by id, page or route under its
+    owner, where Mastodon's route takes the id alone;
+  - an unavailable owner's collection is never tagged, and `tagged_collections` omits one the viewer may not see;
+  - Kopje's Notes name a tagged collection by id, which is all Mastodon reads of the embedded object.
+
   Accepted, 2026-11-19.
-- An account's `feature_approval.current_user` is `denied` when either account blocks the other or the account is
-  unavailable, where Mastodon may answer `automatic` (or `manual`) and then refuse the add; every other answer is
-  Mastodon's. The instance's contact account answers `denied` (no viewer), where Mastodon's cached instance answer
-  carries whichever viewer's answer filled the cache. Accepted, 2026-11-16.
-- An `added_to_collection` notification is deleted with its membership (removal, eviction or a block), and a
-  `collection_update` with its collection, where Mastodon keeps an `added_to_collection` whose item is gone, presented
-  without a collection. Accepted, 2026-11-16.
-- A collection update the rule does not notify to a member (the member has muted the owner's notifications since) leaves
-  the member's earlier `collection_update` as it was, as an edit's `update` is kept, where Mastodon's
-  `LocalNotificationWorker` deletes the earlier one before `NotifyService` judges the new one: after an unmute the
-  earlier one shows again. Accepted, 2026-11-16.
-- A collection's ActivityPub documents (its `FeaturedCollection`, as served, on the pages of the owner's
-  `featured_collections` and in its `Add` and `Update`) leave out a member that is suspended or otherwise unavailable,
-  and that member's `FeaturedItem` answers 404, where Mastodon lists every accepted item; a suspension sends no
-  `Update`. Accepted, 2026-11-16.
-- `featured_collections` reads `page` as Mastodon does but where Mastodon fails: a number whose offset passes
-  PostgreSQL's bigint (from 1844674407370955163) is the empty page past the last, a `page[]` or `page[key]` is no page
-  (the root), and a value that is not UTF-8 is read with each bad sequence replaced, where Mastodon answers 500, 500
-  and 400. Accepted, 2026-11-16.
-- A collection's ActivityPub path reads its format as Rails does for Mastodon's `CollectionsController` at
-  `/ap/users/:account_id/collections/:id(.:format)`: the extension, else the query's `format`, else `Accept`,
-  `X-Requested-With` and, for an XHR without an `Accept`, `Content-Type`; and it answers 400 to a query Rack or Rails
-  refuses and 406 to any `Content-Type` Rails cannot read, in Mastodon's order. Where Mastodon serves the page's HTML at
-  that path, a request whose first type Rails reads is neither HTML nor JSON (as `*/*` alone) while it takes HTML before
-  JSON, Kopje moves it to the page, as it does a request Rails reads as HTML; and a `q` Ruby reads as infinite sorts
-  first, where Mastodon answers 500. Accepted, 2026-11-16. A query past one of Rack's limits (nested 32 deep, more than
-  4,096 fields, more than 4 MiB) is 400, where Mastodon answers 500; a `format` in a GET's form or JSON body, which
-  Rails also reads, is not read; and the path with a trailing or doubled `/`, which Rails also routes, or with an
-  extension Rails routes nowhere (a bare `.`, or a second `.`), where Mastodon answers 400 to a query Rack refuses and
-  406 to an `Accept` or `Content-Type` Rails cannot read, is 404. Accepted, 2026-11-17.
-- A deleted collection's `Remove` reaches its members as well as the owner's followers, where Mastodon's per-member
-  delivery does not reach them. Kopje's collection `Add` and `Remove` carry an `id` and `to`. A member's revocation of
-  its item in a local collection, by its route or by blocking the owner, is sent as the owner's `Remove` of the item,
-  where Mastodon sends the member's `Delete` of its `FeatureAuthorization`. Accepted, 2026-11-16.
-- A collection's page (`/collections/:id`) is served for a local collection only (a remote collection's `url` is its
-  own server's), and the profile pages do not list an account's collections, where Mastodon's web client does.
-  Accepted, 2026-11-16.
-- A remote account's collections are read from at most 2 pages of at most 512 KiB each, 10 collections of 25 members
-  each (Mastodon: 10 pages, 50 collections, 150 members); a page past that size, or served through a redirect, ends
-  the list; a collection or member given only as a URI, not embedded, is skipped (Mastodon fetches it); one no longer
-  listed by a complete read is deleted (Mastodon keeps it until a `Remove`), unless a local account is a member of it,
-  which keeps it whole, so Kopje may hold up to 50 collections of an account: those a read lists or a feature request
-  names; a feature request naming a new collection past those 50 is refused; a member Kopje does not know is not
-  fetched and stays unshown until Kopje learns of the account; a member that is a local account is shown as described
-  below. Accepted, 2026-11-18.
-- A remote collection whose `totalItems` is not a whole number from 0 to 2^31 − 1 (a negative or fractional number,
-  or a string) is not stored; Mastodon 4.7.5 refuses only one that is not a number, and stores the others (a fraction
-  cut to its whole part, a numeric string read as its number). Its language, the first key of its `summaryMap`, is
-  stored only when it is a language code Kopje stores (the ISO 639-1 codes of `collections.language`), and otherwise
-  as none; Mastodon stores any key. A member's `created_at` is its item's `published` when that is a time no later
-  than its arrival with a year from 0 to 9999, and otherwise the time Kopje received the item; Mastodon stores any
-  time it can read. Accepted, 2026-11-17.
-- A member's authorization is checked once for each value the owner gives it, in background rounds, four a round, at
-  most five attempts, and at most 250 checks begun in a UTC day for one owner's collections (the rest wait for the next
-  day); Mastodon verifies it again on every processing of the collection. An authorization larger than 64 KiB or served
-  through a redirect is not accepted; a member whose check failed this way, did not match, or gave up after five
-  attempts stays unshown until the owner changes or re-adds it. An authorization answered 501 is retried as any 5xx,
-  where Mastodon takes it as final and rejects the member (as both do for any other 4xx than 401, 408 and 429). Kopje
-  learns that a member withdrew only from the owner's `Remove` or the member's own `Delete`: while the owner keeps
-  listing a member that withdrew and Kopje receives neither, Kopje keeps showing the member. Accepted, 2026-11-17.
-- A member's `Delete` of its feature authorization revokes its membership of a remote collection too, when it names
-  the membership's current authorization (verified, or the one the owner lists while unchecked), including the copy
-  the collection's owner relays with the member's signature; Mastodon applies it to local collections only. It is kept
-  for 30 days, so the check of a membership the owner lists with that authorization later (for the first time, or
-  again after changing it) ends it as revoked, though the member's server may still serve the authorization from its
-  cache. Accepted, 2026-11-17.
-- A local member's revocation in a remote collection is sent to the collection's owner and the member's followers, where
-  Mastodon sends it to the owner and the collection's reach. A revocation by a block, and the `Delete` answering an
-  owner's listing (below), are sent to the owner's personal inbox alone without an LD signature: Mastodon applies such a
-  `Delete` from its HTTP signer (`delete.rb:6`, `:68-81`), and LD-signs it only in `RevokeCollectionItemService`. A
-  `FeatureRequest` that names no actor (as Mastodon sends it) is taken as its signer's only when the signature's key id,
-  without its fragment, is the signer's actor id. A feature request for a member already in the collection is answered,
-  naming that request: while the membership stands, an `Accept` with its authorization, whatever the member's policy is
-  then; for a revoked membership, a `Reject`. Mastodon answers nothing while an item exists, unless its policy refuses:
-  it re-checks its policy at every copy of a request (`feature_request.rb:14-18`). A request when local members already
-  fill 25 places is refused. Accepted, 2026-11-18.
-- A local account's membership of a remote collection is shown to the member at once, and to others once the owner
-  lists it: by its `Add`, or in a read of its collections. An owner's `Remove` of the member's item, or a read that no
-  longer lists it, hides the membership instead of ending it, and its authorization is still served until the member
-  revokes it or blocks the owner, or the collection or either account is removed. Mastodon shows the membership to
-  everyone at once, and deletes it on the `Remove` or when a listing drops it. What others see follows the owner's
-  activities and Kopje's reads of the owner's collections, with no time bound:
-  - a member the owner lists may stay hidden until a read covers it, when the owner's `Add` never reached Kopje, or
-    named an item URI the owner had removed before, or when a retried copy of an earlier request of the owner's is
-    answered after the current one;
-  - a member the owner removed may stay shown until a read covers it, when the `Remove` never reached Kopje, or when a
-    delayed `Add`, or a delayed collection `Add` or `Update`, names it again;
-  - past the first 10 collections a read applies, what others see stays as last observed; in a collection listing
-    more than 25 members, a read shows the members its first 25 entries name and hides no one.
 
-  An owner's `Add`, or a listing, that names a local member's authorization Kopje no longer serves is answered with
-  the member's `Delete` of it, where Mastodon sends nothing. Once the row of that authorization is gone (the 24-hour
-  cleanup, or the oldest retired row removed at the 50-row bound), that answer is an ordinary delivery: refused at a
-  full backlog, it leaves the owner showing the member until a later `Add`, or a read that covers the item, once the
-  backlog has room. When no such `Delete` reaches the owner and the item lies past what a read covers, the owner keeps
-  showing the member until it removes or re-adds it. Accepted, 2026-11-18.
+- `feature_approval.current_user` is `denied` when either account blocks the other or the account is unavailable, and
+  for the contact account (no viewer), where Mastodon may answer `automatic` and then refuse, and caches one viewer's
+  answer for the instance. Accepted, 2026-11-16.
+- An `added_to_collection` notification is deleted with its membership and a `collection_update` with its collection,
+  where Mastodon keeps them without a collection. Accepted, 2026-11-16.
+- A collection update a member's mute keeps from notifying leaves the earlier `collection_update` in place, where
+  Mastodon's `LocalNotificationWorker` deletes it first. Accepted, 2026-11-16.
+- A collection's ActivityPub documents omit an unavailable member, whose `FeaturedItem` answers 404, and a suspension
+  sends no `Update`; Mastodon lists every accepted item. Accepted, 2026-11-16.
+- `featured_collections` reads a `page` Mastodon fails on: past PostgreSQL's bigint it is the empty page past the last,
+  `page[]` is the root, and bad UTF-8 is replaced, where Mastodon answers 500, 500 and 400. Accepted, 2026-11-16.
+- A collection's ActivityPub path chooses its format as Rails does for Mastodon's `CollectionsController`, but sends to
+  the page a request that prefers HTML with neither HTML nor JSON first (`*/*`), and sorts a `q` Ruby reads as infinite
+  first, where Mastodon answers 500. Accepted, 2026-11-16. A query past Rack's limits is 400 where Mastodon answers 500,
+  a `format` in a GET body is not read, and a trailing or doubled `/` or an unrouted extension is 404. Accepted,
+  2026-11-17.
+- A deleted collection's `Remove` also reaches its members, and Kopje's collection `Add` and `Remove` carry an `id` and
+  `to`. Accepted, 2026-11-16.
+- A member's revocation in a local collection, by its route or a block, is sent as the owner's `Remove` of the item,
+  where Mastodon sends the member's `Delete` of its `FeatureAuthorization`: a Mastodon server holding a copy applies the
+  `Remove` (`activity/remove.rb:50-51`) but such a `Delete` only to its own collections (`activity/delete.rb:77`,
+  v5.0.0). Accepted, 2026-11-16.
+- A collection's page (`/collections/:id`) is served for a local collection only, since a remote one's `url` is its own
+  server's. The profile pages do not list collections, where Mastodon's web client does: not built, reopened when an
+  operator wants it. Accepted, 2026-11-16.
+- A remote account's collections are read from at most 2 pages of 512 KiB, 10 collections of 25 members (Mastodon: 10
+  pages, 50, 150), stopping at a larger page or a redirect and skipping what is not embedded (Mastodon fetches it). One
+  a complete read no longer lists is deleted unless a local account is a member, so Kopje holds at most 50 and refuses a
+  feature request past them; Mastodon waits for a `Remove`. An unknown member is not fetched. Accepted, 2026-11-18.
+- A remote collection whose `totalItems` is not a whole number from 0 to 2^31 − 1 is not stored, its language is kept
+  only as an ISO 639-1 code, and a member's `created_at` is its `published` only when no later than its arrival with a
+  year from 0 to 9999; Mastodon stores what it can read. Accepted, 2026-11-17.
+- A member's authorization is checked once per value, in rounds, five attempts and `OWNER_CHECKS_PER_DAY` per owner,
+  where Mastodon checks on every processing; one over 64 KiB, redirected, unmatched or given up on stays unshown until
+  the owner changes it, and a 501 is retried where Mastodon rejects. A member who withdrew is shown while the owner
+  lists it, until its `Delete` or the owner's `Remove`. Accepted, 2026-11-17.
+- A member's `Delete` of its current authorization, relayed or not, revokes its membership of a remote collection too,
+  where Mastodon applies it to local collections only, and is kept 30 days against a later listing of it. Accepted,
+  2026-11-17.
+- A local member in a remote collection:
+  - its revocation goes to the owner and the member's followers (Mastodon: the collection's reach); one by a block, and
+    the `Delete` answering a listing, go to the owner alone without an LD signature, as Mastodon applies them from the
+    HTTP signer (`delete.rb:6`);
+  - a `FeatureRequest` without an actor is the signer's only when the key id is the signer's actor id;
+  - a request for a member already in it is answered `Accept` while the membership stands, whatever the policy, or
+    `Reject` once revoked, where Mastodon answers only a refusal (`feature_request.rb:14-18`); one past 25 local members
+    is refused.
 
-- A remote Note's `FeaturedCollection` tag or a Flag's object written with an explicit default port
-  (`https://kopje.example:443/collections/500000000000000001`) names the local collection, as URL parsing drops the
-  port. Mastodon's `ActivityPub::TagManager#local_uri?` (`activitypub/tag_manager.rb:240-247`) keeps the port, so its
-  local check fails and its stored-uri lookup misses. A Flag then attaches nothing. A Note's tag goes on to a fetch, and
-  on a server with one host on the default port the fetched document's id (the collection's canonical id, with no port)
-  differs from the URL fetched, so the id check refuses it and the tag names nothing. Search and post text drop the port
-  on both servers. Reason: one parser for every URL (as in Search). Accepted, 2026-12-01.
-- A remote Note's `FeaturedCollection` tag or a Flag's object that Mastodon's Addressable cannot read as a URL on the
-  instance is read as URL parsing reads it. Written `https:///kopje.example/collections/500000000000000001`, it names
-  the local collection; Mastodon gives it an empty host and names none, and stores the Note or files the report without
-  it. Written `https://\kopje.example\collections\500000000000000001`, or with a leading space, Addressable raises in
-  `local_uri?`, which does not rescue it, so Mastodon drops the whole `Create`, `Update` or `Flag`; Kopje stores the
-  Note or files the report, and names the collection when the text, without the space, begins `http://` or `https://`
-  (any case), else none. A spelling without `//` names none on either server. Reason: as for the default port, and one
-  malformed id does not cost the activity. Accepted, 2026-12-01.
+  Accepted, 2026-11-18.
+
+- A local membership of a remote collection is shown to the member at once and to others once the owner lists it; a
+  `Remove` or a read that omits it hides it without ending it. Mastodon shows it at once and deletes it on either. A
+  lost or delayed activity stands until a read covers the item, and past 10 collections or 25 entries a read keeps what
+  was last observed (R45). A listing of an authorization Kopje no longer serves is answered with the member's `Delete`.
+  Accepted, 2026-11-18.
+
+- A remote `FeaturedCollection` tag or Flag object with an explicit default port names the local collection, as URL
+  parsing drops the port, where Mastodon's `local_uri?` keeps it and names nothing
+  (`activitypub/tag_manager.rb:240-247`). Reason: one parser for every URL. Accepted, 2026-12-01.
+- One that Addressable cannot read (`https:///…`, backslashes, a leading space) is read by URL parsing, where Mastodon
+  names nothing or drops the whole activity. Reason: as above, and one malformed id does not cost the activity.
+  Accepted, 2026-12-01.
 
 ### Hosts
 
 (Mastodon's `config.hosts`, `config/initializers/1_hosts.rb`; threat model WEB-6)
 
-- Mastodon allows `LOCAL_DOMAIN`, `WEB_DOMAIN` and `ALTERNATE_DOMAINS` as hosts and exempts exactly `/health`; on any
-  other host Rails' `HostAuthorization` (Rails 8.0.4.1) answers 403, with an empty body in production. It judges the
-  `Host` header and the last `X-Forwarded-Host`, case-insensitively and with any port. A CORS preflight is answered by
-  `Rack::Cors` before it, and the streaming server is not covered. Kopje judges the request URL's host, which is the
-  domain only (no alternate domains), from setup on: a GET or HEAD on another host moves to the same path and query on
-  the domain (301), any other method answers 421 Misdirected Request, and a port other than 443 is another host. Besides
-  `/health`, it answers on any host the admin API, media URLs, the media proxy's 404, `/`, a request no route serves
-  (its 404) and the static assets, and it answers some requests before it judges the host (the maintenance and
-  configuration 503s, a CORS preflight, `/oauth/authorize`'s own checks, an inbox POST's 413 and 415, and in spool mode
-  the spool's 202, whose replay then drops the request for its host); WEB-6 in [threat-model.md](threat-model.md) holds
-  the full list. Streaming is covered.
+- Mastodon answers 403 on a host other than its configured ones, judging `Host` and `X-Forwarded-Host`. Kopje judges the
+  request URL's host, the domain only, port 443 only: a GET or HEAD elsewhere is redirected (301) to the domain, any
+  other method answers 421, and streaming is covered. WEB-6 lists the routes and answers that precede the check.
 
 ### API answer headers
 
 (the security headers, `Deprecation`, `Cache-Control` and `Vary` of the Mastodon API; threat model WEB-5, WEB-7)
 
-- No `X-RateLimit-Limit`, `-Remaining` or `-Reset`: Kopje limits no API requests per token, user or address (Mastodon:
-  300 every 5 minutes per token and per address, 1,500 per user, and per-action limits on posting (boosts and edits
-  included), following and reporting), so it has none to report; its 429s (app registration, `/login`) carry none
-  either. Accepted, 2026-11-16.
-- No `X-XSS-Protection`, `Server`, `X-Request-Id` or `X-Runtime`. Accepted, 2026-11-16.
-- No `Strict-Transport-Security` from the Worker. Mastodon's `force_ssl` adds `max-age=63072000; includeSubDomains` to
-  every HTTPS answer; Kopje leaves HSTS to the operator's Cloudflare zone setting, which also covers the zone's other
-  subdomains, so a deployment sends it only when the operator turns it on. Accepted, 2026-11-16.
-- OAuth's token endpoints, WebFinger, NodeInfo and ActivityPub documents carry `nosniff` and their own caching, not
-  Mastodon's `X-Frame-Options` and `Referrer-Policy`, which Rails adds to every answer. Accepted, 2026-11-16.
-- A path under `/api/` that names no route is answered 404 with the API's policy (`default-src 'none'`); Mastodon routes
-  it to `ApplicationController#raise_not_found` (`config/routes.rb`, `*unmatched_route`), whose answer carries its
-  app-wide policy (`config/initializers/content_security_policy.rb`), which allows its own scripts, styles and media.
+- No `X-RateLimit-*`: Kopje limits no API requests per token, user or address, so it has none to report. Accepted,
+  2026-11-16.
+- No `X-XSS-Protection`, `Server`, `X-Request-Id` or `X-Runtime`: the first is a legacy header current browsers ignore,
+  the others report a server's internals. Accepted, 2026-11-16.
+- No `Strict-Transport-Security` from the Worker: HSTS is the operator's Cloudflare zone setting. Accepted, 2026-11-16.
+- OAuth's token endpoints, WebFinger, NodeInfo and ActivityPub documents carry `nosniff`, not Rails' `X-Frame-Options`
+  and `Referrer-Policy`: they are JSON, not pages a browser frames or links from. Accepted, 2026-11-16.
+- An unrouted path under `/api/` carries the API's `default-src 'none'`, not Mastodon's app-wide policy: the answer is
+  JSON and loads nothing. Accepted, 2026-11-16.
+- `Vary` names what the route declares, not Mastodon's `Origin` and `Accept`: Kopje's CORS answer is `*` and an API
+  answer is JSON whatever `Accept` says. Accepted, 2026-11-16.
+- No `ETag` and no 304: a full 200 answers any conditional request correctly, and matching would hash every body for a
+  saving only on repeated identical reads. Accepted, 2026-11-16.
+- An error answer is never public (WEB-7), where Mastodon's terms of service 404 is. Accepted, 2026-11-16.
+- The nine instance reads that read the token are public for 5 minutes only without `Authorization`, with
+  `Vary: Authorization` (WEB-7); Mastodon makes them public for everyone, so a cache may serve one caller another's
+  answer. Accepted, 2026-11-16.
+- OAuth's tokens, token info and introspection keep Doorkeeper's `no-store` (RFC 6749 §5.1), and a revocation's `{}` and
+  the server metadata, which hold no secret, carry none where Mastodon adds `max-age=0, private, must-revalidate`.
   Accepted, 2026-11-16.
-- `Vary` names what the route declares. Mastodon's also names `Origin` on every answer (rack-cors) and `Accept` where
-  its controller declares an empty `vary_by` (Rails adds it to a rendered answer). Kopje's CORS answer is `*` for every
-  origin, and an API answer is JSON whatever `Accept` says. Accepted, 2026-11-16.
-- No `ETag` and no 304: every request gets the full answer. Mastodon (Rack's `ETag` and `ConditionalGet`) tags every
-  200 or 201 with a body with a weak ETag and answers an exact `If-None-Match` on a GET or HEAD with 304; a client's
-  cache revalidates the public answers below after their 15 seconds or 5 minutes, and the OAuth answers Rack marks
-  `max-age=0, private, must-revalidate` (revocation, introspection, token info, server metadata) on each use, and gets
-  200 from Kopje each time. A full 200 is always a correct answer to a conditional request, and matching would hash
-  every answer body for a saving only on repeated identical reads. Accepted, 2026-11-16.
-- An error answer is never public; Mastodon's terms of service answer their 404 publicly for 5 minutes (the caching
-  runs in a `before_action`). Accepted, 2026-11-16.
-- Of the instance reads Mastodon lets caches keep for everyone, the nine that read the token (custom emoji,
-  languages, privacy policy, terms of service and their dated form, translation languages, activity, domain blocks,
-  peer search) answer an anonymous request public for 5 minutes with `Vary: Authorization` and a request with
-  `Authorization` `private, no-store`. Mastodon answers both public for 5 minutes and leaves `Authorization` out of
-  `Vary`, so a cache may serve an anonymous answer to a suspended owner's token, whose answer is 403 (custom emoji
-  where the instance answers unauthenticated API requests), and, where the instance shows domain blocks to everyone
-  and their comments to users only, a user's domain-block list, comments included, to anyone. Accepted, 2026-11-16.
-- OAuth endpoints keep Doorkeeper's `no-store` on tokens, token info and introspection, and add `Pragma: no-cache` to
-  errors too; a revocation's `{}` and the authorization server metadata carry none, where Mastodon's Rack adds
-  `max-age=0, private, must-revalidate` and an ETag, and `no-cache` to a revocation's error. Accepted, 2026-11-16.
 
 ### Public pages
 
 ([web-pages.md](web-pages.md))
 
-- A profile (with its tabs), the Featured tab and a post's page send no `robots` meta on their first page, as
-  Mastodon's own pages for an account that does not ask for `noindex` (none does, see Accounts); their pages with a
-  cursor, which Mastodon does not serve, send `noindex, follow`. The handoff pages, which Mastodon does not serve,
-  send `noindex`. Every other page, 404 and 410 sends what Mastodon's answer at the same URL sends
+- A profile, its tabs and a post's page send no `robots` meta on their first page, as Mastodon's for an account not
+  asking `noindex`; their cursor pages send `noindex, follow`, and the handoff pages `noindex`
   ([web-pages.md](web-pages.md), "Robots"). Accepted, 2026-11-16.
-- `/tags/:name` (Mastodon's `TagsController#show`) is an HTML page, whatever the request's `Accept`. Mastodon 4.7.5
-  also answers JSON there with an `OrderedCollection` of its `@context`, `id` and `type` only, listing no statuses
-  (`tags_controller.rb:30-33,55-60`), and an RSS feed (below); so `/tags/:name.json` answers 404 where Mastodon answers
-  that collection. `/tags/:name.html` serves the page of `:name`, as Mastodon's `html` format does, and any other
-  segment with a `.` answers 404, a format Mastodon refuses too. A spelling serves the page of its normalized name,
-  which the page names as canonical, without a redirect (`tagPageName` in `src/domain/tag-page-name.ts`). A hashtag
-  name with no statuses Kopje shows is an empty page, since Kopje keeps no table of hashtags (Mastodon answers 404 for
-  a hashtag it has no usable record of); a name past the bound of a hashtag name ("Hashtags", below) answers 404, as
-  does a spelling of more than 1,000 UTF-16 code units once a trailing `.html` is dropped, the cap `/@user/tagged/:tag`
-  has (below), where Mastodon finds the tag of any spelling. Accepted, 2026-12-01.
-- `/tags/:name` serves a normalized name that is not a hashtag name while a public status carries it as a hashtag:
-  `/tags/_́_` (`_` U+0301 `_`) and `/tags/__` open the posts of `#_́_`, whose stored name is `__`. Mastodon 4.7.5 finds
-  a tag by its normalized name (`tags_controller.rb:41`) and holds none that is not a hashtag name (`tag.rb:51`), so it
-  answers 404 for both. Kopje serves the posts such a hashtag's links lead to; a name no public status carries answers
-  404, as Mastodon's does. Accepted, 2026-12-01.
-- `/tags/:name` lists the hashtag's local public statuses only, newest first (VIS-4). Mastodon's HTML there is its web
-  app, which lists the hashtag's remote statuses too, its default `local_topic_feed_access` and
-  `remote_topic_feed_access` both `public` (`config/settings.yml:17-18`). The page shows an anonymous visitor what this
-  instance's own accounts published, and leaves remote posts to their own servers' pages. Accepted, 2026-11-29.
-- Kopje serves no RSS: Mastodon 4.7.5 serves `/@user.rss`, `/@user/tagged/:tag.rss` and `/tags/:name.rss`
-  (`accounts_controller.rb:25-31,84-90`, `tags_controller.rb:26-28`). A feed is an output format of its own, outside
-  the API and federation surfaces Kopje follows. Accepted, 2026-11-14.
-- `/@user/:id` shows the status with its ancestors an anonymous visitor may see (of the 40 nearest, as the API's
-  anonymous context reads them) and its direct replies, oldest first, 20 a page, paged by status id ("Earlier
-  replies" by `max_id`, "Later replies" by `min_id`); a reply's own replies are on its page. The ancestors take at
-  most half of what the page's byte budget leaves after the list's first item, so the farthest that do not fit are
-  left out (`src/domain/web-pages/status.ts`). Mastodon's web app shows the context at once, its descendants as a
-  tree; for an anonymous visitor it reads at most 40 ancestors and 60 descendants, 20 levels deep
-  (`statuses/contexts_controller.rb:17-19,28-32`). A page is read within `WEB_PAGE_BYTES`, which keeps it and its
-  rendering within the isolate's memory (`src/domain/web-pages/budget.ts`). Accepted, 2026-11-29.
-- `/@user/:id/reblogs`, `/favourites` and `/quotes` (routes of Mastodon's single-page app) are HTML pages of the
-  status: who boosted it, who favourited it and its quotes, as `GET /api/v1/statuses/:id/reblogged_by`,
-  `/favourited_by` and `/quotes` list them to an anonymous client, newest first, paged both ways by those endpoints'
-  cursors (40 accounts or 20 quotes a page). Mastodon's quotes endpoint asks for a token, but an app token without a
-  user reads the same anonymous scope, which the page shows without one.
-- `/@user/featured` (the Featured tab of Mastodon's web app, which serves its single-page app there) is an HTML page of
-  a local account's featured hashtags and the accounts it endorses, as `GET /api/v1/accounts/:id/featured_tags` and
-  `/endorsements` list them to an anonymous client, the endorsements paged by account id. A featured hashtag links to
-  the page its `url` names, the account's posts with it. The tab shows at most ten hashtags, the first by id, though an
-  import may hold more; an imported hashtag whose key is exactly `.` or `..`, whose `url` a URL parser would read as
-  a dot segment, is passed over before the ten are taken and listed nowhere.
-- `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`taggedSegmentServes` in
-  `src/domain/tagged-path.ts`, which `/tags/:name` shares), where Mastodon's route serves any segment
-  (`config/routes.rb:167`). A segment of at most 1,000 lists the account's posts with the hashtag it normalizes to, or
-  none, as Mastodon's (`account_statuses_filter.rb:104-112`). The cap is on the requested segment, which the page
-  renders besides its read: it is the page's heading and is repeated in its links. A stored key can be longer than the
-  cap and still be reached by a shorter spelling: a `#` and 100 U+FDFA store a key of 1,500 code units, and the segment
-  of the 100 characters, encoded, lists its posts. Accepted, 2026-12-01.
-- `/@user/tagged/:tag` with a segment Rails reads as blank (a space) lists no posts. Mastodon's filter then applies no
-  hashtag condition and lists every post of the account (`AccountStatusesFilter#tagged?`,
-  `account_statuses_filter.rb:27,155-157`); Kopje's page is that of a name that normalizes to nothing, which names no
-  hashtag. The page is the account's tagged tab and its heading names the segment, so listing every post under it
-  would name a hashtag the posts do not carry. Accepted, 2026-12-01.
+- `/tags/:name` is HTML whatever `Accept` says, so `/tags/:name.json` answers 404, where Mastodon 4.7.5 answers a
+  collection that lists no statuses (`tags_controller.rb:30-33`). Any spelling serves its normalized name without a
+  redirect; a name with no statuses is an empty page, since Kopje keeps no table of hashtags (Mastodon: 404); a name
+  past the hashtag bound or 1,000 UTF-16 code units answers 404. Accepted, 2026-12-01.
+- `/tags/:name` serves a normalized name that is not a hashtag name while a public status carries it, so a hashtag's
+  links lead to its posts, where Mastodon answers 404 (`tag.rb:51`). Accepted, 2026-12-01.
+- `/tags/:name` lists local public statuses only (VIS-4), where Mastodon's web app lists remote ones too: remote posts
+  are left to their servers' pages. Accepted, 2026-11-29.
+- Kopje serves no RSS (Mastodon 4.7.5: `/@user.rss`, `/@user/tagged/:tag.rss`, `/tags/:name.rss`,
+  `accounts_controller.rb:25-31`, `tags_controller.rb:26-28`): not built, tracked by #1998. Accepted, 2026-11-14.
+- `/@user/:id` shows the ancestors an anonymous visitor may see, of the 40 nearest, and the direct replies, oldest
+  first, 20 a page, the ancestors within half of `WEB_PAGE_BYTES`, which keeps the page within the isolate's memory;
+  Mastodon's web app shows a tree of up to 40 ancestors and 60 descendants (`statuses/contexts_controller.rb:17-19`).
+  Accepted, 2026-11-29.
+- `/@user/:id/reblogs`, `/favourites` and `/quotes`, and `/@user/featured` (at most ten hashtags), are pages of what the
+  API lists an anonymous client; Mastodon serves its single-page app there.
+- `/@user/tagged/:tag` answers 404 past 1,000 UTF-16 code units, where Mastodon serves any segment
+  (`config/routes.rb:167`): the page renders the segment in its heading and links. Accepted, 2026-12-01.
+- `/@user/tagged/:tag` with a segment Rails reads as blank lists no posts, where Mastodon lists every post
+  (`account_statuses_filter.rb:155-157`): the heading would name a hashtag the posts do not carry. Accepted, 2026-12-01.
 
 ### Instance and apps
 
 (`/api/v1/apps`, `/api/v{1,2}/instance`, `/api/v1/peers/search`, `/api/v1/preferences`)
 
-- An application's `id` is its `client_id`, Kopje's only stable key of an application; the `client_id` is a public
-  identifier (RFC 6749 §2.2).
-- A registration's `scopes` that is empty once trimmed (a space) takes the default, `read`; Mastodon takes the default
-  for an absent one only (`Api::V1::AppsController#app_scopes_or_default`). Accepted, 2026-11-18.
-- `usage.users.active_month`, and NodeInfo's `activeMonth` and `activeHalfyear`, count the available local accounts
-  whose stored `active_on` is one of the last 29 and 169 UTC days, today included. An account made by setup or an
-  invitation records the UTC day it is made, as Mastodon counts the sign-up's login (`insertLocalAccount` in
-  `src/domain/setup.ts`); an account made by an earlier version or the cutover without that day counts from its next
-  recorded activity. Activity is recorded on a UTC day with a successful authenticated API request (an answer
-  below 400) or a signed-in `GET /settings` of it, after the response, at most once per account and day
-  (`noteActivity` in `src/domain/instance-activity.ts`); a request made while a dump holds the Store may go unrecorded.
-  The instance activity and the admin measure `active_users` read the login rows the same request writes
-  (`recordLogin`; below, and Admin measures and retention), which also hold the creation's first login.
-  Outside its limited federation mode, Mastodon 4.7.5 counts logins over the same days, suspended users included.
-- `stats.domain_count` of `/api/v1/instance` is the count of distinct remote account domains the 5-minute cron last
-  kept, at most 10 minutes old, and past that it is counted on request (Mastodon keeps it in a cache as well:
-  `Rails.cache.fetch('distinct_domain_count')`, `instance_presenter.rb:65-67`). Kopje counts the domains of remote
-  accounts only; Mastodon counts its `instances` view, which also holds the domains of its domain blocks and allows that
-  have no account (`db/views/instances_v01.sql`). A request counts it itself, and keeps nothing, whenever no kept count
-  is that fresh: before the cron's first run on a new or upgraded Store, after an import begins or a reset ends (both
-  clear it, and it is never dumped), and while the cron's refresh is skipped (a dump in progress, the env's
-  `MAINTENANCE`). `/api/v2/instance` presents no domain count and reads none. `user_count` and `status_count` are
-  counted per request.
-- `GET /api/v1/instance/activity` counts from the upgrade that added it (migration `0072_activity_tracking`): earlier
-  weeks read 0, and an import, a restore or a cutover conversion counts nothing (a restore keeps the counts it carries).
-  A login is a day an account is recorded active (above), and the setup's first login; Mastodon records
-  one at most every rolling 24 hours of a signed-in user's requests, at each sign-in and at the new user's preparation.
-- The activity answer is kept for the UTC day it was made (or until `activity_api_enabled` changes, or an import is
-  verified or published); Mastodon keeps its answer 24 hours from the first request.
-- The activity's weeks are Mastodon 4.7.5's, 7 UTC days each. Its logins are exact distinct accounts (Mastodon's are
-  a HyperLogLog estimate), counted among a week's first 700 login rows by day and account, so a week with more than
-  700 login days (one per account and day) may count fewer accounts than logged in. A day's statuses and registrations
-  stop at 10^12 each. Week 0 holds today only and never reads a later day, which an import may hold; Mastodon names the
-  six days after today too, where it has no key. Mastodon's sum also reads the legacy `cweek` keys, which Kopje never
-  had.
-- `thumbnail` is always Kopje's default image, with its fixed description on `/api/v2/instance`; there is no upload.
-- `icon` lists Kopje's icon at 48, 192 and 512 px; Mastodon lists nine sizes (36 to 512).
-- `languages` is `["en"]`, the web UI's language.
-- The reading preferences, `reading:autoplay:gifs` included, are Mastodon's defaults; no setting stores them.
-- `contact_username` and `contact_email` can each be removed alone (Mastodon's admin form requires both).
-- With no privacy policy set, `GET /api/v1/instance/privacy_policy` answers 404 and `configuration.urls.privacy_policy`
-  is null. Mastodon serves its built-in template and always names the URL (`privacy_policy.rb:9-17`,
-  `instance_serializer.rb:65`). The template describes Mastodon's handling of data, not Kopje's. Accepted, 2026-11-29.
-- The operator's documents (the privacy policy, the terms of service, the extended description) are HTML, sanitized by
-  `sanitizeDocumentHtml` (`src/security/html.ts`) in `/api/v1/instance/*` and on their pages alike. Their headings are
-  kept only as h2 to h4, without attributes (h1 becomes h2, h5 and h6 become h4), and a link that is not an absolute
-  http(s) URL loses its href and stays as text (HTML-3; [setup.md](setup.md), Instance details). Mastodon 4.7.5
-  renders each from Markdown with Redcarpet (`REST::PrivacyPolicySerializer`, `REST::TermsOfServiceSerializer`,
-  `REST::ExtendedDescriptionSerializer`, without `safe_links_only`), keeping h1 to h6 and relative links as written.
-  `test/instance-reads.test.ts` ("keeps a document’s headings in the API, as the pages show them"), `test/html.test.ts`
-  ("keeps headings as h2 to h4, without attributes, under the page’s own h1"). Accepted, 2026-10-28.
-- `GET /api/v1/peers/search` answers `[]` for a `q` that IDNA cannot encode as a host, such as U+FEFF (not blank to
-  Rails). Mastodon 4.7.5 answers 500 to it: `TagManager#normalize_domain` raises `IDN::Idna::IdnaError`, and the
-  controller rescues only `Addressable::URI::InvalidURIError`. Such a `q` names no peer, so Kopje answers it as it
-  answers a host Addressable refuses. `test/param-blank.test.ts` ("answers the peer search null for a blank q only").
+- An application's `id` is its `client_id`, Kopje's only stable key of one and a public identifier (RFC 6749 §2.2).
+- A registration's `scopes` that is empty once trimmed takes the default, where Mastodon does so only when absent.
   Accepted, 2026-11-18.
-- Every local status shows the app it was posted through, as Mastodon does at its default `show_application`; Kopje
-  has no such setting. The app is shown within Kopje's presentation bounds (threat-model.md RES-3, the presented
-  status), judged on the stored value as decoded: a name past them shows `application: null`, and a website past
-  them or not an http(s) URL with a host shows `website: null`. Registration applies the same website bounds
-  (`isAppWebsite` in `src/platform/stored-bounds.ts`), so a website is hidden only when an earlier build, a restore or
-  an import stored it. A name is stored as sent once it is not blank and within 60 code points, so a registered name
-  holding U+0000, which the presentation refuses, shows `application: null` (`presentedAppName`).
-- An app website holding any of C0 controls (U+0000–U+001F), the space, DEL (U+007F), C1 controls (U+0080–U+009F), the
-  other whitespace JavaScript's `\s` matches (Unicode spaces, line terminators, U+FEFF), and `"` `'` `<` `>` `\` `^`
-  `` ` `` `{` `|` `}` is refused at registration (`Website is invalid`) and not shown on a status (`website: null`):
-  these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
-  surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
-  (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
-- An application (`POST /api/v1/apps`, `GET /api/v1/apps/verify_credentials`) carries `vapid_key`, the instance's Web
-  Push key, which Mastodon 5.0 no longer presents there (mastodon#41859): it presents the same key as
-  `configuration.vapid.public_key` of `/api/v2/instance` and as a push subscription's `server_key`, which Kopje also
-  serves. A client that still reads the field gets the instance's key, and one that does not ignores it. Accepted,
-  2026-12-06.
-- An app website longer than 2,000 UTF-8 bytes is refused at registration too (`Website is invalid`); Mastodon 4.7.5
-  counts 2,000 characters (`application_extension.rb:8,17`), so it accepts a longer one that is not ASCII. The bound
-  in bytes is the one a status's presentation reads (RES-3). Accepted, 2026-11-29.
+- `active_month` and NodeInfo's `activeMonth` and `activeHalfyear` count available local accounts with a successful
+  authenticated request, a signed-in `/settings` or their creation on one of the last 29 and 169 UTC days
+  (`src/domain/instance-activity.ts`); Mastodon counts logins, suspended users included.
+- `stats.domain_count` counts remote account domains, refreshed by the cron; Mastodon's also counts blocked and allowed
+  domains without accounts (`db/views/instances_v01.sql`).
+- `GET /api/v1/instance/activity` counts from migration `0072_activity_tracking` and counts nothing an import or cutover
+  brings; its logins are days an account was active, exact but read from at most `ACTIVITY_LOGIN_ROWS` a week, where
+  Mastodon's are a HyperLogLog estimate. The answer is kept for its UTC day (Mastodon: 24 hours), and week 0 is today
+  only.
+- `thumbnail` is always Kopje's default image: an upload is not built, reopened when an operator asks for one.
+- `icon` lists 48, 192 and 512 px; Mastodon lists nine sizes.
+- `languages` is `["en"]`, the web UI's language.
+- The reading preferences are Mastodon's defaults: storing them is not built, reopened when a user asks for it.
+- `contact_username` and `contact_email` can each be removed alone (Mastodon's admin form requires both).
+- With no privacy policy set, `GET /api/v1/instance/privacy_policy` answers 404 and its URL is null, where Mastodon
+  serves its built-in template (`privacy_policy.rb:9-17`), which describes Mastodon's handling of data. Accepted,
+  2026-11-29.
+- The operator's documents are HTML, sanitized alike for the API and the pages (HTML-3; [setup.md](setup.md)), keeping
+  h2 to h4 and absolute http(s) links; Mastodon renders them from Markdown with h1 to h6 and relative links. Accepted,
+  2026-10-28.
+- `GET /api/v1/peers/search` answers `[]` for a `q` IDNA cannot encode, where Mastodon 4.7.5 answers 500
+  (`TagManager#normalize_domain`): such a `q` names no peer. Accepted, 2026-11-18.
+- Every local status shows its app, as Mastodon at its default `show_application`; a name or website past the presented
+  bounds (RES-3), a non-http(s) website or a name holding U+0000 shows as `null`.
+- An app website holding a control character, whitespace or one of `"` `'` `<` `>` `\` `^` `` ` `` `{` `|` `}` is
+  refused at registration and shown `null`, since these split an HTML attribute or URL in common parsers; Mastodon's
+  `UrlValidator` may accept some.
+- An application carries `vapid_key`, which Mastodon 5.0 dropped there (mastodon#41859) but still presents elsewhere, so
+  a client still reading it gets the instance's key. Accepted, 2026-12-06.
+- An app website is bounded at 2,000 UTF-8 bytes, the bound a status's presentation reads (RES-3), where Mastodon 4.7.5
+  counts characters (`application_extension.rb:8`). Accepted, 2026-11-29.
 
 ### Translation
 
 (`POST /api/v1/statuses/:id/translate`, `GET /api/v1/instance/translation_languages`, the instance's
 `configuration.translation`)
 
-- Kopje has no translation service, so it answers as Mastodon does with none configured: `configuration.translation`'s
-  `enabled` is `false`, the translation languages are `{}`, and a translation answers a signed-in user 404 `Not Found`.
-  Mastodon translates through the DeepL or LibreTranslate service its operator configures
-  (`TranslationService.configured`). Accepted, 2026-10-20.
+- Kopje has no translation service, so it answers as Mastodon does with none configured
+  (`TranslationService.configured`): translation is disabled, the languages are `{}`, and a translation answers 404.
+  Accepted, 2026-10-20.
 
 ### OAuth
 
 (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/token/info`, `/oauth/introspect`)
 
-- A scalar parameter of `/oauth/token` or `/oauth/revoke` sent more than once, in the query, in the body or in both
-  (`code=a&code=b`), answers 400 `invalid_request` (RFC 6749 §3.2; AUTH-3 in [threat-model.md](threat-model.md)), and
-  so does one sent more than once in the body of `/oauth/introspect`; Mastodon's Doorkeeper reads one of them (the
-  last of a source, the query's over the body's) and goes on with it. Introspection reads no query (below), so a query
-  value beside a body one (`?token=a` with `token=b`) is no repeat there and the body's is read, where Mastodon reads
-  the query's. Accepted, 2026-11-18.
-- A scope string (a registration's `scopes`, an authorization's or a token request's `scope`) is split at
-  JavaScript's white space and at a literal `+` (`%2B`), and a registration's `redirect_uris` at JavaScript's white
-  space, so U+00A0, U+3000 or U+FEFF between two values separates them; Doorkeeper splits each at ASCII white space
-  only (Ruby's `String#split`: `OAuth::Scopes.from_string`, its redirect URI validator), where such a string names an
-  unknown scope or an invalid URI. Accepted, 2026-11-18.
-- Every authorization shows the consent page, and `force_login` is not read: a code is issued only on the user's
-  consent, posted from that page. Mastodon answers at once, without the page, when the client is confidential and holds
-  a matching token of the user and `force_login` is not true (`oauth/authorizations_controller.rb:20-22`; Doorkeeper
-  5.9.9 `authorizations_controller.rb:39-47,85-99`), and always for its own web app (`skip_authorization`,
-  `config/initializers/doorkeeper.rb:175-177`). Accepted, 2026-11-29.
-- `prompt` is not read, the metadata's `prompt_values_supported` is empty and `/api/v2/instance`'s
-  `registrations.oauth` is false: nobody signs up through an app (MD-1), and Cloudflare Access, not Kopje, signs the
-  user in, so Kopje cannot ask for a new sign-in. With a user signed in to Access, `prompt=login` and `prompt=create`
-  show the consent page as without them. Mastodon 5.0 first shows a signed-in user a page to sign out and continue for
-  either, and sends a signed-out user to its registration page for `create`, where its registration policy applies
-  (`oauth/authorizations_controller.rb:38-61`), lists both in
-  `prompt_values_supported` (`app/presenters/oauth_metadata_presenter.rb:72-74`) and gives `registrations.oauth` true
-  (`app/serializers/rest/instance_serializer.rb:145`). A user not signed in to Access meets its sign-in first, as for
-  every authorization. Accepted, 2026-11-29.
-- `response_mode` `query`, `fragment` and `form_post` are accepted and every answer goes in the query, as Mastodon's
-  rendered consent form answers them: the form carries no mode. A decision posted directly with `fragment` or
-  `form_post` is also answered in the query, where Doorkeeper would honour the mode, as Mastodon does when it skips the
-  consent page (above). A blank mode (Rails' `blank?`) reads as `query`; any other value answers
-  `unsupported_response_mode`. The metadata's `response_modes_supported` lists `query` only; Mastodon's lists `query`,
-  `fragment` and `form_post` (`app/presenters/oauth_metadata_presenter.rb`, the modes Doorkeeper 5.8.2 registers in
-  `lib/doorkeeper/grant_flow.rb`).
-- `lang` has no effect: the consent page is English only.
-- A token is read from the `Authorization` header only, on these routes as on every API route (Access tokens, above).
-  Introspection reads its parameters from the body only: a `token`, `client_id` or `client_secret` in the query is
-  absent (a query Rack refuses still answers 400).
+- A scalar parameter sent more than once to `/oauth/token`, `/oauth/revoke` or the body of `/oauth/introspect` answers
+  400 `invalid_request` (RFC 6749 §3.2, AUTH-3), where Doorkeeper reads one of them. Accepted, 2026-11-18.
+- A scope string and `redirect_uris` are also split at non-ASCII white space (and scopes at a literal `+`), where
+  Doorkeeper splits at ASCII white space only and finds an unknown scope or invalid URI. Accepted, 2026-11-18.
+- Every authorization shows the consent page and `force_login` is not read, so a code needs the user's consent, where
+  Mastodon skips the page for a confidential client holding the user's token and for its web app
+  (`oauth/authorizations_controller.rb:20-22`). Accepted, 2026-11-29.
+- `prompt` is not read, `prompt_values_supported` is empty and `registrations.oauth` is false: nobody signs up through
+  an app (MD-1), and Cloudflare Access, not Kopje, signs the user in. Mastodon 5.0 offers sign-out for `login` and
+  registration for `create` (`oauth/authorizations_controller.rb:38-61`). Accepted, 2026-11-29.
+- Every authorization answer goes in the query, whatever `response_mode`, as Mastodon's consent form answers;
+  `response_modes_supported` lists `query` only (Mastodon's all three), and an unknown mode answers
+  `unsupported_response_mode`.
+- `lang` has no effect: the consent page is English only, as Kopje's UI is for now, and is reopened when the UI is
+  translated.
+- A token is read from the `Authorization` header only, and introspection reads the body only.
 - `token/info` `resource_owner_id` is the account id, a string (Mastodon: the integer user id).
 - A suspended account's token is invalid at `token/info` and inactive at introspection; Mastodon shows it.
-- Introspection ignores `token_type_hint`: Kopje has no refresh tokens, and every token is looked up as an access
-  token. Doorkeeper with `token_type_hint=refresh_token` looks up refresh tokens and answers an access token inactive.
-- Introspection with a bearer token: a revoked target of the same client answers 401 `invalid_token`, because Kopje
-  deletes a revoked token at once. Mastodon answers `active: false` until its daily `Vacuum::AccessTokensVacuum` deletes
-  the row, then the same 401 (`vacuum/access_tokens_vacuum.rb:11-14`, `config/sidekiq.yml:31-34`; Doorkeeper 5.9.9
-  `lib/doorkeeper/config.rb:450-459`, whose default introspection rule refuses a bearer caller once the target is
-  gone). A row the Store no longer holds is no credential, and a revoked token is deleted at once (AUTH-1 in
-  [threat-model.md](threat-model.md)). A suspended or stale-epoch caller is refused with `invalid_token`, and an
-  authorization code presented as the caller is `invalid_token` where Doorkeeper finds no caller (400). `invalid_client`
-  carries Kopje's Basic challenge and text, as at `/oauth/token` (below).
-- A failed client authentication at `/oauth/token` answers 401 `invalid_client` in both. Kopje's text is its own and its
-  challenge `WWW-Authenticate: Basic` (RFC 6749 §5.2); Doorkeeper's text is its locale's and its challenge `Bearer`
-  (`config/locales/doorkeeper.en.yml:85`; Doorkeeper 5.9.9 `lib/doorkeeper/oauth/error_response.rb:51-57,71-77,97-99`).
-  Accepted, 2026-11-29.
-- `/oauth/revoke` follows RFC 7009: a failed client authentication answers 401 `invalid_client`, a token of another
-  client 200 `{}` without revoking it, and a missing `token` 400 `invalid_request`. Doorkeeper answers the first two 403
-  `unauthorized_client` and the third 200 `{}` (Doorkeeper 5.9.9
-  `app/controllers/doorkeeper/tokens_controller.rb:5,18-33,67-77,100-110`). Accepted, 2026-11-29.
+- Introspection ignores `token_type_hint`, since Kopje has no refresh tokens.
+- Introspection by a bearer token answers 401 `invalid_token` for a revoked target, which Kopje deletes at once
+  (AUTH-1), where Mastodon answers `active: false` until its daily vacuum (`vacuum/access_tokens_vacuum.rb:11-14`); an
+  authorization code as the caller is `invalid_token` too, where Doorkeeper answers 400.
+- A failed client authentication answers 401 `invalid_client` with Kopje's text and `WWW-Authenticate: Basic` (RFC 6749
+  §5.2), where Doorkeeper sends its locale's text and `Bearer`. Accepted, 2026-11-29.
+- `/oauth/revoke` follows RFC 7009: 401 for a failed client authentication, 200 `{}` for another client's token, 400 for
+  a missing `token`, where Doorkeeper 5.9.9 answers 403, 403 and 200 (`tokens_controller.rb:18-33`). Accepted,
+  2026-11-29.
 
 ### Expired and revoked tokens on routes that need none
 
 (`GET /api/v1/donation_campaigns`, `POST /api/v1/accounts/:account_id/email_subscriptions`; MD-3; AUTH-1 and AUTH-2 in
 [threat-model.md](threat-model.md))
 
-- A token past its expiry, revoked or of an earlier credential epoch is answered as no token while its owner is
-  available: donation campaigns answers 422 and e-mail subscriptions its 404. Mastodon reads these two routes' token
-  only through `Api::BaseController#current_user`, which takes the owner of the token row Doorkeeper finds by its
-  value, expired or revoked, since neither controller checks the token (`doorkeeper_authorize!`). There, such a token
-  of an available owner gets donation campaigns' 204. In Kopje such a token is no credential on any route: the Store
-  refuses an expired one inside the operation and deletes a revoked one. The visible difference is only the status
-  code of a feature-off answer. Accepted, 2026-11-15.
-- A suspended owner's token answers 403 `Your login is currently disabled` while the Store holds its row, expired or of
-  an earlier epoch alike, as Mastodon's `require_not_suspended!` answers before Doorkeeper's checks, on every API route
-  but `GET /api/v1/instance`, `/api/v2/instance`, `/api/v1/instance/rules`, `/api/v1/instance/peers` and
-  `/api/v1/instance/extended_description`, which read no token, as Mastodon's controllers there read a user only in
-  limited federation mode, which Kopje does not have (AUTH-2). A row the Store no longer holds is no credential: it
-  reads as no token where a route needs none, and as an invalid token (401) where one is needed. A revoked token is
-  deleted at once, an expired one by the cron's sweep, and a suspension's tokens job deletes the account's tokens
-  shortly after the suspension, so the 403 lasts until then and the tokens stay no credential after an unsuspension.
-  Mastodon revokes nothing on a suspension and finds revoked and expired rows until its daily
-  `Vacuum::AccessTokensVacuum`, so it answers 403 for the whole suspension. Accepted, 2026-11-15.
-- `POST /api/v1/apps` with a suspended owner's token, expired or not, answers 403 where the registration limiter would
-  answer 429: Kopje judges the token's owner on every answer of an anonymous route (AUTH-2), the limiter's included,
-  while Mastodon 4.7.5's Rack::Attack throttles before the controller's `require_not_suspended!`. A request there with
-  any other Bearer token, an unknown one included, costs one Store call (`checkNotSuspended`) even when the limiter
-  refuses it. Accepted, 2026-11-15.
+- An expired, revoked or old-epoch token of an available owner is answered as no token (donation campaigns' 422, e-mail
+  subscriptions' 404), where Mastodon takes its owner through `Api::BaseController#current_user` and answers 204: such a
+  token is no credential on any route (AUTH-1). Accepted, 2026-11-15.
+- A suspended owner's token answers 403 while its row exists, as Mastodon's `require_not_suspended!` does, except on the
+  instance reads that read no token (AUTH-2). Kopje deletes the tokens shortly after the suspension, so the 403 ends
+  then, where Mastodon's lasts the whole suspension. Accepted, 2026-11-15.
+- `POST /api/v1/apps` with a suspended owner's token answers 403 where the registration limiter would answer 429, as
+  Kopje judges the owner on every anonymous route (AUTH-2) and Mastodon's Rack::Attack throttles first. Accepted,
+  2026-11-15.
 
 ### Remote interaction
 
 (`/authorize_interaction`, the subscribe template and the FEP-3b86 `Object` intent of WebFinger)
 
-- Mastodon signs a signed-out browser in on the GET, then resolves `uri` on the GET and redirects to its web client's
-  page for the account or status. Kopje's GET fetches nothing: it shows a form prefilled with `uri` (or `acct`), and
-  the look-up is a POST, which sends a signed-out browser to sign in and back to the form. What it finds is shown on
-  the page with a Follow button (for a status, its author's), and replies, favourites and boosts stay in clients.
-- A status is shown only when an anonymous viewer may see it, since the page shows nothing the instance actor's own
-  access fetched (`src/domain/interaction.ts`). Mastodon also resolves the URL with no viewer, so a private or direct
-  status is not found there either, but then hides a public status whose author blocks the signed-in account or its
-  domain, which Kopje shows (`authorize_interactions_controller.rb:24-33`, `resolve_url_service.rb:9-11,29`,
-  `status_policy.rb:4-14`). Accepted, 2026-11-29.
-- A URL whose fetch resolves nothing shows the stored account it names after a server error or no answer, and never a
-  stored post, as Mastodon's `ResolveURLService` without a viewer (`authorize_interactions_controller.rb:33`).
-- `uri` is used only when it is an http(s) URL or an address, within 2,048 UTF-8 bytes either way and holding no
-  whitespace or control character (`interactionTarget` in `src/domain/web-session.ts`); anything else leaves the form
-  empty.
-- Following or opening a post from the viewer's own server (a profile's Follow, a status's "Open on your server"):
-  Mastodon's web client asks the named server, from the browser, for its WebFinger answer (by handle, by URL, or
-  `https://<server>` for a server name) and opens the FEP-3b86 intent of the action (`Follow`, `Announce`, `Like`;
-  `Object` for a reply or a vote), else `Object`, else the subscribe template, else `/authorize_interaction?uri={uri}`
-  (Mastodon 4.7.5). Kopje's pages work without script and fetch nothing: the dialog's form names the server to a
-  handoff page here, which links to `https://<server>/authorize_interaction?uri=<uri>` and shows the handle or URL to
-  paste into that server's search, for a server whose template is another path. The server is accepted only as a bounded
-  DNS name.
-- The status page's embed code is offered in a dialog with a copy button (Mastodon's web client: the post's menu,
-  "Embed"); the code is the oEmbed `html`, which Mastodon's web client offers too. Kopje's `html` has no logo `svg` and
-  reads "View on Kopje" where Mastodon's reads "View on Mastodon" (`oembed_serializer.rb:74-85`, `embedHtml` in
-  `src/mastodon/oembed.ts`): the embed names the software that serves it. Accepted, 2026-11-29.
+- Mastodon's GET signs the browser in, resolves `uri` and redirects to its web client. Kopje's GET fetches nothing and
+  shows a form; its POST looks the target up and shows it with a Follow button, and replies, favourites and boosts stay
+  in clients ([web-pages.md](web-pages.md)).
+- A status is shown only when an anonymous viewer may see it, as nothing the instance actor fetched is shown
+  (`src/domain/interaction.ts`); Mastodon also hides a public status whose author blocks the signed-in account
+  (`authorize_interactions_controller.rb:24-33`). Accepted, 2026-11-29.
+- `uri` is used only as an http(s) URL or an address of at most 2,048 bytes without whitespace or controls.
+- Following from the viewer's own server: Mastodon's web client asks that server's WebFinger from the browser for an
+  intent. Kopje's pages work without script ([web-pages.md](web-pages.md)), so a handoff page links to
+  `https://<server>/authorize_interaction?uri=<uri>` and shows the handle to paste.
+- The embed code reads "View on Kopje" without Mastodon's logo, where Mastodon's reads "View on Mastodon"
+  (`oembed_serializer.rb:74-85`): it names the software that serves it. Accepted, 2026-11-29.
 
 ### WebFinger
 
 (`/.well-known/webfinger`; Mastodon's `WebfingerResource` and `WebfingerSerializer`)
 
-- The instance actor answers for its URI (`/actor`) and for its handle, `acct:<domain>@<domain>`, whose username must
-  be the domain exactly, as Mastodon's `account_from_acct` matches its own instance actor. Its `preferredUsername` is
-  the domain, where Mastodon's is `mastodon.internal`, so its subject is `acct:<domain>@<domain>`. Account lookup,
-  search, mentions and the public pages never find it. Mastodon asks for the instance actor before any local account;
-  Kopje asks after, so a local account whose username is the domain (which conversion, import and configuration now
-  refuse, threat model ID-5) keeps that handle, and the instance actor of such an instance has no handle answer.
-- Every answer, a local account's and the instance actor's, has the `self` link, a `profile-page` link without a media
-  type (the instance actor's to `/about`, where Mastodon links `/about/more?instance_actor=true`, which redirects
-  there) and the subscribe template and FEP-3b86's `Object` intent, both to `/authorize_interaction`. There is no
-  `Create` intent (Mastodon's `/share?text={content}`): Kopje has no web compose page, and posting happens in clients.
-  The links come in Fedify's order, `self`, `profile-page`, the avatar, the subscribe template, `Object`; Mastodon's is
-  `profile-page`, `self`, subscribe, `Create`, `Object`, the avatar. RFC 7033 makes order a preference only among
-  links of one `rel`, and each answer has one link of each. Asked for a handle, its aliases are the actor id alone
-  (Mastodon adds a local account's profile URL); asked for a URI, its subject is that URI, where Mastodon's is always
-  the handle. It has no `Cache-Control` (Mastodon: public for 3 days, 3 minutes for a 400, 404 or 410).
-- A resource that is the domain itself (`https://<domain>`, with or without a trailing `/`, `http://` or no scheme) has
-  no answer (404, or 400 without a scheme); Mastodon answers its instance actor, and its web client, given only a
-  server name, asks for `https://<domain>` and on a 404 opens `https://<domain>/authorize_interaction?uri={uri}`, which
-  is Kopje's page.
+- The instance actor answers for `/actor` and `acct:<domain>@<domain>`, its `preferredUsername` the domain where
+  Mastodon's is `mastodon.internal`, and nothing else finds it. It is looked up after the local accounts, where Mastodon
+  looks it up first, so an old local account named as the domain (refused now, ID-5) keeps that handle and the instance
+  actor has none.
+- There is no `Create` intent (Mastodon's `/share`), since posting happens in clients ([web-pages.md](web-pages.md));
+  the instance actor's `profile-page` is `/about`. The aliases are the actor id alone, a URI query's subject is that URI
+  (Mastodon's: the handle), there is no `Cache-Control` (Mastodon: 3 days), and the links come in Fedify's order, which
+  RFC 7033 leaves free across `rel`s.
+- The domain itself as a resource has no answer (404, or 400 without a scheme), where Mastodon answers its instance
+  actor; Mastodon's web client then opens Kopje's `/authorize_interaction`.
 
 ### Profile directory
 
 (`GET /api/v1/directory`)
 
-- A page reads a window of `DIRECTORY_WINDOW` × (`offset` + `limit`) entries of the discoverable accounts that have
-  not moved, in its order, and lists those R12 shows the viewer from `offset`; Mastodon applies the viewer's exclusions
-  before `offset` and `limit`, so its pages are never short. When R12 hides more than half a window from the viewer
-  (accounts they block, mute or domain-block, accounts blocking them, unavailable accounts), the page comes back short
-  or empty. For example, newest first, four moved accounts, then four the viewer blocks, then e1 and e2: with
-  `order=new&limit=2` the signed-in viewer gets `[]` at offsets 0, 2 and 4, and `[e1, e2]` with `limit=4`, where
-  Mastodon answers `[e1, e2]` at offset 0 (`test/directory.test.ts`, "comes back empty where the viewer's blocks fill a
-  window"). Moved accounts are no entries, so they never shorten a page. Reason: RES-7's window bound, which keeps a
-  page's reads in proportion to `offset` + `limit` whatever the viewer hides. Accepted, 2026-11-29.
+- A page reads a window of `DIRECTORY_WINDOW` × (`offset` + `limit`) discoverable, unmoved accounts and lists those R12
+  shows the viewer, so a viewer hiding many can get a short or empty page, where Mastodon applies the exclusions before
+  paging. Reason: RES-7's window bound keeps a page's reads in proportion to `offset` + `limit`. Accepted, 2026-11-29.
 
 ### Search
 
 (`/api/v2/search`, `/api/v1/accounts/search`)
 
-- An `acct:user@domain` query is read as `user@domain` is: resolved with `resolve=true`, and an exact address that
-  lists a moved account (below) without it. Mastodon's `MENTION_RE` gate (`account_search_service.rb`,
-  `username_complete?`) does not take the `acct:` form.
-- A moved account is left out of the results unless the query is its exact address, as Mastodon's
-  `AccountSearchService#exact_match` keeps it; Kopje keeps it at its rank on whichever page that rank falls, where
-  Mastodon lists it first at offset 0 only. So with outranking matches (`bob@remote.example.other` with more followers,
-  for `q=bob@remote.example&limit=1`) Kopje lists moved `bob@remote.example` on a later page, once across the pages.
-  With `resolve=true`, the resolved account is first at offset 0 and the later pages are cut from the search's own
-  results, as Mastodon's are (`account_search_service.rb:199-231`), so a client advancing by the number received can
-  skip an account. For example, `q=alias@alternate.example&resolve=true&limit=1`, whose WebFinger names moved
-  `alias@canonical.example` (A), with unmoved B and C matching after it: offsets 0, 1 and 2 answer `[A]`, `[C]` and
-  `[]`, B never, as Mastodon v4.7.5 answers; while A was unmoved, they answered `[A]`, `[B]`, `[C]`. And a moved account
-  resolved by its own address, behind one outranking match, is answered at offset 0 (resolved) and again at offset 1
-  (its rank), where Mastodon answers it at offset 0 and nothing at offset 1 (`test/account-search-moved.test.ts`). The
-  skip is one of the exceptions to the continuation rule of [engineering.md](engineering.md) ("Queries"), beside the
-  directory window's short and empty pages (Profile directory, above). The exact address is what the shared address
-  parser reads (`user@domain`, `@user@domain`, `acct:user@domain`, its domain normalized, so a Unicode spelling finds
-  the punycode one); a query with a second `@` or a space is none. Resolution (`resolve=true`, a URL) answers a moved
-  account, as Mastodon's does. Reason: without `resolve=true`, one ranked sequence cut by `LIMIT` and `OFFSET` skips no
-  account. Accepted, 2026-11-29.
-- `resolve=true` starts no fetch when, as the search reaches its remote lookup, the instance does not accept writes
-  (a fetch already started runs on): the env's `MAINTENANCE` is not `off`, or
-  the Store refuses writes for a reason in `WRITE_REFUSALS` (`src/platform/store-errors.ts`: its readonly maintenance, a
-  dump's freeze, an unpublished import, an upgrade in progress or one held after a failed phase). The search answers
-  from local data, a local collection's URL looked up as usual (a mode that refuses reads answers 503 first).
-  Mastodon has no such state;
-  Kopje could not store what it fetched then, and a remote server would see a fetch for nothing. Accepted, 2026-11-29.
-- `/api/v2/search` finds a hashtag only in statuses the viewer may see among the newest 500 of each of the viewer's own
-  statuses, boosts, favourites and bookmarks and the newest 2,000 public originals the instance holds
-  (`HASHTAG_LIBRARY_LIMIT` and `HASHTAG_PUBLIC_WINDOW` in `src/domain/search.ts`), so a hashtag used only outside them
-  is not found, even by its exact name. Mastodon 4.7.5 searches its listable hashtags, with no such window
-  (`tag_search_service.rb:19-20`). The windows bound the search's reads (RES-7). Accepted, 2026-11-29.
-- On both searches a `q` longer than 500 UTF-16 code units answers 400 `Search query is too long (maximum is 500
-  characters)`, and an `offset` past 10,000 answers empty lists (on `/api/v2/search` only with a `type`, since the
-  offset counts only then); Mastodon 4.7.5 bounds neither (`api/v2/search_controller.rb`). The bounds keep a request's
-  input and work bounded (RES-1, RES-3, RES-7). Accepted, 2026-11-29.
-- With `resolve=true`, a URL lookup whose answer is empty whatever it finds (a `type` with an `offset` past 0, or a
-  `type` other than `accounts`, `statuses` and `collections`, `hashtags` included) fetches nothing; Mastodon 4.7.5
-  fetches and stores the resource first (`search_service.rb:19-20`). A remote server would see a fetch whose result no
-  answer shows. Accepted, 2026-11-16.
-- A `limit` or `offset` given as an array or a nested parameter (`limit[]=1`, `offset[a]=-1`) is not read: the search
-  answers as without it, or 400 when the other one is negative. Mastodon 4.7.5 answers 500 to both, as its pagination
-  check calls `to_i` on the array or hash. Accepted, 2026-11-17.
-- An account search finds the accounts whose display name and address hold each word of the query as a substring: the
-  query is normalized as stored names are (NFKC, lowercase, no variation selectors) and split at white space other than
-  U+0085 (`queryTerms` in `src/domain/search-text.ts`). Mastodon 4.7.5's PostgreSQL search (`Account::Search`,
-  `to_tsquery('simple')`) also splits at U+0085 and at the characters of emoji, and matches each word as the start of
-  a word, so a query that wraps a username in them (`alice😀`) finds that account there, and in Kopje finds only an
-  account whose display name holds the whole text. Splitting as Mastodon does inside Kopje's substring search would
-  change which accounts existing queries find and in what order, and so the pages of their results. Accepted,
+- An `acct:user@domain` query is read as `user@domain`; Mastodon's `MENTION_RE` gate does not take it
+  (`account_search_service.rb`).
+- A moved account is listed only for its exact address, as Mastodon's `exact_match`, but at its rank, where Mastodon
+  lists it first at offset 0 only. With `resolve=true` the resolved account leads offset 0 and later pages are cut from
+  the search's own results, as Mastodon's (`account_search_service.rb:199-231`), so a client paging by count can skip
+  one, an exception to [engineering.md](engineering.md) ("Queries"). Reason: without `resolve=true`, one ranked sequence
+  skips no account. Accepted, 2026-11-29.
+- `resolve=true` fetches nothing while the instance does not accept writes, answering from local data: Kopje could not
+  store what it fetched. Accepted, 2026-11-29.
+- Hashtags are found only within windows of the viewer's own activity and the instance's newest public originals
+  (`HASHTAG_LIBRARY_LIMIT`, `HASHTAG_PUBLIC_WINDOW`), even by exact name, where Mastodon 4.7.5 searches every listable
+  hashtag (`tag_search_service.rb:19-20`); the windows bound the reads (RES-7). Accepted, 2026-11-29.
+- A `q` over 500 UTF-16 code units answers 400 `Search query is too long (maximum is 500 characters)`, and an `offset`
+  past 10,000 empty lists; Mastodon bounds neither. The bounds keep a request's work bounded (RES-1, RES-3, RES-7).
+  Accepted, 2026-11-29.
+- A URL lookup whose answer would be empty anyway (an `offset` past 0, a `type` it cannot answer) fetches nothing, where
+  Mastodon 4.7.5 fetches and stores first (`search_service.rb:19-20`). Accepted, 2026-11-16.
+- A `limit` or `offset` given as an array or nested is not read, where Mastodon 4.7.5 answers 500. Accepted, 2026-11-17.
+- A `q` given as an array or nested answers 400 `Missing parameter q`, where Mastodon 4.7.5 answers 500. Accepted,
   2026-11-18.
-- `/api/v2/search` finds no hashtag for a `q` that a hashtag's name normalizes to nothing (U+FEFF, an emoji). Mastodon
-  4.7.5 without Elasticsearch finds every listable hashtag, up to `limit`: `Tag.matches_name` searches the names that
-  start with the normalized term, and an empty term starts every name. A query of characters no hashtag can hold names
-  no hashtag. `test/param-blank.test.ts` ("finds no hashtag for a q a hashtag's name normalizes to nothing").
+- An account search matches each word of the normalized query as a substring, split at white space but U+0085
+  (`src/domain/search-text.ts`), where Mastodon's PostgreSQL search matches word starts split also at emoji; matching
+  Mastodon's split would change which accounts existing queries find. Accepted, 2026-11-18.
+- A `q` that normalizes to no hashtag name finds no hashtag, where Mastodon 4.7.5 finds every listable one. Accepted,
+  2026-11-18.
+- An absent or blank `q` at `/api/v2/search` answers 400 `Missing parameter q`, Mastodon's text being
+  `param is missing or the value is empty or invalid: q`. Accepted, 2026-11-18.
+- An empty `account_id=` is absent; Mastodon answers 404 with Elasticsearch and searches no statuses without it.
   Accepted, 2026-11-18.
-- `/api/v2/search` refuses an absent or blank `q` with 400 `Missing parameter q`; Mastodon's `params.require(:q)`
-  answers `param is missing or the value is empty or invalid: q`. Accepted, 2026-11-18.
-- A `q` sent as an array or a nested parameter (`q[]=a`, `q[a]=b`) answers 400 `Missing parameter q` on both searches,
-  where an absent one finds no account at `/api/v1/accounts/search`, as in Mastodon. Mastodon 4.7.5 answers 500 to
-  it, as its search services strip it (`AccountSearchService#call`, `SearchService#call`), but for an empty array at
-  `/api/v2/search`, which `params.require(:q)` refuses with 400. `test/param-blank.test.ts` ("answers the account
-  search nothing for a q absent or blank once stripped, without searching"). Accepted, 2026-11-18.
-- `/api/v2/search` reads `account_id=` (empty) as absent. Mastodon with Elasticsearch looks the empty id up
-  (`StatusesSearchService#convert_deprecated_options!`, `Account.find`) and answers 404; without it, it searches no
-  statuses. Accepted, 2026-11-18.
-- A URL that answers with an HTML page or another type is followed to the ActivityPub document its `Link` header or
-  `<link rel="alternate">` names, as Mastodon 4.7.5's `FetchResourceService` follows it, with these differences
-  (`src/federation/resolve.ts`):
-  - Several `Link` header fields reach Kopje joined into one value, so an alternate in a later field can be taken
-    where Mastodon reads the first field only; a value past 8,192 characters or 64 links is not read (the page's
-    alternate is then tried).
-  - No page alternate is taken at or after a `<noscript>`, `<select>`, `<template>`, `<table>`, `<svg>` or `<math>`
-    start tag or a `<link>` whose `rel` is past 2,048 characters decoded or 8,192 as written, nor on a page holding
-    `<frameset>` bytes or one the scanner fails on: there workerd's HTMLRewriter cannot place a `<link>` as Mastodon's
-    Nokogiri HTML5 tree does (in presence or in order), so Kopje resolves nothing where Mastodon may resolve, never
-    another document. An href past 2,048 characters decoded or 8,192 as written resolves nothing too, however short its
-    character references decode (Mastodon decodes any length).
-  - The page and both alternates are charged to the request's 8 fetches and 2 MiB of fetched bytes, as are the
-    actor's fetch and the WebFinger answers that confirm its handle after them, so a page alternate after a large
-    header alternate, or a confirmation after them, can be refused for that budget, and a new actor whose
-    confirmation is refused so is not stored; Mastodon has no request-wide budget.
-  - A failure Kopje adds to Mastodon's on a header alternate (the domain policy, which Mastodon applies only after
-    fetching, or a document past the JSON bounds) ends the resolution with nothing instead of trying the page.
-  - The first request keeps the document fetch's redirect rule (same origin, at most 5), where Mastodon follows 3 hops
-    to any origin; the alternates follow none, as Mastodon's.
-- With `resolve=true`, a URL whose fetches resolve nothing is answered from stored data as Mastodon 4.7.5's
-  `ResolveURLService#process_url_from_db` answers it: the stored account whose uri it is after a 500, 502, 503, 504 or
-  no answer to the last of them; the stored post whose uri it is, or, for an address `/@user/id`, whose uri is
-  `/users/user/statuses/id` on the same host and whose url it is, after a 401, 403 or 404; nothing otherwise, and
-  nothing stored is removed. A fetch Kopje refuses before it is sent (the domain policy, the request's fetches or
-  deadline, a redirect to another origin or past 5) counts as no answer and keeps the earlier answer, as Mastodon
-  counts a connection error; an answer whose body the request's bytes cut counts as its status, as Mastodon records
-  the status before it reads the body within its limit. A boost is never answered, here or for a status page URL of
-  this instance (Mastodon's lookup by uri may find one by its `Announce` id, and its status page route by its id).
-- With `resolve=true`, a URL of this instance is read on Kopje's routes as Mastodon 4.7.5's router reads its own, with
-  three differences. `/@user@<this domain>` finds the local account, as Kopje's profile page serves that spelling,
-  where Mastodon routes it to its web app and finds no account (`Account.find_remote` with its own domain,
-  `resolve_url_service.rb:116`). A status id in the URL is matched as written (an API id or a legacy id), where
-  Mastodon casts it as Rails casts an integer, so `0123` or `123-x` finds status 123. A URL that RFC 3986 does not
-  admit (a space, `|`, `\`, a character outside ASCII, a `%` without two hex digits) finds nothing, where Mastodon's
-  search answers 404: its router cannot parse the URL and raises `ActionController::RoutingError`.
-- With `resolve=true`, a query that begins `http://` or `https://` in any letter case is read as a URL. Mastodon's
-  `SearchService#url_query?` (`search_service.rb:70-72`) takes the scheme in lower case only, so it answers
-  `HTTPS://kopje.example/collections/500000000000000001` with a text search, which can match accounts or statuses by
-  their text, where Kopje resolves the URL, and answers empty lists when it finds nothing or names an object of a type
-  the request did not ask for (`type`). For a query in lower case both servers take the URL and answer empty lists on a
-  miss or a type mismatch. Reason: a client that pastes a URL wants what it names, and text matches on a URL string are
-  not that. Accepted, 2026-12-01.
-- With `resolve=true`, `https:///kopje.example/collections/500000000000000001` and
-  `https://\kopje.example\collections\500000000000000001` are read as URL parsing (WHATWG) reads them, as
-  `https://kopje.example/collections/500000000000000001`, and resolve to what that URL names. Mastodon's Addressable
-  gives the first an empty host and refuses the second, so its local check fails and its fetch gets no answer; it then
-  answers from stored data as `ResolveURLService#process_url_from_db` does (`resolve_url_service.rb:38-62`): a stored
-  account whose uri is that exact string, or else nothing, as a status is looked up only after a 401, 403 or 404.
-  Reason: Kopje reads every URL with the one parser that also reads request URLs. A spelling without `//`
-  (`https:kopje.example/…`) is not a URL query on either server. Accepted, 2026-12-01.
+- A URL that answers HTML is followed to the document its `Link` header or `<link rel="alternate">` names, as Mastodon's
+  `FetchResourceService` does, but Kopje joins `Link` fields, takes no page alternate where HTMLRewriter cannot place a
+  `<link>` as Nokogiri does (resolving nothing, never another document), shares the request's fetch budget, and follows
+  at most 5 same-origin redirects (Mastodon: 3, any origin) (`src/federation/resolve.ts`).
+- A URL that resolves nothing is answered from stored data as Mastodon's `process_url_from_db`, a fetch Kopje refuses
+  counting as no answer; a boost is never answered.
+- A URL of this instance is read as Mastodon's router reads its own, but `/@user@<this domain>` finds the local account,
+  a status id is matched as written (Mastodon casts `0123` to 123), and a URL RFC 3986 does not admit finds nothing
+  (Mastodon: 404).
+- A query beginning `http://` or `https://` in any case is a URL, where Mastodon's `url_query?` takes lower case only
+  (`search_service.rb:70-72`). Reason: a pasted URL wants what it names. Accepted, 2026-12-01.
+- `https:///…` and `https://\…` are read as WHATWG URL parsing reads them, where Mastodon's Addressable fails
+  (`resolve_url_service.rb:38-62`). Reason: one parser reads every URL. Accepted, 2026-12-01.
 
 ### Polls
 
 (`GET /api/v1/polls/:id`)
 
-- A signed-in read of a remote poll refreshes it from its post's document, applied as its author's `Update`, when
-  Mastodon 4.7.5's `Poll#possibly_stale?` holds (no `Update` applied since its end, and the last one applied more than
-  a minute ago). An attempt is reserved before its fetch, so a poll is fetched at most once a minute however many users
-  read it, and after an attempt of any outcome the next waits more than a minute too; Mastodon tries again at every
-  read until one applies. A refresh whose poll was written after its attempt began (a vote, another `Update`) applies
-  nothing.
-- A refresh that fails answers the poll as stored, where Mastodon answers 503 after a connection error or timeout.
-- A public or unlisted post's document is fetched as the instance actor, another's as the reader, where Mastodon signs
-  every refresh as the reader: the refresh of a poll anyone may see then tells its server nothing about who read it,
-  as search's fetches do, while a private, direct or limited post is reached only with the reader's access, which its
-  server already knows. When the fetch is refused (by the remote server, or by Kopje's domain policy), nothing is
-  refreshed, the poll is answered as stored, and the next refresh waits a minute; the other signer is not tried.
-- Nothing is fetched while the instance does not accept writes.
+- A remote poll is refreshed when Mastodon's `Poll#possibly_stale?` holds, but at most once a minute whatever the
+  outcome, and a failed refresh answers the poll as stored (Mastodon: 503); nothing is fetched while the instance does
+  not accept writes.
+- A public or unlisted post is fetched as the instance actor, telling its server nothing about the reader, and another
+  as the reader, where Mastodon always signs as the reader; a refused fetch is not retried with the other signer.
 
 ### Hashtags
 
 (the `Tag` entity)
 
-- A hashtag's name is Mastodon's `HashtagNormalizer#normalize` applied twice (`normalizeTag`), so that normalizing a
-  name gives it back. One pass (`normalizeOnce`) is NFKC; each code point lowercased on its own (Ruby's
-  `String#downcase`, with no final-sigma rule); each letter in Mastodon's `ASCIIFolding` table replaced by its ASCII
-  letter (a fixed table, not every diacritic: Japanese dakuten stay); and every character
-  `Tag::HASHTAG_INVALID_CHARS_RE` matches dropped, keeping only Alphabetic characters, decimal digits, Thai U+0E47 to
-  U+0E4E and the separators `_`, U+00B7, U+30FB and U+200C, so `#` and its fullwidth and small forms go. A name with
-  nothing left is no hashtag. The single pass is not a fixed point where a character it drops, or marks it reorders,
-  leave two characters that compose: U+1100 U+0301 U+1161 gives U+1100 U+1161, a tag apart from U+AC00 in Mastodon, and
-  Kopje names both U+AC00. Every spelling of a tag, the single pass's included, reaches that one name in a status, a
-  follow, a featured hashtag, a timeline, a page and a search, and a received post is filed under it whatever its
-  `Hashtag`'s `href` names. Migration 0087 renamed and merged the names stored before it without sending an activity, so
-  a Mastodon follower of an account whose two featured hashtags it merged may keep both.
-- A post's hashtags are found as Mastodon 4.7.5's `Tag::HASHTAG_RE` finds them, over the whole text: `#` or `＃` at
-  the text's start or after whitespace (`src/domain/status-text.ts`). Mastodon then drops an `http` or `https` ending
-  from a hashtag followed by `://` (`Extractor#extract_hashtags_with_indices`), which Kopje keeps:
-  `#taghttps://example.com` is the hashtag `taghttps`, where Mastodon's is `tag`.
-- `history` is counted again on every read from the stored statuses: public originals, by the UTC day of their
-  publication (Mastodon counts a status on the day it receives it), with `accounts` exact (Mastodon's is a HyperLogLog
-  estimate). A deleted status and the statuses of an unavailable author leave the counts (Mastodon never decrements
-  them, and leaves out silenced accounts; Kopje has no silencing); an edit counts under its current hashtags (Mastodon
-  counts a status at posting only); there is no `usable` flag, so every hashtag is counted. The counts are the same
-  for every viewer, whatever they block or mute.
-- `GET /api/v1/tags/:id` and the writes on one hashtag count every public status of the 7 days. The lists count at
-  most the hashtag's newest public entries of the 7 days, taken before the rule above: 20 in v2 search hashtags,
-  `followed_tags` and `featured_tags/suggestions`, 200 in the trends lists (MD-5). Newer public boosts and statuses of
-  unavailable authors take those places, so a list can count fewer than the single hashtag does. The cap bounds a
-  list's reads, as a page holds up to 200 hashtags (RES-7); [threat-model.md](threat-model.md), "Accepted risks",
-  holds the risk and when to revisit it. Accepted, 2026-11-29.
-- `featured_tags/suggestions` reads the newest 1,000 of the account's statuses of the last year, as Mastodon 4.7.5
-  does, but a deleted status whose removal is still pending keeps its place among them and counts no hashtag, so it
-  can read fewer than the newest 1,000 statuses Mastodon reads, which leave deleted ones out. The year starts at the
-  request's millisecond; Mastodon's at a random millisecond of that second.
-- A hashtag name, normalized, is at most 256 code points and 1,024 UTF-8 bytes to be followed or featured (and a
-  featured hashtag's spelling too), the bound a status's hashtags are read by; past it the write answers 422 `Name is
-  too long (maximum is 256 characters)`, even for a name the account already holds (an import's), and a remote
-  account's featured hashtag past it is not learned. Mastodon validates only the name's format (`Tag`'s
-  `HASHTAG_NAME_RE`). Every hashtag list (followed, suggestions, featured, the actor's `featuredTags`, trends) leaves
-  out a stored name past the bound, with a NUL, or whose bytes are not well-formed UTF-8; a page of followed hashtags
-  still pages by the follows it read. v2 search leaves out only names past the bound, before its page, and shows a
-  malformed name decoded (U+FFFD for a stray byte), identified by its stored bytes, so it pages by offset with no
-  repeat or gap.
-- A `Tag` entity's `name` is the normalized name. Mastodon 4.7.5's is the hashtag's `display_name`, the spelling it
-  first stored or an admin set (`CamelCase` kept; `tag_serializer.rb:19-21`, `tag.rb:80-82`). A status's `tags[].name`
-  is the normalized name in both (`ShallowTagSerializer`). Kopje keeps no table of hashtags, so it has no stored
-  spelling to show. Accepted, 2026-11-29.
-- An account follows at most 100 hashtags (`MAX_FOLLOWED_TAGS` in `src/domain/tags.ts`); one more answers 422
-  `Validation failed: You have reached the maximum number of followed hashtags`. Mastodon 4.7.5 bounds only the rate
-  of follows (`TagFollow`'s `rate_limit`, `tag_follow.rb:23`). Home reads a window of each followed hashtag's public
-  statuses on every page, which the cap bounds (RES-7, VIS-20). Accepted, 2026-11-29.
+- A name is Mastodon's `HashtagNormalizer#normalize` applied twice (`normalizeTag`), so normalizing gives it back, where
+  a single pass can leave two characters that compose (U+1100 U+0301 U+1161 is a tag apart from U+AC00 in Mastodon). A
+  received post is filed under it whatever its `href`. Migration 0087 merged older names without sending an activity, so
+  a Mastodon follower may keep both of two merged featured hashtags.
+- Kopje keeps the `http` or `https` ending Mastodon drops from a hashtag before `://`: `#taghttps://example.com` is
+  `taghttps`, Mastodon's `tag`.
+- `history` is counted on read: public originals by publication day, exact `accounts`, without deleted statuses or
+  unavailable authors, edits under their current hashtags; Mastodon counts on receipt, by HyperLogLog, never
+  decrementing.
+- A list counts at most the newest 20 public entries of a hashtag's 7 days (200 in trends, MD-5), where one hashtag's
+  read counts every one; the cap bounds a list's reads (RES-7, its accepted risk). Accepted, 2026-11-29.
+- `featured_tags/suggestions` reads the newest 1,000 statuses of the year as Mastodon 4.7.5 does, but a status pending
+  removal keeps its place.
+- A name past 256 code points or 1,024 UTF-8 bytes cannot be followed or featured (422
+  `Name is too long (maximum is 256 characters)`) and is not learned from a remote account, where Mastodon checks only
+  its format; lists omit stored names past the bound or malformed.
+- A `Tag`'s `name` is the normalized name, where Mastodon 4.7.5's is the stored `display_name`
+  (`tag_serializer.rb:19-21`): Kopje keeps no table of hashtags. Accepted, 2026-11-29.
+- An account follows at most `MAX_FOLLOWED_TAGS` (100) hashtags (422
+  `Validation failed: You have reached the maximum number of followed hashtags`), where Mastodon 4.7.5 bounds the rate
+  only (`tag_follow.rb:23`); home reads each followed hashtag on every page (RES-7, VIS-20). Accepted, 2026-11-29.
 
 ### Admin account actions
 
 (`POST /api/v1/admin/accounts/:account_id/action`)
 
-- No email is sent: Kopje has no mailer. `send_email_notification` decides only whether a local target is warned (a
-  `moderation_warning` notification), read as Rails casts it: absent is true; empty, JSON `null` and `0`, `f`, `F`,
-  `false`, `FALSE`, `off`, `OFF` are false; anything else (`False` and `Off` included) is true.
-- `text` is at most 10,000 UTF-8 bytes with no NUL (422 `Validation failed: Text must be at most 10,000 UTF-8 bytes
-  with no NUL`, before any write); Mastodon has no bound, and a NUL is its 500.
-- Kopje has no warning presets, so any non-blank `warning_preset_id` answers 404 `Record not found` with no effect, as
-  an unknown one does in Mastodon.
-- Whether the target is notified is judged in the action's own transaction; Mastodon judges it when its
-  `LocalNotificationWorker` runs. A target suspended between the action and that worker gets no notification in
-  Mastodon, while Kopje's is hidden only while the suspension lasts; a target suspended at the action and unsuspended
-  before that worker runs is notified in Mastodon, never in Kopje.
-- A warning's `appeal` is always `null`: there are no disputes, through which Mastodon files appeals.
-- Kopje serves no `/disputes/strikes/:id` page, which Mastodon 4.7.5's web client links from a `moderation_warning`
-  notification (`moderation_warning.tsx:76`); the warning's text is in the notification itself. Without disputes there
-  is nothing to appeal on such a page. Accepted, 2026-11-29.
-- `type` `disable`, `sensitive` and `silence` answer 422 `Validation failed: Type is not included in the list`, as a
-  type outside the list does, where Mastodon performs them (`admin/account_action.rb:4-10,57-68`). Kopje has none of
-  the three, and refusing is safer than accepting an action without effect. Accepted, 2026-11-14.
-- A warning's `status_ids` is `null` when the named report's stored `status_ids` are not a list of at most 100 18-digit
-  ids (only a restored report can hold that); the action still succeeds.
-- Mastodon keeps a strike for `suspend`, for a remote target and with the notification off; Kopje keeps none of them.
-  Mastodon's API never shows the last two, and a suspension's only when the target is unsuspended before
-  `LocalNotificationWorker` runs.
+- No email is sent: Kopje has no mailer. `send_email_notification`, cast as Rails casts it, decides only the
+  `moderation_warning` notification.
+- `text` is at most 10,000 UTF-8 bytes without NUL (422); Mastodon has no bound, and a NUL is its 500.
+- Kopje has no warning presets, so any `warning_preset_id` answers 404, as an unknown one does in Mastodon.
+- Whether the target is notified is judged in the action's transaction, where Mastodon judges it later in
+  `LocalNotificationWorker`, so a target suspended in between is notified in Kopje, hidden while suspended, and not in
+  Mastodon.
+- A warning's `appeal` is always `null`: appeals are not built, reopened when an operator needs them.
+- There is no `/disputes/strikes/:id` page, which Mastodon 4.7.5's web client links from the warning
+  (`moderation_warning.tsx:76`): without appeals there is nothing to do there, and the notification holds the text.
+  Accepted, 2026-11-29.
+- `type` `disable`, `sensitive` and `silence` answer 422, where Mastodon performs them (`admin/account_action.rb:4-10`):
+  Kopje has none of the three, and refusing is safer than accepting an action without effect. Accepted, 2026-11-14.
+- A warning's `status_ids` is `null` when a restored report's stored ids are malformed; the action succeeds.
+- Strikes are not built with appeals, where Mastodon keeps one for `suspend`, a remote target and a silent warning.
 
 ### Remote suspension and instance domain blocks
 
 (`POST /api/v1/admin/accounts/:account_id/action` and `/unsuspend` for a remote account, `/api/v1/admin/domain_blocks`;
 R38 in [visibility.md](visibility.md))
 
-- A `suspend` block deletes no content of the accounts it covers: they are unavailable while it lasts, and their
-  statuses and profiles show again once it is lifted. Mastodon's `BlockDomainService#suspend_accounts!` runs
-  `DeleteAccountService`, which keeps only the statuses its unresolved reports name, discarded in Mastodon 4.7.5
-  (`deleted_at` set, for its moderators alone; `block_domain_service.rb:44-49`). The rows are kept so that the block
-  stays reversible: the files cached of the accounts it covers are deleted as the cron's validity walk reaches them
-  (`slotEligibleSql` in `src/domain/remote-media.ts`), their texts and profiles stay hidden, and a status whose
-  origin's `Delete` never arrived shows again once the block is lifted. Accepted, 2026-11-14.
-- A suspended account, local or remote, is not purged after 30 days: it stays stored and unavailable until it is
-  unsuspended. Mastodon 4.7.5's suspension records a deletion request, and its scheduler queues the deletion of the
-  account's data once the request is 30 days old (`account/suspensions.rb:36-41`, `account_deletion_request.rb:13`,
-  `scheduler/suspended_user_cleanup_scheduler.rb:21-36`), or sooner through `DELETE /api/v1/admin/accounts/:id`, which
-  Kopje withholds (MD-2). Accepted, 2026-11-14.
-- A child `noop` block exempts the accounts of its subdomains from a parent's `suspend`; Mastodon suspends
-  `Account.by_domain_and_subdomains` of the suspending block.
-- Severing writes no `severed_relationships` notification, neither for an instance domain block nor for a user's own
-  domain block, so the members lose their follows with the domain unnotified. Mastodon 4.7.5 writes one for each
-  (`block_domain_service.rb:52-64`, `after_block_domain_from_account_service.rb:60-65`). Kopje stores no severance
-  events, and at this scale the admin who blocks a domain can tell the members. Accepted, 2026-11-14.
-- Severity `silence` is refused with 422 on create (after the answer for a conflicting existing block, as Mastodon
-  answers that first) and on update (after the 404 for an unknown id): Kopje has no silencing, and refusing is safer
-  than accepting a block without effect. `silence` is Mastodon's default severity (`domain_block.rb:14,24`), so a create
-  that sends no `severity` is refused too. Accepted, 2026-11-14.
-- A new block's domain of more than 8 labels (`MAX_BLOCK_LABELS`; an update keeps the domain) and a comment longer than
-  1,000 characters (`MAX_BLOCK_COMMENT`) answer 422 (a comment after the answer for a conflicting block on create, and
-  after the 404 for an unknown id on update), which bound the live rule's suffix walk and a page of blocks;
-  Mastodon 4.7.5 bounds only a domain's length and labels (`domain_validator.rb:4-7,29`) and no comment
-  ([visibility.md](visibility.md), "Instance domain blocks"). Accepted, 2026-11-29.
-- A host is ruled and claimed without every trailing dot: the block of `blocked.example` covers an actor, an inbox or a
-  fetch on `blocked.example..`, and an actor whose id is there claims `<username>@blocked.example`, stored once
-  WebFinger confirms it (`hostDomain` in `src/platform/domain-name.ts`, `uriHostSql` in `src/domain/audience.ts`; R38 in
-  [visibility.md](visibility.md), "Instance domain blocks"). The id, its inboxes and every other stored URL keep their
-  dots. Mastodon 4.7.5 reads such a host through Addressable 2.9.2's `normalized_host` (`tag_manager.rb:17-23`,
-  `process_account_service.rb:143`), which drops a single trailing dot and keeps two or more, so there an actor on
-  `blocked.example..` claims a handle on that domain of its own; its block of `blocked.example` still covers it, as
-  `DomainBlock.rule_for` matches the host's `domain_variants`, whose `split('.')` drops every trailing empty label
-  (`domain_block.rb:68-75`, `domain_normalizable.rb:21-24`). Kopje keeps one key for every check, in the Worker and in
-  SQL, and the handle on the domain without its dots. Accepted, 2026-11-17.
-- An individually suspended actor's `Update` of a status is ignored, so an edit it makes during the suspension stays
-  unapplied after it. Mastodon 4.7.5 admits a suspended actor's `Update` (`process_activity_service.rb:87-93`) and
-  applies it to a status it holds (`activity/update.rb:29-43`). Neither refreshes such an actor's profile while it stays
-  suspended: Mastodon updates its addresses and other protocol attributes and not its profile (Accounts, above;
-  `process_account_service.rb:213-217,222-233`), and Kopje only its inbox and shared inbox, from its fetched document
-  (`refreshRouting` in `src/domain/remote-actors.ts`), so its `Reject`s reach a current inbox. The suspension holds the
-  actor's content as it was ([visibility.md](visibility.md), R38). Accepted, 2026-11-29.
-- Unsuspension does not fetch the account again: it is one Store transaction, which fetches nothing
-  (`unsuspendRemote` in `src/domain/remote-suspension.ts`). Mastodon refetches the actor alone
-  (`unsuspend_account_service.rb:23-37`), to learn of a suspension or deletion at its origin; Kopje applies a
-  suspended actor's `Delete` of itself while it is suspended, so its deletion is not missed. Accepted, 2026-11-29.
-- Nothing but retractions is sent to an unavailable account (VIS-30's send-time check); a `Follow` of a local
-  account's, a local account's `Accept` of the account's follow, or a local account's `Reject` of the account's
-  request, that the check drops is held and sent once the account is available again (visibility.md, "Held
-  handshakes"). Mastodon's `ActivityPub::DeliveryWorker` has no such check and sends them during the suspension
-  (`RejectFollowService` queues its `Reject` through `DeliveryWorker`, `reject_follow_service.rb:15-17`, which checks
-  only the inbox's availability, `delivery_worker.rb:25-36`).
-- A local account holds at most 100 refused `Reject`s of requests (`HELD_REJECTS_PER_ACCOUNT`); past it, a further
-  `Reject` of a new pair to an unavailable requester is dropped, the owner's own included while the account is
-  saturated. Mastodon sends each one. The cap is set by storage and recheck load.
-- Unsuspending an individually suspended account that a `suspend` block covers converts its suspension to a domain
-  mark and keeps it unavailable, and an account held by a domain mark alone answers 403. Mastodon's admin unsuspend
-  clears the suspension directly, and `UnblockDomainService` lifts only suspensions whose timestamp equals the block's
-  `created_at`, so there an individual suspension with any other timestamp survives the unblock, as Kopje's
-  individual suspension does (`account` wins), and one with that timestamp does not.
+- A `suspend` block deletes no content, only cached files, so that it stays reversible: the accounts show again once it
+  is lifted. Mastodon deletes the accounts' data (`block_domain_service.rb:44-49`). Accepted, 2026-11-14.
+- A suspended account is never purged, where Mastodon 4.7.5 deletes it after 30 days (`account/suspensions.rb:36-41`) or
+  through `DELETE /api/v1/admin/accounts/:id` (MD-2). Accepted, 2026-11-14.
+- A child `noop` block exempts its subdomains from a parent's `suspend`, where Mastodon suspends the domain and all
+  subdomains.
+- Severing writes no `severed_relationships` notification, where Mastodon 4.7.5 writes one
+  (`block_domain_service.rb:52-64`): Kopje stores no severance events, and at this scale the admin can tell the members.
+  Accepted, 2026-11-14.
+- Severity `silence`, Mastodon's default (`domain_block.rb:14`), answers 422, after a conflicting block's or an unknown
+  id's answer as in Mastodon. Silencing is not built, reopened when an operator needs it; until then refusing is safer
+  than accepting a block without effect. Accepted, 2026-11-14.
+- A block's domain past `MAX_BLOCK_LABELS` labels or comment past `MAX_BLOCK_COMMENT` characters answers 422, bounding
+  the rule's suffix walk and a page of blocks, where Mastodon bounds only a domain (`domain_validator.rb:4-7`).
+  Accepted, 2026-11-29.
+- A host is ruled and claimed without its trailing dots, so an actor on `blocked.example..` claims a handle on
+  `blocked.example`, where Mastodon's Addressable drops one dot (`tag_manager.rb:17-23`); both blocks cover it, and
+  Kopje keeps one key for every check. Accepted, 2026-11-17.
+- A suspended actor's `Update` of a status is ignored, where Mastodon 4.7.5 applies it (`activity/update.rb:29-43`): the
+  suspension holds its content as it was (R38). Accepted, 2026-11-29.
+- Unsuspension refetches nothing, where Mastodon refetches the actor (`unsuspend_account_service.rb:23-37`): Kopje
+  applies a suspended actor's `Delete` of itself, so no deletion is missed. Accepted, 2026-11-29.
+- Only retractions reach an unavailable account (VIS-30); a `Follow`, `Accept` or `Reject` is held until it is available
+  ([visibility.md](visibility.md), "Held handshakes"), at most `HELD_REJECTS_PER_ACCOUNT` `Reject`s, a bound set by
+  storage and recheck load. Mastodon sends them (`delivery_worker.rb:25-36`).
+- Unsuspending an account a `suspend` block covers keeps it unavailable under the block, and one held by the block alone
+  answers 403; Mastodon clears the suspension.
 
 ### Notification fallbacks
 
 (`supported_types`, Mastodon 4.7.5's `NotificationFallbackConcern`)
 
-- The summary of an `admin.report`, a `moderation_warning` and a collection notification is `You're on an app that does
-  not support the most recent version of Mastodon. Visit <domain>.`, the link to the instance's front page. Mastodon's
-  link reads `Sign in to the Mastodon web app` (with `for full functionality` after it in the generic summary), and a
-  `moderation_warning`'s goes to the strike's dispute page; Kopje has neither a web app nor disputes. Accepted,
+- The summary of an `admin.report`, a `moderation_warning` and a collection notification links `Visit <domain>.` to the
+  instance's front page, where Mastodon links its web app and a strike's dispute page: Kopje has neither. Accepted,
   2026-11-15.
-- Only `admin.report`, `moderation_warning`, `added_to_collection` and `collection_update` carry one: Kopje writes no
-  other type outside Mastodon's baseline, and a restored row of another such type has none.
-- A `collection_update`'s title names the collection's owner by its mention link, as an `added_to_collection`'s does,
-  where Mastodon interpolates the account object (its default text). A Web Push of either collection type is titled
-  with its fallback sentence and the owner's display name, where Mastodon's title is a missing-translation text.
-  Accepted, 2026-11-16.
-- A title names an account within the presented bounds (RES-2): its username as `usernameSql` reads it, within 255
-  bytes, a remote reporter's domain within 253, and a remote account's link only when its stored url parses as http(s)
-  within `PROFILE_URL_LIMIT` once serialized, else `href=""`; Mastodon writes the stored values whole.
+- Only those four types carry one: Kopje writes no other type past Mastodon's baseline.
+- A `collection_update`'s title names the owner by its mention link, and a collection type's Web Push title is its
+  fallback sentence, where Mastodon's are a default text and a missing translation. Accepted, 2026-11-16.
+- A title names an account within the presented bounds (RES-2), where Mastodon writes the stored values whole.
 
 ### Web Push
 
 (`/api/v1/push/subscription` and the pushes sent; PUSH-1 and PUSH-2 in [threat-model.md](threat-model.md))
 
-- A push's title is Mastodon's English subject for its type (`TITLES` in `src/domain/push.ts`), but a
-  `moderation_warning`'s and a `quoted_update`'s is the account's name alone; Mastodon's are `You have received a
-  moderation warning` and `<name> edited a post you have quoted` (`notification_mailer` in `config/locales/en.yml`).
-- A subscription whose `endpoint`, `keys[p256dh]` or `keys[auth]` is absent or empty answers 400 `param is missing or
-  the value is empty or invalid: subscription`. Mastodon answers that only to a `subscription` absent or holding none
-  of its fields; it answers 500 to one without `keys` (an `endpoint` alone: `subscriptions_controller.rb:54` reads
-  `auth` of the missing `keys`), and 422 `… can't be blank` to one with `keys` that lacks a value, as Kopje does for a
-  value blank to Rails (U+0085). Kopje answers the first failing check, in Mastodon's order (the endpoint's presence
-  and URL, each key's presence, the keys), where Mastodon lists every error; a blank endpoint fails both of its own
-  and answers both, `Endpoint can't be blank, Endpoint is invalid`, as Mastodon does beside valid keys. Keys that do
-  not decode answer `Key p256dh is invalid` or `Key auth is invalid`, where Mastodon's error is `is not a valid Ed25519
-  or Curve25519 key`, and an endpoint that is not a public https URL (PUSH-2) answers `Endpoint is invalid`, where
-  Mastodon's URL validator takes any http(s) URL with a host. `test/param-blank.test.ts` ("refuses an endpoint or key
-  blank to Rails as blank, before the keys are read"). Accepted, 2026-11-18.
-- An empty `data[policy]` is `all`, and a policy other than `all`, `followed`, `follower` and `none` answers 422
-  `Validation failed: Policy is not included in the list`, on an update before the subscription is looked up, so also
-  for a token with none. Mastodon validates no policy: it stores the value as sent, shows it, and lets no push through
-  for an empty or unknown one (`Web::PushSubscription#policy_allows_notification?`), and answers an update with no
-  subscription 404 `Not Found` whatever its data. Accepted, 2026-11-18.
+- A push's title is Mastodon's English subject (`TITLES` in `src/domain/push.ts`), but a `moderation_warning`'s and a
+  `quoted_update`'s is the account's name alone.
+- A subscription missing `endpoint` or a key answers 400
+  `param is missing or the value is empty or invalid: subscription` (Mastodon: 500 without `keys`, 422 for a blank one),
+  and Kopje answers the first failing check, where Mastodon lists every error; undecodable keys answer
+  `Key p256dh is invalid` or `Key auth is invalid` (Mastodon: `is not a valid Ed25519 or Curve25519 key`), and an
+  endpoint that is not a public https URL (PUSH-2) is `Endpoint is invalid`, where Mastodon takes any http(s) URL.
+  Accepted, 2026-11-18.
+- An empty `data[policy]` is `all`, and an unknown one answers 422 before the subscription is looked up, where Mastodon
+  stores it and pushes nothing for it. Accepted, 2026-11-18.
 
 ### Request parameters
 
