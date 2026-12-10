@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { usernameSql } from "../src/domain/profile-bounds";
+import { toHex } from "../src/platform/hex";
 import { sql } from "./api-helpers";
 import { LEGACY } from "./federation-helpers";
 import { community, post, remoteAccount } from "./status-helpers";
@@ -23,8 +24,7 @@ async function shownOf(store: Parameters<typeof sql>[0], literal: string): Promi
   });
 }
 
-const hex = (text: string) => [...new TextEncoder().encode(text)].map((b) => b.toString(16).padStart(2, "0")).join("");
-const text = (value: string) => ({ type: "text", hex: hex(value).toUpperCase() });
+const text = (value: string) => ({ type: "text", hex: toHex(new TextEncoder().encode(value)).toUpperCase() });
 const quoted = (value: string) => `'${value}'`;
 
 describe("the shown username", () => {

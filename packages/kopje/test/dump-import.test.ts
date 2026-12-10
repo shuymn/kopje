@@ -28,6 +28,7 @@ import {
   MEDIA_DESCRIPTION_BYTES,
   mediaDescriptionSql,
 } from "../src/platform/stored-bounds";
+import { sql } from "./api-helpers";
 import { ACCOUNT_EMOJIS_FULL, STATUS_EMOJIS_FULL } from "./emoji-fixtures";
 import { BUILD, freshStore, MIGRATION_NAMES, migratedStore, rejectionOf, testKernel, upgradeAll } from "./helpers";
 import {
@@ -515,13 +516,10 @@ describe("dump", () => {
     const source = await seeded(0);
     const long = "b".repeat(256);
     const read = (store: StoreStub) =>
-      runInDurableObject(store, (_instance, state) =>
-        state.storage.sql
-          .exec<{ username: string; uri: string }>(
-            "SELECT hex(username) AS username, hex(uri) AS uri FROM accounts WHERE domain IS NULL AND username = ?",
-            long,
-          )
-          .toArray(),
+      sql<{ username: string; uri: string }>(
+        store,
+        "SELECT hex(username) AS username, hex(uri) AS uri FROM accounts WHERE domain IS NULL AND username = ?",
+        long,
       );
     await runInDurableObject(source, (_instance, state) => {
       const id = state.storage.sql
