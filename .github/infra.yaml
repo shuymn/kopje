@@ -4,6 +4,8 @@ kind: Repository
 metadata:
   name: kopje
   owner: shuymn
+reconcile:
+  branch_protection: authoritative
 spec:
   description: A Mastodon-compatible ActivityPub server for one person or a small group, on one Cloudflare Worker
   topics:
@@ -55,25 +57,56 @@ spec:
     vulnerability_alerts: true
     automated_security_fixes: false
     private_vulnerability_reporting: true
-  branch_protection:
-    - pattern: main
-      required_reviews: 0
-      dismiss_stale_reviews: false
-      require_code_owner_reviews: false
-      require_status_checks:
-        strict: false
-        contexts:
-          - check
-          - test (1)
-          - test (2)
-          - test (3)
-          - test (4)
-          - browser
-      enforce_admins: false
-      restrict_pushes: false
-      allow_force_pushes: false
-      allow_deletions: false
+  branch_protection: []
   rulesets:
+    - name: pull-request-gate
+      target: branch
+      enforcement: active
+      bypass_actors:
+        - role: admin
+          bypass_mode: always
+      conditions:
+        ref_name:
+          include:
+            - ~DEFAULT_BRANCH
+      rules:
+        pull_request:
+          required_approving_review_count: 0
+          dismiss_stale_reviews_on_push: false
+          require_code_owner_review: false
+          require_last_push_approval: false
+          required_review_thread_resolution: true
+        required_status_checks:
+          strict_required_status_checks_policy: false
+          contexts:
+            - context: check
+              app: github-actions
+            - context: test (1)
+              app: github-actions
+            - context: test (2)
+              app: github-actions
+            - context: test (3)
+              app: github-actions
+            - context: test (4)
+              app: github-actions
+            - context: browser
+              app: github-actions
+            - context: security / betterleaks
+              app: github-actions
+    - name: default
+      target: branch
+      enforcement: active
+      bypass_actors: []
+      conditions:
+        ref_name:
+          include:
+            - ~DEFAULT_BRANCH
+      rules:
+        non_fast_forward: true
+        deletion: true
+        creation: false
+        required_linear_history: false
+        required_signatures: false
     - name: kopje release tags
       target: tag
       enforcement: active
