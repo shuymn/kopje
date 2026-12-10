@@ -186,8 +186,9 @@ export async function maintenanceWorker({ exportPath, domain, outDir, env, bundl
   /** @type {Record<string, unknown>} */
   const report = { tool: { command: "kopje-admin maintenance-worker" }, domainSha256: sha256(domain.toLowerCase()) };
   try {
-    prepareOutput(outDir);
+    prepareOutput(outDir, false);
     const { snapshot, bundle } = await renderSnapshot({ exportPath, domain, env, bundleDir, report });
+    prepareOutput(outDir, true);
     const text = workerSource(snapshot, bundle);
     publish(outDir, text);
     report.worker = { file: WORKER_FILE, bytes: new TextEncoder().encode(text).byteLength, sha256: sha256(text) };
@@ -228,12 +229,19 @@ export async function checkMaintenanceWorker({ exportPath, domain, workerDir, en
   }
 }
 
-/** @param {string} outDir */
-function prepareOutput(outDir) {
+// The directory is made only once the snapshot passed every check (`create`), so a stop leaves nothing on disk.
+/**
+ * @param {string} outDir
+ * @param {boolean} create
+ */
+function prepareOutput(outDir, create) {
   let info = null;
   try {
     info = lstatSync(outDir);
   } catch {
+    if (!create) {
+      return;
+    }
     mkdirSync(outDir, { recursive: true, mode: 0o700 });
     info = lstatSync(outDir);
   }
