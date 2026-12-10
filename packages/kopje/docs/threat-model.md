@@ -280,12 +280,16 @@ against their own instance. TLS is assumed between all parties.
     or the public pages"), `test-node/cutover-safety.test.ts` ("a local username that is the instance domain"),
     `test/dump-import.test.ts` ("a local username that is the instance domain").
   - A local username's spelling in a path is a route username (`isRouteUsername`: RFC 3986 unreserved characters, 1 to
-    255, not `.` or `..`), the actor route's own class, read on the raw path. The collection routes, a local
-    collection's address, the quote stamp, the pins, the profile page's ActivityPub forward and the rollback drain take
-    it, and the cutover converts no other, stopping before the maintenance snapshot is written. Lookup, mentions and
-    `acct:` keep the handle grammar, so a route username such as `-a` has no handle they resolve. A Store converted or
-    restored earlier holding another, or a stored actor id not canonical for its username, keeps today's answers
-    (`docs/cutover.md`, "Local usernames"). _Enforced (main):_ `src/platform/identity-bounds.ts`,
+    255, not `.` or `..`), the actor route's own class. The collection routes, a local collection's address, the quote
+    stamp and the pins read it on the raw path, in its stored spelling alone. The profile page's ActivityPub forward
+    reads the decoded handle, drops an optional local domain, and finds the account case-insensitively before it
+    builds the actor path from the stored username. The rollback drain takes it too, and the cutover converts no other,
+    stopping before the maintenance snapshot is written. WebFinger answers `acct:` for any stored local username, a
+    route username outside the handle grammar included; only account lookup and mentions keep the handle grammar, so a
+    route username such as `-a` has no handle they resolve. A Store converted or restored earlier may hold another
+    username, which keeps its actor while its collection ids answer 404, or a stored actor id not canonical for its
+    username (`a%2Db` for `a-b`): the canonical path of its public collection answers 200 with the stored id, whose own
+    GET stays 404 (`docs/cutover.md`, "Local usernames"). _Enforced (main):_ `src/platform/identity-bounds.ts`,
     `src/federation/routes.ts`, `src/platform/collection-address.ts`; `test/local-username-routes.test.ts` ("has every
     document served under its stored actor id, and none in another case", "serves no document of an owner holding 256
     letters"), `test-node/route-username.test.ts` ("is exactly a segment Fedify routes and builds unchanged"),
