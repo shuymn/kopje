@@ -2052,346 +2052,211 @@ R38 in [visibility.md](visibility.md))
 
 ### Request parameters
 
-- The query and a urlencoded or multipart body are each read as Rack and Rails nest them, in the order sent (a POST body
-  without a media type as a urlencoded one, as Rack reads it; a `Content-Type` header sent empty is read the same way,
-  where Mastodon answers 406): a name nested as two kinds (`limit=1&limit[]=2`) answers 400, as Mastodon's does, and a
-  later plain name replaces what an earlier one built under it (`limit[]=2&limit=1` reads `limit` as 1). Kopje answers
-  that 400 on the routes that read their parameters, after the token where the route checks one; Mastodon answers it on
-  every route, before the token, as Rack::Attack reads every request's parameters in a middleware. The routes that read
-  their query on their own do not refuse it: the account lookup, oEmbed and the peer search, and Kopje's own pages,
-  which read the first of a repeated name (the public pages' `max_id`, `min_id` and `server`, `/login`,
-  `/auth/callback`, `/settings` and the admin pages); nor do the routes that read no parameter. A query or a urlencoded
-  body past one of Rack's limits (more than 4,096 fields, more than 4 MiB), and a multipart body of 4,096 parts or 128
-  file parts, are 400, where Mastodon answers 500; a part with an empty filename, which Rack counts as a file part,
-  counts as a text part. A multipart text part that is not UTF-8 is read with each bad sequence replaced, where Rails
-  answers 400, as Kopje does for the query and a urlencoded body; a multipart part with an empty name answers 400, where
-  Rack reads it under its filename or its content type and `[]` (`text/plain[]`).
-- An array parameter's objects (`media_attributes`, `keywords_attributes`, `fields_attributes`) are read as Rails'
-  strong parameters permit them, but for two kinds: a Hash with no index holding an object
-  (`keywords_attributes[id]=1&keywords_attributes[keyword]=a`, or its JSON) is read as no object, where Rails permits it
-  as one, whose values Mastodon then reads as the objects (answering 500 for a value that is not one) or, for
-  `keywords_attributes` holding an `id`, as the keyword to update; and a JSON body's objects under indexes
-  (`{"fields_attributes":{"1":{…},"0":{…}}}`) are read in index order, where Mastodon reads them in the order sent, as
-  Kopje does a form's.
-- Mastodon 4.7.5 reads text sent as a file parameter through Paperclip's adapters (kt-paperclip 8.0.0, with
-  `Paperclip::DataUriAdapter` registered by `config/initializers/paperclip.rb:3`): a base64 data URI is taken as the
-  file, empty text assigns nothing, and other text raises `Paperclip::AdapterRegistry::NoHandlerError`. What Kopje
-  does with a thumbnail and a profile image is under `thumbnail` (below) and "Profile credentials". By route:
-  - `file` on `POST /api/v{1,2}/media`: a data URI is the upload; empty text answers 422 `Validation failed: File can't
-    be blank`; other text answers 500 `Error processing thumbnail for uploaded media`, as the controller rescues every
-    `Paperclip::Error` (`api/v1/media_controller.rb:13-21`, `api/v2/media_controller.rb:4-12`). Kopje takes a
-    multipart file only: any text answers 422 `Validation failed: File can't be blank`.
-  - `thumbnail` on that upload: a data URI is the thumbnail, empty text is none, other text answers 500, as for `file`.
-  - `thumbnail` on `PUT /api/v1/media/:id`, and `media_attributes[][thumbnail]` on `PUT /api/v1/statuses/:id` for an
-    entry whose `id` is one of the media the edit's `media_ids` keep (Mastodon reads no other entry,
-    `update_status_service.rb:28,54-60`): a data URI is the thumbnail, empty text changes nothing, other text answers
-    400, as `NoHandlerError` reaches `ErrorResponses` (`concerns/error_responses.rb:8`).
-  - `avatar` and `header` on `PATCH /api/v1/accounts/update_credentials` and `/api/v1/profile`: a data URI is the image,
-    empty text changes nothing, other text answers 400 the same way.
-- Of repeated parts of a declared file parameter (`avatar`, `header`, `file`, `thumbnail`), text or file, the last is
-  the one read, as Rails assigns them; on `/api/v{1,2}/media` a file followed by text answers 422 `Validation failed:
-  File can't be blank`, where Mastodon reads the text as above. While video and audio uploads are active
-  ([media-processor.md](media-processor.md)), a request whose first `file` part is video or audio answers 422
-  `Validation failed: File was sent more than once` to any later `file` part, file or text, where Mastodon takes the
-  last.
-- A query value of a declared file parameter is read only when the body has none; Rails lets the query win
-  (`request_parameters.merge(query_parameters)`, actionpack 8.1.3.1 `lib/action_dispatch/http/parameters.rb:57`), as
-  Kopje does for every other name.
-- An integer parameter (`limit`, `offset`, a mute's `duration`, a filter's `expires_in`, `poll[expires_in]`, oEmbed's
-  `maxwidth` and `maxheight`) whose `to_i` is past 9,007,199,254,740,991 (2^53 − 1) is read as that, where Ruby reads
-  any length: oEmbed's `width` and `height` show 9,007,199,254,740,991 for a larger `maxwidth` or `maxheight`, where
-  Mastodon shows the number sent. A JSON number past a Float's range (`1e400`) is read as that too, where Mastodon
-  answers 500.
-- A vote choice Ruby's `Integer()` cannot read (`08`, `1.5`, `1e0`, text after the number) answers 422 `Validation
-  failed: The chosen vote option does not exist`, and an empty one is dropped (with none left, the choices are missing:
-  400), where Mastodon answers 500 for either. A choice holding a NUL character is refused too, where Ruby reads some
-  (`"0b1_0\u0000junk"` is 2). Accepted, 2026-11-17.
-- A `limit` whose `to_i` is 0 (`0`, `-0`, `abc`) answers `[]` without a `Link` on the timelines and the notifications
-  (v1 and v2), as Mastodon's do, and reads as 1 on the other lists paged by `max_id`, `since_id` and `min_id`: an
-  account's statuses, followers, following and endorsements, bookmarks, favourites, conversations, blocks, mutes, domain
-  blocks, follow requests, endorsements and a list's members (but `limit=0`, which answers every item, as Mastodon's
-  do), a status's favourites, boosts and quotes, scheduled statuses, followed hashtags, notification requests, a
-  notification group's accounts, and the admin reports, accounts and domain blocks. Mastodon 4.7.5 answers 500 on those,
-  as `records_continue?` holds for the empty page and its cursor is read (`Api::Pagination#pagination_max_id`).
+- The query and a urlencoded or multipart body are read as Rack and Rails nest them, and a name nested as two kinds
+  (`limit=1&limit[]=2`) answers 400, as on Mastodon. The differences:
+  - A `Content-Type` sent empty is read as urlencoded, as a POST body without one is; Mastodon answers 406.
+  - The 400 comes only on the routes that read their parameters, after the token where the route checks one; Mastodon
+    answers it on every route before the token, as Rack::Attack reads every request's parameters. The account lookup,
+    oEmbed, the peer search and Kopje's own pages read their query themselves (the first of a repeated name) and refuse
+    nothing.
+  - A body past Rack's limits (4,096 fields or parts, 4 MiB, 128 file parts) answers 400 where Mastodon answers 500, and
+    400 answers carry a JSON `error` (`Malformed request body`) where Mastodon's are an empty HTML page.
+  - A multipart part with an empty filename is a text value, as workerd's parser reads it, where Rack drops it.
+  - A multipart text part that is not UTF-8 has its bad sequences replaced, where Rails answers 400. A part with an
+    empty name answers 400, where Rack reads it under its filename or content type.
+- An array parameter (`media_attributes`, `keywords_attributes`, `fields_attributes`) sent as a Hash with no index
+  (`keywords_attributes[id]=1&keywords_attributes[keyword]=a`) holds no object, where Mastodon reads its values as the
+  objects. A JSON body's objects under indexes are read in index order, where Mastodon reads them in the order sent.
+- Mastodon 4.7.5 reads text sent as a file parameter through Paperclip (kt-paperclip 8.0.0, `DataUriAdapter` registered
+  by `config/initializers/paperclip.rb:3`): a data URI is the file, empty text assigns nothing, and other text raises
+  `NoHandlerError`, answering 500 on `POST /api/v{1,2}/media` (`api/v1/media_controller.rb:13-21`,
+  `api/v2/media_controller.rb:4-12`) and 400 on `PUT /api/v1/media/:id`, a status edit's `media_attributes[][thumbnail]`
+  and `avatar` and `header` (`concerns/error_responses.rb:8`). Kopje takes `file` as a multipart file only (any text
+  answers 422 `Validation failed: File can't be blank`); thumbnails are below and profile images under "Profile
+  credentials".
+- Of repeated parts of a file parameter the last is read, as Rails assigns them, but a query value is read only when the
+  body has none, where Rails lets the query win (actionpack 8.1.3.1 `lib/action_dispatch/http/parameters.rb:57`). While
+  video and audio uploads are active, a later `file` part after a video or audio one answers 422
+  `Validation failed: File was sent more than once`, where Mastodon takes the last.
+- An integer parameter whose `to_i` is past 2^53 − 1 is read as 2^53 − 1, so oEmbed's `width` and `height` show
+  9,007,199,254,740,991 for a larger `maxwidth` where Mastodon shows the number sent; a JSON number past a Float's range
+  (`1e400`) too, where Mastodon answers 500.
+- A vote choice Ruby's `Integer()` cannot read (`08`, `1.5`, `1e0`, trailing text) answers 422
+  `Validation failed: The chosen vote option does not exist`, and an empty one is dropped (none left answers 400), where
+  Mastodon answers 500 to either. A choice holding a NUL is refused too, where Ruby reads some (`"0b1_0\u0000junk"` is
+  2). Accepted, 2026-11-17.
+- A `limit` whose `to_i` is 0 (`0`, `-0`, `abc`) answers `[]` without a `Link` on the timelines and notifications, as
+  Mastodon's do, and reads as 1 on the other lists paged by `max_id` (but `/api/v1/endorsements` and a list's members,
+  which answer every item, as Mastodon's do). Mastodon 4.7.5 answers 500 on those (`Api::Pagination#pagination_max_id`).
 - A cursor (`max_id`, `since_id`, `min_id`, each the last value sent) is read only as 1 to 19 decimal digits (`CURSOR`
-  in `src/mastodon/pagination.ts`); any other value is ignored, as if absent, and a 19-digit value past a signed 64-bit
-  integer is a cursor like any other, with no range refusal of its own. Mastodon casts it on each path: a list it reads
-  from its database by ActiveModel's integer type (`Paginable`, so `5abc` reads as 5), the home and list timelines by
-  `String#to_i` (`Feed#get`, so `max_id=abc` reads as 0, an empty page, and any length is read whole).
-  `test/pagination-params.test.ts` ("cursors"). Accepted, 2026-11-18.
-- The body of a `GET` (or `HEAD`) request is not read; Mastodon reads a `GET`'s JSON body as its parameters too, so
-  `{"limit":1}` sent with a `GET` of a list limits its page there. Accepted, 2026-11-18.
-- An array parameter of a filter sent as one value without `[]` (`context=public` on `POST /api/v1/filters` or
-  `/api/v2/filters`) is read as a list holding it. Mastodon's strong parameters permit `context` only as an array
-  (`context: []`) and drop a single value, so the filter has no context and answers 422. Accepted, 2026-11-18.
+  in `src/mastodon/pagination.ts`) and is otherwise ignored. Mastodon casts it by ActiveModel's integer type
+  (`Paginable`, `5abc` as 5) or `String#to_i` on home and lists (`Feed#get`, `abc` as 0, an empty page). Accepted,
+  2026-11-18.
+- The body of a `GET` or `HEAD` is not read; Mastodon reads a `GET`'s JSON body as its parameters, so `{"limit":1}`
+  limits a page there. Accepted, 2026-11-18.
+- A filter's array parameter sent as one value without `[]` (`context=public` on `POST /api/v1/filters` or
+  `/api/v2/filters`) is read as a list holding it. Mastodon's strong parameters permit `context` only as an array and
+  drop a single value, so its filter has no context and answers 422. Accepted, 2026-11-18.
 - A JSON body holding an unpaired surrogate escape (`"\ud800"`) is read with that code unit, which the Store keeps as
-  U+FFFD. Mastodon refuses it as Rails reads it: 400 for one in a value (its parser, json 2.21.2, refuses a high
-  surrogate no low one follows, and Rails a lone low one's invalid UTF-8) and 500 for a lone low surrogate only in a
-  key, as for an inbox body ("Reading inbound activities", below). Accepted, 2026-11-18.
-- Text holding a NUL is stored as sent: a list's title, a filter's title, a keyword, a v1 filter's phrase, a report's
-  comment and an account note. An account note that starts with a NUL (`{"comment":"\u0000"}`), which the Store's
-  length check reads as empty (SQLite's `length()` stops at the first NUL), answers 422 `Validation failed: Comment
-  can't start with a NUL character`. A collection's name, whose NULs are dropped before its presence is judged, of
-  NULs alone answers 422 `Validation failed: Name can't be blank`. Mastodon answers 500 to each, as PostgreSQL refuses
-  a string with a null byte. Accepted, 2026-11-18.
-- A marker's `last_read_id` (`POST /api/v1/markers`) is kept as sent, up to `MAX_LAST_READ_ID` characters
-  (`src/domain/markers.ts`); one that starts with a NUL, which the Store's length check reads as empty, answers 422
-  `Validation failed: Last read can't start with a NUL character`. Mastodon reads it as a bigint (Ruby's `to_i`, so
-  `abc` and a value that starts with a NUL as 0) and answers 200. Accepted, 2026-11-18.
-- A report's `category` that is not blank and names no category (U+FEFF, an emoji, a NUL) answers 422 `Validation
-  failed: Category is not included in the list`; Mastodon answers 500, as assigning a value its `category` enum does
-  not hold raises `ArgumentError`. Accepted, 2026-11-18.
-- A domain sent to a domain block (`/api/v1/domain_blocks` and its preview, `/api/v1/admin/domain_blocks`) is
-  trimmed of JavaScript's white space before it is normalized; Mastodon's `TagManager#normalize_domain` (through
-  `DomainNormalizable`) strips it as Ruby strips (NUL and ASCII white space only), so other white space around it
-  (U+00A0, U+3000, U+FEFF) reaches its host encoding and domain validator. Accepted, 2026-11-18.
-- `GET /api/v1/domain_blocks/preview` answers 400 to an absent `domain` or one empty once trimmed (JavaScript's white
-  space, U+FEFF included). Mastodon's preview requires none and counts the accounts whose domain is the one it
-  normalizes, `nil` for an absent one, so it counts the local accounts followed and following. Accepted, 2026-11-18.
-- `thumbnail` on an image (`/api/v{1,2}/media`, `/api/v1/media/:id`) and `media_attributes[][thumbnail]` on a status
-  edit, for any attachment, answer 422 `Validation failed: Thumbnail must be blank`; Mastodon accepts the edit's for a
-  video or audio attachment, which Kopje refuses for every input, a multipart file or a data URI, as an attached
-  upload's thumbnail would need an edit-time Images run and an `Update`. A video's or audio file's thumbnail on upload
-  and on `/api/v1/media/:id` is the "Media" section's. Any file part or non-empty text is a thumbnail; empty text or
-  JSON `null` is none on an image. Text that is not a data URI answers 422, where Mastodon answers 500 on an
-  upload and 400 on `/api/v1/media/:id` and for an edit's entry it reads (above). The check runs
-  before the file is processed on an upload, after the media is found on `/api/v1/media/:id` (as Mastodon: media that
-  is not the caller's unattached media answers 404 first), and on an edit after the status is found and before
-  `media_ids` are looked up, for any entry with an `id` (Mastodon reads only entries for the post's media).
-  Mastodon may report other validation errors first or alongside it. On `/api/v1/media/:id`, a multipart body holding
-  more than 1 MiB plus 16 KiB besides a `thumbnail` file of up to 16 MB answers 413, and so does a malformed one
-  larger than that.
-- `PUT /api/v1/media/:id` judges its form (the description's length, then a thumbnail against the media's type, once
-  the media is found) before the upload's processing state, so a form it refuses answers that 422 for a failed video
-  or audio upload too, where Mastodon's `check_processing` answers 422 `Error processing thumbnail for uploaded media`
-  first. Either way nothing is written or charged.
-- An upload (`/api/v{1,2}/media`, `/api/v1/media/:id`) with more than 16 text pairs as sent (the query's
-  included), or with a text value other than `description` and `thumbnail` longer than 20,000 UTF-16 code units, answers
-  422 `Validation failed: A form field is too long`, so a small image cannot carry megabytes of text (RES-1); Mastodon
-  has no such bound.
-- A request whose parameters Kopje refuses as Rack does (a conflicting shape, past a Rack limit) answers 400 with a
-  JSON `error` (`Malformed request body`), where Mastodon answers an empty HTML page.
-- A multipart part with an empty filename is read as a text value, as workerd's parser reads it (Rack drops it as an
-  empty file field): empty, it reads as absent; with bytes, a profile image answers 400.
-- A JSON body exceeding 10,000 generated parameter paths (object members, array objects and empty arrays; scalar
-  array items do not count), or the 2,097,152 UTF-16 code-unit flattening budget, answers 413, as does a query or a
-  form body whose nesting passes the same paths (each name built or assigned, a replacing one included) or code units;
-  Mastodon reads any number. Nesting beyond 32 levels answers 400: for the query and a form body that is Rack's
-  `param_depth_limit`, as Mastodon's, and for a JSON body it is Kopje's own, where Rails reads JSON with `JSON.parse`,
-  whose default `max_nesting` is 100 (activesupport 8.1.3.1 `ActiveSupport::JSON.decode`, json 2.21.2), so Mastodon
-  answers 400 only past 100 levels.
-- An empty JSON object counts as sent: `{"fields_attributes":{}}` clears the fields and `{"home":{}}` saves the home
-  marker, as in Mastodon; `{"poll":{}}` is still no poll.
+  U+FFFD. Mastodon answers 400, or 500 for a lone low surrogate only in a key, as for an inbox body ("Reading inbound
+  activities", below). Accepted, 2026-11-18.
+- Text holding a NUL (a title, a keyword, a report's comment, an account note) is stored as sent, but one starting with
+  a NUL answers 422, as SQLite's `length()` stops at the first NUL. Mastodon answers 500 to each, as PostgreSQL refuses
+  a null byte. Accepted, 2026-11-18.
+- A marker's `last_read_id` is kept as sent, up to `MAX_LAST_READ_ID` characters (`src/domain/markers.ts`); one that
+  starts with a NUL answers 422 `Validation failed: Last read can't start with a NUL character`. Mastodon reads it as a
+  bigint by `to_i` (`abc` as 0) and answers 200. Accepted, 2026-11-18.
+- A report's `category` that is not blank and names no category (U+FEFF, an emoji, a NUL) answers 422
+  `Validation failed: Category is not included in the list`; Mastodon answers 500, as its enum raises `ArgumentError`.
+  Accepted, 2026-11-18.
+- A domain sent to a domain block (`/api/v1/domain_blocks` and its preview, `/api/v1/admin/domain_blocks`) is trimmed of
+  JavaScript's white space, where Mastodon's `TagManager#normalize_domain` strips only NUL and ASCII white space.
+  Accepted, 2026-11-18.
+- `GET /api/v1/domain_blocks/preview` answers 400 to an absent `domain` or one empty once trimmed. Mastodon requires
+  none and counts the local accounts for an absent one. Accepted, 2026-11-18.
+- A `thumbnail` on an image, and a status edit's `media_attributes[][thumbnail]` for any attachment, answer 422
+  `Validation failed: Thumbnail must be blank` (empty text or JSON `null` is none). Mastodon accepts the edit's for a
+  video or audio attachment; Kopje does not build it, as it would need an edit-time Images run and an `Update`. A
+  video's or audio file's thumbnail is under "Media".
+- `PUT /api/v1/media/:id` judges its form before the upload's processing state, where Mastodon's `check_processing`
+  answers 422 `Error processing thumbnail for uploaded media` first; a multipart body holding more than 1 MiB plus 16
+  KiB besides its `thumbnail` answers 413.
+- An upload with more than 16 text pairs, or a text value other than `description` and `thumbnail` past 20,000 UTF-16
+  code units, answers 422 `Validation failed: A form field is too long`, so a small image cannot carry megabytes of text
+  (RES-1); Mastodon has no such bound.
+- A body past 10,000 generated parameter paths or 2,097,152 flattened UTF-16 code units answers 413; Mastodon reads any
+  number. Nesting past 32 levels answers 400: Rack's `param_depth_limit` for the query and a form, as on Mastodon, and
+  Kopje's own for JSON, where Rails' `JSON.parse` allows 100 (activesupport 8.1.3.1 `ActiveSupport::JSON.decode`, json
+  2.21.2).
 
 ### Paged status lists with request conditions
 
-- `GET /api/v1/accounts/:id/statuses` with `only_media`, `tagged`, `exclude_replies`, or `exclude_direct` with
-  `exclude_reblogs`, `GET /api/v1/timelines/tag/:hashtag` with `local`, `remote`, `only_media`, `all` or `none`, the
-  profile's Posts, Media and tagged tabs and `/tags/:name` read at most 2,000 index entries within the audience a page
-  before applying the conditions ([visibility.md](visibility.md), "Read bounds"). A page whose budget runs out first
-  holds what it found, possibly nothing, and its `Link` continues from the last entry read: `next` by `max_id` (`prev`
-  by `min_id` for a `min_id` request). Mastodon applies the conditions in SQL and answers a full page
-  (`AccountStatusesFilter#results`, `TagFeed#get`); the account's statuses send `next` only when the page is full
-  (`accounts/statuses_controller.rb:42-44`, `records_continue?`), and the hashtag timeline for any page that is not
-  empty (`timelines/base_controller.rb:4`). Clients that page by
-  `Link` reach every status; one that stops at a short or empty page stops early. Accepted, 2026-11-11.
-- The `Link` of `GET /api/v1/accounts/:id/statuses` keeps `exclude_direct`, as it keeps every other parameter, so the
-  next page leaves direct posts out too. Mastodon's drops it (`AccountStatusesFilter::KEYS` lacks it), so its next page
-  lists them.
-- `GET /api/v1/timelines/home` with `exclude_direct`, `exclude_reblogs`, `exclude_quotes` or `exclude_replies` applies
-  them to the same merged window a page without them reads, as it applies the follow's options and the home filter
-  ([visibility.md](visibility.md), "Read bounds"). A page whose window holds fewer passing statuses than `limit` is
-  short or empty. When such a page's window was cut and byte admission did not cut the page, its `Link` in the direction
-  of travel (`next`, or `prev` for `min_id`) continues from the window's last entry rather than the page's last status,
-  and an empty page also links back from the window's first entry. Mastodon 5.0 filters the entries of its cached feed,
-  at most 800, within the cursor range and answers up to `limit` matching entries, linking both ways from a nonempty
-  page (`Feed#from_redis`). Clients that page by `Link` reach every status; one that stops at a short or empty page
-  stops early. Accepted, 2026-12-06.
-- The official iOS app, which sends home's `exclude_*` from its filter menu, loads an older home page on demand, on a
-  pull past the list's end or its Load Older accessibility action, and follows `next` past an empty page. A home whose
-  windows the filters empty, such as one where many boosts precede the originals asked for with `exclude_reblogs`,
-  takes one more such request for each empty page before the next status shows. Mastodon 5.0 filters its cached feed
-  before it applies `limit`. Checked on the released app on 2026-12-11 with 600 boosts above 21 originals: about five
-  pulls and some ten seconds on Kopje, where the pull's trigger point moves after each load; on Mastodon 5.0 the 21
-  originals showed without a pull. Accepted, 2026-12-11.
-- Home's `exclude_replies` leaves out every reply (`in_reply_to_uri IS NULL`). Mastodon 5.0 keeps a reply whose
-  `in_reply_to_id` is null or equals the viewer's account id (`feed.rb:30`), so it shows a reply whose parent was
-  deleted after it arrived, a reply reaching home through a followed hashtag whose parent it never fetched, the
-  viewer's own reply whose parent it never fetched, and a reply whose parent's id equals the viewer's account id. Kopje
-  shows none of them: the client asked for no replies.
-- Home's `exclude_*` are read as Rails casts booleans: `false`, `0`, `f`, `off` (and `FALSE`, `F`, `OFF`), a blank
-  value and a bare name do not exclude. Mastodon 5.0 excludes on any value but a bare name, `exclude_reblogs=false`
-  and `exclude_reblogs=` included.
-- Home's `exclude_quotes` leaves out a status with a quote in any state, and keeps a boost of a quote, as Mastodon 5.0
-  does. Both read only the first element of each quote property (`quote`, `_misskey_quote`, `quoteUrl`, `quoteUri`, in
-  that order), never a later element of the same array; Kopje takes the first http(s) URI found and Mastodon the first
-  value or object id found (`StatusParser#quote_uri`), so an unusable `quote` beside a usable `_misskey_quote` still
-  stores a quote and the status is left out. Kopje shows a status whose quote properties name no http(s) URI though one
-  is a nonblank, non-Tombstone reference, or whose chosen URI is the status's own, for which it stores no quote and
-  Mastodon does (until that ingestion gap is closed, #1987). A Tombstone `quote`, with or without an id, is stored as a
-  deleted quote and left out.
+- An account's statuses and the hashtag timeline with conditions (`only_media`, `tagged`, `exclude_replies`, `local`,
+  `all` and the like), and their public pages, read at most `CONDITION_WALK` index entries a page before applying them
+  ([visibility.md](visibility.md), "Read bounds"), so a page can be short or empty, its `Link` continuing from the last
+  entry read. Mastodon applies the conditions in SQL and answers a full page (`AccountStatusesFilter#results`,
+  `TagFeed#get`). A client that stops at a short or empty page stops early. Accepted, 2026-11-11.
+- The `Link` of `GET /api/v1/accounts/:id/statuses` keeps `exclude_direct`, so the next page leaves direct posts out
+  too; Mastodon's drops it (`AccountStatusesFilter::KEYS` lacks it).
+- `GET /api/v1/timelines/home` applies `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and `exclude_replies` to
+  the same merged window a page without them reads ([visibility.md](visibility.md), "Read bounds"), so a page can be
+  short or empty, its `Link` continuing from the window's edge. Mastodon 5.0 filters the at most 800 entries of its
+  cached feed before applying `limit` (`Feed#from_redis`). Accepted, 2026-12-06.
+- The official iOS app sends these from its filter menu and loads past an empty page only on a further pull: with 600
+  boosts above 21 originals and `exclude_reblogs`, they took about five pulls on Kopje and none on Mastodon 5.0.
+  Accepted, 2026-12-11.
+- Home's `exclude_replies` leaves out every reply. Mastodon 5.0 keeps one whose `in_reply_to_id` is null or the viewer's
+  account id (`feed.rb:30`); the client asked for no replies.
+- Home's `exclude_*` are read as Rails casts booleans (`false`, `0`, `f`, `off`, their capitals, a blank value and a
+  bare name do not exclude); Mastodon 5.0 excludes on any value but a bare name, `exclude_reblogs=false` included.
+- Home's `exclude_quotes` leaves out a status with a stored quote in any state, a Tombstone `quote` included. Kopje
+  stores a quote from the first http(s) URI among the first elements of `quote`, `_misskey_quote`, `quoteUrl` and
+  `quoteUri`, and Mastodon from the first value or object id (`StatusParser#quote_uri`), so a status whose quote
+  properties name no http(s) URI though one is a non-Tombstone reference, or whose URI is its own, is shown on Kopje and
+  left out on Mastodon. Not built until that ingestion gap is closed (#1987).
 
 ### Notification policy
 
 (`PATCH`/`PUT /api/v1/notifications/policy` and `/api/v2/notifications/policy`; the policy's conditions themselves
 follow 4.7.5)
 
-- The v1 booleans (`filter_not_following`, `filter_not_followers`, `filter_new_accounts`, `filter_private_mentions`,
-  `filter_bots`) are read as Rails casts booleans: `0`, `f`, `F`, `false`, `FALSE`, `off`, `OFF` and a blank value
-  accept. Mastodon's setters take any value Ruby holds true (`notification_policy.rb`), so a form's `false`, `0` or
-  `off` filters there and only JSON `false` or `null` accepts; clients mean these values as booleans. Accepted,
-  2026-11-15.
-- A v2 value (`for_not_following`, `for_not_followers`, `for_new_accounts`, `for_private_mentions`,
-  `for_limited_accounts`, `for_bots`) other than `accept`, `filter`, `drop` or 0 to 2 answers 422
-  `'<value>' is not a valid <field>` and changes nothing. Mastodon's enum raises an error no handler rescues, so it
-  answers 500. Accepted, 2026-11-15.
+- The v1 booleans (`filter_not_following` and the rest) are read as Rails casts booleans, so `0`, `f`, `false`, `off`,
+  their capitals and a blank value accept. Mastodon's setters take any value Ruby holds true (`notification_policy.rb`),
+  so a form's `false` filters there; clients mean these as booleans. Accepted, 2026-11-15.
+- A v2 value other than `accept`, `filter`, `drop` or 0 to 2 answers 422 `'<value>' is not a valid <field>` and changes
+  nothing; Mastodon's enum raises an error no handler rescues (500). Accepted, 2026-11-15.
 
 ### Notifications and timelines
 
 (`GET /api/v1/notifications`, `/api/v1/timelines/home`, `/list/:id`, `/public` and `/tag/:hashtag`)
 
-- A page links `next` when it is full or was cut (`Page.cut`: its read stopped at its byte or candidate bound, so a
-  page short of its `limit`, even an empty one, continues from where the read stopped), and `prev` whenever it has an
-  item. An uncut page short of its `limit` has no `next` and is the end. Every Kopje list paged by `max_id` shares
-  this rule (`linkHeader` and `pageResponse` in `src/mastodon/pagination.ts`), which is Mastodon's on its other lists
-  (`next_path` with `records_continue?`). On these five Mastodon 4.7.5 links `next` whenever the page is not empty:
-  `Api::V1::NotificationsController#next_path` (`notifications_controller.rb:75-76`) and the timelines'
-  `next_path`, which has no condition, behind `Api::V1::Timelines::BaseController`, which skips the `Link` of an empty
-  page alone. A client that follows `next` past an uncut short page there reads an empty page, where Kopje's has no
-  `next` to follow. The link timeline builds its own `Link` with Mastodon's rule. Accepted, 2026-11-18.
+- A page links `next` only when it is full or was cut at its byte or candidate bound, as every Kopje list paged by
+  `max_id` does (`src/mastodon/pagination.ts`) and Mastodon's other lists do (`records_continue?`). On these five
+  Mastodon 4.7.5 links `next` from any page not empty (`notifications_controller.rb:75-76`,
+  `Api::V1::Timelines::BaseController`). The link timeline keeps Mastodon's rule. Accepted, 2026-11-18.
 
 ### Grouped notifications
 
-(`GET /api/v2/notifications`; the bounds and what enforces them are RES-7 in [threat-model.md](threat-model.md))
+(`GET /api/v2/notifications`; the bounds are RES-7 in [threat-model.md](threat-model.md))
 
-- A page's walk reads at most 2,000 notifications (`GROUP_WALK`), shown or hidden; a page whose walk meets more of the
-  groups it has found (in practice a status favourited by thousands within a few hours) holds the groups found and its
-  `Link` continues from the last notification read. A group's count, samples and newest are of the shown among its
-  newest 400 notifications up to the page's upper end, shown or hidden (`GROUP_COUNT`), with the notification the page's
-  walk found it by when those leave it out, so a larger group counts at most 400; its oldest is the first shown among
-  its 400 oldest from the page's lower end up, or the notification the walk found it by when none is. Mastodon reads
-  every notification of the group in the page's range (`NotificationGroup.load_groups_data`).
-- A page's group reads share one work budget across the passes that admit it again after a byte cut. A page whose
-  reads would pass it is shorter: it holds the groups its last pass admitted, from the first, as far as the reads it
-  made hold for a page that ends there (its statuses matched against keyword filters within the text allowance of the
-  requested page, not of a page asked for with that many groups), or else its first group alone (with the groups
-  before it that show nothing), and its `Link` continues from its last group's discovery position, so the next page
-  finds the rest. This shortens a page whose groups hold more than about 6,000 / `limit` notifications each (fewer
-  when the rule hides some of their oldest), or one cut by bytes after more than 40 groups. Mastodon has no such
-  bound. Accepted, 2026-11-14.
+- A page's walk reads at most `GROUP_WALK` notifications, shown or hidden; a walk that meets more of its groups ends
+  with the groups found, its `Link` continuing from the last notification read. A group is read through at most
+  `GROUP_COUNT` notifications at each end, so a larger group counts at most `GROUP_COUNT`. Mastodon reads every
+  notification of the group in the page's range (`NotificationGroup.load_groups_data`).
+- A page's group reads share one work budget; a page that would pass it holds the groups proven so far, or its first
+  group alone, and its `Link` continues from its last group, so the next page finds the rest. This shortens a page whose
+  groups hold more than about 6,000 / `limit` notifications each, or one cut by bytes after more than 40 groups.
+  Mastodon has no such bound. Accepted, 2026-11-14.
 
 ### Home and lists
 
 (`/api/v1/timelines/home`, `/api/v1/timelines/list/:id` and their streams; Mastodon's `FeedManager#add_to_feed`)
 
 - Every boost by a followed account that passes the follow's options is shown and streamed, also when the original or
-  another boost of it is among the newer entries. Mastodon leaves such a boost out, unstreamed, when the original or a
-  boost of it is among the 80 newest entries of the feed as the boost arrives (`REBLOG_FALLOFF`; 40 before 4.7), unless
-  the user turned off its web preference `aggregate_reblogs` (on by default). Kopje reads home and lists from stored
-  statuses on each request and keeps no record of a feed's order at the time a boost arrived. Accepted, 2026-11-15.
-- Once a remote account's `Undo` of its `Accept` turns a local account's follow of it back into a request, home no
-  longer shows the statuses the follow brought there, those received before included, as home reads them from accepted
-  follows on each request; one that reaches home otherwise stays (a public status under a hashtag the local account
-  follows). Mastodon's `revoke_request!` ends the follow without unmerging the home feed (`follow.rb`), so the statuses
-  merged before stay in home until they fall off. Accepted, 2026-11-18.
-- The same `Undo` takes the account out of the local account's lists, and a list then shows none of its statuses,
-  those received before included, as a list is read on each request from its members the local account follows
-  (accepted). Mastodon's list membership goes by its foreign key's cascade, which unmerges nothing, and its list
-  endpoint reads the list's feed as it was merged (`Api::V1::Timelines::ListController`, `ListFeed`), so those statuses
-  stay in the list until they fall off. Accepted, 2026-11-18.
-- Home and the `user` stream show the user's own boosts, and `/api/v1/preferences` reports `displaying:own:boosts` (and
-  `displaying:own:posts`) true. Mastodon 5.0 stops adding a user's own boosts to home unless the user turns on the web
-  setting `display_own_boosts`, off by default (`user_settings.rb`, `FeedManager#push_to_home`); own boosts cached in
-  the feed before an upgrade can stay, turning the setting off removes them (`MultiMergeIntoOwnHomeWorker`), and
-  regenerating the feed can bring recent ones back (`FeedManager#populate_home`). Kopje has no such setting, so it keeps
-  showing own boosts; following 5.0's default would hide every own boost, past ones included, with no way to show them
-  again. With the setting on, Mastodon still leaves a boost out of home when its original is already there
-  (`FeedManager#add_to_feed`'s aggregation); Kopje adds the boost above the original and sends it on the `user` stream.
-  Accepted, 2026-12-06.
+  another boost of it is newer. Mastodon leaves such a boost out when the original or a boost of it is among the 80
+  newest feed entries as it arrives (`REBLOG_FALLOFF`), unless the user turned off `aggregate_reblogs`. Kopje reads home
+  and lists from stored statuses on each request and keeps no record of a feed's order when a boost arrived. Accepted,
+  2026-11-15.
+- Once a remote account's `Undo` of its `Accept` turns a local account's follow back into a request, home stops showing
+  the statuses the follow brought, those received before included, as home reads accepted follows on each request; one
+  that reaches home otherwise stays. Mastodon's `revoke_request!` does not unmerge the feed (`follow.rb`), so they stay
+  until they fall off. Accepted, 2026-11-18.
+- The same `Undo` takes the account out of the local account's lists, which then show none of its statuses, as a list is
+  read from its accepted members on each request. Mastodon's cascade unmerges nothing and its list reads the merged feed
+  (`ListFeed`), so they stay until they fall off. Accepted, 2026-11-18.
+- Home and the `user` stream show the user's own boosts, and `/api/v1/preferences` reports `displaying:own:boosts` and
+  `displaying:own:posts` true. Mastodon 5.0 adds own boosts to home only with the web setting `display_own_boosts`, off
+  by default (`user_settings.rb`, `FeedManager#push_to_home`),. Kopje has no such setting, and following 5.0's default
+  would hide every own boost with no way to show them again. Accepted, 2026-12-06.
 
 ### Feed streams
 
 (the `public*` and `hashtag*` streams of `/api/v1/streaming`; Mastodon's `FanOutOnWriteService` and its streaming
 server's per-connection filter; R33 in [visibility.md](visibility.md))
 
-- A status on `public*` and `hashtag*` is presented as REST presents it to the subscriber: its `favourited`,
-  `reblogged`, `muted`, `bookmarked`, `pinned`, poll `voted` and `own_votes`, quote approval, quote state, card
-  `missing_attribution` and the accounts' `feature_approval.current_user` are the subscriber's, and `filtered` follows
-  REST's filters (keyword and status filters, every match). Mastodon renders these streams once with no viewer (the
-  flags and votes absent, quote approval and feature approval `denied`, quotes judged for a signed-out reader) and adds
-  `filtered` from keyword filters alone; Mastodon's web client, which replaces the status on `status.update`, then shows
-  the subscriber's favourite and bookmark as unset (Elk replaces the text and keeps its marks).
-  Kopje's payload is what the subscriber's next read shows (`test/streaming/public.test.ts`). Accepted, 2026-11-16.
+- A status on these streams is presented as REST presents it to the subscriber, its viewer flags, votes, quote and
+  feature approval and `filtered` included (`test/streaming/public.test.ts`). Mastodon renders these streams once with
+  no viewer and adds `filtered` from keyword filters alone, so its web client shows the subscriber's favourite and
+  bookmark as unset after a `status.update`. Accepted, 2026-11-16.
 
 ### Admin measures and retention
 
 (`POST /api/v1/admin/measures` and `/retention`; the keys not served are MD-2)
 
-- `instance_media_attachments` counts the bytes Kopje's cache of remote media holds for the domain's accounts'
-  attachments: each cached attachment file and its icon (thumbnail), the stills Kopje made (an animated image's, charged
-  with its file, and a video's) included, and nothing for avatars, headers, emoji or files not cached (yet, any more, or
-  ever). Mastodon counts each attachment's original and custom thumbnail (`combined_media_file_size`), not the stills,
-  and counts until its files are removed; Kopje counts while the cache holds them, whatever the account's or domain's
-  state. `human_value` is ActiveSupport 8.1.3.1's `number_to_human_size` in English (`1.21 KB`), where Mastodon writes
-  it in the request's locale. The total is exact or refused (422) for a Store in which each cached file's slot names its
-  own attachment's account, which every Kopje path keeps; on a Store edited by hand to break that, the file's slot
-  domain refuses and the attachment owner's domain answers without those bytes. A cached file whose ledger no Kopje
-  writer produces answers 422 `measure instance_media_attachments: stored values not readable; the total is not known`,
-  with or without dates. A Store imported from a dump counts 0 until the cache fills again; after a point-in-time
-  restore the total follows the ledger as `kopje.remote_media.usage` does, until its validation.
-- An absent, null or empty `domain` counts 0, since the request names no server. Mastodon's totals
-  (`Account.where(domain: params[:domain])`) count the local accounts, and their follows, statuses, reports and media,
-  for an absent or null one while `include_subdomains` is not true, and nothing for an empty one (`domain = ''`); with
-  `include_subdomains` the `Instance.by_domain_and_subdomains` subquery replaces the domain, and it leaves out the local
-  `NULL` domain (`instance_accounts_measure.rb:20-24`, `instance.rb:30`). Accepted, 2026-11-29.
-- A `domain` is trimmed of JavaScript's white space and normalized as a domain block's (a trailing `/`, then a trailing
-  `.`, dropped, the host lowercase and in punycode: `blockedDomain` in `src/platform/domain-name.ts`); Mastodon reads it
-  as sent (`Account.where(domain: params[:domain])`), so a domain written in capitals or in Unicode counts no account
-  there.
-- `include_subdomains` is read as Rails casts a boolean: empty, `0`, `f`, `F`, `false`, `FALSE`, `off` and `OFF` are
-  false; Mastodon takes any value sent as true, `"false"` included. The series counts the domain itself only, as
-  Mastodon 4.7.5 does.
-- `active_users` counts exactly the local accounts with a login, as the instance activity records one (the setup's
-  account and an authenticated request), on each UTC day of its window, where Mastodon estimates with HyperLogLog. Its
-  window is the dates as written, both days whole; its series has one point per day of that window, dated
-  `YYYY-MM-DDT00:00:00Z`. A window past 366 days answers 422 `date range too long`, and the UTC instants' axis caps
-  only the other keys of a request, so a window of 366 written days whose instants span 368 steps is served alone. The
-  days before the upgrade that added login rows (`0072_activity_tracking`) and outside the days kept (today less 184
-  days to tomorrow, judged on the Store's clock, RES-4 in `docs/threat-model.md`) read 0, an unpruned row of such a day
-  included. Written dates in reverse order answer `"0"`, `"0"` and `data` `[]`, where Mastodon answers 500. More than
-  20,000 candidate login rows (the rows of the kept days of both windows) answer 422 `too many logins to count (more
-  than 20000); the total is not known`. `activity_api_enabled` does not turn it off, as on Mastodon. The reasons:
-  Kopje stores one row per account and day, so it counts where Redis estimates; the series is bounded by its window,
-  so its window is capped as the axis is for the other keys; the login rows are kept only for the instance activity's
-  retention (RES-4); an empty window has no day to count; and the read is exact or refused within the walks' row
-  bound (RES-7). Accepted, 2026-11-29.
+- `instance_media_attachments` counts the bytes Kopje's remote media cache holds for the domain's attachments (files,
+  icons and stills) while it holds them; Mastodon counts each attachment's original and custom thumbnail
+  (`combined_media_file_size`) until its files are removed. `human_value` is ActiveSupport 8.1.3.1's
+  `number_to_human_size` in English, where Mastodon uses the request's locale.
+- An absent, null or empty `domain` counts 0, since the request names no server. Mastodon
+  (`Account.where(domain: params[:domain])`) counts the local accounts for an absent or null one without
+  `include_subdomains`, and nothing for an empty one (`instance_accounts_measure.rb:20-24`, `instance.rb:30`). Accepted,
+  2026-11-29.
+- A `domain` is trimmed and normalized as a domain block's (`blockedDomain` in `src/platform/domain-name.ts`); Mastodon
+  reads it as sent, so capitals or Unicode count no account there.
+- `include_subdomains` is read as Rails casts a boolean; Mastodon takes any value sent as true, `"false"` included.
+- `active_users` counts exactly the local accounts with a login on each UTC day of its window, where Mastodon estimates
+  with HyperLogLog, since Kopje stores one row per account and day. `activity_api_enabled` does not turn it off, as on
+  Mastodon. Accepted, 2026-11-29.
+  - Its window is the dates as written, one point a day; one past 366 days answers 422 `date range too long`, and dates
+    in reverse order answer `"0"` and `data` `[]`, where Mastodon answers 500.
+  - Days before migration `0072_activity_tracking` and outside the kept days (RES-4 in
+    [threat-model.md](threat-model.md)) read 0, and more than 20,000 candidate login rows answer 422, as the read is
+    exact or refused (RES-7).
 - `active_users`, `new_users`, `opened_reports` and `resolved_reports` without both dates answer 422; Mastodon
-  answers 500, a server error Kopje does not reproduce. Accepted, 2026-11-29.
-- `start_at` and `end_at` (of measures and of retention) are read as ISO 8601 only, and only when both the date
-  written and the UTC instant lie from 1583-01-01 to 9998-12-31; any other value answers 422 `Invalid date
-  supplied` to the OAuth admin, as an unreadable date does. The bound keeps every date of the answer in
-  four-digit years. Mastodon's measures read any date `DateTime.parse` reads, and Mastodon 4.7.5's retention any
-  date `Date.parse` reads, such as `October 1, 2026`, or `2026-10-01T25:00:00Z` read as its date.
-- A measure's `start_at` or `end_at` of JavaScript's white space alone (U+FEFF included) is absent, and one of U+0085
-  alone is a date that does not parse (422). Mastodon's `String#to_datetime` reads a value blank to Rails (U+0085
-  included) as absent and parses any other, so U+FEFF fails there (422). Retention requires both dates as Rails'
-  `params.require` does (blank to Rails is missing). Accepted, 2026-11-18.
-- The previous window (`previous_total`) can still reach before the Gregorian reform. Kopje counts it in the proleptic
-  Gregorian calendar, while Ruby's `Date` is Julian before 1582-10-15, so `previous_total` can differ there: for the
-  period 1583-01-01 to 1584-01-01, Kopje's previous window starts on 1581-12-31 and Mastodon 4.7.5's on
-  1581-12-21. The axis, `total` and the series are not affected.
-- A measure past the bounds of its walk or its request ([docs/visibility.md](visibility.md), the admin measures) answers
-  422 and no count, never an undercount; pending requests, accounts being deleted, and for `instance_media_attachments`
-  accounts without a cached file and cached files of other kinds count toward the walk's. A stored time that is not the
-  ISO form Kopje writes (an import's) answers 422 too, where the answer needs it: always for `new_users`,
-  `opened_reports` and `resolved_reports` with dates, and for an `instance_*` measure only when its series has a point
-  (dates whose UTC instants give no day answer the total and `data` `[]`). Mastodon sets no bound on the walk. Of the
-  range, Mastodon 4.7.5 clamps a `start_at` more than two years before `end_at` to two years before it and answers for
-  those two years; Kopje refuses a range past 366 days, so it answers no range the clamp would move.
+  answers 500. Accepted, 2026-11-29.
+- `start_at` and `end_at` are read as ISO 8601 only, and only when the written date and the UTC instant lie from
+  1583-01-01 to 9998-12-31, so every date of the answer has four digits; any other answers 422 `Invalid date supplied`.
+  Mastodon reads whatever `DateTime.parse` or `Date.parse` reads (`October 1, 2026`).
+- A measure's date of JavaScript's white space alone (U+FEFF included) is absent, and one of U+0085 alone is a date that
+  does not parse (422). Mastodon's `String#to_datetime` reads a value blank to Rails (U+0085 included) as absent, so
+  U+FEFF fails there. Retention requires both dates as `params.require` does. Accepted, 2026-11-18.
+- `previous_total` is counted in the proleptic Gregorian calendar, where Ruby's `Date` is Julian before 1582-10-15, so
+  it can differ for a window starting in 1583.
+- A measure past the bounds of its walk or request ([visibility.md](visibility.md), the admin measures) answers 422 and
+  no count, never an undercount; Mastodon sets no bound.
 - `instance_follows` and `instance_followers` date a request accepted before Kopje 0.10.0, or converted from legacy
-  wildebeest already accepted, by the request, since no acceptance time was stored for it (a dump keeps the stored
-  time); Mastodon dates it by its acceptance, when it creates the follow (`follow_request.rb:33-45`), as Kopje does for
-  a request accepted since. The totals are the same. Accepted, 2026-11-29.
+  wildebeest, by the request, as no acceptance time was stored; Mastodon dates it by its acceptance
+  (`follow_request.rb:33-45`). The totals are the same. Accepted, 2026-11-29.
 - Each request reads the Store; Mastodon caches each measure for 5 minutes.
 
 ### Custom emoji
@@ -2400,469 +2265,255 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 
 - A local emoji's category is a name with no featured emoji, so the listing shows `featured: false` beside each
   `category`.
-- A remote emoji's `url` is Kopje's cached copy on the instance's own origin (`/media/r/…`) once the cron has fetched
-  it, kept per (domain, url), the domain being the account's whose object named it; `static_url` is a still remuxed
-  from it, or the cached file itself when it is still or no still can be made. Mastodon serves its own copy and a
-  static PNG it generates. Only PNG, GIF and WebP below 256 KiB from https URLs are cached; anything else, an emoji not
-  fetched yet and one whose fetch failed keep the remote URL, where Mastodon does not save an emoji whose image fails.
-  While a domain block with `reject_media` rules the account's stored domain, none is listed, as Mastodon's.
-- In a status's, an account's or a moved-to account's snapshot, only the first 16 snapshot positions with a valid
-  cached pair show their cached copy; an entry at a later position, or with no valid pair, keeps its remote URLs.
-  Reading more with each row would pass the Store's memory bound for a page.
-- A snapshot is presented in its stored order. Each entry considered has its URL normalized again, and an entry whose
-  URL no longer passes is dropped. A moved-to account keeps only the entries its display name, cut at 100 code points,
-  references. An entry at one of the first 16 positions with a valid cached pair takes its cached URLs. The entries are
-  then shown until adding the next, measured with the URLs it shows, would take the array past the presenter's byte
-  bound, and at most 64. A poll shows those of the status's presented entries its options reference, so an entry past
-  the status's cut is missing from the poll even when it alone would fit. The bound is 12,288 bytes for a status, its
-  poll and an edit-history version, 6,144 for an account and 2,048 for a moved-to account. Mastodon lists the emoji it
-  resolves, each with its own copy, with no byte bound.
-- A stored snapshot can show fewer entries than it holds: once its emoji are cached, where the cached URLs are longer
-  than the remote ones; where normalizing grows an imported URL; and as a moved-to account, whose bound is below the
-  6,144 bytes an account's snapshot is stored within. For example, take 12 one-character shortcodes with 200-byte
-  remote URLs, all referenced by the display name. They are stored in 2,509 bytes and shown whole on the account
-  itself, in 5,617 bytes uncached. As a moved-to account, 4 of them show uncached. Once each has a cached pair on
-  `https://kopje.test` with a 43-character token, 8 show with a WebP file and still, and 9 with a static PNG (one URL
-  for both).
-- Edit history (`StatusEdit`) shows each version's stored snapshot with its remote URLs, without reading the cache, and
-  lists none under a block with `reject_media`. Mastodon 4.7.5 looks each version's shortcodes up in its current emoji
-  table and serves its own copies (`status_edit.rb:76-83`, `custom_emoji_serializer.rb:13-19`). The remote URLs are an
-  accepted risk ([threat-model.md](threat-model.md), "Accepted risks", "edit history included"). Accepted, 2026-11-29.
-- A cached emoji is deleted 90 days after the last snapshot that names it was stored (`EMOJI_UNSEEN_MS` in
-  `src/domain/remote-media.ts`), and once a domain block covers its domain or rejects its media, each when the cron's
-  validity walk reaches it (500 slots a round). Mastodon 4.7.5 deletes a remote emoji by no time: on a domain's purge, a
-  `suspend` block, `reject_media`, `tootctl emoji purge` or an admin's deletion (`purge_domain_service.rb:24-26`,
-  `block_domain_service.rb:32-36`, `clear_domain_media_service.rb:31-35`, `lib/mastodon/cli/emoji.rb:121-130`,
-  `form/custom_emoji_batch.rb:94-101`). After the 90 days an emoji shows its remote URL until a newly stored snapshot
-  names it again. The cache is bounded and disposable (MEDIA-7). Accepted, 2026-11-29.
+- A remote emoji's `url` is Kopje's cached copy on the instance's origin (`/media/r/…`) once the cron fetched it, and
+  `static_url` a still of it. Only PNG, GIF and WebP below 256 KiB from https URLs are cached, anything else keeping the
+  remote URL, where Mastodon does not save an emoji whose image fails. Under a domain block with `reject_media` none is
+  listed, as on Mastodon.
+- Only a snapshot's first `EMOJI_CACHE_LIMIT` entries take their cached URLs, as reading more would pass the Store's
+  memory bound for a page, and entries are shown up to `MAX_EMOJIS` and within `STATUS_EMOJIS_BYTES`,
+  `ACCOUNT_EMOJIS_BYTES` or `MOVED_EMOJIS_BYTES`, so a snapshot can show fewer entries once its longer cached URLs are
+  used. Mastodon lists every emoji it resolves, with no byte bound.
+- Edit history shows each version's stored snapshot with its remote URLs and lists none under `reject_media`; Mastodon
+  4.7.5 looks the shortcodes up in its current emoji table (`status_edit.rb:76-83`, `custom_emoji_serializer.rb:13-19`).
+  The remote URLs are an accepted risk ([threat-model.md](threat-model.md), "Accepted risks", "edit history included").
+  Accepted, 2026-11-29.
+- A cached emoji is deleted `EMOJI_UNSEEN_MS` after the last snapshot naming it was stored
+  (`src/domain/remote-media.ts`), then showing its remote URL. Mastodon 4.7.5 deletes a remote emoji by no time, only on
+  a domain's purge or block, `tootctl emoji purge` or an admin's deletion (`purge_domain_service.rb:24-26`,
+  `lib/mastodon/cli/emoji.rb:121-130`). The cache is bounded and disposable (MEDIA-7). Accepted, 2026-11-29.
 
 ### Media
 
 (the `MediaAttachment` entity)
 
-- A local status image is JPEG, PNG, GIF, WebP or AVIF by its signature, at most 33,177,600 pixels
-  (`IMAGE_MATRIX_LIMIT`), and is served as PNG for a PNG and WebP for the rest, within 3,840 pixels on its long edge
-  (`FULL_EDGE`, `src/platform/images.ts`). An avatar or header is JPEG, PNG, GIF or WebP (an AVIF is refused), served
-  the same way; its sizing is under "Profile credentials". Mastodon 4.7.5 keeps a JPEG, PNG or WebP in its format (and
-  re-encodes a local one to strip its metadata, `lazy_thumbnail.rb:22-37`), makes a
-  GIF a video, converts HEIC, HEIF and AVIF to JPEG, and fits a status image within 8,294,400 pixels
-  (`media_attachment.rb:64-65,75-97,323-329`). Images' output is PNG or WebP only, the formats whose metadata it
-  discards (MEDIA-3). Accepted, 2026-11-29.
-- `configuration.media_attachments.supported_mime_types` lists `image/avif` and a status image may be uploaded as
-  AVIF (above), where Mastodon 5.0 neither lists nor accepts it: a security fix (GHSA-62j4-hvj7-px3f, with
-  mastodon#40542) left HEIC, HEIF and AVIF out of `IMAGE_MIME_TYPES` (`media_attachment.rb:53,64-65`). Kopje hands an
-  upload to Cloudflare Images, which serves it as PNG or WebP. Two still 8-bit AVIFs, one opaque and one with alpha,
-  uploaded to a deployed instance through `POST /api/v2/media` were served as WebP at both `url` and `preview_url`, at
-  the expected sizes and with the alpha kept; nothing else was checked. The check does not show which decoder Images
-  runs, so it does not show that the flaw behind Mastodon's fix cannot reach Kopje. Accepted, 2026-12-06.
-- A local upload is an image, or, while the media processor accepts uploads ([media-processor.md](media-processor.md)),
-  a video or audio file, which is always re-encoded (Mastodon passes an H.264 and AAC MP4 through): video to an H.264
-  and AAC MP4 of at most 1080p at 60 fps, 720p at 30 fps past 120 s and 480p at 30 fps past 300 s, audio to MP3; a
-  video past the processing envelope its endpoint publishes at its duration's rendition is encoded at a lower one. The
-  file is at most 90 MiB (`video_size_limit` 94,371,840; Mastodon takes 99 MiB) and refused past it with 422 `Validation
-  failed: File file size must be less than 90 MB`; video over 600 s, audio over 20 minutes and a file past the
-  envelope at every rendition from its duration's down are refused with 422 `Validation failed: File is too long or too
-  large to process` (v1 at once, v2 on the GET that finds it failed). v1 waits for the result up to `V1_TIME_MS` from
-  the request's arrival (a constant of the release, 8 minutes, [media-processor.md](media-processor.md)) and then
-  answers 503 `Media processing took too long. Try a shorter file.`, the upload cancelled unless it finished first or
-  the cancellation was not received (the give-up, or S10's reply lost or failed): a completion after the 503 stays
-  unattached and the sweep removes it after its grace; Mastodon's v1 waits as long as the processing takes. When the
-  slot's request finds the processor inactive (its probe failed after the reservation), a v1 request goes on as an
-  image, with the image path's waits: after the 503 it may still deduct three units from the month's Images allowances,
-  whether or not the file is an image, and an image completing then is unattached and swept the same way. v2 answers 202
-  with the masked entity (`url` and `meta` null), as Mastodon does for a video; when the route's own repeat of its queue
-  call (after a reply lost in the RPC) finds the upload already queued, it answers 202 with what the owner's GET shows
-  then, and the masked entity when that read fails or takes longer than 30 s (`STORE_CALL_MS`), the owner's next GET
-  showing the result; a new POST is a new upload, charged on its own. Both answer 503 `Media processing is busy. Try
-  again in a moment.` while two video or audio uploads are already processing, and a failed processing is not tried
-  again by the server (Mastodon retries the job). An audio file has no artwork (`preview_url` null) unless it has a
-  thumbnail, where Mastodon extracts the cover. While the processor is not accepting uploads, video and audio are
-  refused (422 `Validation failed: File content type is invalid`). So are they under a `Content-Type` outside the plain
-  form every common client sends (`multipart/form-data`, then `;`-separated `name=token` or `name="quoted"` parameters
-  with no backslash, and exactly one `boundary` of RFC 2046's characters): the request is read whole, as an image's,
-  with the image path's limits and errors (a file over 16 MB is refused for its size before its type).
-- A video or audio upload whose form has several errors may report another of them than Mastodon: a `thumbnail` sent
-  before the `file` part is judged once the file is known to be video or audio, before any part after the file is read,
-  so a description too long after the file is not the error reported, where Mastodon reports the description first. A
-  `thumbnail` file after the file past 16 MB answers 422 `Validation failed: Thumbnail file size must be less than 16
-  MB` before the description is judged. A `thumbnail` after the file within its size, a malformed query and the other
-  orders answer as for an image. A video or audio upload takes one `thumbnail` part that is sent (a file, or text that
-  is not empty): a second answers 422 `Validation failed: Thumbnail was sent more than once`, after the file a file part
-  at its head and a text part once its first byte is read, where Rails reads the last. An empty text `thumbnail` is
-  absent and is not counted, so the part sent beside it is the thumbnail even when the empty text comes last (a file is
-  taken; text answers `Thumbnail content type is invalid`), where Rails reads that last part as none. Before an image
-  `file`, the image path's answers hold: the last `thumbnail` counts, and one sent is `Thumbnail must be blank`. Parts
-  before the `file` part are read up to 16 MB plus 64 KiB, or 17,956,864 bytes once a `thumbnail` file is among them,
-  and past it answer 422 `Validation failed: File file size must be less than 16 MB`.
-- A video's or audio file's custom `thumbnail` (on upload and on `PUT`/`PATCH /api/v1/media/:id`, as Mastodon takes it)
-  is made by Images as an image upload is: JPEG, PNG, GIF, WebP or AVIF by its signature, served as PNG for a PNG and
-  WebP for the rest, its preview at most 640 pixels an edge (Mastodon's is 230,400 pixels), at most 33,177,600 pixels,
-  and 16,777,216 bytes accepted (Mastodon refuses that size, its limit being `less_than` 16 MB) with one byte more
-  refused. It has no `meta.colors`, as no Kopje media has; Mastodon's web audio player then uses its default colours.
-  A text `thumbnail` that is not empty (a data URI, which Mastodon accepts, or anything else) answers 422 `Validation
-  failed: Thumbnail content type is invalid`. `PUT /api/v1/media/:id` with a thumbnail counts one attempt toward the 30
-  uploads per 30 minutes, as an avatar or header does, where Mastodon throttles `POST` only; a `POST` with one counts
-  one, as without. While the upload processes, its owner sees the thumbnail's `preview_url`, `meta.small` and
-  `blurhash` (on v2's 202 and the GET's 206), where Mastodon masks only `url`; without a thumbnail the mask is the
-  section above's. JSON `null`, or a `thumbnail` key sent without a value in the query or a form body, removes the
-  thumbnail, as Mastodon clears it; then `meta.small` and `blurhash` are the upload's own (its still's, or absent and
-  null for audio and a video without one), where Mastodon keeps the removed thumbnail's. A v2 audio upload with
-  embedded cover art keeps its custom thumbnail once processed, where Mastodon's worker replaces it with the cover. On
-  Cloudflare Free and Pro, a `POST` whose body passes the zone's request limit (100 MiB, 104,857,600 bytes) is refused
-  by Cloudflare (413, not a Mastodon JSON body) before Kopje reads it, so a file near the 90 MiB limit leaves about
-  10 MiB for its thumbnail and the form; a larger thumbnail goes by `PUT`.
-- A local attachment's `Document` in its Note, whatever its type, writes `duration` to the millisecond (`PT29.964S`;
-  a converted gifv's 1.234567 seconds is `PT1.235S`), and only for stored seconds from 1/48,000 to 1,200 (the
-  verifier's range, `AUDIO_DURATION_LIMIT`), so an imported 1,200.5 is left out; Mastodon writes its stored seconds as
-  they are (ffprobe's, to the microsecond). The API's `meta` presents the stored value for a local upload's video and
-  audio within that range only.
-- A local upload's `blurhash` (avatars and headers included; 4 × 4 components, alpha dropped) is computed, as
-  Mastodon's BlurhashTranscoder computes one from the `small` style, from Images' raw RGBA output of Kopje's preview (at
-  most 640 pixels an edge, where Mastodon's small style is 230,400 pixels), fitted within 100 pixels by area averaging
-  where vips resamples, so it may differ from Mastodon's. When that RGBA output fails, is given up before the upload's
-  deadline or is not of the preview's size, the upload is kept with `blurhash` null, where Mastodon fails the upload.
-  An upload stored by an earlier release keeps null; the media rebuild computes one for each row it makes again, and
-  keeps the stored one when the RGBA output fails. A Note's `Document` carries `blurhash` only when the attachment has
-  one, where Mastodon writes null.
-- A local status's Note gives an attachment's `width` and `height` only as whole numbers from 1 to 100,000, the values
-  Kopje's receiver accepts. Mastodon writes each value of its `meta.original` that passes Rails' `present?` (an empty
-  string, `false` and `nil` are left out). Only a converted or imported row holds another value (a fraction, or past
-  100,000); its dimension is left out. `duration` is given as the bullet above says. Kopje's receiver reads back each
-  `width`, `height` and `duration` the Note writes (below). Accepted, 2026-11-29.
-- A remote attachment's `blurhash` is the value it was sent with when it is base83 with at most 5 by 5 components and
-  the length they give, as Mastodon's `supported_blurhash?`; Kopje checks the whole string, where Mastodon's character
-  check is line-anchored (`media_attachment_parser.rb:51-59`): it passes when any one line is base83, and
-  `Blurhash.components` checks only the whole string's length (blurhash 0.1.8), so Mastodon can keep a value of the
-  right length that holds a line break and other characters on its other lines. Mastodon reassigns it, none included, on
-  each accepted explicit `Update` (an Update whose version is missing or not newer may refresh only a poll, which
-  leaves it as it was); an attachment stored by an earlier release shows null until its next accepted explicit
-  `Update`.
-- A remote attachment's description is read as Mastodon 4.7 reads it (its `summary`, else its `name`, each a string,
-  an array's first element or a language-tagged value, then a language map), except that one Mastodon cannot read (a
-  numeric `@value` or language-map value) is none, where Mastodon fails the activity.
-- A remote attachment's `url` is Kopje's cached copy of its file on the instance's own origin (`/media/r/…`) once the
-  cron has fetched it, and its remote URL until then or when no copy can be made; `preview_url` is the cached copy of
-  its icon, else for an image the still of its cached file (the file itself when it is still), else its remote icon,
-  else `url` for an image or an unknown file, except for an attachment withheld by a domain block with `reject_media`
-  (below). Mastodon shows its own copy and the `small` style it makes from every image, video and gifv; Kopje makes no
-  `small` style. Where the operator turns remote stills on, a video or gifv cached after that, with no icon of its own
-  (one that is not the file itself), shows a still frame Kopje made from its cached file, at most 640 pixels on its long
-  edge, and, when the attachment has no blurhash, the still's; otherwise, and while its still is not made yet or cannot
-  be made, it shows `/assets/video-poster.png`, a plain dark image. Mastodon makes a frame from every video and gifv it
-  stores. An audio file without an icon shows `null`, as Mastodon's. An icon that is the file itself (its fragment
-  aside) counts as none. A video's preview is never the video file, which a client would fetch whole as an image, and in
-  a status or its history never `null`, which Mastodon for Android takes as an invalid attachment and drops; edit
-  history applies the same to versions recorded before, and the public pages show such a video without a poster.
-  `remote_url` and `preview_remote_url` stay the remote URLs, as in Mastodon.
-- A remote attachment is cached only when it arrived within `MEDIA_CACHE_RETENTION_DAYS` (default 14; 0 keeps every
-  one), and its copy is deleted once stored longer and not fetched again: the attachment then shows its remote URL.
-  Mastodon 4.7.5's `media_cache_retention_period` is unset by default, so no attached remote file is deleted
-  for its age (`vacuum/media_attachments_vacuum.rb:10-13,47-49`), and an attachment whose file it no longer holds is
-  shown through its media proxy, which can download the file again on request
-  (`media_attachment_serializer.rb:16-38`, `media_proxy_controller.rb:17-23,39-44,54-56`). The cache is bounded and
-  disposable (MEDIA-7), and the remote URL is the fallback ([threat-model.md](threat-model.md), "Accepted risks").
-  Accepted, 2026-11-29.
-- Images (JPEG, PNG, GIF, WebP and AVIF) below 16 MiB, at most 16,777,216 pixels (`REMOTE_IMAGE_MATRIX_LIMIT`;
-  Mastodon's figures: Profile credentials), are cached with their metadata stripped: an image between Kopje's limit and
-  Mastodon's is stored there and keeps its remote URL here, and a GIF past 921,600 and up to 16,777,216 pixels is cached
-  here where Mastodon refuses it. An animated image is cached with a still below 2 MiB when one can be made; its
-  `preview_url` is its cached icon (above), else that still, else the cached file itself. Video and audio
-  (MP4, M4A, WebM, MP3, FLAC and WAV) below 40 MiB with a declared length are cached as served; icons below 2 MiB. These
-  keep the remote URL (Mastodon takes 16 MB images and 99 MB video): Ogg, HEIC and HEIF, QuickTime, Matroska other than
-  WebM, an MP4 whose `moov` box is not within its first 1 MiB (not faststart), an image whose metadata rotates or
-  mirrors it, an AVIF with Exif or XMP items or an image sequence, and anything past a cap
-  (`src/platform/remote-media-bytes.ts`). The Worker decodes no remote image (NET-3), so it caches only what it can
-  check and strip by its bytes. The cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` with the other remote media.
-  Accepted, 2026-11-29.
-- A remote attachment's dimensions, duration and focus come only from what its sender declared, never from the cached
-  file (`mediaOf` in `src/federation/remote-status.ts`, `mediaMeta` in `src/domain/remote-statuses.ts`). On receipt
-  Kopje stores in `meta.original` each accepted `width` and `height`, each a whole number from 1 to 100,000, and an
-  accepted `duration`, whatever the type, in the fixed-length subset of XSD `duration` (days, hours, minutes and seconds
-  of up to 9 digits each, the seconds with up to 9 fraction digits; no years, months or weeks, no sign and no exponent,
-  so the `PT1.0e-05S` Mastodon's serializer writes for stored seconds below 1e-4 is read as none), as seconds; it stores
-  the `focalPoint` apart, and a received row's `meta` is null when none of the three is accepted and never holds
-  `small`, a frame rate or a bitrate. Each accepted explicit `Update` writes the three anew for the attachments it
-  matches (nothing is merged), except that one with no accepted `focalPoint` keeps the stored focus; a change to them
-  alone records no edit, as Mastodon's `significantly_changes?`. For a remote attachment without a file token, the API
-  shows a video's, gifv's or audio file's edges up to 100,000 and a valid stored duration on any type, where a local
-  upload's follow the verifier (above); an image's or unknown file's pair of positive numbers, as a converted row may
-  hold, is shown as before. The edges are shown only as a pair, with `size` and `aspect`: a lone declared edge is stored
-  but not shown (a later `Update` shows a pair only when it declares both edges), since Mastodon's web client offers
-  zoom from one edge and computes its scale from both (`media_modal.tsx:187-223`, `zoomable_image.tsx:23-45`), which
-  collapses the image with the other missing. When it presents an attachment row, the API returns `meta: null` if it has
-  no original fact, `small` or focus to show, and omits `meta.colors` (an edit history shows a restored snapshot's
-  `meta` as stored). A remote attachment with a file token, which only an import makes, is checked by the local rules
-  and keeps its remote URLs, and an `Update` leaves that row in place. Metadata restored from a dump is presented by
-  these rules as stored (including a stored `small`, frame rate or bitrate), so the facts shown may differ from the
-  latest Document its sender declared (a dump is the Store's own state, restored as such); an accepted explicit `Update`
-  writes the tokenless rows it matches anew, removes the tokenless rows it does not, and leaves tokened rows in place.
-  Mastodon 4.7.5 ignores the declared dimensions and duration and reads them from the files it downloads
-  (`media_attachment.rb:263-271,384-427`, `activity/create.rb:312-332`): a new attachment starts with the declared
-  focus, if any, processing the original adds its measured facts, and processing a thumbnail can add `small` and
-  `colors` on its own, and it never shows a duration on an image or an unknown file. The Worker decodes no remote file
-  (NET-3). An `original` that holds only a duration, without edges, `size` or `aspect`, is a shape Mastodon's API never
-  gives; Mastodon's web client chooses the player by `type`, not by a duration (its audio player uses its default
-  colours without `meta.colors`, as with a null `meta`), and other clients may read it otherwise. Accepted, 2026-11-30.
-- A domain block with `reject_media` caches nothing of the accounts it rules (their profile images and attachments)
-  or of the emoji named for its domains. Its rule is the longest matching block, so a nearer block without
-  `reject_media` keeps its subdomains cached and shown, also when the parent gains the flag after it; Mastodon's
-  `ClearDomainMediaService` deletes the copies of every subdomain once, and the nearest rule decides only the later
-  downloads. The copies already cached are deleted when the cron's validity walk reaches them (500 slots a round).
-  As Mastodon presents media it never downloaded, each attachment of an account the rule names is `unknown`, with
-  `url` and `preview_url` on the instance's `/media_proxy/<id>/original` and `/small`, which answer 404 and fetch
-  nothing, and `remote_url` and `preview_remote_url` kept; Mastodon gives every such attachment `unknown` only when it
-  was received under the rule. The rule is read live with each answer, so it holds from the block's commit, cached
-  copies included, and ends when the flag is turned off or the block deleted, except for answers already cached:
-  15 s, served stale 30 s more and up to 86,400 s on an error, for the anonymous API; 300 s for the instance API;
-  60 s for the public pages; 180 s for the embed.
-- Edit history shows each version's attachments as recorded then, its URLs and `blurhash` included, never a cached copy,
-  and withheld as above under a block with `reject_media`; Mastodon shows the current attachment's for every version
-  (`status_edit.rb:27-31,85-96`). A version is the JSON recorded with the edit, and a cached file belongs to a current
-  attachment row only; the remote URLs are an accepted risk ([threat-model.md](threat-model.md), "Accepted risks",
-  "every attachment of the edit history"). Accepted, 2026-11-29. A
-  version recorded by an earlier release, or converted from an earlier installation, shows `remote_url`,
-  `preview_remote_url` and `blurhash` null, except that a withheld converted entry names its stored file as its
-  `remote_url` unless that file is on the instance (`snapshotMedia` in `src/domain/statuses.ts`); the current
-  attachments of a converted remote status derive their remote URLs.
-- A `focus` that is not blank is read as two numbers, each by JavaScript's `parseFloat` and clamped to −1 to 1, one
-  missing or unreadable as 0 (`parseFocus` in `src/domain/media-focus.ts`), so a value that is no number (U+FEFF, an
-  emoji) is `{x: 0, y: 0}`. Mastodon reads each by Ruby's `to_f`, unclamped, and a missing second as nil
-  (`MediaAttachment#focus=`), so its `y` is then `null`. Accepted, 2026-11-18.
-- A remote attachment's `focalPoint` that is a string is read as an upload's `focus`; one that is a list that is not
-  empty, by its first two entries, a number as given, `null` as 0 and a string by `parseFloat`, a missing second as 0,
-  each clamped to −1 to 1 (`focusOf` in `src/federation/remote-status.ts`). A coordinate past the double range (`1e400`,
-  a number or a string) is 0, where Mastodon stores `null`, and `parseFloat` stops where Ruby's `to_f` reads on
-  (`"0.1_5"` is 0.1, 0.15 on Mastodon). Mastodon casts every entry by Ruby's `to_f`, unclamped, and fails the whole
-  activity on one it cannot cast (a boolean, an object or a list, in any position) and on a `focalPoint` that is neither
-  blank, a list nor a string in an activity that is not LD-signed (`true`, a number, an object with members). Kopje
-  reads no entry past the second, and reads such a `focalPoint` as none, so the post arrives without a focus and an
-  `Update` keeps the one shown. An LD-signed activity's `focalPoint`, where its contexts define the term (otherwise
-  neither reads it; "Inbound HTTP signatures" below), is read in the shape it was sent, where Mastodon compacts it under
-  its `@list` term, which makes a string or a number a list of one (`"0.5,-0.25"` and `0.5` are then
-  `{x: 0.5, y: null}`, none on Kopje for `0.5`) and drops a list's nulls (`[null, 0.5]` is then `{x: 0.5, y: null}`).
-  Accepted, 2026-11-18.
+- A local image is served as PNG for a PNG and WebP for the rest, within `IMAGE_MATRIX_LIMIT` pixels and `FULL_EDGE`
+  (`src/platform/images.ts`), as Images' output is PNG or WebP only, the formats whose metadata it discards (MEDIA-3).
+  Mastodon 4.7.5 keeps a JPEG, PNG or WebP in its format, makes a GIF a video, converts HEIC, HEIF and AVIF to JPEG, and
+  fits a status image within 8,294,400 pixels (`media_attachment.rb:64-65,75-97,323-329`). Accepted, 2026-11-29.
+- A status image may be AVIF, listed in `supported_mime_types`, which Mastodon 5.0 dropped in a security fix
+  (GHSA-62j4-hvj7-px3f, `media_attachment.rb:53,64-65`). Kopje hands it to Cloudflare Images; whether the flaw can reach
+  Images' decoder is not known. Accepted, 2026-12-06.
+- Video and audio uploads, while the media processor accepts them ([media-processor.md](media-processor.md) holds the
+  renditions, limits, waits and their messages), are always re-encoded, where Mastodon passes an H.264 and AAC MP4
+  through:
+  - A file is at most 90 MiB (`video_size_limit` 94,371,840; Mastodon takes 99 MiB), refused past it with 422
+    `Validation failed: File file size must be less than 90 MB`. v1 answers 503 past `V1_TIME_MS`, where Mastodon's
+    waits as long as processing takes. Two uploads processing make a third answer 503, and a failed processing is not
+    retried (Mastodon retries the job).
+  - An audio file has no artwork unless it has a thumbnail, where Mastodon extracts the cover.
+  - While the processor is not accepting, or under a `Content-Type` other than the plain `multipart/form-data` every
+    common client sends, they answer 422 `Validation failed: File content type is invalid`.
+  - With several errors in its form, an upload may report another than Mastodon, as Kopje judges parts as they stream. A
+    second `thumbnail` answers 422 `Validation failed: Thumbnail was sent more than once`, where Rails reads the last.
+- A video's or audio file's custom `thumbnail` is made by Images as an image upload is (its preview at most 640 pixels
+  an edge, where Mastodon's is 230,400 pixels), and a non-empty text one, a data URI included, answers 422
+  `Validation failed: Thumbnail content type is invalid`. A `PUT /api/v1/media/:id` with one counts toward the 30
+  uploads per 30 minutes, where Mastodon throttles `POST` only. While processing, its owner sees the thumbnail's
+  `preview_url`, `meta.small` and `blurhash`, where Mastodon masks only `url`, and an audio upload's cover art does not
+  replace it, where Mastodon's worker does.
+- On Cloudflare Free and Pro a body past the zone's 100 MiB request limit is refused by Cloudflare (413, not Mastodon
+  JSON), so a file near 90 MiB leaves little for its thumbnail, which can go by `PUT`.
+- No Kopje media has `meta.colors`; Mastodon's web audio player then uses its default colours.
+- A local attachment's `Document` writes `duration` to the millisecond (`PT29.964S`) and only for stored seconds from
+  1/48,000 to `AUDIO_DURATION_LIMIT`, the verifier's range; Mastodon writes its stored seconds as they are (ffprobe's,
+  to the microsecond).
+- A local upload's `blurhash` (avatars and headers included; 4 × 4 components) is computed from Images' RGBA output of
+  Kopje's 640-pixel preview, so it may differ from Mastodon's; when that fails the upload keeps `blurhash` null, where
+  Mastodon fails the upload. A Note's `Document` carries `blurhash` only when the attachment has one, where Mastodon
+  writes null.
+- A local status's Note gives an attachment's `width` and `height` only as whole numbers from 1 to 100,000, which
+  Kopje's receiver accepts; Mastodon writes each value of its `meta.original` that passes Rails' `present?`. Only a
+  converted or imported row holds another value, and its dimension is left out. Accepted, 2026-11-29.
+- A remote attachment's `blurhash` is kept when the whole string is base83 of the length its components give, where
+  Mastodon's character check is line-anchored (`media_attachment_parser.rb:51-59`), so Mastodon can keep a value holding
+  a line break.
+- A remote attachment's description is read as Mastodon 4.7 reads it (`summary`, else `name`), except that one Mastodon
+  cannot read (a numeric `@value` or language-map value) is none, where Mastodon fails the activity.
+- A remote attachment's `url` is Kopje's cached copy (`/media/r/…`) once the cron fetched it, else its remote URL, and
+  `preview_url` its cached icon or image still, else the remote icon. Mastodon shows its own copy and a `small` style it
+  makes from every image, video and gifv; Kopje makes none. A video or gifv with no icon shows a still Kopje made where
+  the operator turned remote stills on, else `/assets/video-poster.png`, never the video file, which a client would
+  fetch whole, nor `null`, which Mastodon for Android drops as invalid.
+- A remote attachment is cached only when it arrived within `MEDIA_CACHE_RETENTION_DAYS`, and its copy is deleted once
+  older, then showing its remote URL. Mastodon 4.7.5 deletes no attached file for its age by default
+  (`vacuum/media_attachments_vacuum.rb:10-13,47-49`) and serves one it no longer holds through its media proxy
+  (`media_proxy_controller.rb:17-23,39-44,54-56`). The cache is bounded and disposable (MEDIA-7), the remote URL its
+  fallback ([threat-model.md](threat-model.md), "Accepted risks"). Accepted, 2026-11-29.
+- Only what the Worker can check and strip by its bytes is cached, as it decodes no remote image (NET-3): images below
+  16 MiB and `REMOTE_IMAGE_MATRIX_LIMIT` pixels with no rotating metadata, and MP4, M4A, WebM, MP3, FLAC and WAV below
+  40 MiB (`src/platform/remote-media-bytes.ts`). The rest keeps its remote URL, where Mastodon takes 16 MB images and 99
+  MB video, and a GIF past 921,600 pixels is cached here where Mastodon refuses it. Accepted, 2026-11-29.
+- A remote attachment's dimensions, duration and focus come only from what its sender declared, as the Worker decodes no
+  remote file (NET-3); Mastodon 4.7.5 measures the files it downloads (`media_attachment.rb:263-271,384-427`,
+  `activity/create.rb:312-332`). Each `width` and `height` is accepted as a whole number from 1 to 100,000 and
+  `duration` in the fixed-length subset of XSD `duration` (Mastodon's `PT1.0e-05S` is none). Edges are shown only as a
+  pair, since Mastodon's web client zooms from both (`media_modal.tsx:187-223`, `zoomable_image.tsx:23-45`); a duration
+  is shown on any type, so an `original` with only a duration is a shape Mastodon's API never gives. Accepted,
+  2026-11-30.
+- A domain block with `reject_media` caches nothing of the accounts it rules or the emoji of its domains, and the cron
+  deletes the copies already cached. The longest matching block rules, so a nearer block without the flag keeps its
+  subdomains cached; Mastodon's `ClearDomainMediaService` deletes every subdomain's copies once. The rule is read live
+  with each answer, except answers already cached (15 s, served stale 30 s more and up to 86,400 s on an error, for the
+  anonymous API; 300 s for the instance API; 60 s for the public pages; 180 s for the embed), and each attachment it
+  rules is `unknown`, with `url` and `preview_url` on `/media_proxy/<id>/original` and `/small`, which answer 404;
+  Mastodon does so only for media received under the rule.
+- Edit history shows each version's attachments as recorded then, never a cached copy, and withheld as above under
+  `reject_media`; Mastodon shows the current attachment's for every version (`status_edit.rb:27-31,85-96`). The remote
+  URLs are an accepted risk ([threat-model.md](threat-model.md), "Accepted risks", "every attachment of the edit
+  history"). Accepted, 2026-11-29. A version recorded by an earlier release, or converted from an earlier installation,
+  shows `remote_url`, `preview_remote_url` and `blurhash` null.
+- A `focus` that is not blank is read as two numbers by JavaScript's `parseFloat`, each clamped to −1 to 1, one missing
+  or unreadable as 0 (`src/domain/media-focus.ts`), so U+FEFF or an emoji is `{x: 0, y: 0}`. Mastodon reads each by
+  Ruby's `to_f`, unclamped, and a missing second as nil (`MediaAttachment#focus=`). Accepted, 2026-11-18.
+- A remote attachment's `focalPoint` is read as an upload's `focus` from a string or a list's first two entries, clamped
+  (`src/federation/remote-status.ts`). Mastodon casts every entry by `to_f`, unclamped, and fails the whole activity on
+  one it cannot cast or a `focalPoint` of another shape, which Kopje reads as none, an `Update` then keeping the stored
+  focus. An LD-signed activity's is read in the shape sent, where Mastodon compacts it under its `@list` term. Accepted,
+  2026-11-18.
 
 ### Filters
 
 (a status's `filtered`, Mastodon's `CustomFilter#to_regex` over `Status#searchable_text`)
 
-- Keywords are matched on at most 10,000 UTF-16 code units of each status's searchable text, and the statuses of one
-  answer, its quoted statuses included, share 400,000: short texts are matched whole and long ones up to one level, so
-  a keyword deep in a long status of a very large answer may be missed where Mastodon matches it. Filter statuses
-  always match. So a status's text past 10,000 code units (its media descriptions come last) is never matched,
-  whatever the answer's size, and an answer of up to 40 statuses, its quoted statuses and boosted originals counted,
-  is otherwise matched whole (`MAX_FILTER_TEXT` and `MAX_FILTER_REQUEST_TEXT` in `src/domain/filters.ts`). The caps
-  bound a request's matching (RES-1, RES-7; VIS-18). Accepted, 2026-11-29.
-- An account holds at most 50 filters, a filter 20 keywords and 200 statuses (`MAX_FILTERS`, `MAX_FILTER_KEYWORDS` and
-  `MAX_FILTER_STATUSES` in `src/domain/filters.ts`); one more answers 422 (`Validation failed: You have reached the
-  maximum number of filters`, `... of keywords for this filter`, `... of statuses for this filter`). Mastodon 4.7.5
-  bounds only a title's 256 characters and a keyword's 512 (`custom_filter.rb:33,46`,
-  `custom_filter_keyword.rb:20-22`). The caps bound the matching every presentation does (RES-1, RES-7). Accepted,
-  2026-11-29.
-- The level is computed from the length Kopje stores when it writes a status. A status stored before that measure
-  (an upgrade, a cutover, an import) or whose text an import holds as another type counts at an upper bound of its
-  text (its bytes, markup and entities included, or 10,000), so an answer of such statuses may be cut, and a keyword
-  missed, though its text would fit.
-- A remote status's lines end at every `<br>` element of its sanitized HTML, whatever its spelling or attributes
-  (`<br/>`, `<br class="x">`, `<br lang="en">`), where Mastodon's `PlainTextFormatter` breaks only at `<br>`, `<br />`
-  and `</p>` as the raw HTML writes them (any case) and matches a keyword across the others.
-- A keyword's `whole_word` sent as an empty string or as JSON null is read as not sent, so a new keyword whole-word and
-  an existing one as stored, by `POST /api/v1/filters`, `PUT /api/v1/filters/:id`, `POST /api/v2/filters` and
-  `PUT /api/v2/filters/:id` (`keywords_attributes`), `POST /api/v2/filters/:filter_id/keywords` and
-  `PUT /api/v2/filters/keywords/:id`. Mastodon casts it to nil, which its `NOT NULL` column refuses, and answers 500
-  (`ActiveRecord::NotNullViolation`). Whitespace alone is true in both, as the cast reads it. Accepted, 2026-11-17.
+- Keywords are matched on at most `MAX_FILTER_TEXT` code units of each status's searchable text (its media descriptions
+  last), and one answer's statuses, quoted statuses and boosted originals share `MAX_FILTER_REQUEST_TEXT`
+  (`src/domain/filters.ts`), so a keyword deep in a long status of a very large answer may be missed where Mastodon
+  matches it. The caps bound a request's matching (RES-1, RES-7; VIS-18). Accepted, 2026-11-29.
+- An account holds at most `MAX_FILTERS` filters, a filter `MAX_FILTER_KEYWORDS` keywords and `MAX_FILTER_STATUSES`
+  statuses (`src/domain/filters.ts`); one more answers 422
+  (`Validation failed: You have reached the maximum number of filters`, `... of keywords for this filter`,
+  `... of statuses for this filter`). Mastodon 4.7.5 bounds only a title's 256 characters and a keyword's 512
+  (`custom_filter.rb:33,46`, `custom_filter_keyword.rb:20-22`). The caps bound every presentation's matching (RES-1,
+  RES-7). Accepted, 2026-11-29.
+- A status stored before Kopje measured its text (an upgrade, a cutover, an import) counts at an upper bound of its
+  length, so an answer of such statuses may be cut and a keyword missed though its text would fit.
+- A remote status's lines end at every `<br>` of its sanitized HTML, whatever its spelling or attributes, where
+  Mastodon's `PlainTextFormatter` breaks only at `<br>`, `<br />` and `</p>` as the raw HTML writes them and matches a
+  keyword across the others.
+- A keyword's `whole_word` sent as an empty string or JSON null is read as not sent (a new keyword is whole-word, an
+  existing one keeps its value) on every route that takes it; Mastodon casts it to nil, which its `NOT NULL` column
+  refuses with 500 (`ActiveRecord::NotNullViolation`). Accepted, 2026-11-17.
 
 ### Posting
 
 (`POST` and `PUT /api/v1/statuses`)
 
-- A form's empty `media_ids[]=` reads as no media, the same as JSON `[]` (which removes an edit's media); Mastodon
-  answers 422 `Media 0 not found or already attached to another post` for the form's.
-- A post, a scheduled post or an edit that changes the content answers 422 with Mastodon's length message (`Validation
-  failed: Text character limit of 500 exceeded`) when an activity it would send passes `DELIVERY_BYTES`, 64 KiB under
-  the 1 MiB that Mastodon's and Kopje's inboxes accept (RES-3 in [threat-model.md](threat-model.md) gives what is
-  counted and the reserve for a personal copy). Mastodon sends it, and an inbox answers 413 when it passes that inbox's
-  limit, which Mastodon gives up as permanent. A scheduled post is not judged again after it is scheduled, and its
-  publication is never refused for its size: it is published and its delivery logged
-  (`kopje.delivery.oversized_activity`; RES-3 gives the publication's other failures). Refusing keeps a post that a 1
-  MiB inbox may refuse from being posted unseen. Accepted, 2026-11-30.
-- Media a scheduled status holds cannot be attached by another post (422, not found). Mastodon 4.7.5's `POST`
-  attaches it (`post_status_service.rb:205` reads only `status_id`), and the scheduled post is then lost when it is
-  published; its `PUT` leaves such media out, as Kopje does (`update_status_service.rb:74`). Refusing keeps the
-  scheduled post whole. Accepted, 2026-11-29.
-- `GET /api/v1/scheduled_statuses` answers within 8 MiB: a page cut there holds fewer scheduled statuses and its
-  `Link` continues after the last one shown. A page that leaves out scheduled statuses whose parameters cannot be read
-  (below) holds fewer, or none, and its `Link` is that of the scheduled statuses it read, those included: `next` from
-  the oldest whenever it read its `limit`, so a walk reaches every other one. A scheduled status shows at most 4 of the
-  media it holds (Mastodon holds no more).
-- An imported scheduled status whose `scheduled_at` is not a time shows `scheduled_at: null`. One whose parameters
-  JSON cannot read (a NUL in them, or bytes stored as a BLOB), which only a restore made before imports refused them
-  holds, is left out of the list, not found when shown or updated, deleted as any other, and dropped when due with no
-  failure recorded. Mastodon cannot store such rows.
-- A post, an edit or a scheduled post whose media are a new set answers Mastodon's `not_ready` for a video or audio
-  upload still processing or failed, and refuses a video or audio file beside other media, as Mastodon does. An edit
-  that keeps the set its status shows (in any order), and the publication of a scheduled status already held, keep the
-  outcome they had before these rules: a status the cutover converted with a video among images is edited and published
-  as before, where Mastodon refuses the edit. A redraft of such a status (a new post naming the media its deletion
-  detached) is a new set and is refused as Mastodon refuses it; for 24 hours after the deletion (the grace period of
-  detached media) the owner can still post the video alone and the images together. An image reservation that never
-  completed, and a video or audio upload whose request is still sending it, are not found (Mastodon's processing has no
-  such state).
-- A `scheduled_at` of white space alone (a space, U+0085, U+FEFF) answers 422 `Record invalid`, an empty one reads
-  as absent. Mastodon's `String#to_datetime` (`PostStatusService`) reads a value blank to Rails (a space, U+0085) as
-  absent, so the status is posted at once, and refuses U+FEFF. Accepted, 2026-11-18.
-- A scheduled post that fails the validation of the status it would publish (its text length or blankness, its
-  visibility, its poll) answers the 422 an immediate post answers, such as `Validation failed: Choices can't be blank,
-  Choices must have more than one item`. Mastodon 4.7.5 validates a draft status in
-  `PostStatusService#schedule_status!` and raises `ActiveRecord::RecordInvalid` without a record
-  (`post_status_service.rb:146-166`), which answers 422 `{"error":"Record invalid"}` (`api/error_handling.rb:7-9`).
-  Its media checks and its safeguard against a direct post quoting an account it does not mention
-  (`post_status_service.rb:112-120,197-212`) answer their own detailed 422 for a scheduled post too, as Kopje's do;
-  for a scheduled post Mastodon runs that safeguard on the draft before it processes the text's mentions, where Kopje
-  resolves the mentions first. The detailed message tells the client what to correct. Accepted, 2026-11-30.
-- An edit that sends a poll without `options[]` (only `expires_in`, `multiple` or `hide_totals`, or a scalar
-  `options` beside one of them) answers 422 `Validation failed: Choices can't be blank, …` and keeps the status and
-  its poll as they were. Mastodon 4.7.5, once the edit reaches its poll handling (it may refuse the media first),
-  assigns the poll nil choices, and `Poll#reset_votes!` builds the zeroed tallies with `options.map { 0 }`
-  (`update_status_service.rb:89-100`, `poll.rb:86-87`), which raises on nil and answers 500, the edit rolled back. A
-  structured refusal states the same outcome. Accepted, 2026-11-30.
-- Both check the number of media first (`composition` in `src/mastodon/statuses.ts`; Mastodon's `POST` after reading
-  `scheduled_at` and the visibility, `post_status_service.rb:82-92`). Kopje then checks the text length (a blank text's
-  length after its warning becomes the text, in the Store; on an edit after the media ids, as Mastodon), the poll,
-  `scheduled_at` and the visibility before it looks the media ids up and checks `allowed_mentions`; Mastodon 4.7.5 looks
-  the media ids up next (`post_status_service.rb:197-212`, `update_status_service.rb:69-83`) and checks the text and the
-  poll as it saves the status (an edit saves its poll before its text, `update_status_service.rb:26-32`). A request with
-  several of these errors may be answered another of them.
-- A scheduled post whose text is blank and whose content warning is not, and which quotes nothing, is scheduled with the
-  warning as its text, no warning and `sensitive` true, as an immediate post is written, and is published so. Mastodon
-  keeps the blank text and drops the warning from the stored parameters (`PostStatusService#scheduled_options`), so its
-  publication fails without media and posts the blank text without the warning with media.
-- `allowed_mentions[]` is compared with the mentions Kopje writes, after unknown addresses are resolved (below):
-  accounts not blocked by the author and not suspended. `unexpected_accounts` lists the accounts that fit the 8 MiB
-  answer, in mention order. A scheduled post's parameters, the list included, must fit 128 KiB of JSON (`Record
-  invalid`); the list is checked when the post is published, and a post it refuses is dropped, as in Mastodon. Numbers
-  sent in a JSON list are kept as strings in `params.allowed_mentions` (Mastodon keeps the JSON types).
+- A form's empty `media_ids[]=` reads as no media, as JSON `[]` does; Mastodon answers 422
+  `Media 0 not found or already attached to another post`.
+- A post or content edit whose activity would pass `DELIVERY_BYTES`, under the 1 MiB inboxes accept (RES-3 in
+  [threat-model.md](threat-model.md)), answers 422 `Validation failed: Text character limit of 500 exceeded`, so the
+  post does not go out unseen; Mastodon sends it, and an inbox answers 413. A scheduled post is judged when scheduled
+  only. Accepted, 2026-11-30.
+- Media a scheduled status holds cannot be attached by another post (422, not found), which keeps the scheduled post
+  whole; Mastodon 4.7.5's `POST` attaches it (`post_status_service.rb:205` reads only `status_id`). Accepted,
+  2026-11-29.
+- `GET /api/v1/scheduled_statuses` answers within 8 MiB, a cut page linking on from the last one shown. An imported
+  scheduled status whose parameters cannot be read, which Mastodon cannot store, is left out and dropped when due.
+- A status the cutover converted with a video among images is edited and published as before, where Mastodon refuses the
+  edit; a new set of media is refused as on Mastodon.
+- A `scheduled_at` of white space alone (a space, U+0085, U+FEFF) answers 422 `Record invalid`, and an empty one is
+  absent. Mastodon's `String#to_datetime` (`PostStatusService`) reads a value blank to Rails as absent, posting at once,
+  and refuses U+FEFF. Accepted, 2026-11-18.
+- A scheduled post that fails the validation of the status it would publish answers the detailed 422 an immediate post
+  answers, which tells the client what to correct; Mastodon 4.7.5 answers 422 `{"error":"Record invalid"}`
+  (`post_status_service.rb:146-166`, `api/error_handling.rb:7-9`). Accepted, 2026-11-30.
+- An edit that sends a poll without `options[]` answers 422 `Validation failed: Choices can't be blank, …` and changes
+  nothing. Mastodon 4.7.5 assigns the poll nil choices and `Poll#reset_votes!` raises on them
+  (`update_status_service.rb:89-100`, `poll.rb:86-87`), answering 500 with the edit rolled back. Accepted, 2026-11-30.
+- Kopje checks the text, poll, `scheduled_at` and visibility before it looks the media ids up
+  (`src/mastodon/statuses.ts`), where Mastodon 4.7.5 looks them up first (`post_status_service.rb:197-212`,
+  `update_status_service.rb:69-83`), so a request with several errors may be answered another of them.
+- A scheduled post whose text is blank and whose content warning is not, quoting nothing, is scheduled and published
+  with the warning as its text, no warning and `sensitive` true, as an immediate post is. Mastodon drops the warning
+  from the stored parameters (`PostStatusService#scheduled_options`), so its publication fails without media and loses
+  the warning with media.
+- `unexpected_accounts` lists the accounts that fit the 8 MiB answer, and a scheduled post's parameters must fit 128 KiB
+  of JSON (`Record invalid`). Numbers in a JSON `allowed_mentions` are kept as strings in a scheduled status's `params`,
+  where Mastodon keeps the JSON types.
 - A post, a scheduled post or an edit resolves the unknown `@user@host` addresses of its text before it is written
-  (`src/domain/mention-addresses.ts`), as `ProcessMentionsService` resolves them, with these differences:
-  - At most `MENTION_ADDRESSES_PER_POST` unknown addresses a request are resolved, the first in text order; the
-    others stay text. Mastodon has no cap. Accepted, 2026-11-27.
-  - Only an address's own account is mentioned: one whose address WebFinger confirms is the address typed. An alias, a
-    split-domain account's server host (`user@web.example` for an account whose address is `user@example`) or an old
-    domain stays text, though the requests are made; typing the account's address mentions it. Mastodon follows the
-    WebFinger subject and mentions that account, and search with `resolve=true` answers it in both. A client that
-    lists the searched account in `allowed_mentions` gets the alias as text. Accepted, 2026-11-27.
-  - An address on a domain the author blocks is not fetched and takes none of those places; Mastodon fetches it and
-    then drops the mention. The text is the same.
-  - A scheduled post's addresses are resolved when it is scheduled, and its publication finds the accounts stored then,
-    fetching nothing; Mastodon resolves at publication. So publication mentions whatever usable account holds an address
-    then (one stored meanwhile included, and not one deleted, suspended or blocked since), and an address no account
-    holds then stays text, also one that did not resolve when the post was scheduled (its server down, the account made
-    later, a domain blocked then); the remote server sees the requests when the post is scheduled, also for a post
-    later deleted; and a post scheduled before this release publishes with the accounts already stored. Accepted,
+  (`src/domain/mention-addresses.ts`) as `ProcessMentionsService` does, but:
+  - At most `MENTION_ADDRESSES_PER_POST` unknown addresses a request are resolved, the first in text order; the others
+    stay text. Mastodon has no cap. Accepted, 2026-11-27.
+  - Only the account whose address WebFinger confirms as the one typed is mentioned; an alias, a split-domain account's
+    server host (`user@web.example` for `user@example`) or an old domain stays text, though the requests are made.
+    Mastodon follows the WebFinger subject and mentions that account, so a client that lists the account search resolved
+    for the alias in `allowed_mentions` gets the alias as text here. Following the subject is not built, for now; a need
+    to mention by an alias reopens it. Accepted, 2026-11-27.
+  - An address on a domain the author blocks is not fetched; Mastodon fetches it and then drops the mention. The text is
+    the same.
+  - A scheduled post's addresses are resolved when it is scheduled, and its publication mentions whatever usable account
+    holds each address then, fetching nothing, so an address that did not resolve at scheduling stays text; Mastodon
+    resolves at publication. The remote server sees the requests at scheduling, also for a post later deleted. Accepted,
     2026-11-27.
-  - An actor that answers 410 during this resolution leaves its address as text and deletes nothing; Mastodon queues
-    the deletion of a stored actor that answers 410. Such an actor stays until its own paths remove it (an inbox
-    `Delete`, a refresh, a delivery's 410). Accepted, 2026-11-27.
-  - An edit that changes nothing, a post a concurrent request made a key repeat, and a post or an edit then refused may
-    have made the requests and store no account (an edit is judged unchanged where it is written). A post refused after
-    resolution (unexpected mentions, the direct quote check, a refused schedule) keeps the accounts it stored, as
-    Mastodon keeps them.
-- An `Idempotency-Key` lasts one hour after the status or scheduled status it made; a scheduled post published within
-  that hour keeps it until one hour after its publication. A repeated key answers the scheduled status it made
-  (Mastodon answers 404 for an immediate repeat), and a key whose status was deleted posts anew (Mastodon answers 404
-  within the hour), as does one whose scheduled status's parameters cannot be read (above), which gives the key up to
-  the new post.
-- Kopje removes an app no user has authorized only when a registration finds 500 such apps stored and evicts it (a Store
-  restored with more loses at most 500 a registration, which answers 429 until fewer than 500 remain: threat-model.md
-  RES-6). Mastodon removes an app only when its owner deletes it and bounds registration by its throttle alone
-  (`rack_attack.rb:112-114`). An app a user authorized is never removed, so the statuses posted through it keep showing
-  it. A status or scheduled status whose app is gone all the same (one a dump or a legacy import names) shows
-  `application: null`, and such a scheduled status is published; Mastodon drops it.
-- An edit whose only change is `quote_approval_policy` stores the policy, sends an `Update`, notifies as an edit does
-  and sends `status.update`, but records no history entry and leaves `edited_at` as it was: the policy is not part of a
-  status's versions, as with `PUT /api/v1/statuses/:id/interaction_policy`. Mastodon counts such a change as an edit
-  (`app/services/update_status_service.rb:121`, `:124`, `:174-176` in v4.7.5), so it snapshots a version (`:31`,
-  `:170-172`) and sets `edited_at` (`:126`). Accepted, 2026-11-15.
+  - An actor that answers 410 here leaves its address as text and deletes nothing; Mastodon queues the deletion of a
+    stored actor that answers 410. Accepted, 2026-11-27.
+  - A post or edit refused after resolution, an edit that changes nothing, and a repeat of a key may have made the
+    requests; a refused post keeps the accounts it stored, as Mastodon does.
+- An `Idempotency-Key` lasts one hour after the status or scheduled status it made, or after a scheduled post's
+  publication within that hour. A repeat answers the scheduled status it made (Mastodon answers 404 for an immediate
+  repeat), and a key whose status was deleted posts anew (Mastodon answers 404 within the hour).
+- An app no user has authorized is evicted when a registration finds 500 such apps (RES-6 in
+  [threat-model.md](threat-model.md)), where Mastodon removes an app only when its owner deletes it
+  (`rack_attack.rb:112-114`). A status whose app is gone (from a dump or legacy import) shows `application: null`, and
+  such a scheduled status is published, where Mastodon drops it.
+- An edit whose only change is `quote_approval_policy` is sent as an edit but records no history entry and keeps
+  `edited_at`, as the policy is not part of a status's versions. Mastodon counts it as an edit
+  (`app/services/update_status_service.rb:31,121,124,126,170-176` in v4.7.5). Accepted, 2026-11-15.
 
 ### Streaming
 
 (`status.update` and `delete`; Mastodon's `FanOutOnWriteService`, `RemoveStatusService` and
 `BatchedRemoveStatusService`; VIS-26 in [threat-model.md](threat-model.md))
 
-- A quote's state change sends `status.update` for the quoting status whatever made it. Kopje verifies a received quote
-  after storing the status, so its decision streams the state a Mastodon client got in the status's first event:
-  Mastodon decides inline before its own fan-out (`app/lib/activitypub/activity/create.rb:81-93` in v4.7.5) and sends
-  no event for it. A rejection of a local account's quote request (`activity/reject.rb:37`, "TODO: broadcast an
-  update?") and a revocation's rejection of the other quotes naming the revoked stamp stream too, where Mastodon sends
-  nothing; a reset of an accepted quote by an `Update` and the round's decision are two events where Mastodon sends
-  one. A repeated `QuoteRequest` of a quote already accepted sends none, where Mastodon broadcasts again
-  (`activity/quote_request.rb:41`). Each event reaches only the listeners REST would show the status to (R33).
-  Accepted, 2026-11-16.
-- A status deletion streams `delete` for at most 40 boosts of that status per listening viewer on `user` and list
-  streams (those by the viewer and the accounts it follows; `CAPTURE_LIMITS.boosts`, R32 in
-  [visibility.md](visibility.md)). Mastodon v4.7.5 processes eligible reblogs of a deleted status without a cap
-  (`app/services/remove_status_service.rb:109-117`, excluding reblogs discarded separately), and for each reblog
-  publishes a `delete` event to a home or list stream only when `remove_from_feed` removes it from that feed (which
-  returns false when an aggregated reblog is not in the feed; `app/lib/feed_manager.rb:85-95,112-122,585-592`).
-  Accepted, 2026-10-16.
-- Purging a deleted account sends no streaming `delete` event (R32 in [visibility.md](visibility.md)). Mastodon v4.7.5's
-  `DeleteAccountService#purge_statuses!` (`app/services/delete_account_service.rb:165-171`) keeps statuses referenced by
-  unresolved reports out of the batch (marking them `deleted_at` instead) and passes the rest to
-  `BatchedRemoveStatusService` (`app/services/batched_remove_status_service.rb:35-102`), which removes those statuses
-  and their reblogs and, unless `skip_side_effects` is set, publishes `delete` events on home and list streams when
-  `remove_from_feed` removes each from that feed, and on public and hashtag streams for public statuses passed to the
-  batch from the last two weeks. Accepted, 2026-10-16.
+- A quote's state change sends `status.update` for the quoting status whatever made it, as Kopje verifies a received
+  quote after storing the status, where Mastodon decides inline before its fan-out
+  (`app/lib/activitypub/activity/create.rb:81-93` in v4.7.5) and streams no rejection (`activity/reject.rb:37`). Each
+  event reaches only the listeners REST would show the status to (R33). Accepted, 2026-11-16.
+- A status deletion streams `delete` for at most `CAPTURE_LIMITS.boosts` boosts of it per listening viewer on `user` and
+  list streams (R32 in [visibility.md](visibility.md)). Mastodon v4.7.5 handles every reblog
+  (`app/services/remove_status_service.rb:109-117`). Accepted, 2026-10-16.
+- Purging a deleted account streams no `delete` (R32 in [visibility.md](visibility.md)). Mastodon v4.7.5's
+  `DeleteAccountService#purge_statuses!` (`app/services/delete_account_service.rb:165-171`) streams `delete` through
+  `BatchedRemoveStatusService` (`app/services/batched_remove_status_service.rb:35-102`). Accepted, 2026-10-16.
 
 ### Pinned statuses
 
 (`StatusPin`, the actor's `featured` collection)
 
-- Migration `0089_pin_cap` deleted each account's pins past its limit (5 for a local account, 20 for a remote one; a
-  converted or restored Store could hold more), keeping the newest in pin order, and sent no `Remove`. A remote server
-  that cached a deleted pin of a local account keeps it in that account's featured statuses until it reads the
-  `featured` collection again; Mastodon's `FetchFeaturedCollectionService` then removes the pins the collection no
-  longer lists, at a time Kopje does not choose. Mastodon itself never holds more than `StatusPinValidator::PIN_LIMIT`
-  pins of a local account. Accepted, 2026-11-11.
-- A remote account keeps at most 20 pins, where Mastodon sets no number; the sync's window and the cap on `Add`, with
-  their reason, are under Remote collections (above).
+- Migration `0089_pin_cap` deleted each account's pins past its limit (5 local, 20 remote), keeping the newest, and sent
+  no `Remove`, so a remote server keeps a deleted pin of a local account until it reads `featured` again (Mastodon's
+  `FetchFeaturedCollectionService`). Mastodon never holds more than `StatusPinValidator::PIN_LIMIT` pins of a local
+  account. Accepted, 2026-11-11.
+- A remote account keeps at most 20 pins, where Mastodon sets no number ("Remote collections", above).
 
 ### Removing a favourite or bookmark
 
 (`POST /api/v1/statuses/:id/unfavourite` and `/unbookmark`)
 
-- The viewer's favourite or bookmark is removed (a favourite with its `Undo(Like)` and notification) even when they can
-  no longer see the status, and the answer is then 404, as for any status hidden from them (VIS-1 in
-  `docs/threat-model.md`). Mastodon takes an existing favourite or bookmark without its `show?` check and answers 200
-  with the status while it is kept: after its author blocked the viewer, after a private status's follower access was
-  lost, and while its author is suspended, being purged or covered by a suspending domain block. Kopje keeps the 404 so
-  that a block, a lost follow or a removal shows the viewer nothing they could no longer read. A deleted status answers
-  404 in both. Without a favourite or bookmark the answer follows VIS-1: an author who blocks the viewer hides every
-  visibility, where Mastodon's `show?` still shows a private, direct or limited status to a mentioned viewer. Accepted,
-  2026-10-27.
+- The viewer's favourite or bookmark is removed even when they can no longer see the status, and the answer is then 404
+  (VIS-1 in [threat-model.md](threat-model.md)), so a block, a lost follow or a removal shows them nothing they could no
+  longer read. Mastodon skips its `show?` check for an existing favourite or bookmark and answers 200 with the status.
+  Accepted, 2026-10-27.
 
 ### Inbound HTTP signatures
 
-(Mastodon's `SignedRequest`, `app/lib/signed_request.rb`; ID-1 in `docs/threat-model.md`)
+(Mastodon's `SignedRequest`, `app/lib/signed_request.rb`; ID-1 in [threat-model.md](threat-model.md))
 
-- A request whose `Signature-Input` names several signatures is judged by the first of them, of at most three, that
-  verifies; Mastodon refuses a request whose `Signature-Input` names more than one signature, before verifying any
-  (`signed_request.rb:150-153`). The signature Kopje selects meets Mastodon's required parameters and covered
-  components: a `created` parameter, and `@method`, `@target-uri` and, for a POST, `content-digest` among its
-  components, each without parameters (`signed_request.rb:182-184`). Accepted, 2026-11-15.
+- Mastodon refuses a request whose `Signature-Input` names more than one signature, before verifying any
+  (`signed_request.rb:150-153`), and Kopje will refuse it too (#1999). Until then Kopje judges it by the first of at
+  most three that verifies, holding that one to Mastodon's required `created` parameter and covered components
+  (`@method`, `@target-uri` and, for a POST, `content-digest`; `signed_request.rb:182-184`). Accepted, 2026-11-15.
 - A `Multikey` an actor lists by reference in `assertionMethod` is not fetched, so a signature by it does not verify;
-  Mastodon 4.7 fetches it (`process_account_service.rb:434-444`). No sender in the sources lists one so, and fetching
-  it would cost a fetch per key (RES-6). Reading an actor fetches no key it lists by reference; a legacy key a
-  signature names is still resolved from its own document and confirmed against its owner's listing, and a key
-  document typed `Multikey` alone is not read for an HTTP signature, as Fedify's key lookup asks for a legacy key.
-  Accepted, 2026-11-15.
+  Mastodon 4.7 fetches it (`process_account_service.rb:434-444`). No known sender lists one so, and fetching would cost
+  a request per key (RES-6). A legacy key a signature names is still resolved from its own document and confirmed
+  against its owner's listing. Accepted, 2026-11-15.
 - An ML-DSA-44 key is not read, where Mastodon 4.7 stores one for proofs (`multibase.rb:62-66`): Fedify 2.4.5 cannot
   import it. The actor stays usable (ID-1). Accepted, 2026-11-15.
-- An Ed25519 key in a legacy `publicKey`, or in a key document of its own its actor lists, verifies an RFC 9421
-  signature, where Mastodon reads every legacy key as RSA (`process_account_service.rb:396`, `:414`). Its owner is
-  judged by the rule of every key, so no actor gains anything over its own keys. Accepted, 2026-11-15.
+- An Ed25519 key in a legacy `publicKey`, or in a key document its actor lists, verifies an RFC 9421 signature, where
+  Mastodon reads every legacy key as RSA (`process_account_service.rb:396`, `:414`). Its owner is judged as for every
+  key, so no actor gains anything over its own keys. Accepted, 2026-11-15.
 - An entry of `publicKey` or `assertionMethod` that is itself an array is skipped and the actor stays usable, where
-  Mastodon 4.7 takes it for a key id and fails to process the document (`json_ld_helper.rb:96` raises on an array).
-  Neither reads a key from it. Accepted, 2026-11-15.
+  Mastodon 4.7 takes it for a key id and fails to process the document (`json_ld_helper.rb:96`). Accepted, 2026-11-15.
 
 ### Reading inbound activities
 
