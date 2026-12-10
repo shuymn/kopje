@@ -44,6 +44,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "OAuth").
 
+- Breaking for the cutover tools: `kopje-admin maintenance-worker`, `convert` and `verify-conversion` stop with
+  `accounts:local-username-not-route` on a legacy local account whose username is longer than 255 characters or holds
+  a character outside `A-Z a-z 0-9 . _ ~ -` (or is `.` or `..`). `maintenance-worker` stops before it writes anything,
+  while legacy still serves: rename the account in legacy, which changes its actor id, and export again. A Store
+  converted earlier keeps such an account as it is; [docs/cutover.md](docs/cutover.md), "Local usernames", gives a
+  read-only query that lists them (#1888).
+
 ### Removed
 
 - The collection routes under `/api/v1_alpha` (`/api/v1_alpha/collections` and its items, and an account's
@@ -52,6 +59,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- A local account converted with a username of `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its collections,
+  collection items, feature authorizations and quote authorizations served under its actor id, its followers-only pins
+  given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and its collections
+  tagged and found by URL; the rollback drain takes it among the accounts. Only `[A-Za-z0-9_]` usernames of at most 64
+  characters were served (#1811).
+- Every `/@` link of a local account whose username holds `~` names it whole; one longer than 42 characters was cut,
+  so its links could open another account (#1888).
 - A status `Delete` that Fedify signs with both an FEP-8b32 proof and an LD signature, its `Tombstone` embedded, is
   proven by its proof, as Mastodon 5.0 proves it: sent by its author, or relayed with or without its `signature` (as a
   Mastodon 5.0 forwards it). A relayed one is applied and forwarded without its `signature`, which the proof does not

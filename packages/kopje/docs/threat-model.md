@@ -279,6 +279,21 @@ against their own instance. TLS is assumed between all parties.
     account whose username is the domain"), `test/instance-actor-handle.test.ts` ("names no account in lookup, mentions
     or the public pages"), `test-node/cutover-safety.test.ts` ("a local username that is the instance domain"),
     `test/dump-import.test.ts` ("a local username that is the instance domain").
+  - A local username's spelling in a path is a route username (`isRouteUsername`: RFC 3986 unreserved characters, 1 to
+    255, not `.` or `..`), the actor route's own class, read on the raw path. The collection routes, a local
+    collection's address, the quote stamp, the pins, the profile page's ActivityPub forward and the rollback drain take
+    it, and the cutover converts no other, stopping before the maintenance snapshot is written. Lookup, mentions and
+    `acct:` keep the handle grammar, so a route username such as `-a` has no handle they resolve. A Store converted or
+    restored earlier holding another, or a stored actor id not canonical for its username, keeps today's answers
+    (`docs/cutover.md`, "Local usernames"). _Enforced (main):_ `src/platform/identity-bounds.ts`,
+    `src/federation/routes.ts`, `src/platform/collection-address.ts`; `test/local-username-routes.test.ts` ("has every
+    document served under its stored actor id, and none in another case", "serves no document of an owner holding 256
+    letters"), `test-node/route-username.test.ts` ("is exactly a segment Fedify routes and builds unchanged"),
+    `test/web-pages.test.ts` ("forwards a route username outside the handle grammar"), `test/shown-username.test.ts`
+    ("links a long name with ~ to its own account"), `test-node/cutover-safety.test.ts` ("a local username that is
+    not a route username"), `test-node/cutover-maintenance.test.ts` ("refuses a local username that is not a route
+    username"), `test/cutover-rollback.test.ts` ("takes a route username among the accounts"),
+    `test/dump-import.test.ts` ("round-trips a local username of 256 letters").
 - **ID-6: each activity type has a fixed authorization rule** (Mastodon 4.5.11's table, pinned by one negative test per
   row). A same-origin but different actor is refused like a cross-origin one.
   - The activity `id`, when present, has the actor's origin before any idempotency key is reserved; only an `Add` or
@@ -1322,7 +1337,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - A status's `tagged_collections` are the collections it tags that a status can tag (owner available, `taggable`) and
     that are shown to the viewer, each with the members shown to the viewer, on an original and a quoted status (a boost
     presents its original's). A local one counts only while stored as local, owned by a local account, its id on the
-    collection route's path (`ROUTE_USERNAME`); a remote one only while stored as remote, its id valid on its owner's
+    collection route's path (`isRouteUsername`); a remote one only while stored as remote, its id valid on its owner's
     origin and not on the instance's domain, its text within its writer's bounds and well-formed UTF-8. So a restored
     dump's malformed text is presented nowhere, and a remote row under a local id is neither listed, tagged nor
     authorized. No public page presents them.
@@ -2830,11 +2845,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     cap within a generous time", "at the stored cap within a generous time"), the latter at `STORED_HTML_LIMIT`
     (HTML-1).
   - Scans by index, with no backtracking pattern: stripping, a card's CDATA lines, parameter nesting, data URIs, a
-    host's trailing dots and usernames. _Enforced (main):_ `src/platform/strip.ts`, `src/platform/rails-params.ts`,
-    `src/platform/data-uri.ts`, `src/platform/domain-name.ts`, `src/platform/identity-bounds.ts`;
-    `test/accounts.test.ts`, `test/polls.test.ts`, `test/error-pages.test.ts`, `test/link-details.test.ts`,
-    `test/param-shapes.test.ts`, `test-node/cutover-convert.test.ts`, `test/host-trailing-dots.test.ts`,
-    `test/username.test.ts`, `test/interaction.test.ts`.
+    host's trailing dots and usernames (`isRouteUsername` an anchored class test of at most 255 characters, after a
+    `[^/]+` capture linear in the path, which Workers bound at 16 KB). _Enforced (main):_ `src/platform/strip.ts`,
+    `src/platform/rails-params.ts`, `src/platform/data-uri.ts`, `src/platform/domain-name.ts`,
+    `src/platform/identity-bounds.ts`; `test/accounts.test.ts`, `test/polls.test.ts`, `test/error-pages.test.ts`,
+    `test/link-details.test.ts`, `test/param-shapes.test.ts`, `test-node/cutover-convert.test.ts`,
+    `test/host-trailing-dots.test.ts`, `test/username.test.ts`, `test/interaction.test.ts`.
   - Interaction policies: each half of a `canQuote` or `canFeature` is read whole, as Mastodon reads it, within
     `MAX_JSON_NODES`. _Enforced (main):_ `src/federation/remote-status.ts`, `src/domain/remote-actors.ts`;
     `test/quote-authoring.test.ts`, `test/feature-approval.test.ts`.
