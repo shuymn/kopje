@@ -28,6 +28,7 @@ import {
   MEDIA_DESCRIPTION_BYTES,
   mediaDescriptionSql,
 } from "../src/platform/stored-bounds";
+import { sql } from "./api-helpers";
 import { ACCOUNT_EMOJIS_FULL, STATUS_EMOJIS_FULL } from "./emoji-fixtures";
 import { BUILD, freshStore, MIGRATION_NAMES, migratedStore, rejectionOf, testKernel, upgradeAll } from "./helpers";
 import {
@@ -507,6 +508,41 @@ describe("dump", () => {
       await copyConfig(source, target);
       expect(String(await rejectionOf(importViaRpc(target, dump)))).toMatch(refused);
     }
+  }, 120_000);
+
+  // ID-5: an earlier cutover could convert a local username outside isRouteUsername; its Store's backup restores as
+  // it is (#1811).
+  it("round-trips a local username of 256 letters and its actor id byte for byte", async () => {
+    const source = await seeded(0);
+    const long = "b".repeat(256);
+    const read = (store: StoreStub) =>
+      sql<{ username: string; uri: string }>(
+        store,
+        "SELECT hex(username) AS username, hex(uri) AS uri FROM accounts WHERE domain IS NULL AND username = ?",
+        long,
+      );
+    await runInDurableObject(source, (_instance, state) => {
+      const id = state.storage.sql
+        .exec<{ id: string }>("SELECT id FROM accounts WHERE domain IS NULL LIMIT 1")
+        .one().id;
+      state.storage.sql.exec(
+        "UPDATE accounts SET username = ?, uri = 'https://kopje.test/ap/users/' || ? WHERE id = ?",
+        long,
+        long,
+        id,
+      );
+    });
+    const before = await read(source);
+    expect(before).toHaveLength(1);
+    const { text } = await dumpViaRpc(source);
+    const restored = await migratedStore();
+    await copyConfig(source, restored);
+    expect((await importViaRpc(restored, text)).report).toMatchObject({ ok: true, problems: [] });
+    expect(await read(restored)).toEqual(before);
+    const again = await migratedStore();
+    await copyConfig(source, again);
+    await importViaRpc(again, (await dumpViaRpc(restored)).text);
+    expect(await read(again)).toEqual(before);
   }, 120_000);
 
   it("round-trips moved_to_account_id (0060), and refuses one past its bound on import", async () => {

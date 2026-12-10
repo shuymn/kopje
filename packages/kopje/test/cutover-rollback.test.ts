@@ -427,6 +427,22 @@ describe("the rollback drain (OPS-9)", () => {
     expect((await resetToEmpty(full)).status).toBe(200);
   });
 
+  // ID-5: the accounts are the operator's snapshot, and a route username is one of them (#1811).
+  it("takes a route username among the accounts and hands its request on, refusing a name outside them", async () => {
+    const store = await importedStore();
+    const r = await rollback(store);
+    const dashed = `${ORIGIN}/ap/users/-a`;
+    await r.spool("/inbox", { ...follow(r.carol.uri, 3), object: dashed });
+    await r.consume();
+    expect(await r.drain({ accounts: [...r.accounts, "b".repeat(256)] })).toMatchObject({
+      status: 400,
+      body: { code: "invalid-accounts" },
+    });
+    expect(await r.drain({ accounts: [...r.accounts, "-a"] })).toMatchObject({ status: 200, body: { sent: 1 } });
+    r.ackLegacy();
+    expect(r.handed.map((m) => [m.activity.type, m.actorId])).toEqual([["Follow", dashed]]);
+  });
+
   it("sets aside a draft-cavage request naming a key that is not RSA, and goes on to the next (ID-1)", async () => {
     const store = await importedStore();
     const r = await rollback(store);

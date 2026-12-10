@@ -12,6 +12,7 @@ import {
   isBlank,
   jsonStringBytes,
   isRemoteUsername,
+  isRouteUsername,
   isStorableActorId,
   localUsernameIsDomain,
   mediaUrl,
@@ -357,9 +358,11 @@ export function threadsOf(replies, statuses, conversations = new Map()) {
  *   baseTime?: string | null }} options baseTime: the conversion's base time (the converted dump's createdAt), the
  *   publication time of a status with no time in the writers' form, as the converter stores it
  * @returns {{ records: Records, overLimit: number, images: { missing: number, unmapped: number },
- *   dropped: Record<string, number>, identities: number, localUsernameIsDomain: number }} dropped: rows the
- *   conversion must leave out, which need --accept-deletions; identities: actor ids, remote usernames and status uris
- *   the Worker would refuse; localUsernameIsDomain: local accounts whose username is the domain (ID-5)
+ *   dropped: Record<string, number>, identities: number, localUsernameIsDomain: number,
+ *   localUsernameNotRoute: number }} dropped: rows the conversion must leave out, which need --accept-deletions;
+ *   identities: actor ids, remote usernames and status uris the Worker would refuse; localUsernameIsDomain: local
+ *   accounts whose username is the domain; localUsernameNotRoute: local accounts whose username is not a route
+ *   username (ID-5)
  */
 export function expectedFromLegacy(db, { originalActorIds, source, notificationSequence, images, baseTime = null }) {
   /** @type {Records} */
@@ -367,6 +370,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   let overLimit = 0;
   let identities = 0;
   let localUsernameIsDomainCount = 0;
+  let localUsernameNotRouteCount = 0;
   /** @type {Record<string, number>} */
   const dropped = {};
   /** @param {string} category @param {string} key @param {unknown} value */
@@ -503,6 +507,9 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
     // ID-5: a local username, the last segment of its actor id as Kopje keeps it, that is the domain.
     if (isLocal && localUsernameIsDomain(uri.slice(uri.lastIndexOf("/") + 1), domain)) {
       localUsernameIsDomainCount++;
+    }
+    if (isLocal && !isRouteUsername(uri.slice(uri.lastIndexOf("/") + 1))) {
+      localUsernameNotRouteCount++;
     }
     /** @param {unknown} value @param {string} kind */
     const profileImage = (value, kind) => {
@@ -1159,5 +1166,6 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
     dropped,
     identities,
     localUsernameIsDomain: localUsernameIsDomainCount,
+    localUsernameNotRoute: localUsernameNotRouteCount,
   };
 }

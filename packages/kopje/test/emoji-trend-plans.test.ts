@@ -151,8 +151,8 @@ const WITNESS = new PlanWitness(
       writes: "SELECT CAST(id AS TEXT) AS id FROM announcement_reactions ORDER BY id",
     },
     // adminStatusRows, a page
-    bae3ad0bc2fa20e3: {
-      sql: "SELECT t.status_id AS id, CASE WHEN length(CAST(s.url AS BLOB)) <= 4096 THEN s.url END AS url, s.account_id, CAST(substr(CAST(CASE WHEN length(CAST(a.username AS BLOB)) = length(a.username) AND a.username NOT GLOB '*[^A-Za-z0-9_.-]*' THEN CASE WHEN length(CAST(a.username AS BLOB)) <= 255 THEN a.username ELSE substr(a.username, 1, 255) END ELSE substr(a.username, 1, 42) END AS BLOB), 1, 255) AS TEXT) AS username, CAST(substr(CAST(a.domain AS BLOB), 1, 253) AS TEXT) AS domain, (CASE WHEN length(CAST(s.published_at AS BLOB)) = 24 AND substr(s.published_at, 12, 2) < '24' AND strftime('%Y-%m-%dT%H:%M:%fZ', s.published_at) = s.published_at THEN s.published_at END) AS published_at, CASE WHEN s.language IN (SELECT value FROM json_each(?1)) THEN s.language END AS language, t.score, (SELECT v.trendable FROM status_trend_reviews v WHERE v.status_id = t.status_id) AS status_review, (SELECT v.trendable FROM account_trend_reviews v WHERE v.account_id = t.account_id) AS account_review, CAST(substr(CAST(s.content AS BLOB), 1, 4000) AS TEXT) AS content FROM trend_statuses t CROSS JOIN statuses s ON s.id = t.status_id CROSS JOIN accounts a ON a.id = t.account_id WHERE 1 ORDER BY t.score DESC, t.status_id DESC LIMIT ?2 OFFSET ?3",
+    "6ea17412cf74d51f": {
+      sql: "SELECT t.status_id AS id, CASE WHEN length(CAST(s.url AS BLOB)) <= 4096 THEN s.url END AS url, s.account_id, CAST(substr(CAST(CASE WHEN length(CAST(a.username AS BLOB)) = length(a.username) AND a.username NOT GLOB '*[^A-Za-z0-9_.-]*' THEN CASE WHEN length(CAST(a.username AS BLOB)) <= 255 THEN a.username ELSE substr(a.username, 1, 255) END WHEN typeof(a.username) = 'text' AND length(CAST(a.username AS BLOB)) BETWEEN 1 AND 255 AND length(CAST(a.username AS BLOB)) = length(a.username) AND a.username NOT GLOB '*[^A-Za-z0-9_.~-]*' THEN a.username ELSE substr(a.username, 1, 42) END AS BLOB), 1, 255) AS TEXT) AS username, CAST(substr(CAST(a.domain AS BLOB), 1, 253) AS TEXT) AS domain, (CASE WHEN length(CAST(s.published_at AS BLOB)) = 24 AND substr(s.published_at, 12, 2) < '24' AND strftime('%Y-%m-%dT%H:%M:%fZ', s.published_at) = s.published_at THEN s.published_at END) AS published_at, CASE WHEN s.language IN (SELECT value FROM json_each(?1)) THEN s.language END AS language, t.score, (SELECT v.trendable FROM status_trend_reviews v WHERE v.status_id = t.status_id) AS status_review, (SELECT v.trendable FROM account_trend_reviews v WHERE v.account_id = t.account_id) AS account_review, CAST(substr(CAST(s.content AS BLOB), 1, 4000) AS TEXT) AS content FROM trend_statuses t CROSS JOIN statuses s ON s.id = t.status_id CROSS JOIN accounts a ON a.id = t.account_id WHERE 1 ORDER BY t.score DESC, t.status_id DESC LIMIT ?2 OFFSET ?3",
       pins: (text) =>
         text
           .replace(" CROSS JOIN statuses s INDEXED BY sqlite_autoindex_statuses_1 ON", " CROSS JOIN statuses s ON")
@@ -416,7 +416,7 @@ const CASES: Record<string, Case> = {
   },
   // Four rows per trend.
   "the admin trend statuses": {
-    main: ["bae3ad0bc2fa20e3"],
+    main: ["6ea17412cf74d51f"],
     count: "SELECT count(*) AS n FROM trend_statuses",
     walks: 4,
     run: (sql) => adminTrendStatuses.run(sql, { authority: ACCESS, offset: 0, limit: 20 }, (fn) => fn()),

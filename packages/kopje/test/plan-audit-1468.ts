@@ -637,7 +637,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "an announcement's mentions (found by the audit)",
     sites: ["src/domain/announcements.ts#resolveMentions"],
     status: "observed",
-    ids: ["917a6f8c87983610"],
+    ids: ["08a01584ca16cb3c"],
   },
   {
     group: 7,

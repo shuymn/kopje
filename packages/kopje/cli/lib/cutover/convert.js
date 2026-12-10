@@ -11,6 +11,7 @@ import {
   hashtagObjectName,
   hostDomain,
   isRemoteUsername,
+  isRouteUsername,
   isStorableActorId,
   languageOf,
   localUsernameIsDomain,
@@ -577,6 +578,10 @@ export function convertLegacy(
       // ID-5: the instance actor's handle is the domain at the domain; no local account may hold it.
       if (localUsernameIsDomain(username, domain)) {
         count(problems, "accounts:local-username-is-domain");
+      }
+      // ID-5: one the actor route and its collection routes serve, which every link to the account names whole.
+      if (!isRouteUsername(username)) {
+        count(problems, "accounts:local-username-not-route");
       }
     } else {
       // The domain the Worker gives an actor id's host (hostDomain: no port, no trailing dots), so that address lookup,

@@ -4,7 +4,7 @@ import type { Db } from "../db/sql";
 import { DEFAULT_AVATAR, DEFAULT_HEADER } from "../platform/brand-assets";
 import { normalizeDomain, parseAddress } from "../platform/domain-name";
 import { boundedHref, httpUrl } from "../platform/http-url";
-import { ACTOR_URI_LIMIT, isRemoteUsername, withinIdentityBound } from "../platform/identity-bounds";
+import { ACTOR_URI_LIMIT, isRemoteUsername, isRouteUsername, withinIdentityBound } from "../platform/identity-bounds";
 import { railsBlank } from "../platform/rails-blank";
 import {
   ACCOUNT_EMOJIS_BYTES,
@@ -860,12 +860,14 @@ export const getAccounts = readOperation<
 
 // Mastodon's Account.find_remote matches case-insensitively. RES-7. SQLite's lower() folds ASCII only, so a matching
 // stored_username has the caller's bytes and is bounded by them (RES-2).
+// A local address with `route` names its account by the actor route's username (ID-5), not only by a handle.
 function addressRow(
   db: Db,
   username: string,
   domain: string | null,
+  route?: boolean,
 ): (AccountRow & { stored_username: string; found: number }) | undefined {
-  if (!isRemoteUsername(username)) {
+  if (!(route === true && domain === null ? isRouteUsername(username) : isRemoteUsername(username))) {
     return undefined;
   }
   return domain === null
@@ -918,9 +920,15 @@ export const emailSubscriptionTarget = readOperation<
 
 // VIS-30. `<id>@handle.invalid` names a remote account with an invalidated handle (Mastodon's ResolveAccountService);
 // Mastodon 4.7's LookupController answers 404 for a deleted account.
-export function accountByLookup(db: Db, username: string, domain: string | null, present: Present): Account | null {
+export function accountByLookup(
+  db: Db,
+  username: string,
+  domain: string | null,
+  present: Present,
+  route?: boolean,
+): Account | null {
   if (domain !== INVALID_HANDLE_DOMAIN) {
-    const row = addressRow(db, username, domain);
+    const row = addressRow(db, username, domain, route);
     return row === undefined || row.found !== 1 ? null : presentOne(db, row, present);
   }
   const row = db.first<AccountRow>(
@@ -933,15 +941,16 @@ export function accountByLookup(db: Db, username: string, domain: string | null,
 
 // AUTH-2
 export const lookupAccount = readOperation<
-  { username: string; domain: string | null; present: PresentInput; credential: Credential | null },
+  { username: string; domain: string | null; present: PresentInput; credential: Credential | null; route?: boolean },
   Judged<Account | null>
->((db, { username, domain, present, credential }) =>
+>((db, { username, domain, present, credential, route }) =>
   unlessSuspended(db, credential, (viewerId) =>
     accountByLookup(
       db,
       username,
       domain === null ? null : (normalizeDomain(domain) ?? domain.toLowerCase()),
       presentFor(present, viewerId),
+      route,
     ),
   ),
 );

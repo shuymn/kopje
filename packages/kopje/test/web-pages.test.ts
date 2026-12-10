@@ -573,6 +573,42 @@ describe("profile over ActivityPub", () => {
     expect((await h.request("/@nobody", AP)).status).toBe(404);
   });
 
+  // ID-5: a local address names its account by the actor route's username here; lookup and mentions keep the handle
+  // grammar (#1811).
+  it("forwards a route username outside the handle grammar to its actor, and nothing else", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    await sql(h.store, "UPDATE local_accounts SET pubkey = ?", LEGACY.pubkey);
+    const rename = (username: string) =>
+      sql(
+        h.store,
+        "UPDATE accounts SET username = ?, uri = ? WHERE id = ?",
+        username,
+        `https://kopje.test/ap/users/${username}`,
+        alice.id,
+      );
+    for (const username of ["-a", "a~b", "a.", "~"]) {
+      await rename(username);
+      const response = await h.request(`/@${username}`, AP);
+      expect([username, response.status]).toEqual([username, 200]);
+      expect(await response.json()).toMatchObject({ id: `https://kopje.test/ap/users/${username}` });
+    }
+    await rename("-a");
+    expect((await h.request("/@-A", AP)).status).toBe(200);
+    expect((await h.request("/@-a@kopje.test", AP)).status).toBe(200);
+    expect((await h.request("/@-a@remote.example", AP)).status).toBe(404);
+    expect((await h.request("/api/v1/accounts/lookup?acct=-a")).status).toBe(404);
+    await sql(h.store, "UPDATE local_accounts SET suspended_at = ?", new Date(NOW).toISOString());
+    const suspended = await h.request("/@-a", AP);
+    expect(suspended.status).toBe(200);
+    expect(await suspended.json()).toMatchObject({ id: "https://kopje.test/ap/users/-a", suspended: true });
+    await sql(h.store, "UPDATE local_accounts SET suspended_at = NULL");
+    // Stored, and its page found, so the forward's 404 is the predicate's.
+    await rename("a+b");
+    expect((await h.request("/@a+b")).status).toBe(200);
+    expect((await h.request("/@a+b", AP)).status).toBe(404);
+  });
+
   it("serves a suspended actor redacted, with its key and suspended: true, at /@user and the actor URI", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;

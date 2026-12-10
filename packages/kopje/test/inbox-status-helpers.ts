@@ -1,5 +1,7 @@
+import { runInDurableObject } from "cloudflare:test";
 import { expect } from "vitest";
 
+import { resolvedCollection } from "../src/domain/collections";
 import { forwardSubject } from "../src/domain/deliveries";
 import { MAX_RETRACTIONS_PER_ACTOR } from "../src/domain/retractions";
 import { processInbox } from "../src/federation/inbox";
@@ -72,6 +74,30 @@ export async function setup(clock: { now: number } = { now: NOW }) {
 }
 
 export type Setup = Awaited<ReturnType<typeof setup>>;
+
+export const collectionId = (n: number) => String(500000000000000000n + BigInt(n));
+
+export async function localCollection(t: Setup, owner: string, n: number, name = `local ${n}`): Promise<string> {
+  const at = "2026-11-19T00:00:00.000Z";
+  await sql(
+    t.store,
+    `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
+		VALUES (?, ?, 1, ?, 0, 1, ?, ?)`,
+    collectionId(n),
+    owner,
+    name,
+    at,
+    at,
+  );
+  return collectionId(n);
+}
+
+export async function resolveCollection(t: Setup, url: string) {
+  const credential = { tokenHash: await sha256Hex(t.tokens.dave), scope: "read", now: NOW } as never;
+  return runInDurableObject(t.store, (_instance, state) =>
+    resolvedCollection.run(state.storage.sql, { credential, url, present: { origin: LOCAL } }),
+  );
+}
 
 let sequence = 0;
 export function nextId(): number {
