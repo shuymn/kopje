@@ -236,7 +236,7 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
       return notFound(c, gate.site);
     }
     const found = await storeCall(c, deps, (s, b) =>
-      s.lookupAccount(b, { username, domain: null, present: present(c), credential: null }),
+      s.lookupAccount(b, { username, domain: null, present: present(c), credential: null, route: true }),
     );
     const account = found.status === "ok" ? found.value : null;
     return account === null

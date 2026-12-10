@@ -62,6 +62,7 @@ export const {
   requestHandleRefreshes,
   ACTOR_URI_LIMIT,
   isRemoteUsername,
+  isRouteUsername,
   MAX_LOCAL_ADDRESSED,
   isStorableActorId,
   localUsernameIsDomain,

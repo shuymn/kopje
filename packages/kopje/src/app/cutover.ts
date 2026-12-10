@@ -4,6 +4,7 @@ import type { LoaderDeps } from "../federation/loader";
 import { decodeSpoolRecord, inflate, SPOOL_MESSAGE_LIMIT } from "../federation/spool";
 import { readConfig, userKek } from "../platform/config";
 import { DeadlinePassed as DrainDeadline, within } from "../platform/deadline";
+import { isRouteUsername } from "../platform/identity-bounds";
 import { PACKAGE_VERSION } from "../platform/package-version";
 import { readQueueBacklog } from "../platform/queue-backlog";
 import {
@@ -48,7 +49,6 @@ const MAX_EXAMINED_PER_ROUND = 50;
 const MAX_KEPT_PER_ROUND = 20;
 // Queue messages are limited to 128 KB; room for serialization overhead.
 const LEGACY_MESSAGE_LIMIT = 120 * 1024;
-const USERNAME = /^[A-Za-z0-9_]{1,64}$/;
 
 type DrainEnv = Env & { LEGACY_QUEUE?: Queue; LEGACY_DLQ?: Queue };
 
@@ -87,7 +87,7 @@ export async function drainJournal(
   if (
     !Array.isArray(accounts) ||
     accounts.length === 0 ||
-    !accounts.every((a) => typeof a === "string" && USERNAME.test(a))
+    !accounts.every((a) => typeof a === "string" && isRouteUsername(a))
   ) {
     return refused(400, "invalid-accounts", "accounts must list the legacy local usernames");
   }

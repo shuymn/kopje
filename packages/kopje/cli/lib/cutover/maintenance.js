@@ -4,17 +4,7 @@
 // written (OPS-7, DATA-14), and what the command prints is counts and digests (DATA-13).
 
 import { createHash, randomBytes } from "node:crypto";
-import {
-  closeSync,
-  fsyncSync,
-  linkSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, fsyncSync, linkSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -23,6 +13,7 @@ import { checkSizes, exportFiles } from "./export-files.js";
 import { checkKeks } from "./kek.js";
 import { createKopjeDatabase } from "./kopje-db.js";
 import { loadLegacyExport } from "./legacy-load.js";
+import { prepareOutput } from "./run.js";
 import { ExportError } from "./sql-script.js";
 import { snapshotIn, WORKER_FILE, workerSource } from "./worker-file.js";
 
@@ -134,6 +125,12 @@ async function renderSnapshot({ exportPath, domain, env, bundleDir, report }) {
     if (summary.domain !== domain.toLowerCase()) {
       throw new ExportError("domain-differs");
     }
+    // Before any snapshot is written, so the legacy instance still serves while the operator renames it: the cutover's
+    // convert refuses the same account (ID-5).
+    const notRoute = summary.problems["accounts:local-username-not-route"];
+    if (notRoute !== undefined) {
+      throw new ExportError("accounts:local-username-not-route", { accounts: notRoute });
+    }
     const snapshot = await renderer.renderMaintenanceSnapshot({
       domain: summary.domain,
       sql: (/** @type {string} */ query, /** @type {import("node:sqlite").SQLInputValue[]} */ params) =>
@@ -180,8 +177,9 @@ export async function maintenanceWorker({ exportPath, domain, outDir, env, bundl
   /** @type {Record<string, unknown>} */
   const report = { tool: { command: "kopje-admin maintenance-worker" }, domainSha256: sha256(domain.toLowerCase()) };
   try {
-    prepareOutput(outDir);
+    prepareOutput(outDir, [WORKER_FILE], false);
     const { snapshot, bundle } = await renderSnapshot({ exportPath, domain, env, bundleDir, report });
+    prepareOutput(outDir, [WORKER_FILE]);
     const text = workerSource(snapshot, bundle);
     publish(outDir, text);
     report.worker = { file: WORKER_FILE, bytes: new TextEncoder().encode(text).byteLength, sha256: sha256(text) };
@@ -219,29 +217,6 @@ export async function checkMaintenanceWorker({ exportPath, domain, workerDir, en
     report.result = "stopped";
     report.stop = stopOf(error);
     return { ok: false, report };
-  }
-}
-
-/** @param {string} outDir */
-function prepareOutput(outDir) {
-  let info = null;
-  try {
-    info = lstatSync(outDir);
-  } catch {
-    mkdirSync(outDir, { recursive: true, mode: 0o700 });
-    info = lstatSync(outDir);
-  }
-  if (info.isSymbolicLink() || !info.isDirectory()) {
-    throw new ExportError("output-not-a-directory");
-  }
-  let exists = true;
-  try {
-    lstatSync(join(outDir, WORKER_FILE));
-  } catch {
-    exists = false;
-  }
-  if (exists) {
-    throw new ExportError("output-exists");
   }
 }
 

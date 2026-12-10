@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -42,10 +42,30 @@ afterAll(async () => {
   await rm(bundleDir, { recursive: true, force: true });
 });
 
+function renameAlice(texts: Map<string, string>, alice: string) {
+  let swapped = 0;
+  for (const [table, text] of texts) {
+    const next = text
+      .replaceAll("/ap/users/alice", `/ap/users/${alice}`)
+      .replaceAll('"preferredUsername":"alice"', `"preferredUsername":"${alice}"`);
+    swapped += next === text ? 0 : 1;
+    texts.set(table, next);
+  }
+  expect(swapped).toBeGreaterThan(0);
+}
+
 async function generate(
-  options: { domain?: string; keks?: { alice: string; bob: string }; env?: Record<string, string> } = {},
+  options: {
+    domain?: string;
+    keks?: { alice: string; bob: string };
+    env?: Record<string, string>;
+    alice?: string;
+  } = {},
 ) {
   const fixture = await buildLegacyFixture({ level: 39, keks: options.keks });
+  if (options.alice !== undefined) {
+    renameAlice(fixture.texts, options.alice);
+  }
   const exportPath = await writeExport(space.dir, fixture.texts);
   const outDir = join(space.dir, "pages");
   const result = await maintenanceWorker({
@@ -114,6 +134,39 @@ describe("kopje-admin maintenance-worker", () => {
     expect(ok).toBe(false);
     expect(report.stop).toMatchObject({ code: "domain-differs" });
     await expect(readFile(join(outDir, WORKER_FILE))).rejects.toThrow(/ENOENT/);
+  });
+
+  // ID-5: before any snapshot is written, so the legacy instance still serves; the conversion refuses it too.
+  it("refuses a local username that is not a route username, and writes nothing", async () => {
+    const { ok, report, outDir } = await generate({ alice: "b".repeat(256) });
+    expect(ok).toBe(false);
+    expect(report.stop).toEqual({ code: "accounts:local-username-not-route", detail: { accounts: 1 } });
+    await expect(stat(outDir)).rejects.toThrow(/ENOENT/);
+  });
+
+  it("reports the same stop when checking a deployed snapshot against such an export", async () => {
+    const { ok, outDir } = await generate();
+    expect(ok).toBe(true);
+    const fixture = await buildLegacyFixture({ level: 39 });
+    renameAlice(fixture.texts, "b".repeat(256));
+    const checked = await checkMaintenanceWorker({
+      exportPath: await writeExport(space.dir, fixture.texts, "export-256"),
+      domain: "kopje.test",
+      workerDir: outDir,
+      env: {},
+      bundleDir,
+    });
+    expect(checked).toMatchObject({
+      ok: false,
+      report: { result: "stopped", stop: { code: "accounts:local-username-not-route", detail: { accounts: 1 } } },
+    });
+  });
+
+  it("writes the snapshot of a local username of 255 letters", async () => {
+    expect(await generate({ alice: "b".repeat(255) })).toMatchObject({
+      ok: true,
+      report: { result: "written", actors: 2 },
+    });
   });
 
   it("refuses keys no single KEK unwraps (DATA-14)", async () => {

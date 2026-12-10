@@ -20,6 +20,7 @@ export { railsBoolean } from "./platform/rails-boolean";
 export {
   ACTOR_URI_LIMIT,
   isRemoteUsername,
+  isRouteUsername,
   MAX_LOCAL_ADDRESSED,
   isStorableActorId,
   localUsernameIsDomain,

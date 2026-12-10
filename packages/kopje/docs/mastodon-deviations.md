@@ -467,6 +467,11 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `roles` of a local account is the OAuth admin's Owner role while that account is available, otherwise `[]`: Kopje has
   no other role to highlight.
 - `uri` is `''` for an imported actor id whose JSON passes 2,048 bytes.
+- A local account converted at the cutover may hold a username of 1 to 255 of `A-Z a-z 0-9 . _ ~ -` (not `.` or
+  `..`), such as `a.b`, `-a` or `a~b`, where Mastodon's local usernames are `[a-z0-9_]` and at most 30 characters
+  (`account.rb:86,138`, v5.0.0). Its actor, collections, pins and profile page are served and its links name it whole;
+  lookup, mentions and an account search's exact match address only Mastodon's format, so `-a` or `a~b` has no handle
+  they resolve (threat model ID-5).
 - An account whose handle another account has taken (stored username `! <id>`, as Mastodon's `invalidate_username!`
   writes it) shows `invalid_handle`, its id as `username` and `<id>@handle.invalid` as `acct`, as Mastodon 4.7 does, and
   lookup finds it by that placeholder only; Mastodon's lookup also matches the stored username

@@ -47,12 +47,15 @@ import { MASTODON, mastodonActor } from "./inbox-helpers";
 import {
   ALICE,
   AS,
+  collectionId,
   create,
   DAVE,
   followed,
+  localCollection,
   localStatus,
   mastodonNote,
   type Note,
+  resolveCollection,
   setup,
   type Setup,
   update,
@@ -76,22 +79,7 @@ import { postsTab } from "./web-helpers";
 const T = "2026-11-19T00:00:00.000Z";
 const LOCAL = "https://kopje.test";
 
-const collectionId = (n: number) => String(500000000000000000n + BigInt(n));
 const accountId = (n: number) => String(700000000000000000n + BigInt(n));
-
-async function localCollection(t: Setup, owner: string, n: number): Promise<string> {
-  await sql(
-    t.store,
-    `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
-		VALUES (?, ?, 1, ?, 0, 1, ?, ?)`,
-    collectionId(n),
-    owner,
-    `local ${n}`,
-    T,
-    T,
-  );
-  return collectionId(n);
-}
 
 // An owner Kopje stores, never fetched here.
 async function remoteOwner(t: Setup, n: number, uri: string): Promise<string> {
@@ -1485,7 +1473,7 @@ describe("rows no writer produces (7-T9)", () => {
     expect({ presented: read.presented, named: read.named }).toEqual({ presented: 0, named: [] });
   });
 
-  // The owner must be a local account and its actor id's path one the collection route takes (ROUTE_USERNAME under
+  // The owner must be a local account and its actor id's path one the collection route takes (isRouteUsername under
   // /ap/users/, no query), on any host. A stored actor id is compared as URL parsing reads it; only a raw input is
   // gated (collections.ts lookedUpUrl).
   it("decides a local collection by its owner's actor id's path, on any host, whatever the username", async () => {
@@ -1507,6 +1495,7 @@ describe("rows no writer produces (7-T9)", () => {
       ["ftp://old.example/ap/users/alice", alice],
       [`${LOCAL}/ap/users/a-b`, alice],
       [`${LOCAL}/ap/users/${"a".repeat(65)}`, alice],
+      [`${LOCAL}/ap/users/${"a".repeat(256)}`, alice],
       [`${LOCAL}/users/alice`, alice],
       [`${LOCAL}/ap/users/alice?x=1`, alice],
     ];
@@ -1542,7 +1531,7 @@ describe("rows no writer produces (7-T9)", () => {
     expect(seen).toEqual([
       ...cases.slice(0, 4).map(([uri]) => tags(uri)),
       ...cases.slice(4, 6).map(([uri]) => ({ ...tags(uri), byId: [L] })),
-      left,
+      ...cases.slice(6, 8).map(([uri]) => tags(uri)),
       left,
       left,
       left,
@@ -1568,7 +1557,7 @@ describe("rows no writer produces (7-T9)", () => {
     expect(await tagged(t, await posted(t, ...links))).toEqual([]);
   });
 
-  // a-b is of Mastodon's grammar but not the routes'.
+  // 256 letters: a row an earlier cutover converts, whose actor is served, outside isRouteUsername.
   it("gives a post's slots only to collections a status can tag, before it takes the first four", async () => {
     const t = await setup();
     const unroutable: string[] = [];
@@ -1576,10 +1565,17 @@ describe("rows no writer produces (7-T9)", () => {
       unroutable.push(await localCollection(t, ALICE, n));
     }
     const D = await localCollection(t, DAVE, 9);
-    await sql(t.store, "UPDATE accounts SET username = 'a-b', uri = ? WHERE id = ?", `${LOCAL}/ap/users/a-b`, ALICE);
+    const long = "b".repeat(256);
+    await sql(
+      t.store,
+      "UPDATE accounts SET username = ?, uri = ? WHERE id = ?",
+      long,
+      `${LOCAL}/ap/users/${long}`,
+      ALICE,
+    );
     const S = await posted(
       t,
-      ...unroutable.map((id) => `${LOCAL}/ap/users/a-b/collections/${id}`),
+      ...unroutable.map((id) => `${LOCAL}/ap/users/${long}/collections/${id}`),
       `${LOCAL}/collections/${D}`,
     );
     expect(await tagged(t, S)).toEqual([D]);
@@ -1588,6 +1584,25 @@ describe("rows no writer produces (7-T9)", () => {
     expect(body.tagged_collections.map(({ id, uri }) => ({ id, uri }))).toEqual([{ id: D, uri: d }]);
     expect(await noted(t, S)).toEqual([d]);
     expect(await served(t, [d])).toEqual([{ status: 200, id: d }]);
+  });
+
+  // ID-5: an owner holding a route username outside Mastodon's handle grammar (#1811).
+  it("tags and resolves a collection of an owner holding -a, by its id and its .json form", async () => {
+    const t = await setup();
+    const L = await localCollection(t, ALICE, 1);
+    await sql(t.store, "UPDATE accounts SET username = '-a', uri = ? WHERE id = ?", `${LOCAL}/ap/users/-a`, ALICE);
+    const l = `${LOCAL}/ap/users/-a/collections/${L}`;
+    for (const link of [l, `${l}.json`]) {
+      const S = await posted(t, link);
+      expect(await tagged(t, S)).toEqual([L]);
+      const { body } = await t.api<Status>(`/api/v1/statuses/${S}`, "dave");
+      expect(body.tagged_collections.map(({ id, uri }) => ({ id, uri }))).toEqual([{ id: L, uri: l }]);
+      expect(await noted(t, S)).toEqual([l]);
+    }
+    expect(await served(t, [l])).toEqual([{ status: 200, id: l }]);
+    expect(await tagged(t, await posted(t, `${LOCAL}/ap/users/dave/collections/${L}`))).toEqual([]);
+    const answer = await resolveCollection(t, `${l}.json`);
+    expect(answer).toMatchObject({ status: "ok", value: { named: true, collection: { id: L } } });
   });
 
   // Over HTTPS and HTTP each emitted id dereferences to a document of that id; after a domain change the ids stay under

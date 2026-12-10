@@ -281,7 +281,18 @@ wrangler pages deploy <work>/maintenance --project-name <project> --branch <bran
 ```
 
 `maintenance-worker` refuses unless one KEK unwraps every local key and every actor document it renders publishes
-exactly that actor's legacy public key. The worker it writes:
+exactly that actor's legacy public key. It also refuses a local username that is not a route username
+(`accounts:local-username-not-route`, [cutover.md](cutover.md), "Local usernames") before it writes anything, while
+legacy still serves: deploy nothing, re-enable the legacy workflows and builds (step 1), rename the account in legacy,
+and plan the window again. The stop gives only the number of such accounts; this lists their actor ids from the export
+(`sqlite3` also reports the generated columns of other tables as errors, which leave `users` complete; where the
+export is several files, read the one that holds `users`):
+
+```sh
+sqlite3 -cmd ".read <work>/export-m/export.sql" :memory: "SELECT actor_id FROM (SELECT actor_id, replace(actor_id, rtrim(actor_id, replace(actor_id, '/', '')), '') AS u FROM users) WHERE length(u) NOT BETWEEN 1 AND 255 OR u IN ('.', '..') OR u GLOB '*[^A-Za-z0-9._~-]*'"
+```
+
+The worker it writes:
 
 - serves the actor documents and WebFinger answers exactly as Kopje will serve them after the import;
 - spools every inbox POST to `KOPJE_QUEUE` in Kopje's spool format, refusing what Kopje would refuse (404, 415, 413
@@ -529,6 +540,9 @@ through Access (preparation, step 4).
   `kopje-admin sql "SELECT spool_id, spooled_at FROM inbound_spool"`, then `kopje-admin cutover discard-kept --yes`
   once decided. **Known limitation:** the drain fetches keys unsigned, so requests from a Mastodon 5.0 server in its
   default `actors` mode are kept as `unverified`, legitimate ones included, until the drain signs its fetches.
+  The drain takes every route username among the snapshot's accounts ([cutover.md](cutover.md), "Local usernames"). A
+  maintenance snapshot made by an earlier release holding an account outside `[A-Za-z0-9_]{1,64}` was already refused
+  by that release's drain (`invalid-accounts`).
 - **Fail closed.** An unreadable Queue backlog stops the drain (`metrics-unavailable`), and so does a key that cannot be
   fetched now (`key-unavailable`; run it again).
 - **One drain at a time, at least once.** A drain holds a 5-minute lease and stops (`lease-expiring`) when too little of
@@ -621,6 +635,11 @@ measures how long they take on the real data and proves the conversion passes be
      spends three Images transformations per image; count them against the month's allowance before the window);
    - `maintenance-worker` and `maintenance-worker-check`, and the generated worker run locally with
      `wrangler pages dev <work>/maintenance` (request an actor and post a signed request to an inbox).
+
+   A local username that is not a route username stops `maintenance-worker` and `convert` here
+   (`accounts:local-username-not-route`) and fails `verify-conversion` (`identities.localUsernameNotRoute`; find it on
+   this export as the cutover's step 3 shows): rename it in legacy before the window, which changes its actor id.
+
 3. Exercise the rollback on the temporary Worker: `cutover reset --yes` after its import, and a drain into a test Queue
    and a test dead-letter queue bound as `LEGACY_QUEUE` and `LEGACY_DLQ`.
 4. Write down the numbers: export bytes, the duration of each command, the import's chunk count, the Store's size
