@@ -56,6 +56,7 @@ describe("a route username (#1811)", () => {
       const c = String.fromCharCode(code);
       inputs.push(c, `a${c}`, `${c}a`, `a${c}b`);
     }
+    inputs.push("ß", "aßb", "é", "あ", "\u{1F600}");
     const disagree = inputs.filter(
       (s) => isRouteUsername(s) !== (routed(s) && built(s) && parsed(s) && bytes(s) >= 1 && bytes(s) <= 255),
     );

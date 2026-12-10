@@ -100,9 +100,10 @@ async function answered(t: Setup, paths: Record<string, string>): Promise<Record
   return out;
 }
 
-// The pins collection's id and each pin, a bare string as it is or `{ id }` for an object (Mastodon reads a pin only
-// from a string or a Note).
-type Pins = { status: number; id: string | null; items: (string | { id: unknown })[] };
+// The pins collection's id and each pin, a bare string as it is or its id, type and author for an object (Mastodon
+// reads a pin only from a string or a Note).
+type Pin = string | { id: unknown; type?: unknown; attributedTo?: unknown };
+type Pins = { status: number; id: string | null; items: Pin[] };
 
 async function pins(t: Setup, u: string): Promise<Pins> {
   const response = await t.request(`/ap/users/${u}/collections/featured`, AP_GET);
@@ -111,10 +112,13 @@ async function pins(t: Setup, u: string): Promise<Pins> {
   }
   const body = await response.json<{ id: string; orderedItems?: unknown[] }>();
   const items = (body.orderedItems ?? []).map((item) =>
-    typeof item === "string" ? item : { id: (item as { id?: unknown }).id },
+    typeof item === "string" ? item : embedded(item as Record<string, unknown>),
   );
   return { status: response.status, id: body.id, items };
 }
+
+const embedded = ({ id, type, attributedTo }: Record<string, unknown>): Pin =>
+  type === "Note" ? { id, type, attributedTo } : { id };
 
 async function pinned(t: Setup): Promise<Record<string, string>> {
   const rows = await sql<{ uri: string; visibility: string }>(
@@ -153,7 +157,11 @@ describe("a local account holding a route username (#1811)", () => {
       const stored = await renamed(t, username);
       expect({ username, pins: await pins(t, username) }).toEqual({
         username,
-        pins: { status: 200, id: `${stored}/collections/featured`, items: [uris.private, { id: uris.public }] },
+        pins: {
+          status: 200,
+          id: `${stored}/collections/featured`,
+          items: [uris.private, { id: uris.public, type: "Note", attributedTo: stored }],
+        },
       });
     }
   });
@@ -180,7 +188,7 @@ describe("a local account holding a route username (#1811)", () => {
     expect(await pins(t, username)).toEqual({
       status: 200,
       id: `${LOCAL}/ap/users/${username}/collections/featured`,
-      items: [{ id: uris.private }, { id: uris.public }],
+      items: [{ id: uris.private }, { id: uris.public, type: "Note", attributedTo: `${LOCAL}/ap/users/${username}` }],
     });
   });
 });
