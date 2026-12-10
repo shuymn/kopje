@@ -18,22 +18,23 @@ Other documents point here rather than repeat the release.
   queues, search, database schema, media privacy, rules and software version) is one Kopje runs, so it has no results
   to report (#1985). Links, URL lengths and mention hosts in a post's text follow Kopje's model of the
   twitter-text extraction Mastodon 4.7 used, not v5.0.0's UTS #58 URL extraction and wider `MENTION_RE` hosts (#1986).
-- **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
+- **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 12, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
   they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
-  They rise only when every feature a client switches on at the higher value is served. Mastodon v5.0.0 advertises
-  `api_versions.mastodon` 12, for the home timeline's `exclude_*` filters (`mastodon#40833`); Kopje serves them, with
-  the departures under "Paged status lists with request conditions", and stays at 11 until the clients that switch on
-  at 12 have been surveyed and the official iOS app has been seen to page through the short and empty pages they give.
-  `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no client switches on by it a 4.6
-  or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
+  They rise only when every feature a client switches on at the higher value is served. `api_versions.mastodon` is 12
+  as in Mastodon v5.0.0. `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no client
+  switches on by it a 4.6 or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
   - 8, `exclude_direct` (`mastodon#37763`), with the departures under "Paged status lists with request conditions";
     from 8 the official Android and iOS apps also edit the profile through `/api/v1/profile`;
   - 9, the image descriptions of `/api/v1/profile` (`mastodon#38221`);
   - 10, collections under `/api/v1` (`mastodon#39210`), a remote account's read from its server, with the departures
     and gaps under "Collections": clients list any account's collections, open them and let a member revoke its item;
   - 11, the image descriptions of `update_credentials` (`mastodon#39574`); from 11 Tuba also edits the profile's
-    display settings through `/api/v1/profile`.
+    display settings through `/api/v1/profile`;
+  - 12, the home timeline's `exclude_*` filters (`mastodon#40833`), with the departures under "Paged status lists with
+    request conditions"; from 12 the official iOS app offers a home filter menu, which sends `exclude_replies`,
+    `exclude_reblogs` and `exclude_quotes`. No other client surveyed (the official Android app, Ice Cubes, Phanpy,
+    Tusky, Elk) switches anything on at 12; Ivory is closed source.
 - **Streaming.** Kopje serves the streaming API of the reference release over WebSocket only (MD-8), with bounds on the
   subscriptions a socket and an account hold, past which a subscription is refused (`src/mastodon/streaming.ts`,
   `src/stream-hub.ts`; threat model DATA-5, VIS-26, RES-6, RES-7). An event whose payload, encoded as the streaming API
@@ -2206,6 +2207,13 @@ R38 in [visibility.md](visibility.md))
   at most 800, within the cursor range and answers up to `limit` matching entries, linking both ways from a nonempty
   page (`Feed#from_redis`). Clients that page by `Link` reach every status; one that stops at a short or empty page
   stops early. Accepted, 2026-12-06.
+- The official iOS app, which sends home's `exclude_*` from its filter menu, loads an older home page on demand, on a
+  pull past the list's end or its Load Older accessibility action, and follows `next` past an empty page. A home whose
+  windows the filters empty, such as one where many boosts precede the originals asked for with `exclude_reblogs`,
+  takes one more such request for each empty page before the next status shows. Mastodon 5.0 filters its cached feed
+  before it applies `limit`. Checked on the released app on 2026-12-11 with 600 boosts above 21 originals: about five
+  pulls and some ten seconds on Kopje, where the pull's trigger point moves after each load; on Mastodon 5.0 the 21
+  originals showed without a pull. Accepted, 2026-12-11.
 - Home's `exclude_replies` leaves out every reply (`in_reply_to_uri IS NULL`). Mastodon 5.0 keeps a reply whose
   `in_reply_to_id` is null or equals the viewer's account id (`feed.rb:30`), so it shows a reply whose parent was
   deleted after it arrived, a reply reaching home through a followed hashtag whose parent it never fetched, the
