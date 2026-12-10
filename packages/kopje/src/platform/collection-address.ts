@@ -1,6 +1,6 @@
 import { getPath } from "hono/utils/url";
 
-import { isRouteUsername } from "./identity-bounds";
+import { routed } from "./identity-bounds";
 import { railsFormat } from "./rails-format";
 import { railsFormatParam } from "./rails-format-param";
 
@@ -35,10 +35,8 @@ const DOCUMENT_PATH = new RegExp(`^/ap/users/([^/]+)/collections/(\\d{18})(?:\\.
 export type CollectionDocumentAddress = { username: string; id: string; extension: string | undefined };
 
 export function collectionDocumentAddress(url: URL): CollectionDocumentAddress | null {
-  const match = DOCUMENT_PATH.exec(url.pathname);
-  return match === null || !isRouteUsername(match[1]!)
-    ? null
-    : { username: match[1]!, id: match[2]!, extension: match[3] };
+  const match = routed(DOCUMENT_PATH, url.pathname);
+  return match === null ? null : { username: match[1]!, id: match[2]!, extension: match[3] };
 }
 
 // The format parameter of a request to `address` (railsFormatParam: its extension, then its query), or where Mastodon

@@ -12,7 +12,7 @@ import {
   collectionDocumentFormat,
 } from "../platform/collection-address";
 import { readConfig, userKek } from "../platform/config";
-import { isRouteUsername, LOCAL_OBJECT_ID_PATTERN } from "../platform/identity-bounds";
+import { LOCAL_OBJECT_ID_PATTERN, routed } from "../platform/identity-bounds";
 import { offDomain } from "../platform/instance-host";
 import { railsContentTypeRefused, railsFormat } from "../platform/rails-format";
 import { callStore, type StoreResolver, type StoreStub } from "../platform/store-client";
@@ -191,10 +191,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
         : null;
     }
     case COLLECTION_ROUTE: {
-      const address = collectionDocumentAddress(url);
-      if (address === null) {
-        return { response: collectionDocument(null), source: null };
-      }
+      const address = collectionDocumentAddress(url)!;
       const input = { username: address.username, id: address.id, keyId: signatureKeyId(c.req.raw.headers) };
       const answer = await read((s, b) => s.apFeaturedCollection(b, input));
       if (answer.status !== "ok") {
@@ -253,13 +250,6 @@ function spelled(route: string, url: URL): boolean {
     default:
       return path === route;
   }
-}
-
-// A path of a local account's document on the raw URL.pathname: its first capture is the username, served only when it
-// is a route username (ID-5).
-function routed(pattern: RegExp, path: string): RegExpExecArray | null {
-  const match = pattern.exec(path);
-  return match !== null && isRouteUsername(match[1]!) ? match : null;
 }
 
 const STAMP = /^\/ap\/users\/([^/]+)\/quote_authorizations\/([0-9a-f]{32})$/;

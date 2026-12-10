@@ -44,6 +44,13 @@ export function isRouteUsername(value: string): boolean {
   return value !== "." && value !== ".." && ROUTE_USERNAME.test(value);
 }
 
+// A path of a local account's document on the raw URL.pathname: its first capture is the username, served only when it
+// is a route username.
+export function routed(pattern: RegExp, path: string): RegExpExecArray | null {
+  const match = pattern.exec(path);
+  return match !== null && isRouteUsername(match[1]!) ? match : null;
+}
+
 // The id of a local status's object in its URI <origin>/ap/o/<id>: a uuid, or the legacy id it was migrated with.
 export const LOCAL_OBJECT_ID_PATTERN = "[0-9A-Za-z-]{1,64}";
 export const LOCAL_OBJECT_ID = new RegExp(`^${LOCAL_OBJECT_ID_PATTERN}$`);
