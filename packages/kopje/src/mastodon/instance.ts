@@ -54,10 +54,10 @@ import { avUploadActivation } from "./media-av";
 //     (elk@8b6ffc779891), and no public evidence that Ivory reads it.
 //   - version is 4.6.1, the first release to advertise api_versions 11 (4.6.0 advertised 10). Ice Cubes reads it and
 //     switches on at 4.3 grouped notifications, the notification policy and the link timeline, all served, and nothing
-//     above 4.3; the official iOS app reads only its major number, and the official Android app reads api_versions
-//     alone; Phanpy applies its Mastodon version ranges only when NodeInfo names the software "mastodon", and Kopje's
-//     says "kopje". Kopje had no build suffix and adds none: NodeInfo names it, as it names Pleroma, Akkoma and
-//     GoToSocial.
+//     above 4.3; the official iOS app reads only its major number, and the official Android app gates features on
+//     api_versions.mastodon; Phanpy applies its Mastodon version ranges only when the software name it holds is
+//     "mastodon" (its default until it has read NodeInfo), and Kopje's NodeInfo says "kopje". Kopje had no build
+//     suffix and adds none: NodeInfo names it, as it names Pleroma, Akkoma and GoToSocial.
 // Streaming and translation are not chosen by either number: clients use configuration.urls.streaming and
 // configuration.translation.enabled (false).
 
