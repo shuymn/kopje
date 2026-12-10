@@ -6,78 +6,51 @@ Other documents point here rather than repeat the release.
 ## What Kopje follows
 
 - **Client API.** Kopje follows the client API as **Mastodon v5.0.0** serves it, the reference release, apart from the
-  departures below and the gaps open issues track. The claim is for that tag. A fix that a later patch of the reference
-  series makes may be followed before the reference release moves; the entry or code comment that describes the fixed
-  behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes and
-  their access (`test/mastodon-access.test.ts`), the routes Mastodon serves that Kopje does not route (the same test),
-  the request parameters each route reads (`test/mastodon-params.test.ts`), and the fields of the main entities
-  (`test-node/mastodon-entities.test.ts`). Their fixtures carry the release in their names and their `mastodon` field,
-  and `test-node/mastodon-reference.test.ts` checks that they name the release this page does. A route Mastodon serves
-  and Kopje leaves unrouted as a gap is listed in `UNROUTED` (`test/mastodon-routes-exceptions.ts`) with its issue:
-  `GET /api/v2/admin/server_checks` (v5.0.0) answers 404, since none of the checks Mastodon reports there (its job
-  queues, search, database schema, media privacy, rules and software version) is one Kopje runs, so it has no results
-  to report (#1985). Links, URL lengths and mention hosts in a post's text follow Kopje's model of the
-  twitter-text extraction Mastodon 4.7 used, not v5.0.0's UTS #58 URL extraction and wider `MENTION_RE` hosts (#1986).
+  departures below and the gaps open issues track. A fix from a later patch of the reference series may be followed
+  early; the entry or code comment that describes it names that release. The conformance checks compare Kopje with the
+  reference release's source: routes, their access and the routes Kopje leaves unrouted
+  (`test/mastodon-access.test.ts`), request parameters (`test/mastodon-params.test.ts`) and entity fields
+  (`test-node/mastodon-entities.test.ts`); `test-node/mastodon-reference.test.ts` checks that their fixtures name the
+  release this page does. An unrouted gap is listed in `UNROUTED` (`test/mastodon-routes-exceptions.ts`) with its issue.
+  - `GET /api/v2/admin/server_checks` answers 404: none of the checks Mastodon reports there is one Kopje runs (#1985).
+  - Links, URL lengths and mention hosts in a post's text follow the twitter-text extraction Mastodon 4.7 used, not
+    v5.0.0's UTS #58 URL extraction and wider `MENTION_RE` hosts (#1986).
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 12, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
-  they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
-  They rise only when every feature a client switches on at the higher value is served. `api_versions.mastodon` is 12
-  as in Mastodon v5.0.0. `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no client
-  switches on by it a 4.6 or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
-  - 8, `exclude_direct` (`mastodon#37763`), with the departures under "Paged status lists with request conditions";
-    from 8 the official Android and iOS apps also edit the profile through `/api/v1/profile`;
+  they name the API level whose features Kopje serves, and rise only when every feature a client switches on at the
+  higher value is served. `version` 4.6.1 is the first release to advertise 11, and no client switches on by it a 4.6 or
+  4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
+  - 8, `exclude_direct` (`mastodon#37763`), and the official apps' profile edit through `/api/v1/profile`;
   - 9, the image descriptions of `/api/v1/profile` (`mastodon#38221`);
-  - 10, collections under `/api/v1` (`mastodon#39210`), a remote account's read from its server, with the departures
-    and gaps under "Collections": clients list any account's collections, open them and let a member revoke its item;
-  - 11, the image descriptions of `update_credentials` (`mastodon#39574`); from 11 Tuba also edits the profile's
-    display settings through `/api/v1/profile`;
-  - 12, the home timeline's `exclude_*` filters (`mastodon#40833`), with the departures under "Paged status lists with
-    request conditions"; from 12 the official iOS app offers a home filter menu, which sends `exclude_replies`,
-    `exclude_reblogs` and `exclude_quotes`. No other client surveyed (the official Android app, Ice Cubes, Phanpy,
-    Tusky, Elk) switches anything on at 12; Ivory is closed source.
+  - 10, collections under `/api/v1` (`mastodon#39210`), with the departures under "Collections";
+  - 11, the image descriptions of `update_credentials` (`mastodon#39574`);
+  - 12, the home timeline's `exclude_*` filters (`mastodon#40833`), which the official iOS app's home filter menu sends.
 - **Streaming.** Kopje serves the streaming API of the reference release over WebSocket only (MD-8), with bounds on the
   subscriptions a socket and an account hold, past which a subscription is refused (`src/mastodon/streaming.ts`,
-  `src/stream-hub.ts`; threat model DATA-5, VIS-26, RES-6, RES-7). An event whose payload, encoded as the streaming API
-  sends it, passes 254 KiB (`STREAM_LIMITS.payloadBytes`) is not sent and is logged (`kopje.stream.payload-skipped`,
-  with its kind): the `update`, `status.update`, `notification`, `conversation` or `announcement` frame is missing, and
-  the status, notification, conversation or announcement is there on the next REST read (its timeline, the notifications
-  list, `GET /api/v1/conversations`, `GET /api/v1/announcements`). Mastodon sends every event. The payload is the
-  event's media descriptions and everything else it shows, both as encoded: a description's character takes 1 byte
-  (ASCII) to 4 (characters past U+FFFF, such as most emoji, and `"` and `\`), and at most 7, for the control characters
-  written as `\u00XX`, such as U+0001 (a tab, newline, carriage return, backspace or form feed takes 3); the rest
-  expands with formatted text (a link is written twice, in its address and its shown text, with `&` as `&amp;`; profile
-  fields and poll choices likewise). An event whose rest takes R bytes is sent while its descriptions take at most
-  260,096 − R. Beside plain text, a poll and profiles at their limits, a post and its quote with eight descriptions of
-  10,000 ASCII characters (80,000 bytes) are sent (R about 141,000, and 179,000 for their boost), and skipped with eight
-  descriptions of emoji (320,000) or beside three long links in each post (R about 281,000); a post without a quote is
-  sent with four descriptions of emoji (160,000, R about 70,000) while its boost is not (R about 108,000), and skipped
-  with four of U+0001 (280,000). A moderation warning whose account has its fields and texts at their limits (about
-  336,000 bytes) and an announcement near its derived maximum (498,046) are skipped too, as are events whose statuses
-  are near their stored bounds (remote statuses, or content filled by mentions). The figures are pinned by
-  `test/streaming/public.test.ts` and `test/status-bounds.test.ts`, the skips of a notification and an announcement with
-  their REST reads by `test/streaming/public.test.ts` and `test/streaming/announcements.test.ts`. Accepted, 2026-11-15,
-  and at 254 KiB, 2026-11-17.
+  `src/stream-hub.ts`; DATA-5, VIS-26, RES-6, RES-7). An event whose payload, as the streaming API encodes it, passes
+  254 KiB (`STREAM_LIMITS.payloadBytes`) is not sent (RES-6) and is logged (`kopje.stream.payload-skipped`); Mastodon
+  sends every event. The status, notification, conversation or announcement is there on the next REST read. In the
+  payload a media description's character takes 1 to 4 bytes, 4 for characters past U+FFFF and for `"` and `\`, 7 for a
+  control character written `\u00XX` and 3 for a tab, newline, carriage return, backspace or form feed; the rest grows
+  with formatted text (a link is written twice). Events skipped at their bounds include posts with long descriptions or
+  many long links, a moderation warning whose account is at its limits, and an announcement near its derived maximum
+  (498,046) (`test/streaming/public.test.ts`, `test/streaming/announcements.test.ts`, `test/status-bounds.test.ts`).
+  Accepted, 2026-11-15, and at 254 KiB, 2026-11-17.
 - **Streaming output.** Kopje cannot see whether a client reads what it is sent (the runtime gives no signal of unsent
-  output and cannot ping), so it charges each connection everything it hands it, with the runtime's overhead per frame,
-  until the connection ends. Before an event or an error reply would take a connection past `STREAM_OUTPUT.socketBytes`
-  (5 MiB), or all connections together past `instanceBytes` (16 MiB), it closes that connection with 1013, after every
-  frame sent before; while the instance's allowance is full it refuses new connections (503): at the shipped caps it
-  holds 212 fresh connections, fewer as output is held, so the limit of 256 connections is reached only if it allows.
-  After an upgrade it streams nothing and refuses new connections until the previous release's connections have ended. A
-  connection that reads is closed after 491 to 800 frames of 4 to 2 KB (figures from the shipped caps). masto.js 7.12
-  reconnects after 1 s (it clears its backoff when an open socket closes). Mastodon's web client (`@gamestdio/websocket`
-  0.3.2) waits `floor(random × 2^n × 100)` ms after the nth close in the page's life, a count no successful open resets
-  (a median of 13.65 minutes at the 14th), meanwhile polling home and notifications every 20 to 40 s; on reconnect it
-  fetches the statuses newer than the newest it holds in home, local, federated and lists, so it keeps showing a status
-  edited or deleted while it was away, or in the event that closed it, until the page is reloaded, and hashtag and
-  direct columns miss what passed until reloaded. Mastodon closes no connection for its volume: it ends one that does
-  not answer its pings within a minute. `src/stream-hub.ts`, `src/stream-output.ts`; `test/streaming/output.test.ts`,
-  `test-node/stream-output.test.ts`. Accepted, 2026-11-17.
-- **Federation.** Kopje federates with every Mastodon series upstream still supports (its `SECURITY.md`), so it names
-  no single release here. A behaviour takes as its reference the release its code and the threat model name:
-  remote-status ingestion and handle confirmation follow Mastodon v4.7.7, with Kopje's failure handling under NET-4, and
-  local collections are published as its FEP-7aa9 documents. A supported series whose activities Kopje refuses or
-  misreads is a gap.
+  output and cannot ping), so it charges each connection everything it hands it until the connection ends. Before a
+  frame would take a connection past `STREAM_OUTPUT.socketBytes` (5 MiB), or all connections past `instanceBytes` (16
+  MiB), it closes that connection with 1013; while the instance's allowance is full it refuses new connections (503): at
+  the shipped caps it holds 212 fresh connections, so the limit of 256 connections is reached only if it allows. After
+  an upgrade it refuses new connections until the previous release's have ended. A connection that reads is closed after
+  491 to 800 frames of 4 to 2 KB. Clients reconnect (masto.js 7.12 after 1 s); Mastodon's web client backs off
+  exponentially per close in the page's life and keeps showing what was edited or deleted while it was away until
+  reloaded. Mastodon closes no connection for its volume, only one that does not answer its pings within a minute.
+  `src/stream-output.ts`; `test/streaming/output.test.ts`, `test-node/stream-output.test.ts`. Accepted, 2026-11-17.
+- **Federation.** Kopje federates with every Mastodon series upstream still supports (its `SECURITY.md`), so it names no
+  single release here. A behaviour takes as its reference the release its code and the threat model name: remote-status
+  ingestion and handle confirmation follow Mastodon v4.7.7, with Kopje's failure handling under NET-4, and local
+  collections are published as its FEP-7aa9 documents. A supported series whose activities Kopje refuses or misreads is
+  a gap.
 
 ## Following a Mastodon release
 
@@ -85,22 +58,24 @@ Kopje follows one reference release for its client API and federates with server
 every release of the reference series is read for the client API, every release of every supported series for
 federation, and a series other than the reference one for federation only, until a switch of the reference series is
 considered (below). A change found is fixed, accepted here as a departure, or opened as a gap, and the reference release
-moves only when every change up to it has had one of these. The paths below are where to start: an entry of the
-changelog is traced to the services, models and libraries that implement it, since a change there (what an account's
-deletion removes, say) shows in the API without touching a route.
+moves only when every change up to it has had one of these. An entry of the changelog is traced to the services, models
+and libraries that implement it, since a change there (what an account's deletion removes, say) shows in the API without
+touching a route.
 
 - **A patch of the reference series.** Read its changelog and the diff of `config/routes*`, `app/controllers/api`,
   `app/controllers/oauth`, `app/controllers/concerns`, `app/serializers/rest` and `streaming/`. A patch can change
   access, required parameters and values without changing a route, a field or `api_versions`. To move the reference
   release, regenerate the access fixture from the new tag with `scripts/mastodon-scopes.mjs` (and add any new entity to
-  its `ENTITIES`), rename the hand-written fixtures and their imports after re-checking them against it, review each
-  new exception and each route the route check reports, and change the release on this page.
+  its `ENTITIES`), rename the hand-written fixtures and their imports after re-checking them against it, review each new
+  exception and each route the route check reports, and change the release on this page.
+- **The parameters Kopje reads.** The checks see whether a parameter is read and a field is present, not a parameter
+  read and then dropped, or applied wrongly. So when the reference release moves, review the parameters Kopje reads
+  against Mastodon's source for how each is applied. This step goes once a test checks how parameters are applied.
 - **A new minor series.** Whether to make it the reference series is decided, when that switch is considered, on what it
   adds to the surface Kopje already serves, judged at its latest patch. Following it is the same move with a larger
-  inventory (routes, parameters, entities, behaviour); raising `version` and `api_versions` is a separate step, as
-  above. Before the reference series leaves upstream support (5.0: no date in v5.0.0's `SECURITY.md`, which supports
-  4.7 with no date either, ends 4.6 and 4.5 on 2027-02-20 and 4.4 on 2026-12-17), decide whether to follow a supported
-  one.
+  inventory; raising `version` and `api_versions` is a separate step, as above. Before the reference series leaves
+  upstream support (5.0: no date in v5.0.0's `SECURITY.md`, which ends 4.6 and 4.5 on 2027-02-20 and 4.4 on 2026-12-17),
+  decide whether to follow a supported one.
 - **Federation in any supported series.** Read the diff of `app/lib/activitypub`, `app/services/activitypub`,
   `app/serializers/activitypub`, `app/controllers/concerns/signature_verification.rb`, `app/lib/request*`,
   `app/helpers/context_helper.rb` and `app/helpers/json_ld_helper.rb`: what is sent and received, contexts, signatures
@@ -110,15 +85,12 @@ deletion removes, say) shows in the API without touching a route.
   profile covers it. Re-capture `test/fixtures/ld-signed/` with its scripts at the new tag: a reading Mastodon changed
   fails its row. This applies whether or not the reference release moves.
 
-The checks see whether a parameter is read and a field is present. A parameter that is read and then dropped, or a
-wrong value, does not show in them, so the behaviour is reviewed by reading Mastodon's source.
-
 ## Deciding a difference
 
 A difference the checks find is either a gap, tracked by an issue until it is fixed, or a departure that has been
-decided. This page lists the decided ones. Each has an id (`MD-n`) that the checks' exceptions cite as
-`{ status: 'accepted', deviation: 'MD-n' }`; every entry here is cited by at least one exception, and every id cited is
-defined here once (`test-node/docs-ids.test.ts`, `test-node/mastodon-entities.test.ts`).
+decided. This page lists the decided ones. Each has an id (`MD-n`) that the checks' exceptions cite as `{ status:
+'accepted', deviation: 'MD-n' }`; every entry here is cited by at least one exception, and every id cited is defined
+here once (`test-node/docs-ids.test.ts`, `test-node/mastodon-entities.test.ts`).
 
 Behaviour the checks cannot see (how a value is judged, rather than whether a parameter or field is read) is listed
 without ids under [Differences the checks cannot see](#differences-the-checks-cannot-see).
@@ -129,170 +101,141 @@ calling a difference deliberate is not a decision. To accept a departure, add an
 "Accepted, <date>.", and change the exceptions that cite the gap.
 
 Every entry on this page, with or without an id, gives its reason, or the id in [threat-model.md](threat-model.md) or
-[visibility.md](visibility.md) that holds it. An entry where Kopje drops, withholds or changes something Mastodon
-presents or federates also ends "Accepted, <date>.", the date of the decision; an entry written before this rule
-carries the date of the change that gave it its reason. An entry holds one difference, so that each carries its own
-reason and date, and a statement that Kopje matches Mastodon belongs in its section's lead-in, not in the list.
+[visibility.md](visibility.md) that holds it. An entry for something Kopje has not built says so and names what reopens
+it or the issue that tracks it, rather than stating a refusal. An entry where Kopje drops, withholds or changes
+something Mastodon presents or federates also ends "Accepted, <date>.", the date of the decision. An entry holds one
+difference, so that each carries its own reason and date, and a statement that Kopje matches Mastodon belongs in its
+section's lead-in, not in the list.
 
 A pull request that fixes a gap removes the exceptions that cite it.
 
 ## Departures
 
 - **MD-1: Registration through the API is closed.** `POST /api/v1/accounts` answers 403, as Mastodon does with
-  registrations closed (without the `Deprecation` header Mastodon 5.0 sets only past that check), and
-  `POST /api/v1/emails/confirmations` refuses, since no user signs up through an app. Besides the admin's, made by
-  `/setup`, an account is made only by invitation: the first sign-in through Cloudflare Access of an email the Access
-  admin invited ([setup.md](setup.md), "Adding accounts"; threat model AUTH-9). Accepted, 2026-10-15; the invitation
+  registrations closed (without the `Deprecation` header Mastodon 5.0 sets only past that check), and `POST
+  /api/v1/emails/confirmations` refuses. Besides the admin's, made by `/setup`, an account is made only by invitation
+  through Cloudflare Access ([setup.md](setup.md), "Adding accounts"; AUTH-9). Accepted, 2026-10-15; the invitation
   rule, 2026-10-27.
-- **MD-2: Admin operations withheld from Mastodon's API.** Every admin route answers 403 `Forbidden` to a request
-  without a token, with a token the Store does not hold, or with a token of any account but the OAuth admin (an app
-  token included), after the 403 `Your login is currently disabled` of a suspended owner's token, before any lookup
-  or the body is judged. Only then is the OAuth admin's token judged: one that has expired, or was issued
-  before the account's last suspension, answers 401 while the Store still holds it, and a
-  current one that does not grant the route's scope answers 403 `This action is outside the authorized scopes`
-  (`adminGate` in `src/domain/auth.ts`). A token of the OAuth admin that was revoked, or swept once expired, is deleted,
-  so it answers `Forbidden` where Mastodon, whose Doorkeeper 5.9.9 finds such a token's owner until its vacuum,
-  answers 401. The OAuth admin's role holds `manage_reports`, `manage_users`, `manage_federation` and `view_dashboard`
-  (`ADMIN_PERMISSIONS` in `src/domain/auth.ts`). Once it passes that gate, it is answered as follows.
-  - Domain allows: the list answers `[]`, a create 403 `This action is not allowed`, and `GET` or `DELETE` by id 404.
-    Mastodon serves them to a role with `manage_federation` (`domain_allows_controller.rb:19-47`,
-    `domain_allow_policy.rb`). Kopje has no allowlist mode, so no allow exists. Accepted, 2026-10-16; the list's answer,
-    2026-11-29.
-  - IP, email domain and canonical email blocks: the lists, the creates and the canonical email test answer 403
-    `This action is not allowed`, as Mastodon answers a role without `manage_blocks` (its test answers 400 first when
-    `email` is missing, `canonical_email_blocks_controller.rb:59-61`), and a read, change or delete by id 404, as
-    Mastodon answers an id that names no record: its controllers find the record before the policy runs, and answer 403
-    for one that exists. Kopje stores no such record: it has no sign-ups and records no IPs. Accepted, 2026-10-16.
-  - Trend reviews through the API (the approval and rejection of hashtags, posts, links and publishers) and the link
-    publishers list answer 403 `This action is not allowed`, as Mastodon answers a role without `manage_taxonomies`
-    (`preview_card_provider_policy.rb`, `preview_card_policy.rb`, `tag_policy.rb`, `admin/status_policy.rb:20-22`):
-    trend reviews are the Access admin's (`kopje-admin trends`; AUTH-5 in [threat-model.md](threat-model.md)). Accepted,
+- **MD-2: Admin operations withheld from Mastodon's API.** Every admin route answers 403 `Forbidden` to any caller but
+  the OAuth admin (no token, an unknown token, another account's or an app's), after the 403 `Your login is currently
+  disabled` of a suspended owner's token, before any lookup or body check. The OAuth admin's token then answers 401 when
+  expired or issued before the account's last suspension, and 403 `This action is outside the authorized scopes` without
+  the route's scope (`src/domain/auth.ts`). A revoked or swept token is deleted, so it answers `Forbidden` where
+  Mastodon (Doorkeeper 5.9.9) answers 401 until its vacuum. The OAuth admin's role holds `manage_reports`,
+  `manage_users`, `manage_federation` and `view_dashboard` (`ADMIN_PERMISSIONS`). Past that gate:
+  - Domain allows: the list answers `[]`, a create 403 `This action is not allowed`, and `GET` or `DELETE` by id 404,
+    where Mastodon serves them to `manage_federation` (`domain_allows_controller.rb:19-47`, `domain_allow_policy.rb`).
+    Allowlist federation is not built, so no allow exists; an operator who wants it reopens this. Accepted, 2026-10-16;
+    the list's answer, 2026-11-29.
+  - IP, email domain and canonical email blocks: the lists, creates and canonical email test answer 403 `This action is
+    not allowed`, as Mastodon answers a role without `manage_blocks` (its test answers 400 first without `email`,
+    `canonical_email_blocks_controller.rb:59-61`), and an id 404, as Mastodon answers an id that names no record. Kopje
+    has no sign-ups and records no IPs, so it stores no such record. Accepted, 2026-10-16.
+  - Trend reviews (hashtags, posts, links, publishers) and the link publishers list answer 403 `This action is not
+    allowed`, as Mastodon answers a role without `manage_taxonomies` (`preview_card_provider_policy.rb`,
+    `preview_card_policy.rb`, `tag_policy.rb`, `admin/status_policy.rb:20-22`): trend reviews are the Access admin's
+    (`kopje-admin trends`; AUTH-5). Accepted, 2026-10-16; the reason, 2026-11-29.
+  - Admin tags answer 403 `This action is not allowed`, an unknown id included, where Mastodon answers 404 for one
+    (`tags_controller.rb:11,42-44`). Kopje has no tags table (a hashtag's id is derived from its name) and stores no
+    `usable`, `listable` or `display_name`, and whether a hashtag may trend is the Access admin's review. Accepted,
     2026-10-16; the reason, 2026-11-29.
-  - Admin tags answer 403 `This action is not allowed`, an unknown id included, where Mastodon finds the tag first and
-    answers 404 for an unknown id (`tags_controller.rb:11,42-44`). Kopje has no tags table (a hashtag's id is derived
-    from its name, `tagId` in `src/domain/tags.ts`) and stores no `usable`, `listable` or `display_name`, and whether a
-    hashtag may trend is the Access admin's review. Accepted, 2026-10-16; the reason, 2026-11-29.
   - `DELETE /api/v1/admin/accounts/:id` answers 403 `This action is not allowed` for any id, where Mastodon answers 404
     for an unknown id and then 403 to a role without `delete_user_data` (`accounts_controller.rb:13,69-74`,
-    `account_policy.rb:20-22`), the permission that deletes a temporarily suspended account's data before its 30 days
-    are up. The OAuth admin's role does not hold `delete_user_data`. Accepted, 2026-11-29.
-  - `POST /api/v1/admin/dimensions` answers `[]` and reads no body: Kopje computes no dimension. Some report Mastodon's
-    own software and storage (`software_versions`, `space_usage`) or its sign-ups (`sources`), which Kopje does not
-    have, and the others are not built. Mastodon serves nine keys and, past its gate and before its
-    `authorize :dashboard, :index?`, answers 400 for a key that takes an object sent without it and 422 for an
-    unreadable date (`dimensions_controller.rb:7-27`, `dimension.rb:4-21`). Accepted, 2026-10-16; the reason,
-    2026-11-29.
+    `account_policy.rb:20-22`). Deleting a local account is not built (#1997). Accepted, 2026-11-29.
+  - `POST /api/v1/admin/dimensions` answers `[]` and reads no body. `software_versions` and `space_usage` report
+    Mastodon's own software and storage and `sources` its sign-ups, none of which Kopje has; the other keys are not
+    built, reopened when an operator asks for one. Mastodon serves nine keys and answers 400 for a key's missing object
+    and 422 for an unreadable date (`dimensions_controller.rb:7-27`, `dimension.rb:4-21`). Accepted, 2026-10-16; the
+    reason, 2026-11-29.
   - `POST /api/v1/admin/retention` answers `[]`, after a 400 for a missing `start_at` or `end_at` and a 422 for an
-    invalid date, which Mastodon 4.7.5 answers too. Mastodon groups its users into cohorts by sign-up period
-    (`admin/metrics/retention.rb:47-63`); Kopje has no sign-ups to group. Accepted, 2026-10-16.
-  - Of the measures (`POST /api/v1/admin/measures`), `interactions` (no count of replies, boosts, follows, votes and
-    favourites by day survives their undo), `tag_accounts`, `tag_uses` and `tag_servers` (a hashtag's API id names no
-    stored row, so the key's `id` cannot be resolved) and `instance_statuses` (Kopje keeps no count of a server's
-    statuses, and a walk capped at `MEASURE_ROWS` in `src/domain/admin-measures.ts` cannot count a busy server's) answer
-    422 `measure <key> is not served`, the whole request; Mastodon 4.7.5's 400 for a missing `keys` or object and 422
-    for an invalid date come first. Accepted, 2026-10-22; the reasons of the hashtag keys and `instance_statuses`,
-    2026-11-29.
-  - Kopje does not offer silencing or memorializing, admin operations of Mastodon (`silence` answers 422), and
-    moderation that severs relationships writes no `severed_relationships` notification, so an Account's `limited` and
-    `memorial` and a notification's `event` are never sent. Why `silence` is refused and no severance is notified:
-    Admin account actions and Remote suspension, below. Accepted, 2026-11-15.
+    invalid date, as Mastodon 4.7.5 answers. Mastodon groups users into cohorts by sign-up period
+    (`admin/metrics/retention.rb:47-63`); Kopje has no sign-ups. Accepted, 2026-10-16.
+  - `POST /api/v1/admin/measures` answers 422 `measure <key> is not served` for the whole request, after Mastodon
+    4.7.5's 400 and 422, for `interactions` (no daily count survives an undo), `tag_accounts`, `tag_uses` and
+    `tag_servers` (a hashtag's API id names no stored row) and `instance_statuses` (Kopje keeps no count of a server's
+    statuses, and a walk capped at `MEASURE_ROWS` cannot count a busy server's). Accepted, 2026-10-22; the reasons of
+    the hashtag keys and `instance_statuses`, 2026-11-29.
+  - Silencing and memorializing are not built, reopened when an operator needs a temporary restriction; `silence`
+    answers 422 (why: Admin account actions, below). Moderation that severs relationships writes no
+    `severed_relationships` notification (why: Remote suspension, below). So an Account's `limited` and `memorial` and a
+    notification's `event` are never sent. Accepted, 2026-11-15.
 - **MD-3: Features Kopje does not offer answer as Mastodon with the feature off.** Donation campaigns answer as with no
   campaign source configured, since Kopje has no setting for one: `GET /api/v1/donation_campaigns` answers 204 to a
-  signed-in user. E-mail subscriptions answer as with the setting off, since Kopje has no mailer:
-  `POST /api/v1/accounts/:account_id/email_subscriptions` answers 404 (`Record not found` for an id that names no local
+  signed-in user. E-mail subscriptions answer as with the setting off, since Kopje has no mailer: `POST
+  /api/v1/accounts/:account_id/email_subscriptions` answers 404 (`Record not found` for an id that names no local
   account, an empty body otherwise), and Account has no `email_subscriptions`. Accepted, 2026-11-15; the reasons,
   2026-11-29.
 - **MD-4: Announcements differ in what they embed and when they change.**
-  - `statuses` is always `[]`: Mastodon embeds the statuses the text links, each up to a whole quote, in a list with no
-    paging; the links stay in `content`. An unpaged list of whole statuses would be a collection with no bound (RES-3 in
-    [threat-model.md](threat-model.md)). Accepted, 2026-10-20; the reason, 2026-11-29.
-  - At most 16 mentions (of available accounts, among the first 64 references, each the account that holds the handle
-    when the announcement is read, as Mastodon's `Announcement#mentions` resolves it) and 16 hashtags are listed;
-    `content` links every hashtag (unless it is shown escaped, below). Mastodon lists every account the text mentions
-    that it finds and the distinct hashtags the text holds (`announcement.rb:62-78`).
-    The caps keep an announcement's presentation within the answer bounds (RES-3). Accepted, 2026-10-20; the reason,
-    2026-11-29.
-  - A text must be 1 to 10,000 UTF-8 bytes with no NUL and not blank, or the write is refused; Mastodon validates only
-    that it is present (`announcement.rb:30`). A text whose rendering passes 64 KiB of JSON is refused when written, and
-    one that passes it later (a mentioned account's URL grew) is shown escaped with no link. Both bound what the list
-    reads and presents (RES-1, RES-2, RES-3). Accepted, 2026-10-20; the text's bound and the reason, 2026-11-29.
-  - A scheduled announcement is published by the 5-minute cron's round, within 5 minutes after `scheduled_at`, with
-    `published_at` = `scheduled_at`. Mastodon's scheduler looks 5 minutes ahead and queues the publication for
-    `scheduled_at` (`scheduled_statuses_scheduler.rb:26-34`), and its worker records the time it runs as
-    `published_at` (`announcement.rb:50-51`). An announcement
-    taken down by its end time sends no `announcement.delete` in either. Accepted, 2026-10-20.
+  - `statuses` is always `[]`: Mastodon embeds the statuses the text links, each up to a whole quote, unpaged; the links
+    stay in `content`. An unpaged list of whole statuses would be a collection with no bound (RES-3). Accepted,
+    2026-10-20; the reason, 2026-11-29.
+  - At most 16 mentions (of available accounts, among the first 64 references, resolved when read as Mastodon's
+    `Announcement#mentions` does) and 16 hashtags are listed; Mastodon lists every one (`announcement.rb:62-78`). The
+    caps keep an announcement within the answer bounds (RES-3). Accepted, 2026-10-20; the reason, 2026-11-29.
+  - A text must be 1 to 10,000 UTF-8 bytes with no NUL and not blank; Mastodon validates only that it is present
+    (`announcement.rb:30`). A text whose rendering passes 64 KiB of JSON is refused, and one that passes it later (a
+    mentioned account's URL grew) is shown escaped with no link (RES-1, RES-2, RES-3). Accepted, 2026-10-20; the text's
+    bound and the reason, 2026-11-29.
+  - A scheduled announcement is published by the 5-minute cron within 5 minutes after `scheduled_at`, with
+    `published_at` = `scheduled_at`; Mastodon queues it for `scheduled_at` (`scheduled_statuses_scheduler.rb:26-34`) and
+    records the time its worker runs (`announcement.rb:50-51`). Accepted, 2026-10-20.
   - At most 16 are published or scheduled and 1,000 kept; Mastodon sets no limit. The list holds every published one, so
     the caps bound its read and the stored rows (RES-3, RES-4). Accepted, 2026-10-20; the reason, 2026-11-29.
   - Reactions are grouped by name (Mastodon groups by name and emoji), and a Unicode reaction is any fully qualified RGI
-    emoji or its unqualified form, a superset of Mastodon's emoji map that also takes emoji newer than it
-    (`src/platform/emoji-names.ts`; which new emoji pass is an accepted risk in [threat-model.md](threat-model.md)).
-    Accepted, 2026-10-20.
-- **MD-5: Trends are worked out from Kopje's stored statuses.** Every 5 minutes Kopje counts again from the newest 4,000
-  public originals with ids from yesterday 00:00 UTC on, classified by publication day (Mastodon counts on receipt); at
-  most 100 hashtags per post and 8,000 in all are read, and the 400 hashtags with the most accounts today are scored.
-  The window keeps a round's reads flat (RES-7 in [threat-model.md](threat-model.md)): past 4,000 public originals in
-  two days the oldest go uncounted, which can lower yesterday's count and so raise scores, an accepted risk there. The
-  400 posts of that window with the most boosts and favourites (counted up to 10,000,000) are the new candidates, and
-  the stored trending posts are scored again while they still qualify, as Mastodon's refresh scores its stored trends
-  again first (`trends/statuses.rb:45-61`). A post published earlier but given a later id, or the reverse, is counted
-  only within that window. The next scoring round excludes deleted posts and unavailable authors; status lists apply R41
-  on every read. At most 200 allowed hashtags and 200 allowed posts are kept, with 50 of each not allowed (unreviewed
-  before rejected), and 3 posts per author; the lists end at the top 200 allowed now, and an offset of 200 or more
-  answers `[]`. A trending hashtag's `history` follows the Hashtags rules below (the trends lists' cap is 200), and a
-  hashtag whose stored name is not in its own normalized form (an imported one) never trends. Reviews are made by the
-  Access admin, take effect at once and send no e-mail. While trends are off, public lists are empty; the next cron
-  round clears stored trends and leaves the Access admin lists empty too. Posts are ordered by the `Accept-Language`
-  language among ISO 639-1 codes (no user locale, chosen languages or `lang`), and by `en` when the header names none,
-  where Mastodon falls back to its default locale, which the operator sets (`DEFAULT_LOCALE`; `localized.rb:10-21`,
-  `config/initializers/i18n.rb:104-108`): a client that sends no header gets English posts and links first. `limit=0`
-  answers `[]` without a Link, and a page cut by its byte budget continues after its last post. Links are counted from
-  the same window by publication day: its public originals with a public card, and at most 4,000 public boosts of them
-  from yesterday 00:00 UTC, at most 100 per post (boosts of older posts are not counted); the 400 links with the most
-  accounts today are scored. A link is its card's URL after redirects: no canonical URL is read, because a page's own
-  claim of its URL is unverified, and on Mastodon a page can name another page of its host as its canonical link or
-  `og:url` and take that page's card (`link_details_extractor.rb:183-185`, `fetch_link_card_service.rb:160`); URLs that
-  differ only in their writing (tracking parameters) are separate links. Accepted, 2026-11-14. A final URL the stored
-  URL rule refuses leaves the card out of trends, and cards fetched before migration 0071, and copies made from them
-  within the 14-day reuse, never trend. A link trends while one of its 8 newest public cards is appropriate for trends
-  (Mastodon's `PreviewCard#appropriate_for_trends?`: an article link with a title, a description, a provider name and an
-  image, here a stored one, in a supported language, on a public original); the newest such card whose title,
-  description and provider name present as text is the one shown, and a link none of whose cards presents is not listed;
-  a link whose stored texts were imported malformed can take one of the 400 candidate places without being shown. Its
-  `history` counts at most its 200 newest public posts of the 7 days and 200 of their boosts (20 per post), so it may
-  undercount. The hashtags' list rules above (the caps, offsets, `limit=0`, reviews and e-mail) apply to links too, and
-  links are ordered by `Accept-Language` as posts are. A link's review is its own, else its publisher's: the review of
-  the longest suffix of its domain, of two labels or more, that has one. Mastodon takes the longest stored publisher row
-  of any suffix, reviewed or not (`preview_card_provider.rb:38-40`), and stores an unreviewed row when it asks for a
-  review (`trends/links.rb:81-85`), so there an unreviewed subdomain's row hides its parent's approval. Neither approves
-  a link by `trendable_by_default`; Mastodon reads it only to skip that review pass (`trends.rb:28-29,46-47`). `GET
-  /api/v1/timelines/link` answers for a link listed and allowed now, as Mastodon's; while trends are off it answers 404
-  at once, and the next round clears link trends. Turning trends off clears nothing in Mastodon, and its link timeline
-  does not read the setting: it keeps answering while the link is a stored, allowed trend
-  (`timelines/link_controller.rb:20-22`). It shows the public posts whose card has the link as its URL after redirects,
-  each page read from a window of the link's public cards (an empty page cut at its window links on, as Kopje's other
-  timelines); `local` and `remote` are not read, since Mastodon reads them only to require a user when a topic feed is
-  not public. Its answer may be cached publicly only when no token was sent: as Mastodon, any request with an
-  `Authorization` header gets a private answer (WEB-7). Accepted, 2026-10-20; the link rules, 2026-10-24.
+    emoji or its unqualified form, a superset of Mastodon's emoji map (`src/platform/emoji-names.ts`; an accepted risk
+    in [threat-model.md](threat-model.md)). Accepted, 2026-10-20.
+- **MD-5: Trends are worked out from Kopje's stored statuses.** Accepted, 2026-10-20; the link rules, 2026-10-24.
+  - Every 5 minutes Kopje counts again from the newest 4,000 public originals with ids from yesterday 00:00 UTC on, by
+    publication day, where Mastodon counts on receipt; at most 100 hashtags a post and 8,000 in all are read, and the
+    400 hashtags with the most accounts today are scored. The window keeps a round's reads flat (RES-7): past 4,000
+    public originals in two days the oldest go uncounted, an accepted risk there. The 400 posts of the window with the
+    most boosts and favourites are the new candidates, and stored trending posts are scored again while they qualify, as
+    Mastodon's refresh does (`trends/statuses.rb:45-61`).
+  - At most 200 allowed hashtags and 200 allowed posts are kept, with 50 of each not allowed, and 3 posts per author; an
+    offset of 200 or more answers `[]`, and `limit=0` answers `[]` without a Link. A hashtag whose stored name is not in
+    its normalized form (an imported one) never trends. Reviews are the Access admin's, take effect at once and send no
+    e-mail. While trends are off, public lists are empty and the next round clears stored trends.
+  - Posts and links are ordered by the `Accept-Language` language among ISO 639-1 codes (no user locale, chosen
+    languages or `lang`), and by `en` when the header names none, since the instance's language is the web UI's
+    (`languages`: Instance and apps, below); Mastodon falls back to the operator's `DEFAULT_LOCALE`
+    (`localized.rb:10-21`, `config/initializers/i18n.rb:104-108`).
+  - Links are counted from the same window: public originals with a public card, and at most 4,000 public boosts of them
+    from yesterday 00:00 UTC, 100 per post; the 400 links with the most accounts today are scored. A link's `history`
+    counts at most its 200 newest public posts of the 7 days and 200 of their boosts, so it may undercount.
+  - A link is its card's URL after redirects: no canonical URL is read, because a page's claim of its URL is unverified,
+    and on Mastodon a page can take another page of its host's card by naming it (`link_details_extractor.rb:183-185`,
+    `fetch_link_card_service.rb:160`); URLs differing only in tracking parameters are separate links. Accepted,
+    2026-11-14. A card whose final URL the stored URL rule refuses, or fetched before migration 0071, never trends.
+  - A link trends while one of its 8 newest public cards is appropriate for trends (Mastodon's
+    `PreviewCard#appropriate_for_trends?`, with a stored image); the newest such card whose texts present is shown, and
+    a link with none is not listed.
+  - A link's review is its own, else that of the longest reviewed suffix of its domain of two labels or more. Mastodon
+    takes the longest stored publisher row, reviewed or not (`preview_card_provider.rb:38-40`, `trends/links.rb:81-85`),
+    so an unreviewed subdomain hides its parent's approval there. Neither approves by `trendable_by_default`
+    (`trends.rb:28-29,46-47`).
+  - `GET /api/v1/timelines/link` answers for a link listed and allowed now, and 404 while trends are off, where
+    Mastodon's does not read the setting and answers for a stored, allowed trend (`timelines/link_controller.rb:20-22`).
+    It shows the public posts whose card has the link as its URL; `local` and `remote` are not read, as Mastodon reads
+    them only to require a user for a non-public topic feed. Its answer is cached publicly only when no `Authorization`
+    header was sent (WEB-7).
 - **MD-6: Media have no short link.** MediaAttachment `text_url` is always null. Mastodon shows it only for a local
-  attachment with a shortcode, and has assigned no shortcode to new media since v3.5.0, so only its older local media
-  show one; Kopje assigns none and serves no short link route. Accepted, 2026-10-22.
-- **MD-7: Mastodon's web app API and FASP are not served.** `/api/web/*` (the settings, embeds and push subscriptions
-  of Mastodon's web app) and `/api/fasp/*` (the registration, data sharing and debug callbacks of Fediverse Auxiliary
-  Service Providers) answer 404. Kopje has no Mastodon web app: its pages are its own ([web-pages.md](web-pages.md)),
-  and clients use `/api/v1/push/subscription` and `/api/oembed`. Kopje uses no FASP for search or discovery.
-  Accepted, 2026-11-15.
+  attachment with a shortcode and has assigned none since v3.5.0; Kopje assigns none and serves no short link route.
+  Accepted, 2026-10-22.
+- **MD-7: Mastodon's web app API and FASP are not served.** `/api/web/*` (Mastodon's web app's settings, embeds and push
+  subscriptions) and `/api/fasp/*` (Fediverse Auxiliary Service Providers' callbacks) answer 404. Kopje has no Mastodon
+  web app: its pages are its own ([web-pages.md](web-pages.md)), and clients use `/api/v1/push/subscription` and
+  `/api/oembed`. FASP is not built, reopened when an operator wants an outside search or discovery provider. Accepted,
+  2026-11-15.
 - **MD-8: Streaming is WebSocket only.** Kopje serves the streaming API at `/api/v1/streaming` and any path below it as
-  a WebSocket only: a request that is not an upgrade answers 404, so Server-Sent Events are not served. The one
-  exception is `/api/v1/streaming/health`, which answers 200 `OK` as Mastodon's streaming server does. The token is read
-  from the `Authorization` header or `Sec-WebSocket-Protocol`, never from the `access_token` query parameter
-  (`src/mastodon/streaming.ts`; the other API routes: Access tokens, below). Mastodon's streaming server serves SSE and
-  reads the query token too. From v4.5.11 to v4.7.5 it changed how it parses the request URL and how it ends an SSE
-  heartbeat, and nothing a WebSocket client sees. No surveyed client uses SSE, and a token in a URL would reach the
-  platform's invocation logs wherever they are enabled without query-string redaction; the shipped configuration records
-  neither (DATA-5 in [threat-model.md](threat-model.md)). Accepted, 2026-11-15.
-- **MD-9: Annual reports have no share page.** An annual report's `share_url` is always null, and Kopje serves no
-  `/@:username/wrapstodon/:year/:share_key` page. No notification carries an `annual_report`: Mastodon 4.7.5 writes
-  none, and Kopje has none from earlier versions. Accepted, 2026-11-15.
+  a WebSocket only: a request that is not an upgrade answers 404, so Server-Sent Events are not served, except
+  `/api/v1/streaming/health`, which answers 200 `OK` as Mastodon's does. The token is read from the `Authorization`
+  header or `Sec-WebSocket-Protocol`, never from the `access_token` query parameter. No surveyed client uses SSE, and a
+  token in a URL would reach the platform's invocation logs wherever they are enabled without query-string redaction
+  (DATA-5). Accepted, 2026-11-15.
+- **MD-9: Annual reports have no share page.** An annual report's `share_url` is always null, and no
+  `/@:username/wrapstodon/:year/:share_key` page is served: the share page is not built, reopened when a user asks to
+  share a report. No notification carries an `annual_report`: Mastodon 4.7.5 writes none, and Kopje has none from
+  earlier versions. Accepted, 2026-11-15.
 
 ## Differences the checks cannot see
 
@@ -300,158 +243,97 @@ A pull request that fixes a gap removes the exceptions that cite it.
 
 (every API route; streaming's own rule is MD-8)
 
-- A token is read from the `Authorization` header only (`bearerToken` in `src/mastodon/access.ts`), never from the
-  `access_token` or `bearer_token` parameter. Mastodon also reads both parameters, Doorkeeper's default
-  `access_token_methods`, which its configuration leaves as they are (`config/initializers/doorkeeper.rb:131`, a
-  comment; Doorkeeper 5.9.9 `lib/doorkeeper/config.rb:609-615`). A token in a URL would reach the platform's invocation
-  logs wherever they are enabled without query-string redaction, as for MD-8 (DATA-5 in
-  [threat-model.md](threat-model.md)). Accepted, 2026-11-29.
+- A token is read from the `Authorization` header only, never from the `access_token` or `bearer_token` parameter, which
+  Mastodon also reads (Doorkeeper's default `access_token_methods`, `config/initializers/doorkeeper.rb:131`; Doorkeeper
+  5.9.9 `lib/doorkeeper/config.rb:609-615`). A token in a URL would reach the platform's invocation logs, as for MD-8
+  (DATA-5). Accepted, 2026-11-29.
 
 ### Profile credentials
 
 (`PATCH /api/v1/accounts/update_credentials`, `GET`, `PATCH` and `PUT /api/v1/profile`, the settings page)
 
-- `avatar` and `header` are multipart files; on the API routes they may also be a base64 data URI
-  (`data:<type>;base64,…`) in a JSON, urlencoded, multipart text or query value; any other non-empty text value answers
-  400, and an empty value reads as absent (Mastodon's handling of each, by route: Request parameters, below). Each image
-  must be under 8 MB (8,388,608 bytes is refused) and JPEG, PNG, GIF or WebP by its signature, whatever type a data URI
-  declares; AVIF is refused. The multipart body may be 17,858,560 bytes (two files and their part headers beside the
-  text). A urlencoded or multipart form's text and the query share 1 MiB in UTF-8 bytes; a JSON body has its own 1 MiB,
-  beside which (as beside any other body type) the query is bounded by Workers' 16 KB URL limit. An otherwise parseable
-  request past its bound answers 413 (within the raw body limit, a form whose parameter shapes conflict answers 400
-  before the text is counted), so a data URI's image is at most about 786,000 bytes, where Mastodon takes one under 8
-  MB; a larger image is sent as a multipart file.
-- Mastodon refuses an image past 33,177,600 pixels, and a GIF past 921,600, before it processes the file, for profile
-  images, card images, custom emoji and media alike (`Attachmentable`, `attachmentable.rb:8-9,52-63`); the other
-  sections compare Kopje's pixel limits with these figures. A profile image past 33,177,600 pixels answers 422 here, an
-  error of `avatar` or `header`, where Mastodon keeps the account unchanged and answers 200
-  (`update_account_service.rb:18-21`). Kopje has no separate limit for a GIF, so a GIF between the two figures is stored
-  here and refused by Mastodon.
-- An avatar is cropped to 400×400 around its centre and a smaller one enlarged, as Mastodon's, a GIF too: a 600×300
-  GIF is 400×400 here and 200×200 in Mastodon, whose GIF path never enlarges. A header past 750,000 pixels is scaled
-  down into a square whose side is the long edge of Mastodon's box, so an Exif-rotated image is boxed the same way;
-  the result matches Mastodon's up to a pixel of rounding (896×864 is 882×851 here, 881×850 in Mastodon). Every image
-  keeps within 3,840 px on its long edge, which Mastodon's box does not: 8000×50 is 3840×24 here and 8000×50 in
-  Mastodon, 8000×200 is 3840×96 here and 5477×137 in Mastodon. When Cloudflare Images returns an animation's full
-  image in another type or not of that shape, it is made again as a still of that shape.
-- For an uploaded header whose served file is animated, `header_static` is a still of at most 640 px on the long edge
-  (the upload's preview), where Mastodon's is the GIF's own size, and only for a GIF (a 1200×700 GIF header's is
-  at most 640 px wide here, its height as Images rounds it, and 1200×700 in Mastodon). An animated avatar's
-  `avatar_static` is a 400×400 still, as Mastodon's. Otherwise they equal `avatar` and `header`.
-- A local animated WebP stays animated in `avatar` and `header` when the full image Images returns is an animated
-  WebP of its shape, where Mastodon flattens it to one frame. A still WebP of that shape is kept as a still, and
-  output of another type or shape is made again as a still (above). An APNG is served as a still PNG, as Images
-  makes animated output only as GIF or WebP.
+- `avatar` and `header` are multipart files; on the API routes they may also be a base64 data URI in any text value, any
+  other non-empty text value answers 400, and an empty one reads as absent (Mastodon's handling: Request parameters,
+  below). Each image must be under 8 MB and JPEG, PNG, GIF or WebP by its signature; AVIF is refused. A form's text and
+  the query share 1 MiB, and a JSON body has its own, so a data URI's image is at most about 786,000 bytes, where
+  Mastodon takes one under 8 MB; a larger image is sent as a multipart file.
+- Mastodon refuses an image past 33,177,600 pixels, and a GIF past 921,600, for profile images, card images, custom
+  emoji and media alike (`attachmentable.rb:8-9,52-63`); the other sections compare Kopje's pixel limits with these
+  figures. A profile image past 33,177,600 pixels answers 422 here, where Mastodon keeps the account unchanged and
+  answers 200 (`update_account_service.rb:18-21`). Kopje has no separate limit for a GIF, so it stores a GIF between the
+  two figures.
+- An avatar is cropped to 400×400 around its centre and a smaller one enlarged, a GIF too, where Mastodon's GIF path
+  never enlarges (a 600×300 GIF is 200×200 there). A header past 750,000 pixels is scaled down into Mastodon's box, up
+  to a pixel of rounding. Every image keeps within 3,840 px on its long edge, which Mastodon's box does not (8000×50 is
+  3840×24 here).
+- An uploaded animated header's `header_static` is a still of at most 640 px on the long edge, where Mastodon's is the
+  GIF's own size, and only for a GIF; an animated avatar's `avatar_static` is a 400×400 still, as Mastodon's.
+- A local animated WebP stays animated when Cloudflare Images returns an animated WebP of its shape, where Mastodon
+  flattens it to one frame; an APNG is served as a still PNG, as Images makes animated output only as GIF or WebP.
 - Images uploaded before still renditions were made keep `avatar_static` and `header_static` equal to the image until
-  they are replaced, unless `kopje-admin media-rebuild` makes their missing files, which sets an animated one's still.
-- `indexable` decides whether a status text search with `account_id` reaches the account's public statuses outside the
-  viewer's own posts and interactions, as Mastodon's public index does; the interactions are those of Mastodon's
-  `searchable_by` (kept boosts, favourites, bookmarks, active mentions, and votes in the poll's current generation). A
-  search with `account_id` of another account takes as candidates, per request, the account's newest 2,500 originals and
-  the viewer's newest 2,500 boosts, favourites, bookmarks and mentions, each within the request's `max_id` and `min_id`,
-  and the polls of the viewer's newest 2,500 vote rows, taken before `max_id` and `min_id` apply; it keeps those the
-  viewer may search and pages them by offset. A status outside every candidate window of the requests a client makes is
-  not found, where Mastodon's index finds it. For example, an indexable account has a public status S and an older
-  public status T the viewer favourited, then 2,500 newer matching unlisted posts the viewer may see but never
-  interacted with: those fill the account's window, so the first page holds T alone (found through the viewer's
-  favourites); paging with `max_id=T` passes S, and `min_id=T` or `offset=1` returns nothing. Before this change, a
-  client reached S by paging through those newer posts, which were results. Separately, Kopje answers no page past an
-  offset of 10,000 (`MAX_SEARCH_OFFSET`), so a candidate further down is beyond the pages a client may request; 10,001
-  eligible hits alone lose nothing, since an offset of 10,000 still returns up to `limit` of them. A search without
-  `account_id` returns the viewer's own posts and the same interactions; an account's being indexable makes none of its
-  public statuses a result on its own. Its candidates are the viewer's newest 2,500 originals and the same windows of
-  interactions and votes, so the same limits apply: statuses the viewer is only addressed in (silent mentions) take
-  places in the mention window without being results, whether or not their text matches, so when 2,500 newer ones fill
-  it, a client that pages by the ids it receives can pass an older status the viewer is mentioned in. The vote window
-  counts vote rows, one per choice, including votes of a poll's earlier generations until the cron removes them, so 25
-  votes in polls of 100 choices fill it. It does not bring in a poll behind the viewer's newest 2,500 vote rows,
-  whatever the request's `max_id` and `min_id`; a status another window brings in is eligible through the viewer's vote
-  in its poll's current generation.
+  replaced or until `kopje-admin media-rebuild` makes their stills.
+- `indexable` decides whether a status text search with `account_id` reaches the account's public statuses beyond the
+  viewer's own posts and interactions (Mastodon's `searchable_by`), as Mastodon's public index does; without
+  `account_id` no account's being indexable makes its statuses results. A search takes as candidates, per request, the
+  newest 2,500 of each source (the account's originals, or without `account_id` the viewer's; the viewer's boosts,
+  favourites, bookmarks and mentions, within `max_id` and `min_id`; the polls of the viewer's newest vote rows) and
+  pages the eligible ones by offset, up to `MAX_SEARCH_OFFSET`. A status outside every window is not found, where
+  Mastodon's index finds it: 2,500 newer candidates that are not results (posts the viewer only sees, silent mentions,
+  votes counted per choice) can hide an older match from a client that pages by id.
 - An attribution domain (`attribution_domains[]`) whose written form passes 1,020 UTF-8 bytes is refused as not a valid
-  domain name. As in Mastodon, a label of 64 or more characters as written is refused, even of characters IDNA ignores
-  (U+00AD), so only a host padded in many labels is that long; Mastodon accepts such a host up to about 128 labels of
-  padding. Domains and lists past the presented bounds, whether saved before this check or imported, stay stored and
-  are hidden from `source.attribution_domains` and the actor's `attributionDomains`: an entry whose JSON string passes
-  1,022 bytes is left out, and a list past 102,302 bytes in all (100 such domains pass it) is shown as none. Accepted,
-  2026-11-15.
-- A refusal lists at most 100 invalid attribution domains, in `error` and in `details`, before the count's error;
-  Mastodon lists every one. Each listed domain is written twice, so the cap bounds the answer (`test/accounts.test.ts`
-  derives its maximum). Accepted, 2026-11-16.
-- An unknown `source[privacy]`, `source[quote_policy]` or `source[language]` is refused with 422, an error of
-  `privacy`, `quote_policy` or `language` after the account's own, and nothing is saved; Mastodon saves the account's
-  other changes and answers 500. Accepted, 2026-11-16.
-- A JSON `true` or `false` sent as a text parameter (`display_name`, `note`, `avatar_description`,
-  `header_description`, an `attribution_domains[]` entry, a field's `name` or `value`) is stored and shown as `true` or
-  `false`, as Kopje reads every JSON scalar where it expects text (a number as JSON writes it, as Mastodon stores a
-  number it casts to text too); Mastodon casts a boolean to `t` or `f`, and leaves a field whose name or value is not
-  a string out of every read. Either is a client's error, `true` is what the client sent, and every text parameter
-  reads JSON the same way. Accepted, 2026-11-16.
-- A bio (`note`) longer than 10,000 UTF-16 code units as sent is refused as too long before it is counted, as a post's
-  text is (`MAX_RAW_LENGTH`); Mastodon counts each link as 23 characters whatever its length, so it accepts a longer
-  bio of long links. Which runs of a bio count as links is linkify-it's, as for posts: a link right after `#` or `@`
-  counts as 23, where Mastodon's pattern reads no link there. Accepted, 2026-11-16.
-- A bio that is only whitespace once stripped (Rails' `blank?`, Unicode spaces included) is stored empty, so its
-  `source.note` is `''`, where Mastodon gives the whitespace back; its `note` is `''` in both. Kopje stores the bio
-  once, as the HTML it presents and federates, so `source.note` gives line breaks as `\n` and one blank line between
-  paragraphs, where Mastodon gives the bio back as sent (`\r\n` kept), and `note` writes a line break `<br>`, where
-  Mastodon writes `<br />`; the text and paragraphs are the same. Accepted, 2026-11-16.
+  domain name; Mastodon accepts a host padded in up to about 128 labels. Stored domains and lists past the presented
+  bounds (a domain's JSON past 1,022 bytes, a list past 102,302) are hidden from `source.attribution_domains` and the
+  actor's `attributionDomains`. Accepted, 2026-11-15.
+- A refusal lists at most 100 invalid attribution domains, where Mastodon lists every one; each is written twice, so the
+  cap bounds the answer (`test/accounts.test.ts`). Accepted, 2026-11-16.
+- An unknown `source[privacy]`, `source[quote_policy]` or `source[language]` is refused with 422 and nothing is saved;
+  Mastodon saves the account's other changes and answers 500. Accepted, 2026-11-16.
+- A JSON `true` or `false` sent as a text parameter is stored as `true` or `false`, as Kopje reads every JSON scalar
+  where it expects text; Mastodon casts it to `t` or `f`, and drops a field whose name or value is not a string. Either
+  is a client's error, and `true` is what the client sent. Accepted, 2026-11-16.
+- A bio (`note`) longer than 10,000 UTF-16 code units as sent is refused before it is counted, as a post's text is
+  (`MAX_RAW_LENGTH`); Mastodon counts each link as 23 characters, so it accepts a longer bio of long links. Which runs
+  count as links is linkify-it's, as for posts. Accepted, 2026-11-16.
+- Kopje stores the bio once, as the HTML it presents and federates, so a bio blank once stripped is stored empty
+  (`source.note` `''`, where Mastodon gives the whitespace back), `source.note` gives line breaks as `\n` with one blank
+  line between paragraphs (Mastodon gives the bio back as sent), and `note` writes `<br>` for `<br />`. Accepted,
+  2026-11-16.
 - A profile change sends an `Update(Person)` only when the published actor document changed, where Mastodon sends one
-  after every update (`ActivityPub::UpdateDistributionWorker`, `credentials_controller.rb:17`,
-  `profiles_controller.rb:16`). An image description is published only on its image (the actor's `icon` and `image`, as
-  `ActivityPub::ActorSerializer` writes them), so a description changed while the image is absent sends none; followers
-  get it with the image's next Update.
+  after every update (`credentials_controller.rb:17`, `profiles_controller.rb:16`). An image description is published
+  only on its image, so a description changed while the image is absent sends none.
 - While the Store refuses reads during an upgrade, a local actor's document is answered from the copy the last normal
-  GET kept (`src/federation/snapshot.ts`). A copy kept by an earlier release publishes the exact creation time as
-  `published`, where the current release publishes its day's midnight UTC, as Mastodon does, until a normal GET after
-  the upgrade keeps a new copy. Every Kopje release before this one published the exact time, the window ends once such
-  a copy is kept, and no content a peer or user sees is lost. Accepted, 2026-11-28.
-- The Profile's `featured_tags` are the account's first 10 featured hashtags in the order they were featured, as
-  Kopje's writers keep at most 10; Mastodon lists every one of the association, in no stated order. Only an imported
-  account can have more, and its others stay listed by `GET /api/v1/featured_tags`. An imported hashtag whose key is
-  exactly `.` or `..` is passed over before the 10 are taken, as no list shows it (Public pages, below).
-- Unlocking accepts the pending follow requests in job rounds after the response, at most 20 per round (the 5-minute
-  cron resumes them); relocking stops it. Requests from an unavailable requester, or one the account or its blocked
-  domains cover, stay pending. The rounds keep one profile edit from accepting an unbounded number of requests (RES-6
-  in [threat-model.md](threat-model.md); `src/domain/unlock-accepts.ts`).
+  GET kept (`src/federation/snapshot.ts`); a copy kept by an earlier release publishes the exact creation time as
+  `published`, where the current release publishes its day's midnight UTC, as Mastodon does, until a normal GET keeps a
+  new copy. Accepted, 2026-11-28.
+- The Profile's `featured_tags` are the account's first 10 featured hashtags in the order they were featured, as Kopje's
+  writers keep at most 10; Mastodon lists every one, in no stated order. Only an imported account can have more, which
+  `GET /api/v1/featured_tags` still lists; one whose key is `.` or `..` is passed over (Public pages, below).
+- Unlocking accepts the pending follow requests in job rounds after the response, at most 20 a round; relocking stops
+  it. Requests from an unavailable requester, or one the account or its blocked domains cover, stay pending. The rounds
+  keep one edit from accepting an unbounded number of requests (RES-6).
 - While a media rebuild holds its lease, a profile edit answers 503, since replacing an image dooms the upload behind
   it.
-- A profile edit with an image is made through the media upload's pipeline, so on the API routes it answers 429 as an
-  upload does when the account's or the instance's monthly budget of Images transformations is used up, and 503 when
-  Images' own quota is (`storeProfileImage` in `src/mastodon/media.ts`); the settings page answers either with a 422
-  page holding the same message (`src/app/web.tsx`). Mastodon processes profile images itself and has no such state. The
-  budgets bound what the operator is billed (RES-6 in [threat-model.md](threat-model.md)).
-- Field verification (`fields[].verified_at`, local accounts only) runs in the 5-minute cron's round after a save,
-  not at once as Mastodon queues it, one account per round, and checks of an account are at least 5 minutes apart: a
-  save during a check waits for its end. A check that ran and did not verify a value is retried only after the next
-  save, as in Mastodon; values a round could not check (its time or budget ran out, or a domain policy could not be
-  read) are checked by the next claim after 5 minutes, without checking again those it checked; one whose round died
-  is retried once after 5 minutes, from the values it had not recorded. A suspension drops a pending check; a
-  request already under way for it may still be sent, and records nothing.
-- A value is checked only when it is printable ASCII of at most 255 bytes, `https` with no userinfo, the default port
-  (or `:443`), a host of lowercase letters, digits, `_` and `-` labels of at most 63 characters, and a path with no `%`
-  and no dot segment (Mastodon's `verifiable?` also accepts other ports, percent-encoded paths, IPv6 literals and
-  more: `test/field-verification.test.ts` lists them). Redirects and the HEAD probe use the default port only; literal
-  IPs, local and single-label names, and hosts the instance's domain policy refuses are never contacted.
-- The page is read through the web-page sink (NET-3 in [threat-model.md](threat-model.md)), whose rules field
-  verification and link previews share: a redirect chain of at most 3 redirects within 10 seconds in all, where Mastodon
-  gives each response's reads 30 seconds in all and each read 10, besides its connection timeouts (`request.rb:15,86`);
-  only a 200 `text/html` or
-  `application/xhtml+xml` page whose Content-Encoding is absent, `identity`, `gzip` or `br`, exactly its first 1 MiB
-  after decoding (Mastodon reads to the end of the chunk that crosses 1 MiB); decoded by its BOM, its Content-Type
-  charset, a meta prescan, then UTF-8 (`src/platform/html-charset.ts`). No rel=me is found after a `<select>` or
-  `<math>` start tag, after an `<svg>` that holds anything but plain shapes (`<path>`, `<g>`, `<rect>` and the like) and
-  a text `<title>` or `<desc>`, or that is not closed by its own `</svg>`, after a `<noscript>` that holds anything but
-  text and plainly written images, links, iframes, styles and simple elements (a comment, an unlisted tag, a rel=me
-  link, an unfinished tag, NUL, or more than 4,096 characters), inside a `<template>` or after a template that held one,
-  held a table-structure element (`<col>`, `<tr>`, `<td>` and the like) or was not closed by its own `</template>`, or
-  at or after an `<a>` or `<link>` whose rel passes 2,048 characters, and none in a page with `<frameset`
-  (`src/platform/html-scan.ts` states the rules); a page with such markup before its rel=me links does not verify where
-  Mastodon's does. The first rel=me is not HEADed when its href is relative or passes 2,048 characters, or when a rel=me
-  came after a `<table>` start tag, where a link misplaced in the table can come first in Mastodon's reading: such a
-  page verifies only by a link back among its rel=me hrefs. Only the first 32 rel=me `<a>` and `<link>` elements the
-  scan keeps are compared with the link back (`SCAN_LIMITS.relMe` in `src/platform/html-scan.ts`), where Mastodon
-  compares every one (`verify_link_service.rb:29-31`), so a matching link past them does not verify the page, though the
-  first can still verify it by redirecting to the link back. The scan's caps bound what a page costs to read (RES-2).
+- A profile edit with an image goes through the media upload's pipeline, so it answers 429 as an upload does when the
+  account's or instance's monthly Images budget is used up, and 503 when Images' own quota is; the settings page answers
+  a 422 page with the same message. Mastodon processes images itself and has no such state. The budgets bound what the
+  operator is billed (RES-6).
+- Field verification (`fields[].verified_at`, local accounts) runs in the 5-minute cron's round after a save, one
+  account a round, checks of an account at least 5 minutes apart, where Mastodon queues it at once. A value a check did
+  not verify is retried only after the next save, as in Mastodon; values a round could not check are checked by a later
+  round.
+- A value is checked only when it is printable ASCII of at most 255 bytes, `https` with no userinfo on the default port,
+  a host of lowercase letter, digit, `_` and `-` labels, and a path with no `%` and no dot segment; Mastodon's
+  `verifiable?` accepts more (`test/field-verification.test.ts` lists it). Literal IPs, local and single-label names,
+  and hosts the domain policy refuses are never contacted.
+- The page is read through the web-page sink (NET-3), whose rules field verification and link previews share: at most 3
+  redirects within 10 seconds in all, where Mastodon gives each response 30 seconds (`request.rb:15,86`); only a 200
+  `text/html` or `application/xhtml+xml` page, absent, `identity`, `gzip` or `br` encoded, its first 1 MiB after
+  decoding; decoded by its BOM, its charset, a meta prescan, then UTF-8 (`src/platform/html-charset.ts`).
+- A rel=me after markup the scanner does not follow (`src/platform/html-scan.ts` states the rules: a `<select>`,
+  `<math>`, a complex `<svg>` or `<noscript>`, a `<template>`, an overlong rel, a `<frameset>` page) is not found, so
+  such a page does not verify where Mastodon's does. Only the first 32 rel=me elements are compared with the link back
+  (`SCAN_LIMITS.relMe`), where Mastodon compares every one (`verify_link_service.rb:29-31`). The scan's caps bound what
+  a page costs to read (RES-2).
 - Converted or imported fields past 16 KiB of JSON or 4 entries are never verified.
 
 ### Link previews
