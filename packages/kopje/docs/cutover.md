@@ -292,13 +292,29 @@ Each such row heals when a refresh that WebFinger confirms rewrites its domain, 
 **Local usernames.** Kopje serves a local account's actor, collections, items, feature and quote authorizations and
 pins, and builds every `/@` link, from its username as stored, which must be a route username: 1 to 255 of the
 characters `A-Z a-z 0-9 . _ ~ -`, and not `.` or `..`. `maintenance-worker` (runbook step 3), `convert` and
-`verify-conversion` stop on any other with `accounts:local-username-not-route`. `maintenance-worker` stops before it
-writes the snapshot, so the legacy instance is still serving: rename the account in legacy and export again, which
-changes its actor id (its remote followers follow the old one). Lookup and mentions still address only usernames in
-Mastodon's format, so an account named `-a` or `a~b` is served but has no handle they resolve.
+`verify-conversion` stop on any other, each reporting the number of such accounts, never their names:
 
-The maintenance step also stops, with "an actor document is larger than a snapshot may be", when a username and the
-domain together exceed 484 characters, since the snapshot key of its WebFinger answer would pass 512.
+- `maintenance-worker`: `result` `stopped`, `stop.code` `accounts:local-username-not-route`, `stop.detail.accounts`;
+- `convert`: `stop.code` `conversion-refused` with the reason `conversion.problems`, and the count under
+  `accounts:local-username-not-route` in `conversion.problems`;
+- `verify-conversion`: `FAIL`, with the count in `identities.localUsernameNotRoute`.
+
+`maintenance-worker-check` reports the same `stop.code` only when `--worker` names a directory holding a readable
+`_worker.js` (one written from an earlier export): it reads that file first, and without it stops with `failed`.
+`maintenance-worker` stops before it creates its output directory, so the legacy instance is still serving and nothing
+is left to deploy: rename the account in legacy and export again, which changes its actor id (its remote followers
+follow the old one). Lookup and mentions still address only usernames in Mastodon's format, so an account named `-a`
+or `a~b` is served but has no handle they resolve.
+
+These ids are served for an account whose stored actor id is `https://<domain>/ap/users/<username>` byte for byte. In a
+cutover, `maintenance-worker`'s snapshot check establishes it: the actor document it renders carries that id, and an
+actor whose legacy id is spelled otherwise (an uppercase host, for example) stops it with `snapshot-key-mismatch`.
+`convert` alone does not check it and stores the legacy actor id as it is.
+
+The maintenance step also stops when a username and the domain together exceed 484 characters, since the snapshot key
+of its WebFinger answer would pass 512. It reports this as `stop.code` `failed` with `stop.detail.error` `Error`, as it
+reports an actor document that does not render or is larger than a snapshot may be, with no code of its own: compare
+the longest local username's length plus the domain's with 484.
 
 A Store converted by an earlier release, or restored from such a Store's dump, may hold another local username (an
 earlier cutover converted one of 256 or more characters) or a local actor id not spelled as `https://<domain>/ap/users/`
@@ -338,6 +354,8 @@ and a parser or database error only as its class name.
 
 `verify-conversion` prints `{ "result": "PASS" | "FAIL", "categories": { <name>: { expected, actual, missing, extra,
 changed, expectedSha256, actualSha256 } }, "emojis": { accounts, statuses, status_edits }, "truncation": { overLimit,
-accepted }, "dropped": { <code>: count, accepted } }`. `emojis` counts the rows holding a custom emoji snapshot, boosts
-included; legacy has none, so any is a FAIL (the category `emojis`). The digests are SHA-256 over the sorted records of
-each side, so two runs can be compared without seeing any record.
+accepted }, "identities": { overBound, localUsernameIsDomain, localUsernameNotRoute }, "dropped": { <code>: count,
+accepted } }`. `identities` counts what the conversion refuses (actor ids, remote usernames and status URIs the Worker
+would refuse; local usernames that are the domain or not route usernames), so any is a FAIL. `emojis` counts the rows
+holding a custom emoji snapshot, boosts included; legacy has none, so any is a FAIL (the category `emojis`). The digests
+are SHA-256 over the sorted records of each side, so two runs can be compared without seeing any record.
