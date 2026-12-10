@@ -21,9 +21,9 @@
 // It only reads the checkout: config/routes.rb (and the files it draws), app/controllers/api/** and the controllers of
 // OUTSIDE_API, the concerns they include, the model/lib constants they name, and app/serializers.
 //
-// On a Mastodon version bump: regenerate the fixture, review every new exception the tests that read it report
-// (mastodon-access, mastodon-params, mastodon-entities), and run a Claude + Codex audit for parameters Kopje reads
-// but drops or misapplies, which no test here can see.
+// On a Mastodon version bump: regenerate the fixture and review every new exception the tests that read it report
+// (mastodon-access, mastodon-params, mastodon-entities); the rest of the step is docs/mastodon-deviations.md,
+// "Following a Mastodon release".
 //
 //   node scripts/mastodon-scopes.mjs <mastodon checkout> [<out file>]
 //   (default: test/fixtures/mastodon-<version>-api-access.json)
