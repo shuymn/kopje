@@ -662,7 +662,6 @@ describe("field verification rate and fences", () => {
     expect(await w.state()).toMatchObject({ links_claim: 2, links_attempts: 0, verified_links: null });
   });
 
-  // ID-5: a route username with `~` is shown whole, so its link-back names it and its links are verified (#1888).
   it("claims the links of a username with ~ with its canonical link-back", async () => {
     const w = await world();
     await sql(

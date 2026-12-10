@@ -65,7 +65,6 @@ describe("the shown username", () => {
     );
   });
 
-  // A name of 43 to 255 bytes with `~` was cut at 42, so its links opened an account holding that prefix.
   it("links a long name with ~ to its own account, not to the one holding its 42-character prefix", async () => {
     const h = await community(["alice", "dave"]);
     const { alice, dave } = h.users;

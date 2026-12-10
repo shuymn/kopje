@@ -120,7 +120,6 @@ async function pinned(t: Setup): Promise<Record<string, string>> {
 const notFound = (paths: Record<string, string>) =>
   Object.fromEntries(Object.keys(paths).map((name) => [name, [404, null]]));
 
-// Each refused by the routes' former class [A-Za-z0-9_]{1,64}.
 const ROUTE_USERNAMES = ["-a", "a.", "a~b", "b".repeat(255), `${"b".repeat(254)}~`];
 
 describe("a local account holding a route username (#1811)", () => {
