@@ -2206,7 +2206,7 @@ follow 4.7.5)
   (`ListFeed`), so they stay until they fall off. Accepted, 2026-11-18.
 - Home and the `user` stream show the user's own boosts, and `/api/v1/preferences` reports `displaying:own:boosts` and
   `displaying:own:posts` true. Mastodon 5.0 adds own boosts to home only with the web setting `display_own_boosts`, off
-  by default (`user_settings.rb`, `FeedManager#push_to_home`),. Kopje has no such setting, and following 5.0's default
+  by default (`user_settings.rb`, `FeedManager#push_to_home`). Kopje has no such setting, and following 5.0's default
   would hide every own boost with no way to show them again. Accepted, 2026-12-06.
 
 ### Feed streams
