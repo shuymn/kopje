@@ -73,6 +73,9 @@ describe("the username pattern", () => {
 describe("a route username", () => {
   it.each([
     ["a", true],
+    ["Z", true],
+    ["0", true],
+    ["9", true],
     ["b".repeat(254), true],
     ["b".repeat(255), true],
     ["b".repeat(256), false],

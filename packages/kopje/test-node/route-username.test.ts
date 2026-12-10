@@ -52,6 +52,10 @@ describe("a route username (#1811)", () => {
     const inputs = [1, 2, 3, 4].flatMap((length) => [...strings(length)]);
     expect(inputs).toHaveLength(41_370);
     inputs.push("b".repeat(254), "b".repeat(255), "b".repeat(256), `${"b".repeat(254)}~`, `${"b".repeat(255)}~`);
+    for (let code = 0; code < 128; code++) {
+      const c = String.fromCharCode(code);
+      inputs.push(c, `a${c}`, `${c}a`, `a${c}b`);
+    }
     const disagree = inputs.filter(
       (s) => isRouteUsername(s) !== (routed(s) && built(s) && parsed(s) && bytes(s) >= 1 && bytes(s) <= 255),
     );

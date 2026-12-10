@@ -100,11 +100,29 @@ async function answered(t: Setup, paths: Record<string, string>): Promise<Record
   return out;
 }
 
-// Which pins are bare strings, in order (Mastodon reads a pin only from a string or a Note).
-async function pins(t: Setup, u: string): Promise<{ status: number; strings: boolean[] }> {
+// The pins collection's id and each pin, a bare string as it is or `{ id }` for an object (Mastodon reads a pin only
+// from a string or a Note).
+type Pins = { status: number; id: string | null; items: (string | { id: unknown })[] };
+
+async function pins(t: Setup, u: string): Promise<Pins> {
   const response = await t.request(`/ap/users/${u}/collections/featured`, AP_GET);
-  const body = await response.json<{ orderedItems?: unknown[] }>();
-  return { status: response.status, strings: (body.orderedItems ?? []).map((item) => typeof item === "string") };
+  if (!response.ok) {
+    return { status: response.status, id: null, items: [] };
+  }
+  const body = await response.json<{ id: string; orderedItems?: unknown[] }>();
+  const items = (body.orderedItems ?? []).map((item) =>
+    typeof item === "string" ? item : { id: (item as { id?: unknown }).id },
+  );
+  return { status: response.status, id: body.id, items };
+}
+
+async function pinned(t: Setup): Promise<Record<string, string>> {
+  const rows = await sql<{ uri: string; visibility: string }>(
+    t.store,
+    "SELECT s.uri, s.visibility FROM status_pins p JOIN statuses s ON s.id = p.status_id WHERE p.account_id = ?",
+    ALICE,
+  );
+  return Object.fromEntries(rows.map((row) => [row.visibility, row.uri]));
 }
 
 const notFound = (paths: Record<string, string>) =>
@@ -124,16 +142,18 @@ describe("a local account holding a route username (#1811)", () => {
       });
       const upper = documents(username.toUpperCase());
       expect({ username, answers: await answered(t, upper) }).toEqual({ username, answers: notFound(upper) });
+      expect({ username, pins: (await pins(t, username.toUpperCase())).status }).toEqual({ username, pins: 404 });
     }
   });
 
   it("has its followers-only pin served as a bare id", async () => {
     const t = await world();
+    const uris = await pinned(t);
     for (const username of ROUTE_USERNAMES) {
-      await renamed(t, username);
+      const stored = await renamed(t, username);
       expect({ username, pins: await pins(t, username) }).toEqual({
         username,
-        pins: { status: 200, strings: [true, false] },
+        pins: { status: 200, id: `${stored}/collections/featured`, items: [uris.private, { id: uris.public }] },
       });
     }
   });
@@ -144,6 +164,7 @@ describe("a local account holding a route username (#1811)", () => {
     await renamed(t, "a~b");
     const encoded = documents("a%7Eb");
     expect(await answered(t, encoded)).toEqual(notFound(encoded));
+    expect((await pins(t, "a%7Eb")).status).toBe(404);
     expect(await answered(t, documents("a~b"))).toEqual(emitted(`${LOCAL}/ap/users/a~b`));
   });
 
@@ -155,6 +176,11 @@ describe("a local account holding a route username (#1811)", () => {
     const paths = documents(username);
     expect(await answered(t, paths)).toEqual(notFound(paths));
     expect((await t.request(`/ap/users/${username}`, AP_GET)).status).toBe(200);
-    expect(await pins(t, username)).toEqual({ status: 200, strings: [false, false] });
+    const uris = await pinned(t);
+    expect(await pins(t, username)).toEqual({
+      status: 200,
+      id: `${LOCAL}/ap/users/${username}/collections/featured`,
+      items: [{ id: uris.private }, { id: uris.public }],
+    });
   });
 });

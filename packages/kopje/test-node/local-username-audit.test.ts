@@ -59,4 +59,18 @@ describe("the local username audit query", () => {
     expect(listed.map((row) => ({ ...row }))).toEqual(expected);
     db.close();
   });
+
+  it("lists the first 100 of 101 accounts outside the definition, with the total of all 101", () => {
+    const db = createKopjeDatabase();
+    db.prepare("INSERT INTO instance_settings (name, value) VALUES ('domain', ?)").run(DOMAIN);
+    const insert = db.prepare("INSERT INTO accounts (id, uri, username) VALUES (?, ?, ?)");
+    for (let i = 100; i >= 0; i--) {
+      insert.run(key(String(i)), `https://${DOMAIN}/ap/users/u+${i}`, `u+${i}`);
+    }
+    const listed = db.prepare(auditQuery()).all();
+    db.close();
+    expect(listed.map((row) => ({ ...row }))).toEqual(
+      Array.from({ length: 100 }, (_, i) => ({ id: key(String(i)), reason: "outside-unreserved", total: 101 })),
+    );
+  });
 });
