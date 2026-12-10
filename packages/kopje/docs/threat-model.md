@@ -287,8 +287,8 @@ against their own instance. TLS is assumed between all parties.
     stopping before the maintenance snapshot is written. WebFinger answers `acct:` for a route username, one outside
     the handle grammar included; only account lookup and mentions keep the handle grammar, so a route username such as
     `-a` has no handle they resolve. A Store converted or restored earlier may hold another username, whose collection
-    ids answer 404 and whose actor and WebFinger answer only where its spelling survives a URL (`a+b` and `a@b` do
-    not), or a stored actor id not canonical for its
+    ids answer 404, whose actor answers at the path the URL parser keeps for it if any (`a+b` only as `a%2Bb`), and
+    which WebFinger may or may not find (`a+b` yes, `a@b` no), or a stored actor id not canonical for its
     username (`a%2Db` for `a-b`): the canonical path of its public collection answers 200 with the stored id, whose own
     GET stays 404 (`docs/cutover.md`, "Local usernames"). _Enforced (main):_ `src/platform/identity-bounds.ts`,
     `src/federation/routes.ts`, `src/platform/collection-address.ts`; `test/local-username-routes.test.ts` ("has every
