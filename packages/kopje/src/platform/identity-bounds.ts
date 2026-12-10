@@ -20,7 +20,8 @@ export const MAX_LOCAL_ADDRESSED = 1000;
 const ENCODER = new TextEncoder();
 
 // A remote username: Mastodon's remote format (Account::USERNAME_ONLY_RE, app/models/account.rb:75,78,115, v4.5.0;
-// same language as USERNAME_RE), ASCII, capped at REMOTE_USERNAME_LIMIT (RES-1); Mastodon sets no remote cap.
+// same language as USERNAME_RE), ASCII, capped at REMOTE_USERNAME_LIMIT (RES-1); Mastodon v5.0.0 caps it at 2048
+// (USERNAME_LENGTH_HARD_LIMIT, account.rb:91,131).
 // Without the m flag, JavaScript's `$` matches only the string end, unlike Ruby's, so a trailing newline fails. Written
 // in an equivalent form matched in linear time; domain-name.ts USERNAME is the same pattern (each module is loaded
 // alone by the cutover CLI), and test/username.test.ts holds both to that language.
@@ -34,8 +35,14 @@ export function isRemoteUsername(value: string): boolean {
   return value.length <= REMOTE_USERNAME_LIMIT && REMOTE_USERNAME.test(value);
 }
 
-// A local account's username as its collection routes and a local collection's address take it.
-export const ROUTE_USERNAME = "[A-Za-z0-9_]{1,64}";
+// ID-5: a local username as the actor route serves it, its collection routes, a local collection's address, the
+// rollback drain, the profile page's forward and the cutover take it: RFC 3986 unreserved characters, 1 to 255, not a
+// dot segment, which the URL parser removes. Fedify's Router routes and builds exactly these unchanged.
+const ROUTE_USERNAME = /^[A-Za-z0-9._~-]{1,255}$/;
+
+export function isRouteUsername(value: string): boolean {
+  return value !== "." && value !== ".." && ROUTE_USERNAME.test(value);
+}
 
 // The id of a local status's object in its URI <origin>/ap/o/<id>: a uuid, or the legacy id it was migrated with.
 export const LOCAL_OBJECT_ID_PATTERN = "[0-9A-Za-z-]{1,64}";

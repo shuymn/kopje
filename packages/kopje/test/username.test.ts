@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { parseAddress } from "../src/platform/domain-name";
-import { isRemoteUsername } from "../src/platform/identity-bounds";
+import { isRemoteUsername, isRouteUsername } from "../src/platform/identity-bounds";
 
 // The username pattern of domain-name.ts (USERNAME, through parseAddress) and identity-bounds.ts (REMOTE_USERNAME,
 // through isRemoteUsername), each written in its own module, held to the language of Mastodon's USERNAME_RE as
@@ -65,5 +65,42 @@ describe("the username pattern", () => {
       }),
       { numRuns: 20_000 },
     );
+  });
+});
+
+// ID-5: a route username, RFC 3986 unreserved characters, 1 to 255 of them, not a dot segment. Written out here, not
+// derived from another predicate.
+describe("a route username", () => {
+  it.each([
+    ["a", true],
+    ["b".repeat(254), true],
+    ["b".repeat(255), true],
+    ["b".repeat(256), false],
+    [`${"b".repeat(254)}~`, true],
+    [`${"b".repeat(255)}~`, false],
+    ["~", true],
+    ["a~b", true],
+    [".", false],
+    ["..", false],
+    ["...", true],
+    [".a", true],
+    ["a.", true],
+    ["-", true],
+    ["-a", true],
+    ["a-", true],
+    ["~a", true],
+    ["a~", true],
+    ["a_b", true],
+    ["a+b", false],
+    ["a:b", false],
+    ["a%41", false],
+    ["a/b", false],
+    ["a@b", false],
+    ["é", false],
+    ["a\u0000b", false],
+    ["a\n", false],
+    ["", false],
+  ])("reads %j as a route username: %s", (username, expected) => {
+    expect(isRouteUsername(username)).toBe(expected);
   });
 });

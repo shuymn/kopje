@@ -12,7 +12,7 @@ import {
   collectionDocumentFormat,
 } from "../platform/collection-address";
 import { readConfig, userKek } from "../platform/config";
-import { LOCAL_OBJECT_ID_PATTERN, ROUTE_USERNAME } from "../platform/identity-bounds";
+import { isRouteUsername, LOCAL_OBJECT_ID_PATTERN } from "../platform/identity-bounds";
 import { offDomain } from "../platform/instance-host";
 import { railsContentTypeRefused, railsFormat } from "../platform/rails-format";
 import { callStore, type StoreResolver, type StoreStub } from "../platform/store-client";
@@ -173,7 +173,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
       return viaFedify(c, deps, site.domain, canonical);
     }
     case QUOTE_AUTHORIZATION_ROUTE: {
-      const stamp = STAMP.exec(url.pathname)!;
+      const stamp = routed(STAMP, url.pathname)!;
       const input = { username: stamp[1]!, authorizationId: stamp[2]! };
       const answer = await read((s, b) => s.apQuoteAuthorization(b, input));
       return answer.status === "ok"
@@ -181,7 +181,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
         : null;
     }
     case FEATURED_COLLECTIONS_ROUTE: {
-      const username = FEATURED_COLLECTIONS.exec(url.pathname)![1]!;
+      const username = routed(FEATURED_COLLECTIONS, url.pathname)![1]!;
       // params[:page] as Rack parses the query: the last of a repeated key.
       const page = url.searchParams.getAll("page").at(-1) ?? null;
       const keyId = signatureKeyId(c.req.raw.headers);
@@ -204,7 +204,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
       return away(answer.domain) ?? { response, source: null };
     }
     case COLLECTION_ITEM_ROUTE: {
-      const [, username, id] = ITEM.exec(url.pathname)!;
+      const [, username, id] = routed(ITEM, url.pathname)!;
       const input = { username: username!, id: id!, keyId: signatureKeyId(c.req.raw.headers) };
       const answer = await read((s, b) => s.apFeaturedItem(b, input));
       return answer.status === "ok"
@@ -212,7 +212,7 @@ async function respond(c: Context<FederationEnv>, deps: FederationRouteDeps, url
         : null;
     }
     case FEATURE_AUTHORIZATION_ROUTE: {
-      const [, username, id] = AUTHORIZATION.exec(url.pathname)!;
+      const [, username, id] = routed(AUTHORIZATION, url.pathname)!;
       const input = { username: username!, id: id!, keyId: signatureKeyId(c.req.raw.headers) };
       const answer = await read((s, b) => s.apFeatureAuthorization(b, input));
       return answer.status === "ok"
@@ -239,15 +239,15 @@ function spelled(route: string, url: URL): boolean {
   const path = url.pathname;
   switch (route) {
     case QUOTE_AUTHORIZATION_ROUTE:
-      return STAMP.test(path);
+      return routed(STAMP, path) !== null;
     case FEATURED_COLLECTIONS_ROUTE:
-      return FEATURED_COLLECTIONS.test(path);
+      return routed(FEATURED_COLLECTIONS, path) !== null;
     case COLLECTION_ROUTE:
       return collectionDocumentAddress(url) !== null;
     case COLLECTION_ITEM_ROUTE:
-      return ITEM.test(path);
+      return routed(ITEM, path) !== null;
     case FEATURE_AUTHORIZATION_ROUTE:
-      return AUTHORIZATION.test(path);
+      return routed(AUTHORIZATION, path) !== null;
     case "/emojis/:id":
       return path.startsWith("/emojis/");
     default:
@@ -255,7 +255,14 @@ function spelled(route: string, url: URL): boolean {
   }
 }
 
-const STAMP = /^\/ap\/users\/([A-Za-z0-9_]{1,64})\/quote_authorizations\/([0-9a-f]{32})$/;
+// A path of a local account's document on the raw URL.pathname: its first capture is the username, served only when it
+// is a route username (ID-5).
+function routed(pattern: RegExp, path: string): RegExpExecArray | null {
+  const match = pattern.exec(path);
+  return match !== null && isRouteUsername(match[1]!) ? match : null;
+}
+
+const STAMP = /^\/ap\/users\/([^/]+)\/quote_authorizations\/([0-9a-f]{32})$/;
 
 // FEP-044f's QuoteAuthorization (Mastodon's QuoteAuthorizationsController). It names only ids of public objects, so
 // it is served unsigned to anyone. no-store and never a snapshot: a revoke ends it at once (VIS-28).
@@ -330,10 +337,9 @@ function collectionAnswer(
 
 const NO_STORE = { "cache-control": "no-store" };
 
-const USERNAME = `(${ROUTE_USERNAME})`;
-const FEATURED_COLLECTIONS = new RegExp(`^/ap/users/${USERNAME}/featured_collections$`);
-const ITEM = new RegExp(`^/ap/users/${USERNAME}/collection_items/(\\d{18})$`);
-const AUTHORIZATION = new RegExp(`^/ap/users/${USERNAME}/feature_authorizations/(\\d{18})$`);
+const FEATURED_COLLECTIONS = /^\/ap\/users\/([^/]+)\/featured_collections$/;
+const ITEM = /^\/ap\/users\/([^/]+)\/collection_items\/(\d{18})$/;
+const AUTHORIZATION = /^\/ap\/users\/([^/]+)\/feature_authorizations\/(\d{18})$/;
 
 const EMOJI = /^\/emojis\/(\d{18})$/;
 
@@ -427,12 +433,13 @@ export async function fetchFederation(
     onUnauthorized: () => new Response("Forbidden", { status: 403 }),
   });
   return {
-    response: FEATURED.test(url.pathname) && response.status === 200 ? await featuredUris(response) : response,
+    response:
+      routed(FEATURED, url.pathname) !== null && response.status === 200 ? await featuredUris(response) : response,
     state,
   };
 }
 
-const FEATURED = new RegExp(`^/ap/users/${USERNAME}/collections/featured$`);
+const FEATURED = new RegExp(`^/ap/users/([^/]+)/collections/featured$`);
 
 // @fedify/vocab 2.4.6 writes a pin's uri as {"@context": {"id": "@id"}, "id": uri} when another item carries its own
 // @context, and Mastodon's FetchFeaturedCollectionService reads a pin only from a string or a Note

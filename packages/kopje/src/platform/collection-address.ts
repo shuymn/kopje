@@ -1,6 +1,6 @@
 import { getPath } from "hono/utils/url";
 
-import { ROUTE_USERNAME } from "./identity-bounds";
+import { isRouteUsername } from "./identity-bounds";
 import { railsFormat } from "./rails-format";
 import { railsFormatParam } from "./rails-format-param";
 
@@ -28,15 +28,17 @@ export function collectionPageId(url: URL): string | null {
 
 // The FeaturedCollection, /ap/users/:username/collections/:id(.:format) (federation/routes.ts): on the raw path,
 // which alone Fedify serves (a percent-encoded spelling Hono decodes is Fedify's 404), its owner's username as the
-// route takes it (ROUTE_USERNAME), its id's 18 digits, and Mastodon's `(.:format)`, an extension of anything but `/`,
-// `.` and `?` (percent-decoded by railsFormatParam).
-const DOCUMENT_PATH = new RegExp(`^/ap/users/(${ROUTE_USERNAME})/collections/(\\d{18})(?:\\.([^/.?]+))?$`);
+// route takes it (isRouteUsername, ID-5), its id's 18 digits, and Mastodon's `(.:format)`, an extension of anything but
+// `/`, `.` and `?` (percent-decoded by railsFormatParam).
+const DOCUMENT_PATH = new RegExp(`^/ap/users/([^/]+)/collections/(\\d{18})(?:\\.([^/.?]+))?$`);
 
 export type CollectionDocumentAddress = { username: string; id: string; extension: string | undefined };
 
 export function collectionDocumentAddress(url: URL): CollectionDocumentAddress | null {
   const match = DOCUMENT_PATH.exec(url.pathname);
-  return match === null ? null : { username: match[1]!, id: match[2]!, extension: match[3] };
+  return match === null || !isRouteUsername(match[1]!)
+    ? null
+    : { username: match[1]!, id: match[2]!, extension: match[3] };
 }
 
 // The format parameter of a request to `address` (railsFormatParam: its extension, then its query), or where Mastodon
