@@ -217,7 +217,6 @@ const NOT_CONVERTED: Record<string, string> = {
   "local_accounts.links_attempts": "legacy has no profile fields: no link check was claimed",
   "local_accounts.verified_links": "legacy has no profile fields: none is verified",
   "local_accounts.unverified_links": "legacy has no profile fields: none was checked",
-  "media_attachments.blurhash": "legacy keeps no BlurHash of an attachment: NULL, none sent",
   "media_attachments.gc_at": "converted media is kept: attached, or a profile or earlier-version image",
   "media_attachments.scheduled_status_id": "held by a scheduled status of Kopje; legacy has none",
   "media_attachments.thumbnail_of": "a thumbnail of a Kopje video or audio upload; legacy has none: NULL",

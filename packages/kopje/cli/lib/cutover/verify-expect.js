@@ -36,6 +36,15 @@ import {
   storedStatusUrl,
   storedText,
   storedTime,
+  adoptedMedia,
+  focusOf,
+  storedBlurhash,
+  EDIT_MEDIA_BYTES,
+  MAX_STATUS_MEDIA,
+  ACCOUNT_OCCURRENCE_JSON_MAX,
+  EDIT_ENTRY_JSON_MAX,
+  EDIT_FRAME_JSON_MAX,
+  HISTORY_ANSWER_BYTES,
 } from "./kopje-runtime.js";
 
 const PUBLIC = "https://www.w3.org/ns/activitystreams#Public";
@@ -605,9 +614,48 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
     }
   }
   const byUri = new Set(statusUri.values());
+  /** @type {Map<string, Json[]>} object id -> its earlier versions, oldest first */
+  const revisionsOf = new Map();
+  for (const r of all("SELECT object_id, properties FROM object_revisions ORDER BY id")) {
+    if (statusUri.has(String(r.object_id))) {
+      revisionsOf.set(String(r.object_id), [...(revisionsOf.get(String(r.object_id)) ?? []), parse(r.properties)]);
+    }
+  }
+  // What a remote status's attachments carry, version by version, oldest first (docs/cutover.md, "Media"): for each
+  // attachment the inbox would store, keyed by its index in the version's list, the BlurHash and focus the inbox reads,
+  // or without a focus, the one the previous version gave the first attachment of its URL not yet taken.
+  /** @param {unknown[]} attachments @returns {Map<number, Values>[]} */
+  const carriedValues = (attachments) => {
+    /** @type {[string, Values['focus']][]} */
+    let before = [];
+    return attachments.map((attachment) => {
+      const elements = many(attachment);
+      const open = [...before];
+      /** @type {Map<number, Values>} */
+      const values = new Map();
+      before = adoptedMedia(attachment).map(({ index, url }) => {
+        const element = /** @type {Json} */ (elements[index]);
+        const at = open.findIndex(([seen]) => seen === url);
+        const [, inherited] = at === -1 ? [url, null] : (open.splice(at, 1)[0] ?? [url, null]);
+        const focus = focusOf(element.focalPoint) ?? inherited;
+        values.set(index, { blurhash: storedBlurhash(element.blurhash), focus });
+        return /** @type {[string, Values['focus']]} */ ([url, focus]);
+      });
+      return values;
+    });
+  };
+  /** @type {Map<string, Map<number, Values>[]>} object id -> each version's values, the current one last */
+  const versionValues = new Map();
+  for (const o of objects) {
+    if (o.local !== 1 && statusUri.has(String(o.id))) {
+      const earlier = (revisionsOf.get(String(o.id)) ?? []).map((p) => p.attachment);
+      versionValues.set(String(o.id), carriedValues([...earlier, parse(o.properties).attachment]));
+    }
+  }
   /**
    * @typedef {{ position: number, imageId: string | null, url: string | null, preview: string | null, type: string,
-   *   description: string, meta: string | null }} Shown
+   *   description: string, meta: string | null, values: Values | undefined }} Shown
+   * @typedef {{ blurhash: string | null, focus: { x: number, y: number } | null }} Values
    */
   // A media row's url as the Worker stores it (src/platform/stored-bounds.ts): a mapped image's is built, any other
   // is '' past its bound.
@@ -617,11 +665,12 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   // its URLs none past their bound, its meta none past its bound, and its description cut, none when empty.
   /**
    * @param {string} id @param {string} type @param {string | null} url @param {string | null} preview
-   * @param {string | null} meta @param {string} description
+   * @param {string | null} meta @param {string} description @param {Values | undefined} values
    */
-  const snapshot = (id, type, url, preview, meta, description) => {
+  const snapshot = (id, type, url, preview, meta, description, values) => {
     const storedMeta = storedMediaMeta(meta);
     const shownDescription = storedMediaDescription(description);
+    const sizes = storedMeta === null ? null : /** @type {Record<string, unknown>} */ (JSON.parse(storedMeta));
     return {
       id,
       type,
@@ -630,9 +679,9 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
       remote_url: null,
       preview_remote_url: null,
       text_url: null,
-      meta: storedMeta === null ? null : /** @type {unknown} */ (JSON.parse(storedMeta)),
+      meta: values?.focus == null ? sizes : { ...sizes, focus: values.focus },
       description: shownDescription === "" ? null : shownDescription,
-      blurhash: null,
+      blurhash: values?.blurhash ?? null,
     };
   };
   /** @type {Map<string, Shown[]>} status URI -> its attachments now */
@@ -806,6 +855,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
     // row here and is not counted, where the converter shows the image under its own URL.
     /** @type {Shown[]} */
     const shown = [];
+    const currentValues = versionValues.get(id)?.at(-1);
     many(p.attachment).forEach((a, position) => {
       if (typeof a !== "object" || a === null) {
         drop("attachments:not-an-object");
@@ -837,6 +887,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
         type: declared === "unknown" && (image || files.meta !== null) ? "image" : declared,
         description: text(element.name) || text(element.description) || text(element.summary),
         meta: files.meta === null ? sized(element) : mappedMeta(files.meta),
+        values: currentValues?.get(position),
       });
     });
     currentMedia.set(uri, shown);
@@ -852,10 +903,10 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
           storedMediaLink(m.preview),
           storedMediaDescription(m.description),
           storedMediaMeta(m.meta),
-          null,
-          0,
-          0,
-          0,
+          m.values?.blurhash ?? null,
+          m.values?.focus?.x ?? 0,
+          m.values?.focus?.y ?? 0,
+          m.values?.focus == null ? 0 : 1,
         ]),
       );
     }
@@ -911,22 +962,26 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   }
 
   // Edits: the earlier versions in order, then the current one.
-  /** @type {Map<string, unknown[]>} */
+  /**
+   * @typedef {{ content: string, spoiler: string, sensitive: number,
+   *   media: { entry: Entry, values: Values | undefined }[] }} Version
+   * @typedef {[string, string, string | null, string | null, string | null, string]} Entry
+   */
+  /** @type {Map<string, Version[]>} */
   const history = new Map();
   const localObjects = new Set(objects.filter((o) => o.local === 1).map((o) => String(o.id)));
-  for (const r of all("SELECT object_id, properties FROM object_revisions ORDER BY id")) {
-    const uri = statusUri.get(String(r.object_id));
-    if (uri === undefined) {
-      continue;
-    }
-    const p = parse(r.properties);
-    const isLocal = localObjects.has(String(r.object_id));
+  for (const [objectId, revisions] of revisionsOf) {
+    const uri = /** @type {string} */ (statusUri.get(objectId));
+    const isLocal = localObjects.has(objectId);
     const now = currentMedia.get(uri) ?? [];
-    // Each attachment of the version: an image the status still shows is that row; an image only earlier versions
-    // show has a row of its own per status; anything else is presented as it was.
-    const media = many(p.attachment)
-      .filter((a) => typeof a === "object" && a !== null)
-      .flatMap((a) => {
+    revisions.forEach((p, version) => {
+      const values = versionValues.get(objectId)?.[version];
+      // Each attachment of the version: an image the status still shows is that row; an image only earlier versions
+      // show has a row of its own per status; anything else is presented as it was. Each keeps its index in the list.
+      const media = many(p.attachment).flatMap((a, index) => {
+        if (typeof a !== "object" || a === null) {
+          return [];
+        }
         const element = /** @type {Json} */ (a);
         const link = href(element.url);
         const resolved = isLocal ? resolveImage(link, false) : { gone: false, url: link, imageId: null };
@@ -938,53 +993,99 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
         );
         // The row's id, type and URLs; the description (and a kept image's declared size) are this version's.
         const description = text(element.name) || text(element.description) || text(element.summary);
+        const own = values?.get(index);
         if (same !== undefined) {
+          const meta = same.imageId === null ? sized(element) : same.meta;
           return [
-            snapshot(
-              `row:${same.position}`,
-              same.type,
-              same.url,
-              same.preview ?? same.url,
-              same.imageId === null ? sized(element) : same.meta,
-              description,
-            ),
+            {
+              entry: /** @type {Entry} */ ([
+                `row:${same.position}`,
+                same.type,
+                same.url,
+                same.preview ?? same.url,
+                meta,
+                description,
+              ]),
+              values: own,
+            },
           ];
         }
         if (resolved.imageId === null) {
-          return [snapshot("none", attachmentType(element), link ?? "", link ?? "", sized(element), description)];
+          return [
+            {
+              entry: /** @type {Entry} */ ([
+                "none",
+                attachmentType(element),
+                link ?? "",
+                link ?? "",
+                sized(element),
+                description,
+              ]),
+              values: own,
+            },
+          ];
         }
         const files = /** @type {{ url: string, preview: string, meta: number[], token: string }} */ (
           filesOf(resolved, `edit\n${uri}\n${resolved.imageId}`)
         );
         const declared = attachmentType(element);
         return [
-          snapshot(
-            `unshown:${files.token}`,
-            declared === "unknown" ? "image" : declared,
-            files.url,
-            files.preview,
-            mappedMeta(files.meta),
-            description,
-          ),
+          {
+            entry: /** @type {Entry} */ ([
+              `unshown:${files.token}`,
+              declared === "unknown" ? "image" : declared,
+              files.url,
+              files.preview,
+              mappedMeta(files.meta),
+              description,
+            ]),
+            values: undefined,
+          },
         ];
       });
-    history.set(uri, [
-      ...(history.get(uri) ?? []),
-      [
-        content(p.content),
-        bounded(text(p.spoiler_text) || text(p.summary), SPOILER_BYTES),
-        p.sensitive === true ? 1 : 0,
-        null,
-        media,
-      ],
-    ]);
+      history.set(uri, [
+        ...(history.get(uri) ?? []),
+        {
+          content: content(p.content),
+          spoiler: bounded(text(p.spoiler_text) || text(p.summary), SPOILER_BYTES),
+          sensitive: p.sensitive === true ? 1 : 0,
+          media,
+        },
+      ]);
+    });
   }
+  // A version's snapshot holds its values only while the history's most presented bytes fit HISTORY_ANSWER_BYTES and
+  // the snapshot, with ids of 18 digits as the converter draws them, fits EDIT_MEDIA_BYTES (RES-3).
+  const ID_DIGITS = "0".repeat(18);
   for (const [uri, versions] of history) {
     const current = /** @type {unknown[]} */ (JSON.parse(out.statuses?.[uri] ?? "[]"));
-    const media = (currentMedia.get(uri) ?? []).map((m) =>
-      snapshot(`row:${m.position}`, m.type, m.url, m.preview ?? m.url, m.meta, m.description),
+    versions.push({
+      content: String(current[1]),
+      spoiler: String(current[3]),
+      sensitive: Number(current[4]),
+      media: (currentMedia.get(uri) ?? []).map((m) => ({
+        entry: /** @type {Entry} */ ([`row:${m.position}`, m.type, m.url, m.preview ?? m.url, m.meta, m.description]),
+        values: m.values,
+      })),
+    });
+    let most = 0;
+    for (const v of versions) {
+      most += ACCOUNT_OCCURRENCE_JSON_MAX + EDIT_FRAME_JSON_MAX + jsonStringBytes(v.content);
+      most += jsonStringBytes(v.spoiler) + 2 + Math.min(v.media.length, MAX_STATUS_MEDIA) * (EDIT_ENTRY_JSON_MAX + 1);
+    }
+    put(
+      "edits",
+      uri,
+      versions.map((v) => {
+        const valued = v.media.map(({ entry, values }) => snapshot(...entry, values));
+        const bytes = new TextEncoder().encode(JSON.stringify(valued.map((e) => ({ ...e, id: ID_DIGITS })))).length;
+        const media =
+          most <= HISTORY_ANSWER_BYTES && bytes <= EDIT_MEDIA_BYTES
+            ? valued
+            : v.media.map(({ entry }) => snapshot(...entry, undefined));
+        return [v.content, v.spoiler, v.sensitive, null, media];
+      }),
     );
-    put("edits", uri, [...versions, [current[1], current[3], current[4], null, media]]);
   }
 
   // Boosts, with the audience of their outbox row as exported.

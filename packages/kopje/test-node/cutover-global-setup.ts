@@ -57,6 +57,7 @@ export default async function setup(project: TestProject): Promise<void> {
 
     project.provide("cutoverImages", await convertedWithImages(dir));
     project.provide("cutoverHosts", await convertedWithHostSpellings(dir));
+    project.provide("cutoverMedia", await convertedWithMedia(dir));
 
     await rm(MAINTENANCE_CACHE, { recursive: true, force: true });
     const bundleDir = join(MAINTENANCE_CACHE, "bundle");
@@ -159,10 +160,72 @@ async function convertedWithHostSpellings(
   return { dump: await readFile(join(outDir, "kopje.dump"), "utf8"), expected };
 }
 
+// r0's note with five attachments now, after a card, and an earlier version, each attachment with a BlurHash or a
+// focalPoint (#1778), for test/cutover-import.test.ts: the dump and the independently computed expectations.
+const at = (name: string, extra: Record<string, unknown> = {}) => ({
+  type: "Document",
+  mediaType: "image/png",
+  url: `https://files.remote.example/c/${name}.png`,
+  ...extra,
+});
+export const CUTOVER_MEDIA = {
+  remote: {
+    versions: [
+      {
+        attachment: [
+          at("a", { blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj", focalPoint: [0.5, -0.25] }),
+          at("b", { focalPoint: "0.5,0.25" }),
+          at("d", { focalPoint: [0.1, 0.1] }),
+          at("d", { focalPoint: [0.2, 0.2] }),
+        ],
+      },
+    ],
+    current: [
+      at("card", { href: "https://link.example/", blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj", focalPoint: [0.9, 0.9] }),
+      at("a", { blurhash: "L00000fQfQfQfQfQfQfQfQfQfQfQ" }),
+      at("b", { focalPoint: [2, 0] }),
+      at("d", { focalPoint: [0.4, 0.4] }),
+      at("d"),
+    ],
+  },
+};
+
+async function convertedWithMedia(
+  dir: string,
+): Promise<{ dump: string; expected: Record<string, Record<string, string>> }> {
+  const fixture = await buildLegacyFixture({ level: 39, notificationSequence: 12n, media: CUTOVER_MEDIA });
+  const exportPath = join(dir, "export-media");
+  await mkdir(exportPath);
+  for (const [table, text] of fixture.texts) {
+    await writeFile(join(exportPath, `${table}.sql`), text);
+  }
+  const outDir = join(dir, "out-media");
+  const { ok, manifest } = await convertExport({
+    exportPath,
+    outDir,
+    acceptDeletions: false,
+    baseTime: Date.parse("2026-10-20T00:00:00.000Z"),
+    env: {},
+    version: "test",
+  });
+  if (!ok) {
+    throw new Error(`fixture conversion with media stopped: ${JSON.stringify(manifest.stop)}`);
+  }
+  const loaded = loadLegacyExport({ texts: fixture.texts.values() });
+  const { records: expected } = expectedFromLegacy(loaded.db, {
+    originalActorIds: loaded.originalActorIds,
+    source: loaded.source,
+    notificationSequence: loaded.report.notificationSequence,
+  });
+  loaded.db.close();
+  return { dump: await readFile(join(outDir, "kopje.dump"), "utf8"), expected };
+}
+
 declare module "vitest" {
   export interface ProvidedContext {
     cutover: { dump: string; expected: Record<string, Record<string, string>> };
     cutoverHosts: { dump: string; expected: Record<string, Record<string, string>> };
+    cutoverMedia: { dump: string; expected: Record<string, Record<string, string>> };
     cutoverImages: { dump: string; originals: Record<string, string> };
     maintenance: { source: string; workerPath: string };
   }

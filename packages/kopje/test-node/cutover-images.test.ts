@@ -555,16 +555,22 @@ describe("convert and verify-conversion with --images", () => {
 
   // A focalPoint in a mapped source (an avatar, an unattached image, an image only an earlier version shows, an earlier
   // version's attachment) is not carried either, and the check FAILs on any focus a row or a version holds.
-  it("carries no focalPoint into a mapped row or a version, and the check FAILs on any", async () => {
+  it("carries no focalPoint into local media or its versions, and the check FAILs on any", async () => {
     const { ok, dumpPath, exportPath, imagesDir } = await converted({ focalPoints: true });
     expect(ok).toBe(true);
     const db = await opened(dumpPath);
     const value = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
     expect(value("SELECT count(*) FROM media_attachments WHERE file_token IS NOT NULL")).toBeGreaterThan(5);
-    expect(value("SELECT count(*) FROM media_attachments WHERE focus_x <> 0 OR focus_y <> 0 OR focus_given <> 0")).toBe(
-      0,
-    );
-    expect(value(`SELECT count(*) FROM status_edits WHERE media_json LIKE '%"focus"%'`)).toBe(0);
+    // Only r0's remote note carries its attachments' focus (#1778); no local media does.
+    const local = "SELECT s.id FROM statuses s JOIN accounts a ON a.id = s.account_id WHERE a.domain IS NULL";
+    expect(
+      value(`SELECT count(*) FROM media_attachments WHERE (focus_x <> 0 OR focus_y <> 0 OR focus_given <> 0)
+        AND (file_token IS NOT NULL OR status_id IS NULL OR status_id IN (${local}))`),
+    ).toBe(0);
+    expect(
+      value(`SELECT count(*) FROM status_edits WHERE media_json LIKE '%"focus"%' AND status_id IN (${local})`),
+    ).toBe(0);
+    expect(value(`SELECT count(*) FROM status_edits WHERE media_json LIKE '%"focus"%'`)).toBe(2);
     db.close();
     const verified = await verify(exportPath, dumpPath, { acceptDeletions: true, imagesDir });
     expect(failing(verified.categories)).toEqual([]);

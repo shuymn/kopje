@@ -30,3 +30,17 @@ export const ADOPTION_INPUTS: unknown[] = [
   [image(at("https://m.example/", ADOPTION_URL_LENGTH + 1))],
   undefined,
 ];
+
+// focalPoint values and the focus the inbox reads of each (src/domain/media-focus.ts focusOf), which
+// test/media-adoption.test.ts holds the inbox to and test-node/cutover-convert.test.ts the conversion.
+export const FOCUS_READINGS: [unknown, { x: number; y: number } | null][] = [
+  [[0.5, -0.25], { x: 0.5, y: -0.25 }],
+  [[2, -3], { x: 1, y: -1 }],
+  ["0.5,0.25", { x: 0.5, y: 0.25 }],
+  [["NaN", null], { x: 0, y: 0 }],
+  [{}, null],
+  [0.5, null],
+  [true, null],
+  [[], null],
+  ["  ", null],
+];
