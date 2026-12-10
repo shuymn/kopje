@@ -30,10 +30,8 @@ import {
 } from "./inbox-status-helpers";
 import { quoting, serveStamp } from "./quote-helpers";
 
-// Inbound activities of an account the instance suspended (R38, VIS-30), through the real inbound path: signed requests
-// verified by the Worker, then the Store's gate in every round. The suspension is the admin API's
-// (domain/remote-suspension.ts), committed while the request is held at a fetch: a deterministic gate of the remote web
-// (RemoteWeb.hold).
+// Inbound activities of an account the instance suspended (R38, VIS-30), through the real inbound path, the
+// suspension committed while the request is held at a fetch.
 
 async function suspend(store: StoreStub, id: string): Promise<void> {
   await runInDurableObject(store, (_instance, state) =>
@@ -41,7 +39,6 @@ async function suspend(store: StoreStub, id: string): Promise<void> {
   );
 }
 
-// The Store's jobs as the Queue runs them, until none is left.
 async function settle(store: StoreStub): Promise<void> {
   for (let call = 0; (await runStoreJobs(store, BUILD, { now: NOW })).pending; call++) {
     expect(call).toBeLessThan(100);
@@ -59,7 +56,6 @@ const row = async (store: StoreStub, id: string) =>
 const keys = (store: StoreStub) =>
   sql(store, "SELECT key_id, account_id, pem, fetched_at FROM remote_keys ORDER BY key_id");
 
-// The actor's document now lists another key (and another name): what it signs with, and the key's id.
 async function rotated(t: Setup, actor: TestActor) {
   const next = await mastodonActor(t.web, actor.uri.split("/").at(-1)!, { key: 5, extra: { name: "Renamed" } });
   const keyId = `${actor.uri}#key-2`;
@@ -75,7 +71,6 @@ describe("the gate after the fetches before round 1", () => {
     const before = await row(t.store, bobId);
     const keysBefore = await keys(t.store);
     const signer = await rotated(t, bob);
-    // The new key is fetched with the owner document that lists it (one fetch): held there.
     const ownerFetch = t.web.hold(bob.uri);
     const note = mastodonNote(bob);
     const response = t.post(bob, create(bob, note), signer);
@@ -153,9 +148,6 @@ describe("a suspended actor's cleanups while its job waits", () => {
     await suspend(t.store, bobId);
     const before = await row(t.store, bobId);
     const keysBefore = await keys(t.store);
-    // bob's verified Update fetches his document, which names a new inbox (and a new name). Naming its actor by URI, it
-    // fetches the document whatever its key; one embedding the document takes no routing from it
-    // (test/inbox-actor-update.test.ts, "a suspended actor's Update(Person)").
     const inbox = `${MASTODON}/users/bob/inbox2`;
     const moved = { ...bob.document, inbox, name: "Renamed", endpoints: { sharedInbox: `${MASTODON}/inbox2` } };
     t.web.serve(bob.uri, moved);
@@ -163,7 +155,6 @@ describe("a suspended actor's cleanups while its job waits", () => {
     expect(await t.post(bob, update)).toBe(202);
     expect(await row(t.store, bobId)).toEqual({ ...before, inbox_url: inbox, shared_inbox_url: `${MASTODON}/inbox2` });
     expect(await keys(t.store)).toEqual(keysBefore);
-    // bob's Undo of its follow of alice, and its Reject of alice's follow, apply.
     expect(await t.post(bob, undo(bob, followsOf(ALICE_URI)))).toBe(202);
     const reject = {
       "@context": AS,
@@ -180,8 +171,7 @@ describe("a suspended actor's cleanups while its job waits", () => {
         bobId,
       ),
     ).toEqual([{ account_id: bobId, target_account_id: "222222222222222222" }]);
-    // The job: bob's follow of dave ends with a withdrawing Reject, to the personal inbox the refresh stored alone (not
-    // to the inbox its queued Accept was for, nor the shared one), as Mastodon's reject_remote_follows! sends it.
+    // The personal inbox the refresh stored, as Mastodon's reject_remote_follows! sends it.
     await settle(t.store);
     expect(
       await sql(
@@ -242,7 +232,6 @@ describe("a suspended actor's cleanups while its job waits", () => {
     }
     expect(sent).toContain(`Undo ${MASTODON}/inbox`);
     expect(sent.filter((line) => !line.startsWith("Undo"))).toEqual([]);
-    // The DeleteActor, then the purge and the job's next round in the same Queue calls.
     t.web.fail(bob.uri, 410);
     const gone = { "@context": AS, id: `${bob.uri}#delete`, type: "Delete", actor: bob.uri, object: bob.uri };
     expect(await t.post(bob, gone)).toBe(202);
@@ -304,7 +293,6 @@ describe("a Move whose source is suspended", () => {
 });
 
 describe("the quote author stage", () => {
-  // Job rounds as the Queue and cron run them, until no quote's work is due at `now`; how many it took.
   async function rounds(t: Setup, now: number): Promise<number> {
     const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => now };
     let n = 1;
@@ -326,11 +314,9 @@ describe("the quote author stage", () => {
     const quote = quoting(bob, target.id, stamp);
     serveStamp(t.web, stamp, erin, quote.id, target.id);
     expect(await t.post(bob, create(bob, quote))).toBe(202);
-    // The round fetches the quoted status, whose author is unknown, then the author: held there.
     const author = t.web.hold(erin.uri);
     const running = rounds(t, NOW);
     await author.reached;
-    // Meanwhile erin becomes known (her Follow of dave) and the admin suspends her.
     expect(
       await t.post(erin, {
         "@context": AS,
@@ -346,9 +332,6 @@ describe("the quote author stage", () => {
     const fetched = t.web.fetched.length;
     author.release();
     expect(await running).toBeLessThan(5);
-    // The stage read her as unknown, so it confirms her handle (federation/quotes.ts loadActor). Her arrival moves the
-    // work back to the quoted status (its author is known now), which the next stage fetches once more and, its author
-    // being unavailable, does not store (storeRemoteStatus): the work ends there.
     expect(t.web.fetched.slice(fetched)).toEqual([erin.uri, webfingerUrl("erin", "other.example"), target.id]);
     expect(await sql(t.store, "SELECT state, verify_after FROM quotes")).toEqual([
       { state: "pending", verify_after: null },

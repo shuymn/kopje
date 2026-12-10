@@ -6,8 +6,6 @@ import type { PagerLinks } from "../view/pager";
 import { PagedList } from "./basics";
 import { Who } from "./post";
 
-// A list of accounts: a row each, its avatar, its name linked to its profile, and its address. The follow lists'
-// members and the Featured tab's endorsed accounts.
 const AccountRows: FC<{ accounts: AuthorView[] }> = ({ accounts }) => (
   <ul class="card rows accounts" role="list">
     {accounts.map((account) => (
@@ -18,8 +16,6 @@ const AccountRows: FC<{ accounts: AuthorView[] }> = ({ accounts }) => (
   </ul>
 );
 
-// A paged list of accounts, newest first (PagedList): its rows, then its pager. The follow lists, the
-// Featured tab's endorsed accounts and a status's Boosts and Favourites tabs.
 export const AccountFeed: FC<{ accounts: AuthorView[]; emptyText: Child; pager: PagerLinks }> = ({
   accounts,
   emptyText,

@@ -17,17 +17,11 @@ import { CodePage, ConsentPage, type ConsentFields } from "../web/pages/oauth";
 import { STRINGS } from "../web/strings";
 import { CONSENT_HEADERS, PRIVATE_HEADERS } from "./web-headers";
 
-// GET /oauth/authorize shows the consent page; POST /oauth/authorize records the decision. This is the only route
-// behind Cloudflare Access: both methods answer only on the instance domain (WEB-1, WEB-6), verify the Access assertion
-// against the team domain and AUD in instance_settings, then resolve its email to a local account. The decision POST
-// must also come from this origin.
-// An identity without an account but with an invitation sees the consent page with the invited username, and its
-// approval makes the account (AUTH-9, domain/account-invitations.ts); the GET writes nothing (WEB-1).
-// `lang` (Mastodon's page locale) has no effect: the page is English only. `prompt` and `force_login` are not read:
-// a valid request from an Access identity with an account or an invitation shows the consent page, as Access signs
-// the user in, and nobody signs up (MD-1). The pages are
-// the private pages' (WEB-2, PRIVATE_HEADERS) without the site's chrome, which would add a Store read to the flow, so
-// the header names the request's host; the consent page has no form-action (CONSENT_HEADERS).
+// /oauth/authorize, the only route behind Cloudflare Access: both methods answer only on the instance domain (WEB-1,
+// WEB-6), verify the Access assertion, then resolve its email to a local account or an invitation (AUTH-9); the GET
+// writes nothing. `lang` has no effect, as the UI is English only for now, until it is translated. `prompt` and
+// `force_login` have none: Access signs the user in, and nobody signs up (MD-1). The pages are the private pages'
+// (WEB-2) without the site's chrome, which would add a Store read to the flow.
 
 export type AuthorizeDeps = ApiDeps & { fetch: typeof fetch; keygen: KeyGen };
 
@@ -60,15 +54,12 @@ type AuthorizationRequest = {
   codeChallenge: string | null;
 };
 
-// RFC 6749's error code and error_description, which a redirect sends as they are (protocol values), and the text the
-// out-of-band page shows instead of the description (the catalogue's).
 type AuthorizationError = { error: string; description: string; text: string };
 
 const RESPONSE_MODES = ["query", "fragment", "form_post"];
 
-// Validates the request against the registered client in two steps (RFC 6749 §4.1.2.1). The client and its redirect
-// URI come first, and their errors are shown on the page, never sent to a redirect URI that has not been verified.
-// Every later error goes back to the verified redirect URI with the original state (shown on the page for OOB).
+// RFC 6749 §4.1.2.1: errors of the client and its redirect URI are shown on the page, never sent to an unverified
+// redirect URI; every later error goes back to it with the state.
 function validateRedirect(client: Client, get: (name: string) => string | undefined): string | null {
   const only = client.redirectUris.length === 1 ? client.redirectUris[0] : undefined;
   const redirectUri = get("redirect_uri") ?? only;
@@ -91,8 +82,8 @@ function validate(
           text: P.unsupportedResponseType,
         };
   }
-  // Doorkeeper's response modes of the code flow, checked in its order (after response_type); a blank one is query.
-  // Every answer goes in the query: Mastodon's consent form carries no mode, and Kopje always shows the form.
+  // Doorkeeper's response modes, checked in its order; every answer goes in the query, since Mastodon's consent form
+  // carries no mode and Kopje always shows the form.
   const mode = get("response_mode");
   if (mode !== undefined && !railsBlank(mode) && !RESPONSE_MODES.includes(mode)) {
     return {
@@ -122,7 +113,6 @@ function validate(
   return { client, redirectUri, scopes, state, codeChallenge: challenge ?? null };
 }
 
-// An error after the redirect URI is verified: back to the client, or on the page for OOB.
 function authorizationError(
   c: Context,
   redirectUri: string,
@@ -149,10 +139,8 @@ type Checked =
   | { request: AuthorizationRequest; email: string; firstParty: boolean; domain: string }
   | { response: Response | Promise<Response> };
 
-// The host, then Access, then the client: another host the Worker answers on (a workers.dev address, another route)
-// gets WEB-6's answer before the assertion is verified, so the page and its decision only ever name the instance
-// domain, and nothing about registered clients is disclosed to a caller Access did not admit. The host is the request
-// URL's, which the platform routes by; the Host header is not read.
+// The host, then Access, then the client, so nothing about registered clients is disclosed to a caller Access did not
+// admit (WEB-6). The host is the request URL's, which the platform routes by; the Host header is not read.
 async function check(
   c: Context<AuthorizeEnv>,
   deps: AuthorizeDeps,
@@ -185,8 +173,7 @@ async function check(
       response: message(c, 400, M.invalidRequestTitle, M.unregisteredRedirect),
     };
   }
-  // The state is checked on its own first, so that every later error carries it back (RFC 6749 §4.1.2.1). Only a
-  // repeated or too long state is left out: it is the error, and cannot be sent back as the client sent it.
+  // The state is checked on its own first, so that every later error carries it back (RFC 6749 §4.1.2.1).
   const sentState = get("state");
   const stateOk = params.repeated(["state"]) === undefined && (sentState?.length ?? 0) <= MAX_STATE;
   const state = stateOk ? sentState : undefined;
@@ -216,9 +203,8 @@ async function check(
   return { request, email: identity.email, firstParty: context.firstParty, domain: context.domain };
 }
 
-// The signed-in account cannot authorize (none, suspended, or more than one). The client and callback are verified by now, so the
-// refusal goes back to the client as access_denied with the state (RFC 6749 §4.1.2.1); OOB shows it on the page.
-// The error_description is a protocol value, the page's text the catalogue's.
+// The client and callback are verified by now, so the refusal goes back as access_denied with the state (RFC 6749
+// §4.1.2.1).
 const REFUSALS = {
   no_account: {
     description: "There is no account for this sign-in on this server.",
@@ -244,12 +230,8 @@ function accountRefused(
     : authorizationError(c, request.redirectUri, request.state, { error: "access_denied", description, text });
 }
 
-// The account of an identity whose code found none (AUTH-9): the account an overlapping first sign-in made
-// meanwhile, or one made from its invitation with a new key pair. Account and invitation are read at once
-// (signInState), so an identity without either costs no key generation; the Store checks again where it writes
-// (createInvitedAccount). Making an account is a write: under the env's MAINTENANCE, which the Store does not see
-// (OPS-1, the maximum of both), it is refused before the key is made, while existing accounts still sign in; the
-// Store refuses under its own flag.
+// Account and invitation are read at once, so an identity without either costs no key generation. Under the env's
+// MAINTENANCE, which the Store does not see (OPS-1), making an account is refused before the key is made.
 async function createInvited(
   c: Context<AuthorizeEnv>,
   deps: AuthorizeDeps,
@@ -279,7 +261,6 @@ function redirectTo(uri: string, params: Record<string, string | undefined>): Re
 
 export function authorizeRoutes(deps: AuthorizeDeps): Hono<AuthorizeEnv> {
   const app = new Hono<AuthorizeEnv>();
-  // Both handlers decide the host in check(), from the request's first Store read (WEB-6, app/app.ts).
   app.get(
     "/oauth/authorize",
     decidesHost(async (c) => {
@@ -322,7 +303,7 @@ export function authorizeRoutes(deps: AuthorizeDeps): Hono<AuthorizeEnv> {
     }),
   );
 
-  // The Origin and the form come before the host (no body is read for a cross-site post, WEB-1).
+  // The Origin before the body is read (WEB-1).
   app.post(
     "/oauth/authorize",
     decidesHost(async (c) => {
@@ -377,7 +358,6 @@ export function authorizeRoutes(deps: AuthorizeDeps): Hono<AuthorizeEnv> {
         case "suspended":
         case "ambiguous":
           return accountRefused(c, request, result.status);
-        // The client or its redirect URIs changed after the check: the callback is no longer verified.
         case "invalid_request":
           return message(c, 400, M.invalidRequestTitle, M.changed);
       }

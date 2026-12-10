@@ -8,9 +8,7 @@ import avMeta from "./fixtures/mastodon-5.0.0-av-meta.json";
 import { AUDIO, avWorld, clock, completed, SECOND, T0 } from "./media-processing-helpers";
 import { outbound, remoteAccount, remoteFollows } from "./status-helpers";
 
-// A local attachment's Document in the Note (#1828 P16, #1565; activities.ts attachmentsOf): its width, height and
-// duration as ISO 8601, whatever its type, as ActivityPub::NoteSerializer's MediaAttachmentSerializer writes them, from
-// the meta stored (status-presenter.ts documentFacts).
+// Mastodon's ActivityPub::NoteSerializer writes width, height and duration as ISO 8601, whatever the type.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -39,17 +37,14 @@ describe("a local attachment's Document (P16, #1565)", () => {
       { duration: "PT29.964S" },
       { duration: "PT1.001S" },
       { duration: "PT1200.0S" },
-      // The verifier's shortest (down to one sample at 48 kHz) round to zero: never an exponent, never negative.
+      // The verifier's shortest (one sample at 48 kHz) rounds to zero.
       { duration: "PT0.0S" },
       { duration: "PT0.0S" },
       { duration: "PT1200.0S" },
     ]);
-    // Past what the verifier produces either way, or not a positive number: left out.
     expect([of(1 / 48_001), of(1200.5), of(0), of(-1), of("8")]).toEqual([{}, {}, {}, {}, {}]);
   });
 
-  // C4.4 (#1565): each fact on its own, a dimension only as a whole number from 1 to DOCUMENT_DIMENSION_MAX, which is
-  // what Kopje's receiver reads; no stored value throws.
   it("writes a width and a height each where stored, as whole pixels up to DOCUMENT_DIMENSION_MAX", () => {
     const of = (original: unknown) => documentFacts(JSON.stringify({ original }), null, 0);
     expect([
@@ -68,15 +63,12 @@ describe("a local attachment's Document (P16, #1565)", () => {
         of({ width, height: 480 }),
       ),
     ).toEqual(Array.from({ length: 7 }, () => ({ height: 480 })));
-    // 1e400 reads as Infinity.
     expect(documentFacts('{"original":{"width":1e400,"height":480}}', null, 0)).toEqual({ height: 480 });
     for (const meta of [null, "[]", '"x"', "3", "not json", '{"original":3}', '{"original":[640,480]}', "{}"]) {
       expect(documentFacts(meta, null, 0)).toEqual({});
     }
   });
 
-  // C4.2's rule (#1565): the focus is written as [x, y] exactly when the row shows one (focus_x read as
-  // MEDIA_COLUMN_MAP.focus_x, NULL otherwise), beside the meta's facts.
   it("writes the focalPoint as [x, y] when a focus is shown, 0,0 included", () => {
     expect(documentFacts(null, 0.5, -0.25)).toEqual({ focalPoint: [0.5, -0.25] });
     expect(documentFacts(null, 0, 0)).toEqual({ focalPoint: [0, 0] });
@@ -88,8 +80,7 @@ describe("a local attachment's Document (P16, #1565)", () => {
     });
   });
 
-  // An audio file's duration is stored as computed (samples / rate, as ffprobe's float in Mastodon); the Note writes
-  // it in milliseconds, as Fedify's parse (Temporal) takes at most nine fractional digits.
+  // Fedify's Temporal parse takes at most nine fractional digits.
   it("serves a status with an audio file whose stored duration has many fractional digits", async () => {
     const w = await avWorld();
     const audio = await completed(w, { facts: { ...AUDIO, duration: 29.963854166666668 } });
@@ -152,5 +143,31 @@ describe("a local attachment's Document (P16, #1565)", () => {
     expect((create!.activity.object as { attachment: unknown[] }).attachment).toEqual([
       expect.objectContaining({ width: 640, height: 360, duration: "PT2.5S" }),
     ]);
+  });
+
+  it("publishes no attachment whose stored URL is not http(s) (HTML-3)", async () => {
+    const w = await avWorld();
+    await remoteFollows(w.store, await remoteAccount(w.store, "fan"), w.h.users.alice.id);
+    const shown = await imageUpload(w);
+    const legacy = await imageUpload(w);
+    await sql(w.store, "UPDATE media_attachments SET url = 'javascript:alert(1)' WHERE id = ?", legacy);
+    clock(T0 + 5 * SECOND);
+    const posted = await postAs(w, { status: "two pictures", media_ids: [shown, legacy] });
+    expect(posted.status).toBe(200);
+    const media = (posted.body as { media_attachments: { id: string; url: string | null }[] }).media_attachments;
+    expect(media.map((m) => [m.id, m.url])).toEqual([
+      [shown, `https://kopje.test/media/${shown}.png`],
+      [legacy, null],
+    ]);
+    expect(JSON.stringify(posted.body)).not.toContain("javascript:");
+    const expected = [
+      { type: "Document", mediaType: "image/png", url: `https://kopje.test/media/${shown}.png`, name: null },
+    ];
+    const [create] = await outbound(w.store);
+    expect((create!.activity.object as { attachment: unknown[] }).attachment).toEqual(expected);
+    const { uri } = posted.body as { uri: string };
+    const response = await w.h.request(new URL(uri).pathname, { headers: { accept: "application/activity+json" } });
+    expect(response.status).toBe(200);
+    expect((await response.json<{ attachment: unknown[] }>()).attachment).toEqual(expected);
   });
 });

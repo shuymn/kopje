@@ -1,36 +1,26 @@
 import type { Intent, Peer } from "./follow-model";
 
-// NET-2's two accepted risks on R's follow of L, as predicates over a settled run: the follow lifecycle
-// (test/follow-lifecycle.test.ts) and the instance moderation checks (test/instance-moderation.test.ts) read them with
-// their own records. Each names R's newest generation g and the attempt R's server applied to it by the account pair.
+// NET-2.
 
-// One delivery attempt of Kopje's: its lease token (the tag R's server gave the reception it carried), its intent, and
-// the step of its confirmation.
 export type ConfirmedAttempt = { token: string; intent: Intent; confirmedAt: number };
 
-// Kopje's edge in the peer's terms (a pending request is `requested` there).
 export type PeerSide = { state: string; uri: string } | null;
 
 export type AnswerRace = {
   peer: Peer;
   attempts: readonly ConfirmedAttempt[];
-  // The step each of R's Follows first reached Kopje, and the step an Undo of each of them first did.
   receivedAt: ReadonlyMap<string, number>;
   undoReceivedAt: ReadonlyMap<string, number>;
-  // Kopje's R->L edge.
   mine: PeerSide;
 };
 
-// The attempts whose answer of an earlier generation R's server applied to g by the pair (accept.rb:24,
-// reject.rb:25): each with its own confirmation, not that of another attempt of the same answer.
 function pairApplied(race: AnswerRace, g: string): ConfirmedAttempt[] {
   const applied = race.peer.events.pairAnswer.get(g);
   return race.attempts.filter((a) => a.intent.answer && a.intent.ref !== g && applied?.has(a.token) === true);
 }
 
-// NET-2's accepted risk: an answer of an earlier generation POSTed before Kopje received g (its confirmation came
-// first) and applied to g by the pair. Kopje holds g pending while R's server holds it accepted, or R's server holds
-// nothing.
+// NET-2's accepted risk: an answer of an earlier generation POSTed before Kopje received g and applied to g by the
+// pair.
 export function net2Answer(race: AnswerRace): boolean {
   const g = race.peer.lastRGeneration;
   if (g === null) {
@@ -47,8 +37,7 @@ export function net2Answer(race: AnswerRace): boolean {
 }
 
 // NET-2's accepted risk of a kept Reject: g kept the Reject of an earlier generation h, and R's server ended g by the
-// pair. Either R undid h and the attempt was confirmed before that Undo reached Kopje, or R's server followed again
-// without undoing h (RefollowWorker, refollow_worker.rb:17-19). Kopje holds g; R's server holds nothing.
+// pair.
 export function keptReject(race: AnswerRace): boolean {
   const g = race.peer.lastRGeneration;
   if (g === null) {

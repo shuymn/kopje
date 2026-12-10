@@ -2,8 +2,7 @@ import type { Db } from "../db/sql";
 import { reportCollectionIdsOf } from "../platform/stored-bounds";
 import { type Account, type Present, presentAccountById } from "./accounts";
 
-// The reporter's Report entity, for reports.ts and the notifications that carry one (notifications.ts). Reads only;
-// reports.ts writes reports (R34).
+// Reads only; reports.ts writes reports (R34).
 
 // REST::ReportSerializer (Mastodon 4.7.5's app/serializers/rest/report_serializer.rb).
 export type Report = {
@@ -20,9 +19,6 @@ export type Report = {
   target_account: Account;
 };
 
-// The reporter's Report entity of report `id` (REST::ReportSerializer), a unit (its reported account and its fields):
-// an admin.report notification shows its report so (REST::NotificationSerializer#report). Undefined for an id that
-// names no report.
 export function presentReport(db: Db, id: string, present: Present): Report | undefined {
   const row = db.first<ReportRow>(`SELECT ${REPORT_COLUMNS} FROM reports WHERE id = CAST(? AS INTEGER)`, id);
   const target = row === undefined ? undefined : presentAccountById(db, row.target_account_id, present);
@@ -37,7 +33,7 @@ export type ReportRow = {
   comment: string;
   category: string;
   rule_ids: string | null;
-  // Migration 0103_collections: NULL for none, and on every report filed before it.
+  // NULL on reports filed before migration 0103_collections.
   collection_ids: string | null;
   forwarded: number;
   created_at: string;
@@ -45,7 +41,6 @@ export type ReportRow = {
   action_taken_by_account_id: string | null;
   assigned_account_id: string | null;
   updated_at: string | null;
-  // The reporter's domain: null for a local reporter.
   reporter_domain: string | null;
 };
 
@@ -53,7 +48,6 @@ export const REPORT_COLUMNS = `CAST(id AS TEXT) AS id, account_id, target_accoun
 	collection_ids, forwarded, created_at, action_taken_at, action_taken_by_account_id, assigned_account_id, updated_at,
 	(SELECT domain FROM accounts WHERE accounts.id = reports.account_id) AS reporter_domain`;
 
-// The reporter's Report entity (REST::ReportSerializer): action_taken once the OAuth admin resolved it.
 export function userReport(row: ReportRow, targetAccount: Account): Report {
   return {
     id: row.id,

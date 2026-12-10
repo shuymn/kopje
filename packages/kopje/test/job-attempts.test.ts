@@ -7,9 +7,7 @@ import { readOperation, writeOperation } from "../src/domain/operation";
 import type { StoreKernel } from "../src/platform/store-kernel";
 import { BUILD, migratedStore, testKernel } from "./helpers";
 
-// A step isolated in a savepoint of its operation's transaction (Db.savepoint, isolated in src/domain/job-attempts.ts),
-// through a real Store kernel: the step's writes roll back alone, the operation's commit, and total_changes() keeps
-// counting what was rolled back (docs/engineering.md, "Ordering, rounds and fences").
+// docs/engineering.md, "Ordering, rounds and fences": total_changes() keeps counting what was rolled back.
 
 const PREFIX = "test.savepoint.";
 
@@ -24,7 +22,6 @@ const names = readOperation((db) =>
     .map((row) => row.name.slice(PREFIX.length)),
 );
 
-// A migrated Store, `body` run on a kernel of it whose state is loaded, and the names committed afterwards.
 async function withKernel<T>(body: (kernel: StoreKernel, sql: SqlStorage) => Promise<T>): Promise<T> {
   const store = await migratedStore();
   return runInDurableObject(store, async (_instance, state) => {
@@ -51,7 +48,6 @@ describe("isolated (Db.savepoint)", () => {
       });
       const { step, before, after } = await kernel.execute(BUILD, run, undefined);
       expect(step).toEqual({ ok: false, error: new Error("test: the step fails") });
-      // The two rolled-back inserts still count.
       expect(after).toBe(before + 2);
       expect(await kernel.execute(BUILD, names, undefined)).toEqual(["a", "d"]);
     });
@@ -147,9 +143,8 @@ describe("isolated (Db.savepoint)", () => {
     });
   });
 
-  // A real full rollback inside a savepoint (RAISE(ROLLBACK)) breaks workerd's output gate for the whole object, so the
-  // kernel's transaction seam stands in for it: its nested transactions roll back the step's writes and then fail as
-  // a rollback of an ended transaction does, with an error of their own.
+  // A real RAISE(ROLLBACK) inside a savepoint breaks workerd's output gate for the whole object, so the kernel's
+  // transaction seam stands in for it.
   it("propagates a failure of the rollback itself instead of returning the step’s error", async () => {
     const store = await migratedStore();
     await runInDurableObject(store, async (_instance, state) => {
@@ -186,7 +181,7 @@ describe("Db.savepoint without the capability", () => {
   it("throws without running the step, and isolated propagates it", async () => {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
-      // A Db over the storage's SQL alone, as an operation run directly (op.run(sql, input)) builds it.
+      // As an operation run directly (op.run(sql, input)) builds it.
       const db = new Db(state.storage.sql);
       let ran = false;
       expect(() =>
@@ -203,7 +198,6 @@ describe("Db.savepoint without the capability", () => {
         "savepoint unavailable",
       );
       expect(ran).toBe(false);
-      // The guarded branch: with the storage's transactionSync, the same Db runs the step.
       expect(new Db(state.storage.sql, (fn) => state.storage.transactionSync(fn)).savepoint(() => 7)).toBe(7);
     });
   });

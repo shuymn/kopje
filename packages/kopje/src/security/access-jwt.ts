@@ -1,9 +1,7 @@
 import { createRemoteJWKSet, customFetch, errors, type JWTPayload, jwtVerify } from "jose";
 
-// Verifies the Cf-Access-Jwt-Assertion header that Cloudflare Access adds in front of /oauth/authorize and /admin/*,
-// with jose.
-// The Worker verifies it itself: with static assets bundled, ctx.access is not available. The team domain and AUD
-// come from instance_settings (written by /setup), never from env.
+// Verifies the Cf-Access-Jwt-Assertion header Cloudflare Access adds in front of /oauth/authorize and /admin/*.
+// workerd trap: ctx.access is unavailable with static assets bundled, so the Worker verifies the token itself.
 
 export type AccessSettings = { teamDomain: string; aud: string };
 
@@ -11,26 +9,20 @@ export type AccessDeps = { fetch: typeof fetch; now: () => number };
 
 export type AccessResult = { ok: true; email: string } | { ok: false; reason: string };
 
-// Who a verified token speaks for: a person (email) or a service token (common_name, its client id). subject is the
-// sub claim as the token carries it, undefined when it has none: Cloudflare documents an empty string for a service
-// token, and Access has issued service tokens without the claim since 2026-11.
+// Cloudflare documents an empty sub for a service token, and Access issues some tokens without one.
 export type AccessIdentity = { email: string | null; commonName: string | null; subject: unknown };
 
 export type AccessClaimsResult = ({ ok: true } & AccessIdentity) | { ok: false; reason: string };
 
-// Access rotates its signing keys every six weeks, publishes the next key in advance, and keeps a rotated-out key
-// valid for 7 days. So a fetched key set is used for at most 7 days: after that it must be fetched again, and if the
-// certs endpoint fails then, authentication is refused. A token with an unknown kid refetches the set sooner, at most
-// once per cooldown (jose's remote set does both).
+// Access keeps a rotated-out signing key valid for 7 days, so a key set is refetched after that and a failed fetch
+// refuses; jose's remote set also refetches on an unknown kid, at most once per cooldown.
 const JWKS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const JWKS_COOLDOWN_MS = 30 * 1000;
 const JWKS_FETCH_TIMEOUT_MS = 5000;
 const CLOCK_SKEW_S = 60;
 
-// Per isolate, keyed by team host.
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
-// Accepts "team.cloudflareaccess.com" or "https://team.cloudflareaccess.com/".
 function teamHost(teamDomain: string): string {
   return teamDomain
     .trim()
@@ -52,7 +44,6 @@ function keySet(host: string, deps: AccessDeps): ReturnType<typeof createRemoteJ
   return set;
 }
 
-// Verifies signature, issuer, audience and expiry, and returns the identity claims for the caller's own policy.
 export async function verifyAccessClaims(
   token: string | undefined,
   settings: AccessSettings,

@@ -18,12 +18,8 @@ import { collectDump } from "./ops-helpers";
 import { type AlarmWrite, type Key, member, observe, overriding, recordStoreAlarms, ruled } from "./upgrade-observe";
 
 // The Store's upgrade in steps, one per alarm invocation (StoreKernel.upgrade; docs/upgrade.md, "What happens on
-// deploy"), against the claims of its design: a step and its progress commit together or not at all, the next
-// invocation runs a lost step again, a step lost three times holds the Store, and the alarm slot is written only as the
-// steps, their reservations and #wake say. An invocation is lost by aborting the object where the kernel's inject seam
-// says (`state.abort`, which discards the open implicit transaction); an invocation that ends commits (its callback
-// returns, or `storage.sync()`). Every Store here records its alarm writes and sets the real slot an hour later
-// (recordStoreAlarms), so that no alarm fires on its own beside the test's kernels; runDurableObjectAlarm runs one.
+// deploy"). An invocation is lost by aborting the object (`state.abort` discards the open implicit transaction); every
+// Store records its alarm writes and sets the real slot an hour later, so no alarm fires on its own.
 
 // Files after the shipped ones. A second application of each fails (a column or a table that exists).
 const FILE_A: Migration = { name: "9997_steps_a", sql: "ALTER TABLE instance_settings ADD COLUMN steps_a INTEGER;" };
@@ -55,15 +51,12 @@ afterEach(async () => {
 // The Store's stub after an abort: the earlier stub stays broken.
 const again = (store: StoreStub): StoreStub => env.STORE.get(store.id);
 
-// A migrated Store whose alarm writes are recorded.
 async function stepStore(): Promise<{ store: StoreStub; writes: AlarmWrite[] }> {
   const store = await migratedStore();
   created.push(store);
   return { store, writes: await recordStoreAlarms(store) };
 }
 
-// A Store where every shipped migration but the last `left` is applied, its alarm empty and its writes recorded: the
-// Store's own alarm then runs the rest.
 async function partlyUpgraded(left: number): Promise<{ store: StoreStub; writes: AlarmWrite[] }> {
   const store = freshStore();
   created.push(store);
@@ -85,8 +78,6 @@ async function invoke(store: StoreStub, migrations: readonly Migration[], option
   return inside(store, (state) => testKernel(state, migrations, options).upgrade());
 }
 
-// Runs steps, each committed before the next, in one isolate until the upgrade first reaches `at`, where the object
-// is aborted; the restarted object's alarm writes are recorded again.
 async function lose(
   store: StoreStub,
   migrations: readonly Migration[],
@@ -147,7 +138,6 @@ const columns = (sql: SqlStorage, table: string) =>
     .toArray()
     .map((c) => c.name);
 
-// The tables of the Store with references, by name: the oracle of the check steps, found table by table.
 function referencing(sql: SqlStorage): string[] {
   return sql
     .exec<{ name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
@@ -157,8 +147,7 @@ function referencing(sql: SqlStorage): string[] {
     .filter((name) => sql.exec("SELECT 1 FROM pragma_foreign_key_list(?)", name).toArray().length > 0);
 }
 
-// Inserts rows no parent holds, with foreign keys off for the while. SQLite changes the setting only outside a
-// transaction, so what is open is committed first.
+// SQLite changes foreign_keys only outside a transaction, so what is open is committed first.
 async function orphans(state: DurableObjectState, table: string, n: number): Promise<void> {
   const sql = state.storage.sql;
   await state.storage.sync();
@@ -174,14 +163,12 @@ async function orphans(state: DurableObjectState, table: string, n: number): Pro
 
 const stepLogs = (logs: Record<string, unknown>[]) => logs.filter((e) => e.event === "kopje.store.upgrade.step");
 
-// Counts the times the upgrade reaches `at`.
 function counter(at: UpgradeInjection) {
   const count = { n: 0, inject: (point: UpgradeInjection) => void (point === at && (count.n += 1)) };
   return count;
 }
 
-// Runs the Store's own alarm until none is set: the writes of each invocation. runDurableObjectAlarm deletes the alarm
-// through the storage before it runs the handler, as the platform consumes it; that deletion is not the handler's.
+// runDurableObjectAlarm deletes the alarm before it runs the handler, as the platform consumes it.
 async function driveAlarms(store: StoreStub, writes: AlarmWrite[], each?: () => void): Promise<Invocation[]> {
   const invocations: Invocation[] = [];
   for (let n = 0; n < 1000; n += 1) {
@@ -198,7 +185,6 @@ async function driveAlarms(store: StoreStub, writes: AlarmWrite[], each?: () => 
   throw new Error("the alarm never stopped");
 }
 
-// The alarm writes of one invocation, and the clock before and after it.
 type Invocation = { writes: AlarmWrite[]; started: number; ended: number };
 
 async function timed(fn: () => Promise<unknown>, writes: AlarmWrite[]): Promise<Invocation> {
@@ -208,9 +194,7 @@ async function timed(fn: () => Promise<unknown>, writes: AlarmWrite[]): Promise<
   return { writes: writes.slice(from), started, ended: Date.now() };
 }
 
-// The writes of one invocation, as D3 says: a step that leaves work sets its successor (UPGRADE_SUCCESSOR_MS after the
-// clock it reads, so after the slot being delivered) after its reservation's recovery wake-up (UPGRADE_RECOVERY_MS
-// after the clock); the bookmark step sets its successor alone; the last deletes the alarm.
+// A step that leaves work sets its successor after its reservation's recovery wake-up; the last deletes the alarm.
 function shape({ writes, started, ended }: Invocation): string {
   const [first, second] = writes;
   const successor = (at: number) => {
@@ -357,8 +341,7 @@ describe("the platform's scheduler", () => {
       expect(await state.storage.getAlarm()).toBeNull();
       return referencing(state.storage.sql).length;
     });
-    // At most the bookmark, the file, every table's check and the finish, each one real delivery: the wait is sized by
-    // their count (STEP_DELIVERY_MS each), since a loaded machine delivers them slower.
+    // Sized by the steps' count, since a loaded machine delivers them slower.
     const steps = 3 + tables;
     await inside(store, (state) => state.storage.setAlarm(Date.now()));
     let finished = false;
@@ -452,7 +435,6 @@ describe("the check, one table at a time", () => {
       }
       logs.length = 0;
       expect(await upgradeAll(testKernel(state, next, { log }))).toMatchObject({ ok: true, done: true });
-      // The last pass, from the first table after the retry: every table with references once, in order.
       expect(stepLogs(logs).map((e) => e.step)).toEqual(referencing(sql));
       expect(referencing(sql)).toEqual(
         expect.arrayContaining(["aab_steps_first", "mmn_steps_middle", "zzz_steps_last"]),
@@ -513,7 +495,6 @@ describe("the check, one table at a time", () => {
 });
 
 describe("what the Store serves between steps", () => {
-  // The state as stored: what a new isolate reports.
   function stored(sql: SqlStorage, migrations: readonly Migration[]): Key {
     const applied = ledger(sql);
     return {
@@ -555,7 +536,7 @@ describe("what the Store serves between steps", () => {
             credential: null,
           });
           expect(registered).toMatchObject({ status: "ok" });
-          // P1: a session write is checked by SQLite as it runs: an orphan is refused, a row with its parent admitted.
+          // A session write is checked by SQLite as it runs: an orphan is refused, a row with its parent admitted.
           const insert: StoreOperation<string, void> = {
             kind: "session",
             run: (raw, value) => void raw.exec("INSERT INTO aab_steps_first (k) VALUES (?)", value),
@@ -577,7 +558,6 @@ describe("what the Store serves between steps", () => {
 });
 
 describe("the three-attempt hold", () => {
-  // A Store whose second file's step was lost three times, its first applied.
   async function lostThrice(
     phase: "apply" | "verify",
   ): Promise<{ store: StoreStub; runs: ReturnType<typeof counter> }> {
@@ -681,7 +661,6 @@ describe("the three-attempt hold", () => {
 });
 
 describe("the plan", () => {
-  // A parent and a child the Store gets outside its migrations, the child holding `rows` rows no parent holds.
   async function seedChild(state: DurableObjectState, rows: number): Promise<void> {
     state.storage.sql.exec(
       "CREATE TABLE aaa_plan_parent (k TEXT PRIMARY KEY); CREATE TABLE aab_plan_child (k TEXT REFERENCES aaa_plan_parent (k))",

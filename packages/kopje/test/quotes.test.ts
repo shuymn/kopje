@@ -84,10 +84,7 @@ import {
 import { contexts, QUOTE_CONTEXT, quotedPair, quoting, serveFeatured, serveStamp } from "./quote-helpers";
 import { measuredRead, rowsRead, watchedCursor } from "./read-helpers";
 
-// Quotes received from remote servers (Mastodon 4.5's Quote, StatusParser's quote properties, VerifyQuoteService and the
-// Delete of a QuoteAuthorization; FEP-044f): stored with every status that names one, verified inline or by the job
-// rounds, and revoked by the quoted author's Delete of the stamp, also when another server relays it with the author's
-// proof. What clients are shown of them is test/quotes-api.test.ts.
+// Quotes received from remote servers (Mastodon 4.5's Quote, StatusParser and VerifyQuoteService; FEP-044f).
 
 const OTHER = "https://other.example";
 const RELAY = "https://relay.example";
@@ -125,7 +122,6 @@ async function quotesCount(t: Setup, uri: string): Promise<number | undefined> {
   return (await sql<{ n: number }>(t.store, "SELECT quotes_count AS n FROM statuses WHERE uri = ?", uri))[0]?.n;
 }
 
-// Job rounds as the Queue and cron run them, until no quote's work is due at `now`.
 async function rounds(t: Setup, now: number): Promise<number> {
   const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => now };
   let n = 1;
@@ -140,8 +136,6 @@ function stampUri(quoted: TestActor): string {
   return `${quoted.uri}/quote_authorizations/${nextId()}`;
 }
 
-// The app, where each inbox request is followed by the job rounds it asks the Queue for (only rounds verify quotes);
-// postOnly posts without them.
 async function settled(clock = { now: NOW }) {
   const t = await setup(clock);
   const postOnly = t.post;
@@ -153,7 +147,6 @@ async function settled(clock = { now: NOW }) {
   return Object.assign(t, { post, postOnly });
 }
 
-// bob (followed by alice) and carol, a quoted author on another server.
 async function world(clock = { now: NOW }) {
   const t = await settled(clock);
   const bob = await mastodonActor(t.web, "bob");
@@ -177,7 +170,6 @@ describe("parsing quotes (StatusParser#quote_uri, #legacy_quote?, #deleted_quote
       approvalUri: stamp,
       embedded: null,
     });
-    // An object stands for its id; quote wins over the others.
     expect(parse({ quote: { id: q, type: "Note" }, _misskey_quote: `${q}x` })).toMatchObject({ uri: q, legacy: false });
     // Misskey's and Fedibird's properties only: a legacy quote.
     for (const key of ["_misskey_quote", "quoteUrl", "quoteUri"]) {
@@ -190,7 +182,6 @@ describe("parsing quotes (StatusParser#quote_uri, #legacy_quote?, #deleted_quote
       });
     }
     expect(parse({ quoteUrl: `${q}a`, _misskey_quote: `${q}b` })?.uri).toBe(`${q}b`);
-    // Only http(s): an unusable quote falls through to the next property, and an unusable stamp is dropped.
     expect(parse({ quote: "ftp://x.example/1", quoteUri: q })).toMatchObject({ uri: q, legacy: false });
     expect(parse({ quote: q, quoteAuthorization: "did:web:x" })?.approvalUri).toBeNull();
     expect(parse({ quote: q, quoteAuthorization: [stamp, `${stamp}2`] })?.approvalUri).toBe(stamp);
@@ -201,9 +192,7 @@ describe("parsing quotes (StatusParser#quote_uri, #legacy_quote?, #deleted_quote
     const inner = mastodonNote(carol, { id: q, quote: { ...mastodonNote(carol), id: `${q}/deeper` } });
     const read = parse({ quote: inner });
     expect(read).toMatchObject({ uri: q, embedded: { uri: q, attributedTo: carol.uri } });
-    // The embedded Note's own embedded quote is not kept: one level only.
     expect(read?.embedded?.quote).toMatchObject({ uri: `${q}/deeper`, embedded: null });
-    // A Link or an id is no embedded Note.
     expect(parse({ quote: { type: "Link", href: q, id: q } })?.embedded).toBeNull();
   });
 
@@ -247,9 +236,7 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     const own = mastodonNote(bob);
     const quote = quoting(bob, own.id, null);
     expect(await t.post(bob, create(bob, quote))).toBe(202);
-    // The quoted status is not served: the quote stays pending, its work done.
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "pending", quoted_status_id: null, verify_after: null });
-    // Delivered later, it is linked, and the quote verified as a root's.
     expect(await t.post(bob, create(bob, own))).toBe(202);
     await rounds(t, NOW);
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted", verify_after: null });
@@ -310,7 +297,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     const flaky = quotedPair(t, bob, carol);
     const served = t.web.served.get(flaky.stamp)!;
     t.web.fail(flaky.stamp, 503);
-    // The inbox request only records the work; the round it asks for charges the failure.
     expect(await t.postOnly(bob, create(bob, flaky.quote))).toBe(202);
     expect(await quoteOf(t, flaky.quote.id)).toMatchObject({ state: "pending", attempts: 0, verify_after: NOW });
     expect(await rounds(t, NOW)).toBe(1);
@@ -319,7 +305,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
       attempts: 1,
       verify_after: NOW + QUOTE_BACKOFF_MS[0]!,
     });
-    // Not due yet: a round takes nothing. Once due, it is fetched again and accepted.
     t.web.served.set(flaky.stamp, served);
     await rounds(t, NOW + QUOTE_BACKOFF_MS[0]! - 1);
     expect(await quoteOf(t, flaky.quote.id)).toMatchObject({ state: "pending", attempts: 1 });
@@ -327,9 +312,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     expect(await quoteOf(t, flaky.quote.id)).toMatchObject({ state: "accepted", verify_after: null });
   });
 
-  // A write that keeps a quote's state still sets it (the trigger stream_quote_state's event, UPDATE OF state), so the
-  // trigger's guard decides: a retry and a pending quote's write-back journal no status.update; the decision after them
-  // journals one (migration 0102_quote_state_stream).
   it("journals nothing for a retry or a write-back that keeps a quote pending, and one row for its decision", async () => {
     const { t, bob, carol } = await world();
     await sql(
@@ -345,18 +327,15 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
       sql(t.store, "SELECT subject FROM stream_events WHERE kind = 'edit' ORDER BY id").then((rows) =>
         rows.map((row) => row.subject),
       );
-    // The round's retry: finish writes the state, pending, and the attempt.
     await rounds(t, NOW);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "pending", attempts: 1 });
     expect(await edits()).toEqual([]);
-    // A same-version Update naming another stamp: written back pending (recordQuote's upsert), with new work.
     const second = stampUri(carol);
     serveStamp(t.web, second, carol, pair.quote.id, pair.target.id);
     const restamp = { ...update(bob, { ...pair.quote, quoteAuthorization: second }, ""), id: `${pair.quote.id}#u1` };
     expect(await t.postOnly(bob, restamp)).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "pending", approval_uri: second, attempts: 0 });
     expect(await edits()).toEqual([]);
-    // The decision moves it: one row, the quoting status's.
     await rounds(t, NOW);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "accepted" });
     expect(await edits()).toEqual([quoting]);
@@ -366,7 +345,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     const { t, bob, carol } = await world();
     const pair = quotedPair(t, bob, carol);
     t.web.fail(pair.stamp, 503);
-    // The round after the inbox request is the first try; five retries follow.
     expect(await t.post(bob, create(bob, pair.quote))).toBe(202);
     let at = NOW;
     for (const delay of QUOTE_BACKOFF_MS) {
@@ -379,7 +357,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
       attempts: QUOTE_BACKOFF_MS.length + 1,
       verify_after: null,
     });
-    // Delivered again (a root), it starts over.
     expect(await t.postOnly(bob, create(bob, pair.quote))).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ attempts: 0, verify_after: NOW, hops: QUOTE_HOPS });
   });
@@ -420,7 +397,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     const { target, stamp, quote } = quotedPair(t, bob, carol);
     expect(await t.post(bob, create(bob, quote))).toBe(202);
     expect(await quotesCount(t, target.id)).toBe(1);
-    // An implicit Update (no newer version) with another stamp: pending again, verified again (gone: rejected).
     const second = stampUri(carol);
     t.web.fail(second, 404);
     expect(
@@ -428,7 +404,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     ).toBe(202);
     expect(await quoteOf(t, quote.id)).toMatchObject({ approval_uri: second, state: "rejected" });
     expect(await quotesCount(t, target.id)).toBe(0);
-    // An explicit Update that names no quote removes it.
     const { quote: _q, _misskey_quote: _m, quoteUri: _u, quoteAuthorization: _a, ...plain } = quote;
     expect(await t.post(bob, update(bob, plain as Note, "2026-10-11T12:30:00Z"))).toBe(202);
     expect(await quoteOf(t, quote.id)).toBeUndefined();
@@ -443,9 +418,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     const kept = { state: "accepted", legacy: 0, approval_uri: stamp };
     expect(await quoteOf(t, quote.id)).toMatchObject({ ...kept, verify_after: null });
     t.web.fetched.length = 0;
-    // The same stamp, the quote named by _misskey_quote and quoteUri only (a legacy form): a same-version Update, then
-    // a newer one, whose content shows the explicit branch ran. Each keeps the quote and its stored form; the first
-    // renews its verification (reverifyQuote), which the second leaves running.
     const legacy = { ...quote, quote: undefined } as Note;
     expect(await t.postOnly(bob, update(bob, legacy, quote.published as string))).toBe(202);
     expect(await quoteOf(t, quote.id)).toMatchObject({ ...kept, verify_after: NOW });
@@ -471,8 +443,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
     const stamp = stampUri(bob);
     t.web.fail(stamp, 404);
     t.web.fetched.length = 0;
-    // Right after the Update: no write-back (the stamp not recorded), its verification renewed (reverifyQuote), whose
-    // decision accepts a self-quote before any stamp stage.
     expect(await t.postOnly(bob, update(bob, { ...quote, quoteAuthorization: stamp }, quote.published as string))).toBe(
       202,
     );
@@ -485,7 +455,6 @@ describe("storing and verifying a received quote (VerifyQuoteService)", () => {
   it("verifies a chain two levels below the status that arrived, however long the chain", async () => {
     async function chain(length: number) {
       const { t, bob, carol } = await world();
-      // carol's statuses n-1 ... 0, each quoting the next (self-quotes: no stamps), served; bob quotes the first.
       const notes = Array.from({ length }, () => mastodonNote(carol));
       notes.forEach((note, i) => {
         const next = notes[i + 1];
@@ -508,7 +477,6 @@ describe("durable work on every ingestion path", () => {
   it("leaves an inbox Create’s quote due and asks for a round, which verifies it", async () => {
     const { t, bob, carol } = await world();
     const { target, quote } = quotedPair(t, bob, carol);
-    // The Store's part: the work is recorded with the status, and a job round asked for.
     const result = await t.store.receiveActivity(BUILD, {
       now: NOW,
       origin: LOCAL,
@@ -524,7 +492,6 @@ describe("durable work on every ingestion path", () => {
       hops: QUOTE_HOPS,
       fetch_as: ALICE,
     });
-    // Through the inbox: nothing is fetched for the quote in the request; the Queue is asked for a round.
     const other = quotedPair(t, bob, carol);
     t.send.mockClear();
     t.web.fetched.length = 0;
@@ -542,14 +509,12 @@ describe("durable work on every ingestion path", () => {
   it("records work for a boosted original and a search result, and asks for a round", async () => {
     const { t, bob, carol } = await world();
     const pair = quotedPair(t, bob, carol);
-    // erin's boost of bob's quote, the original fetched: verified by the round the request asks for.
     const erin = await mastodonActor(t.web, "erin", { key: 3 });
     await followed(t, erin);
     t.web.serve(pair.quote.id, { "@context": AS, ...pair.quote });
     expect(await t.post(erin, announce(erin, pair.quote.id))).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "accepted" });
 
-    // A status resolved by search: stored with due work, and a job round asked for.
     const searched = quotedPair(t, bob, carol);
     t.web.serve(searched.quote.id, { "@context": AS, ...searched.quote });
     const found = await t.api<{ statuses: { uri: string }[] }>(
@@ -570,7 +535,6 @@ describe("durable work on every ingestion path", () => {
     t.web.signedOnly.set(own.id, `${ALICE_URI}#main-key`);
     t.web.fail(`${own.id}x`, 404);
     const quote = quoting(bob, own.id, null, { to: [followers], cc: [] });
-    // Received at alice's inbox: the work is due, with alice to fetch it.
     expect(await t.postOnly(bob, create(bob, quote), { path: "/ap/users/alice/inbox" })).toBe(202);
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "pending", verify_after: NOW, fetch_as: ALICE });
     t.web.signers.length = 0;
@@ -582,14 +546,10 @@ describe("durable work on every ingestion path", () => {
 });
 
 describe("gives or renews a quote budget only from outside paths", () => {
-  // A status's quote is given its budget when the status is stored (recordQuote) and renewed when a stored one arrives
-  // again (promoteQuote): QUOTE_HOPS for a delivered activity or a user's request, nothing from a collection sync,
-  // which stores the synced account's own statuses only (RES-6). Each row of a path that renews is against a quote
-  // pending at 0 hops with no work; each row of a path that gives is a new status's quote.
+  // RES-6.
 
   type Paths = Awaited<ReturnType<typeof world>>;
 
-  // Job rounds' collection syncs until none waits, through `loader`.
   async function syncs(t: Setup, loader = t.web.loader) {
     const deps = inboxDeps(() => t.store, loader);
     for (let round = 0; round < 5 && (await syncCollections(t.env, deps)); round++) {
@@ -615,8 +575,6 @@ describe("gives or renews a quote budget only from outside paths", () => {
     );
   }
 
-  // carol's status quotes dan's (both on the other server, with a valid stamp); cache() stores it only as the target of
-  // bob's quote, its own quote then pending at 0 hops with no work, as a status two levels down has.
   async function quotedTarget() {
     const paths = await world();
     const { t, bob, carol } = paths;
@@ -718,7 +676,6 @@ describe("gives or renews a quote budget only from outside paths", () => {
       "a sync storing it as a pin after another path stored it",
       false,
       async ({ t, carol, middle, cache }) => {
-        // The sync lists it while Kopje does not have it; the quote round stores it while the sync fetches it.
         await followed(t, carol);
         serveFeatured(t.web, carol, [middle.id]);
         let cached = false;
@@ -839,7 +796,6 @@ describe("gives or renews a quote budget only from outside paths", () => {
       instrument: quote.id,
     };
     expect(await t.postOnly(bob, request)).toBe(202);
-    // A quote of a local status gets no verification work (Kopje's answer decides it), but the budget it is given.
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted", hops: QUOTE_HOPS });
   });
 });
@@ -864,13 +820,11 @@ describe("revocation: the Delete of a stamp", () => {
     expect(await revocations(t)).toEqual([{ authorization: stamp, actor_uri: carol.uri, pending: 0 }]);
     expect(await t.post(carol, remove(carol, stamp))).toBe(202);
     expect(await revocations(t)).toHaveLength(1);
-    // The stamp is still served (as a server that keeps it would): another quote naming it stays pending.
     const again = quoting(bob, target.id, stamp);
     serveStamp(t.web, stamp, carol, again.id, target.id);
     expect(await t.post(bob, create(bob, again))).toBe(202);
     expect(await quoteOf(t, again.id)).toMatchObject({ state: "pending" });
     expect(t.web.fetched.filter((url) => url === stamp)).toHaveLength(1);
-    // Also once the retraction has expired: the revocation is permanent.
     clock.now = NOW + RETRACTION_TTL_MS + 1;
     const later = quoting(bob, target.id, stamp);
     serveStamp(t.web, stamp, carol, later.id, target.id);
@@ -897,7 +851,6 @@ describe("revocation: the Delete of a stamp", () => {
     expect(await revocations(t)).toEqual([]);
   });
 
-  // `count` more quotes naming the stamp in `state`, by bob's server's other accounts, quoting carol's `target`.
   async function naming(t: Setup, carol: TestActor, target: Note, stamp: string, count: number, state: string) {
     const carolId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", carol.uri))[0]!.id;
     const targetId = (await statusRow(t.store, target.id))!.id;
@@ -922,7 +875,6 @@ describe("revocation: the Delete of a stamp", () => {
     );
   }
 
-  // `run` in one transaction of the Store, and the rows it changed (total_changes(), triggers included).
   const changes = async (t: Setup, run: (sql: SqlStorage, savepoint: Savepoint) => unknown) =>
     runInDurableObject(t.store, (_instance, state) => {
       const db = new Db(state.storage.sql);
@@ -934,7 +886,6 @@ describe("revocation: the Delete of a stamp", () => {
       return { wrote: total() - before, result };
     });
 
-  // carol's Delete of the stamp, received, in one transaction.
   const deleteStamp = (t: Setup, carol: TestActor, stamp: string) =>
     changes(t, (sql, savepoint) =>
       receiveActivity.run(
@@ -968,7 +919,6 @@ describe("revocation: the Delete of a stamp", () => {
         more = (round.result as { pending: boolean }).pending;
         expect(jobRounds).toBeLessThan(count);
       }
-      // Each batch takes a third of its budget in rows (a row, the count trigger and the journal row it may fire).
       expect(jobRounds).toBe(Math.max(0, Math.ceil((count + 1) / (PURGE_BATCH / 3)) - 1));
       expect(
         await sql(
@@ -985,9 +935,6 @@ describe("revocation: the Delete of a stamp", () => {
     60_000,
   );
 
-  // Every quote at its most rows (accepted: the count trigger fires) and someone listening (the journal trigger,
-  // stream_quote_state): a batch's room is a third of its rows (revocationBatch), the rows of one job round at most
-  // PURGE_BATCH, its retry state's row reserved first.
   it("writes at most its allowance in each batch while someone listens: three rows a quote", async () => {
     const { t, carol, target, stamp } = await accepted();
     await naming(t, carol, target, stamp, 400, "accepted");
@@ -1040,11 +987,9 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
 
   it("commits the Delete and its revocation when the first batch fails, and the round at its due time revokes", async () => {
     const { t, bob, carol, stamp, quote, target } = await accepted();
-    // bob's other quote names the stamp, which does not name it: pending, for the batch alone.
     const other = quoting(bob, target.id, stamp);
     expect(await t.post(bob, create(bob, other))).toBe(202);
     expect(await quoteOf(t, other.id)).toMatchObject({ state: "pending" });
-    // The batch rejects the pending quote, then fails at the revocation's end.
     await sql(
       t.store,
       `CREATE TRIGGER test_revocation_fails BEFORE UPDATE OF pending ON quote_revocations WHEN NEW.pending = 0
@@ -1053,8 +998,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
     quiet();
     expect(await quotesCount(t, target.id)).toBe(1);
     expect(await t.post(carol, remove(carol, stamp))).toBe(202);
-    // The quote the stamp approved was revoked before the batch (revokeStamp), and stays so; the batch's writes were
-    // rolled back; the Delete's retraction and its revocation committed, backing off.
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "revoked" });
     expect(await quotesCount(t, target.id)).toBe(0);
     expect(await quoteOf(t, other.id)).toMatchObject({ state: "pending" });
@@ -1070,7 +1013,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
       { pending: 1, attempts: 1, due_at: NOW + JOB_RETRY_DELAYS_MS[0]! },
     ]);
     await sql(t.store, "DROP TRIGGER test_revocation_fails");
-    // Not due: a round leaves it. At its due time, it rejects, and the revocation is done and fresh.
     expect(await t.store.runInboundJobs(BUILD, { now: NOW })).toMatchObject({ pending: false });
     expect(await quoteOf(t, other.id)).toMatchObject({ state: "pending" });
     await t.store.runInboundJobs(BUILD, { now: NOW + JOB_RETRY_DELAYS_MS[0]! });
@@ -1080,7 +1022,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
     ]);
   });
 
-  // `n` pending revocations by an actor Kopje does not store, oldest first: a batch of each only ends it (one row).
   async function revocations(store: StoreStub, n: number): Promise<void> {
     await sql(
       store,
@@ -1091,7 +1032,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
     );
   }
 
-  // One round of the inbound jobs as the kernel runs it: its answer, the rows it changed and the rows it read.
   const measuredRound = (store: StoreStub, now = NOW) =>
     runInDurableObject(store, (_instance, state) => {
       let read = 0;
@@ -1127,11 +1067,8 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
       calls.push({ wrote: round.wrote, read: round.read });
       expect(calls.length).toBeLessThanOrEqual(COUNT);
     }
-    // At the batch cap each call (the rows, one a revocation, are not at their PURGE_BATCH).
     expect(calls).toHaveLength(COUNT / REVOCATION_BATCHES);
     expect(calls.every((call) => call.wrote === REVOCATION_BATCHES)).toBe(true);
-    // The reads do not grow with what is left: the first call (3,000 pending) reads what the one with 200 left does
-    // (the last reads its end, with none left, apart).
     expect(calls[0]!.read).toBe(calls.at(-2)!.read);
     expect(await left(t.store)).toEqual([{ pending: 0, failing: 0 }]);
   }, 120_000);
@@ -1147,7 +1084,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
     );
     quiet();
     const first = await measuredRound(t.store);
-    // Each failed batch changed no row but its attempt: REVOCATION_BATCHES rows, within PURGE_BATCH.
     expect(first).toMatchObject({ result: { pending: true }, wrote: REVOCATION_BATCHES });
     expect(await left(t.store)).toEqual([{ pending: COUNT, failing: REVOCATION_BATCHES }]);
     const second = await measuredRound(t.store);
@@ -1156,9 +1092,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
     expect(REVOCATION_BATCHES).toBeLessThanOrEqual(PURGE_BATCH);
   }, 60_000);
 
-  // `n` more accepted quotes of carol's target naming the stamp, each by an account of bob's server, and alice
-  // listening on `user`: revoking one writes its row, its target's count and its journal row (stream_quote_state), the
-  // most a quote writes. Then carol's revocation, recorded without its request's batch.
   async function acceptedQuotes(n: number, retry: [number, number | null]) {
     const w = await accepted();
     await sql(
@@ -1205,11 +1138,9 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
   }
 
   it("keeps a due retry that runs through within the allowance, its reset included", async () => {
-    // More accepted quotes than a call's allowance revokes: the batch takes all the rows the allowance gives it.
     const t = await acceptedQuotes(PURGE_BATCH, [1, NOW - 1]);
     const round = await measuredRound(t.t.store);
     expect(round.wrote).toBeLessThanOrEqual(PURGE_BATCH);
-    // Three rows a quote, within the allowance less the reserved row; then the reset.
     const revoked = Math.floor((PURGE_BATCH - 1) / 3);
     expect(round.wrote).toBe(3 * revoked + 1);
     expect(await sql(t.t.store, "SELECT pending, attempts, due_at FROM quote_revocations")).toEqual([
@@ -1218,7 +1149,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
   });
 
   it("shares a call’s allowance among heavy revocations, each finishing across calls", async () => {
-    // Three of carol's stamps, each named by 100 accepted quotes of her target (300 rows to revoke each, 900 in all).
     const t = await acceptedQuotes(0, [0, null]);
     const carolId = (await sql<{ id: string }>(t.t.store, "SELECT id FROM accounts WHERE uri = ?", t.carol.uri))[0]!.id;
     const stamps = [1, 2, 3].map((i) => `${t.stamp}/heavy/${i}`);
@@ -1257,7 +1187,6 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
       more = round.result.pending;
       expect(calls.length).toBeLessThan(10);
     }
-    // Every call within its allowance; together they revoke all 300 quotes and end the four revocations.
     expect(calls.every((wrote) => wrote <= PURGE_BATCH)).toBe(true);
     expect(calls.length).toBeGreaterThanOrEqual(Math.ceil(900 / PURGE_BATCH));
     expect(
@@ -1269,12 +1198,10 @@ describe("a revocation’s failing batch, and a call’s allowance (RES-5)", () 
       ),
     ).toEqual([{ n: 300 }]);
     expect(await sql(t.t.store, "SELECT count(*) AS n FROM quote_revocations WHERE pending = 1")).toEqual([{ n: 0 }]);
-    // A call shared its allowance: one ended a revocation (its 301 rows) and went on with the next.
     expect(Math.max(...calls)).toBeGreaterThan(3 * 100 + 1);
   });
 
   it("keeps a batch that fails after its writes within the allowance, its attempt included, and rolls them back", async () => {
-    // As many quotes as the batch revokes: it revokes them all, then fails at the revocation's end.
     const revoked = Math.floor((PURGE_BATCH - 1) / 3);
     const t = await acceptedQuotes(revoked - 1, [0, null]);
     await sql(
@@ -1350,7 +1277,6 @@ describe("relayed revocations (ID-1’s exception)", () => {
     ["a proof covering another object", "tampered"],
   ])("drops %s, the quote kept though its stamp is gone", async (_name, kind) => {
     const { t, carol, dan, stamp, quote } = await relayWorld();
-    // Gone: handed on unproven, the relay would have the quote verified again and revoked.
     t.web.fail(stamp, 404);
     let body: Record<string, unknown>;
     if (kind === "forged") {
@@ -1379,7 +1305,6 @@ describe("relayed revocations (ID-1’s exception)", () => {
     t.web.fail(stamp, 404);
     const update = { ...deletion(carol, stamp), id: `${stamp}#updates/${nextId()}`, type: "Update" };
     const signed = await ldSigned(update, carol);
-    // `type` read as Update, and the signature, nested into the activity, adding its own type read as Delete.
     const nest = { Delete: "as:Update", signature: "@nest", RsaSignature2017: "as:Delete" };
     const relayed = { ...signed, "@context": [...(signed["@context"] as unknown[]), nest], type: "Delete" };
     expect(await t.post(dan, relayed)).toBe(202);
@@ -1389,15 +1314,12 @@ describe("relayed revocations (ID-1’s exception)", () => {
   it("drops an author proof on any other activity, and applies one on a status as the author's Delete", async () => {
     const { t, carol, dan, target, quote } = await relayWorld();
     const boost = await ldSigned({ ...deletion(carol, target.id), type: "Announce" }, carol);
-    // No relay of another type is applied: 202, logged, nothing changed.
     expect(await loggedRefusals(() => t.post(dan, boost))).toEqual({
       status: 202,
       refused: [[{ event: "kopje.inbox.refused", status: 202, reason: "relay-not-applied" }]],
     });
     expect(await statusRow(t.store, target.id)).toBeDefined();
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted" });
-    // carol's Delete of her public status, relayed with her proof: the status goes and the quote of it is detached, as
-    // by her own Delete (test/relayed-delete.test.ts).
     const statusDelete = await ldSigned(deletion(carol, target.id), carol);
     expect(await t.post(dan, statusDelete)).toBe(202);
     await settle(t.store);
@@ -1417,7 +1339,6 @@ describe("relayed revocations (ID-1’s exception)", () => {
 
   it("applies the author’s FEP-8b32 proof", async () => {
     const { t, bob, dan } = await relayWorld();
-    // erin, whose document carries an Ed25519 assertion method (Multikey), quoted by bob with a stamp.
     const rsa = (await crypto.subtle.generateKey(
       { ...RSA_ALGORITHM, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
       true,
@@ -1461,7 +1382,6 @@ describe("relayed revocations (ID-1’s exception)", () => {
       documentLoader: contexts,
     });
     const json = (await signed.toJsonLd({ format: "compact", contextLoader: contexts })) as Record<string, unknown>;
-    // Tampered, it is dropped, the quote kept though its stamp is gone; as signed, applied.
     t.web.fail(pair.stamp, 404);
     expect(await t.post(dan, { ...json, object: `${pair.stamp}0` })).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "accepted" });
@@ -1501,10 +1421,8 @@ describe("relayed revocations (ID-1’s exception)", () => {
       expect(await quoteOf(t, quote.id)).toMatchObject({ state: "revoked" });
       expect(await revocations(t)).toEqual([{ authorization: stamp, actor_uri: carol.uri }]);
       expect(await retractions(t, carol)).toEqual([{ target_uri: stamp }]);
-      // The job rounds included: carol's document once, the stamp never.
       expect(t.web.fetched.slice(from).filter((url) => url === carol.uri)).toHaveLength(1);
       expect(t.web.fetched.slice(from)).not.toContain(stamp);
-      // Another server holding the quoting status forwards it too: one more author fetch, no row added.
       const eve = await mastodonActor(t.web, "eve", { origin: THIRD, key: 7 });
       expect(await t.post(eve, body)).toBe(202);
       await settle(t.store);
@@ -1549,7 +1467,6 @@ describe("relayed revocations (ID-1’s exception)", () => {
     "drops a forwarded stamp Delete whose proof does not hold, the quote kept though its stamp is gone: %s",
     async (_name, build) => {
       const { t, carol, dan, stamp, quote, target } = await relayWorld();
-      // Gone: handed on unproven, the relay would have the quote verified again and revoked.
       t.web.fail(stamp, 404);
       const body = await build(carol, dan, { stamp, quote, target });
       const from = t.web.fetched.length;
@@ -1573,7 +1490,6 @@ describe("relayed revocations (ID-1’s exception)", () => {
       ...MASTODON_47_FORWARDED_CONTEXT.slice(0, -1),
       { ...(MASTODON_47_FORWARDED_CONTEXT.at(-1) as Json), interactingObject: { "@id": "as:object", "@type": "@id" } },
     ];
-    // Signed under that context, so that its signature verifies.
     const body = await mastodonSigned({ ...stampDelete(carol, { stamp, quote, target }), "@context": context }, carol);
     const from = t.web.fetched.length;
     expect(await loggedRefusals(() => t.post(dan, body))).toEqual({
@@ -1587,8 +1503,7 @@ describe("relayed revocations (ID-1’s exception)", () => {
     expect(t.web.fetched.slice(from)).not.toContain(stamp);
   });
 
-  // OPS-1: carol's stamp Delete as Mastodon 4.7.5 forwards it, her signature expiring at NOW + 1 h, spooled by dan at
-  // `at` and replayed at NOW + 3 h.
+  // OPS-1: carol's stamp Delete as Mastodon 4.7.5 forwards it, spooled and replayed after its signature expired.
   it("judges a forwarded stamp Delete's expires at its spool time", async () => {
     const replayed = async (at: number) => {
       const { t, carol, dan, stamp, quote, target } = await relayWorld();
@@ -1622,9 +1537,7 @@ describe("relayed revocations (ID-1’s exception)", () => {
   });
 });
 
-// The detached quote of a local status `uri` that is gone or withdrawn stays as it is under implicit and explicit Updates
-// (the latter at `minute`:01-:03) that name `uri` with Kopje's stamp, with another server's stamp, and in a legacy form
-// (VIS-28, R35).
+// VIS-28, R35.
 async function keepsDetached(t: Setup, bob: TestActor, carol: TestActor, quote: Note, uri: string, minute: string) {
   const detached = { quoted_uri: uri, quoted_status_id: null, state: "deleted", approval_uri: null, legacy: 0 };
   expect(await quoteOf(t, quote.id)).toMatchObject(detached);
@@ -1650,7 +1563,6 @@ describe("deleting a quoted or quoting status", () => {
     await followed(t, carol);
     expect(await t.post(carol, remove(carol, target.id))).toBe(202);
     expect(await quoteOf(t, quote.id)).toMatchObject({ quoted_status_id: null, state: "deleted", verify_after: null });
-    // bob deletes his quote: its row goes with it.
     expect(await t.post(bob, remove(bob, quote.id))).toBe(202);
     expect(await sql(t.store, "SELECT count(*) AS n FROM quotes")).toEqual([{ n: 0 }]);
   });
@@ -1660,8 +1572,6 @@ describe("deleting a quoted or quoting status", () => {
     const mine = await localStatus(t, { status: "quotable", visibility: "public" });
     const theirs = mastodonNote(bob);
     expect(await t.post(bob, create(bob, theirs))).toBe(202);
-    // bob's accepted quote of alice's status (as a QuoteRequest's acceptance writes it), and a pending one; and
-    // alice's status quoting bob's (as authoring writes it), accepted.
     const accepted = quoting(bob, mine.uri, null);
     const pending = quoting(bob, mine.uri, null);
     expect(await t.post(bob, create(bob, accepted))).toBe(202);
@@ -1685,7 +1595,6 @@ describe("deleting a quoted or quoting status", () => {
       headers: { authorization: `Bearer ${t.tokens.alice}` },
     });
     expect(deleted.status).toBe(200);
-    // Its own quote leaves its target's count at once; the quotes of it are detached by its job.
     expect(await quotesCount(t, theirs.id)).toBe(0);
     await settle(t.store);
     expect(await quoteOf(t, accepted.id)).toMatchObject({
@@ -1719,7 +1628,6 @@ describe("deleting a quoted or quoting status", () => {
     expect(deleted.status).toBe(200);
     await settle(t.store);
     await keepsDetached(t, bob, carol, quote, mine.uri, "2026-10-11T12:30");
-    // A Tombstone stays deleted, another quoted status starts over, and no quote removes it, as before.
     const tombstone = { ...quote, quote: { type: "Tombstone", id: mine.uri } };
     expect(await t.post(bob, update(bob, tombstone, "2026-10-11T12:31:00Z"))).toBe(202);
     expect(await quoteOf(t, quote.id)).toMatchObject({ quoted_uri: mine.uri, state: "deleted" });
@@ -1729,7 +1637,6 @@ describe("deleting a quoted or quoting status", () => {
     const { quote: _q, _misskey_quote: _m, quoteUri: _u, ...plain } = quote;
     expect(await t.post(bob, update(bob, plain as Note, "2026-10-11T12:33:00Z"))).toBe(202);
     expect(await quoteOf(t, quote.id)).toBeUndefined();
-    // A Tombstone of a local status that still exists, then a Note naming it: pending again, with its target.
     const gone = { ...plain, quote: { type: "Tombstone", id: other.uri } };
     expect(await t.post(bob, update(bob, gone, "2026-10-11T12:34:00Z"))).toBe(202);
     expect(await quoteOf(t, quote.id)).toMatchObject({ quoted_uri: other.uri, state: "deleted" });
@@ -1749,7 +1656,6 @@ describe("deleting a quoted or quoting status", () => {
     });
     expect(deleted.status).toBe(200);
     expect(await sql(t.store, "SELECT withdrawn FROM statuses WHERE id = ?", mine.id)).toEqual([{ withdrawn: 1 }]);
-    // A batch of the removal detached the quote; the status row is still there, withdrawn.
     await sql(
       t.store,
       `UPDATE quotes SET quoted_status_id = NULL, quoted_account_id = NULL, state = 'deleted', verify_after = NULL
@@ -1761,7 +1667,6 @@ describe("deleting a quoted or quoting status", () => {
 });
 
 describe("verifying quotes in stages: rounds, budgets, leases, generations and races", () => {
-  // A redirect chain of `hops` same-origin hops ending at `document`, served at `uri`.
   function redirected(web: RemoteWeb, uri: string, document: unknown, hops: number) {
     for (let i = 0; i < hops; i++) {
       web.redirect(i === 0 ? uri : `${uri}/r${i}`, `${uri}/r${i + 1}`);
@@ -1774,7 +1679,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const mallory = await mastodonActor(t.web, "mallory", { origin: OTHER, key: 5 });
     await followed(t, mallory);
     const pair = quotedPair(t, bob, carol);
-    // Before the legitimate quote: mallory self-quotes naming carol's stamp URI, then deletes that URI.
     const own = mastodonNote(mallory);
     expect(await t.post(mallory, create(mallory, own))).toBe(202);
     const poison = quoting(mallory, own.id, pair.stamp);
@@ -1783,8 +1687,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(await quoteOf(t, poison.id)).toMatchObject({ state: "revoked" });
     expect(await t.post(bob, create(bob, pair.quote))).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "accepted" });
-    // After it: poisoned again (a second self-quote), then checked again through an unproven relay of carol's
-    // Delete, while carol's stamp still holds: still accepted.
     const again = quoting(mallory, own.id, pair.stamp);
     expect(await t.post(mallory, create(mallory, again))).toBe(202);
     expect(await t.post(mallory, remove(mallory, pair.stamp))).toBe(202);
@@ -1804,7 +1706,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
   it("makes progress across rounds when the stages need more than a budget, and starves no other quote", async () => {
     const { t, bob } = await world();
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 7 });
-    // erin's status and her actor document each behind five redirects (six fetches each), her stamp behind two.
     const target = mastodonNote(erin);
     redirected(t.web, target.id, { "@context": AS, ...target }, 5);
     redirected(t.web, erin.uri, erin.document, 5);
@@ -1824,13 +1725,11 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       2,
     );
     expect(await t.postOnly(bob, create(bob, heavy))).toBe(202);
-    // A healthy self-quote of bob's, due too, behind the heavy one.
     const own = mastodonNote(bob);
     const healthy = quoting(bob, own.id, null);
     t.web.serve(own.id, { "@context": AS, ...own });
     expect(await t.postOnly(bob, create(bob, healthy))).toBe(202);
     const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW };
-    // One round, each stage with a whole budget: the heavy quote (due first) is accepted, and the healthy one beside it.
     await verifyQuotes(t.env, deps);
     expect(await quoteOf(t, heavy.id)).toMatchObject({ state: "accepted", verify_after: null, attempts: 0 });
     expect(await quoteOf(t, healthy.id)).toMatchObject({ state: "accepted" });
@@ -1853,14 +1752,11 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ attempts: 0, verify_after: NOW });
     let at = NOW;
     const round = () => verifyQuotes(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => at });
-    // A round that only fails asks for no other: the backoff says when the work is due again.
     t.web.fetched.length = 0;
     expect(await round()).toBe(false);
-    // The stage's fetches: each hop twice, until the budget refuses the ninth.
     expect(t.web.fetched.filter((url) => hops.includes(url))).toEqual(
       hops.flatMap((hop) => [hop, hop]).slice(0, REQUEST_MAX_FETCHES),
     );
-    // The same load within one budget, signed as a stage's: refused by the budget itself.
     const fetchedBefore = t.web.fetched.length;
     const l = (await remoteLoaders(t.web))();
     await expect(l.document(erin.uri)).rejects.toBeInstanceOf(BudgetExceededError);
@@ -1882,7 +1778,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 7 });
     const pair = quotedPair(t, bob, erin);
     t.web.fail(erin.uri, 503);
-    // The round after the inbox request is the first try; five retries follow.
     expect(await t.post(bob, create(bob, pair.quote))).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "pending", attempts: 1 });
     let at = NOW;
@@ -1929,7 +1824,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     await followed(t, carol);
     const target = mastodonNote(carol);
     const carolId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", carol.uri))[0]!.id;
-    // 101 self-quotes of carol's that arrived before the status they quote, their work done for now.
     const count = MAX_LINKED_QUOTES + 1;
     await sql(
       t.store,
@@ -1949,7 +1843,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     t.web.serve(target.id, { "@context": AS, ...target });
     expect(await t.post(carol, create(carol, target))).toBe(202);
     expect(await sql(t.store, "SELECT count(*) AS n FROM quotes WHERE quoted_status_id IS NULL")).toEqual([{ n: 1 }]);
-    // The last one's work comes due (its status arriving again, say).
     await sql(t.store, "UPDATE quotes SET verify_after = ? WHERE quoted_status_id IS NULL", NOW);
     await rounds(t, NOW);
     expect(await sql(t.store, "SELECT state, count(*) AS n FROM quotes GROUP BY state")).toEqual([
@@ -1961,14 +1854,12 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
   it("stores an embedded quoted Note of the sender’s own, and only that", async () => {
     const { t, bob, carol } = await world();
     const followers = `${bob.uri}/followers`;
-    // bob's followers-only status, served to nobody, embedded in his quote of it.
     const own = mastodonNote(bob, { to: [followers], cc: [] });
     const quote = quoting(bob, own.id, null, { quote: own, to: [followers], cc: [] });
     expect(await t.post(bob, create(bob, quote))).toBe(202);
     expect(await statusRow(t.store, own.id)).toMatchObject({ visibility: "private" });
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted" });
     expect(t.web.fetched).not.toContain(own.id);
-    // carol's Note embedded in bob's quote is not bob's to vouch for: it is fetched (gone here), never stored.
     const hers = mastodonNote(carol);
     const foreign = quoting(bob, hers.id, null, { quote: hers });
     expect(await t.post(bob, create(bob, foreign))).toBe(202);
@@ -1981,12 +1872,10 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { t, bob } = await world();
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 7 });
     const pair = quotedPair(t, bob, erin);
-    // The status is public when first fetched; its author cannot be fetched yet.
     t.web.fail(erin.uri, 503);
     expect(await t.post(bob, create(bob, pair.quote))).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "pending", attempts: 1 });
     expect(await sql(t.store, "SELECT need_author FROM quotes")).toEqual([{ need_author: erin.uri }]);
-    // Before the next round its server makes it followers-only (and keeps the stamp).
     t.web.serve(erin.uri, erin.document);
     t.web.serve(pair.target.id, { "@context": AS, ...pair.target, to: [`${erin.uri}/followers`], cc: [] });
     await rounds(t, NOW + QUOTE_BACKOFF_MS[0]!);
@@ -1999,7 +1888,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { t, bob, carol } = await world();
     const bad = quotedPair(t, bob, carol);
     const good = quotedPair(t, bob, carol);
-    // Both stored with their work due, without inline verification (as a Worker that died would leave them).
     for (const quote of [bad.quote, good.quote]) {
       await t.store.receiveActivity(BUILD, {
         now: NOW,
@@ -2011,7 +1899,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       });
     }
     const badId = (await statusRow(t.store, bad.quote.id))!.id;
-    // A Store that cannot apply the bad quote's stage (as a document past the row size limit would make it).
     const stub = t.store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
     const failing = new Proxy(t.store, {
       get(_target, key: string) {
@@ -2040,12 +1927,10 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
   it("takes an embedded target an Update brings for a quote it does not change", async () => {
     const { t, bob } = await world();
     const followers = `${bob.uri}/followers`;
-    // A self-quote naming bob's followers-only status by URI: unfetchable, so pending.
     const own = mastodonNote(bob, { to: [followers], cc: [] });
     const quote = quoting(bob, own.id, null, { to: [followers], cc: [] });
     expect(await t.post(bob, create(bob, quote))).toBe(202);
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "pending", verify_after: null });
-    // A newer Update embeds it, the quote otherwise unchanged.
     expect(await t.post(bob, update(bob, { ...quote, quote: own }, "2026-10-11T12:30:00Z"))).toBe(202);
     expect(await statusRow(t.store, own.id)).toMatchObject({ visibility: "private" });
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted" });
@@ -2055,8 +1940,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { t, bob } = await world();
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 7 });
     const pair = quotedPair(t, bob, erin);
-    // Stored without inline verification; the round runs every stage. Right after the first fetch of the status, its
-    // server makes it followers-only.
     await t.store.receiveActivity(BUILD, {
       now: NOW,
       origin: LOCAL,
@@ -2082,7 +1965,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "pending" });
   });
 
-  // The quote stored with its work due and no inline verification, and the Store's calls a verifier makes.
   async function stored(t: Setup, quote: Note) {
     await t.store.receiveActivity(BUILD, {
       now: NOW,
@@ -2115,7 +1997,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 7 });
     const pair = quotedPair(t, bob, erin);
     const { work, complete, fetching } = await atAuthorStage(t, pair, erin);
-    // While that verifier fetches erin, another request stores her: the stage is now the quoted status again.
     await sql(
       t.store,
       `INSERT INTO accounts (id, uri, username, domain, fetched_at)
@@ -2124,7 +2005,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       new Date(NOW).toISOString(),
     );
     expect(await work()).toMatchObject({ stage: "quoted", generation: fetching.generation });
-    // Its late 404 for erin is an outcome of a stage the work left: discarded, the work due.
     await complete(fetching, { author: { kind: "gone" } });
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "pending", verify_after: NOW, attempts: 0 });
     await rounds(t, NOW);
@@ -2136,10 +2016,8 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const pair = quotedPair(t, bob, carol);
     expect(await t.post(bob, create(bob, pair.quote))).toBe(202);
     const id = (await statusRow(t.store, pair.quote.id))!.id;
-    // A verifier reads the accepted quote's stamp stage (an earlier check), and its fetch is still on its way.
     const old = (await t.store.quoteWork(BUILD, { statusId: id, now: NOW }))!;
     expect(old.stage).toBe("stamp");
-    // An unproven relay of carol's Delete renews the check; the stamp is gone now.
     await t.store.receiveActivity(BUILD, {
       now: NOW,
       origin: LOCAL,
@@ -2149,7 +2027,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       activity: { type: "RelayedDelete", id: `${carol.uri}#delete-${nextId()}`, object: pair.stamp, proven: false },
     });
     t.web.fail(pair.stamp, 404);
-    // The older fetch's valid stamp arrives first: discarded, so the renewed check still runs.
     const stamp = { context: true, types: ["QuoteAuthorization"], id: pair.stamp, attributedTo: carol.uri };
     await t.store.completeQuote(BUILD, {
       statusId: id,
@@ -2179,10 +2056,8 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     await complete(await work(), {
       quoted: { kind: "ok", value: parseRemoteStatus({ "@context": AS, ...pair.target })! },
     });
-    // A verifier fetches the stamp; the fetch will fail.
     const fetching = await work();
     expect(fetching.stage).toBe("stamp");
-    // Meanwhile the quote's status arrives again as a root (the Store's part alone): the live work is left as it is.
     await t.store.receiveActivity(BUILD, {
       now: NOW,
       origin: LOCAL,
@@ -2192,7 +2067,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       activity: { type: "Create", id: `${pair.quote.id}/activity`, object: parseRemoteStatus(pair.quote)! },
     });
     expect((await work()).generation).toBe(fetching.generation);
-    // The fetch's failure applies to the work it belongs to.
     await complete(fetching, { stamp: { kind: "transient" } });
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({
       state: "pending",
@@ -2201,7 +2075,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     });
   });
 
-  // A pending quote's work as a root arrival may change it (promoteQuote).
   type Live = {
     state: string;
     verify_after: number | null;
@@ -2221,7 +2094,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
         uri,
       )
     )[0]!;
-  // `quote`'s same-version Update (handle_implicit_update!), the n-th: it keeps the quote and promotes it.
   const sameVersion = (bob: TestActor, quote: Note, n: number) => ({
     ...update(bob, quote, quote.published as string),
     id: `${quote.id}#same-${n}`,
@@ -2236,7 +2108,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     await gate.reached;
     const claimed = await liveOf(t, pair.quote.id);
     expect(claimed).toMatchObject({ state: "pending", attempts: 0, verify_after: NOW + QUOTE_LEASE_MS });
-    // Twenty Updates while the round fetches the stamp: the claim, its generation and its lease stay.
     for (let n = 0; n < 20; n++) {
       expect(await t.postOnly(bob, sameVersion(bob, pair.quote, n))).toBe(202);
       expect(await liveOf(t, pair.quote.id)).toEqual({ ...claimed, hops: QUOTE_HOPS });
@@ -2257,7 +2128,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(backingOff).toMatchObject({ state: "pending", attempts: 1, verify_after: NOW + QUOTE_BACKOFF_MS[0]! });
     t.web.served.set(pair.stamp, served);
     t.web.fetched.length = 0;
-    // The Update's own rounds find nothing due: the retry answers it.
     expect(await t.post(bob, sameVersion(bob, pair.quote, 0))).toBe(202);
     expect(await liveOf(t, pair.quote.id)).toEqual(backingOff);
     expect(t.web.fetched).not.toContain(pair.stamp);
@@ -2275,7 +2145,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       at += delay;
       await rounds(t, at);
     }
-    // Given up after its last attempt: idle, with its attempts and the author fetch of its first round spent.
     const idle = await liveOf(t, pair.quote.id);
     expect(idle).toMatchObject({
       state: "pending",
@@ -2289,8 +2158,7 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(renewed.generation).not.toBe(idle.generation);
   });
 
-  // An accepted quote's verification renewed by Updates (reverifyQuote): one work answers every Update that keeps the
-  // quote while it is due, leased or backing off (docs/threat-model.md RES-6).
+  // RES-6.
   it("adds no stamp fetch for Updates that reach an accepted quote's live verification", async () => {
     const { t, bob, carol } = await world();
     const pair = quotedPair(t, bob, carol);
@@ -2304,7 +2172,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
           pair.quote.id,
         )
       )[0]!.recheck;
-    // Twenty before the round: one due work, one fetch.
     t.web.fetched.length = 0;
     for (let n = 0; n < 20; n++) {
       expect(await t.postOnly(bob, sameVersion(bob, pair.quote, n))).toBe(202);
@@ -2312,7 +2179,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(await liveOf(t, pair.quote.id)).toMatchObject({ state: "accepted", verify_after: NOW, attempts: 0 });
     await rounds(t, NOW);
     expect(fetches()).toBe(1);
-    // Twenty while the round waits on the stamp: its claim kept, no recheck, its outcome applied.
     t.web.fetched.length = 0;
     expect(await t.postOnly(bob, sameVersion(bob, pair.quote, 20))).toBe(202);
     const gate = t.web.hold(pair.stamp);
@@ -2329,7 +2195,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     await round;
     expect(await liveOf(t, pair.quote.id)).toMatchObject({ state: "accepted", verify_after: null });
     expect(fetches()).toBe(1);
-    // Twenty while it backs off: its due time and attempts kept, one fetch at the retry.
     const served = t.web.served.get(pair.stamp)!;
     t.web.fail(pair.stamp, 503);
     t.web.fetched.length = 0;
@@ -2347,8 +2212,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(fetches()).toBe(2);
   });
 
-  // The quote's fetch_as changes while its first fetch is in flight: a refusal under the instance actor is no answer of
-  // the work's current signer.
   it("retries a fetch refused under a signer the quote no longer names, with the current one", async () => {
     const { t } = await world();
     const erin = await mastodonActor(t.web, "erin", { key: 7 });
@@ -2358,7 +2221,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     t.web.signedOnly.set(own.id, `${ALICE_URI}#main-key`);
     const quote = quoting(erin, own.id, null);
     t.web.serve(quote.id, { "@context": AS, ...quote });
-    // Stored by a search while no local account follows erin: the instance actor fetches for it.
     const found = await t.api<{ statuses: { uri: string }[] }>(
       `/api/v2/search?q=${encodeURIComponent(quote.id)}&resolve=true&type=statuses`,
     );
@@ -2368,7 +2230,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const round = verifyQuotes(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW });
     await gate.reached;
     const claimed = await liveOf(t, quote.id);
-    // alice follows erin, and the Create reaches her inbox: the work now names alice, its claim kept.
     await followed(t, erin);
     expect(await t.postOnly(erin, create(erin, quote), { path: "/ap/users/alice/inbox" })).toBe(202);
     expect(await liveOf(t, quote.id)).toEqual({ ...claimed, fetch_as: ALICE });
@@ -2446,7 +2307,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const erin = await mastodonActor(t.web, "erin", { key: 7 });
     const pair = quotedPair(t, erin, carol);
     t.web.serve(pair.quote.id, { "@context": AS, ...pair.quote });
-    // Stored by a search while no local account follows erin: the instance actor fetches for it.
     const found = await t.api<{ statuses: { uri: string }[] }>(
       `/api/v2/search?q=${encodeURIComponent(pair.quote.id)}&resolve=true&type=statuses`,
     );
@@ -2474,7 +2334,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const pair = quotedPair(t, bob, erin);
     const { id, work } = await stored(t, pair.quote);
     const read = await work();
-    // An Update replaces the quote before the charge.
     const other = mastodonNote(erin);
     expect(
       await t.post(
@@ -2504,7 +2363,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const own = mastodonNote(bob, { to: [followers], cc: [] });
     t.web.serve(own.id, { "@context": AS, ...own });
     const quote = quoting(bob, own.id, null, { to: [followers], cc: [] });
-    // Stored for alice's personal inbox, so alice's key signs its fetches; no inline verification.
     await t.store.receiveActivity(BUILD, {
       now: NOW,
       origin: LOCAL,
@@ -2515,7 +2373,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       activity: { type: "Create", id: `${quote.id}/activity`, object: parseRemoteStatus(quote)! },
     });
     expect(await quoteOf(t, quote.id)).toMatchObject({ fetch_as: ALICE, attempts: 0 });
-    // The Store refuses the signing key's read (maintenance) but would take the outcome.
     const stub = t.store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
     const refusing = new Proxy(t.store, {
       get(_target, key: string) {
@@ -2546,7 +2403,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       )
     )[0]!;
 
-  // An accepted quote, and an unproven relay of carol's Delete of its stamp through the inbox (dan relays it).
   async function relayed() {
     const w = await world();
     const pair = quotedPair(w.t, w.bob, w.carol);
@@ -2566,7 +2422,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     return { ...w, ...pair, replay };
   }
 
-  // A round whose every fetch of the stamp first runs `during` (the work leased), then answers as the web does.
   function roundWith(t: Setup, stamp: string, during: () => Promise<void>, now = NOW) {
     const loader = {
       ...t.web.loader,
@@ -2583,15 +2438,11 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
 
   it("coalesces replayed unproven Deletes: a 404 revokes, whatever is replayed during each fetch", async () => {
     const { t, quote, stamp, replay } = await relayed();
-    // The first relay renews the idle check.
     await replay();
     const due = await workOf(t, quote.id);
     expect(due).toMatchObject({ verify_after: NOW, attempts: 0, recheck: 0 });
-    // Replays while it is due change nothing.
     await replay();
     expect(await workOf(t, quote.id)).toEqual(due);
-    // Each round's fetch is preceded by a replay, which leaves the lease, generation and due time as they were and only
-    // marks the recheck. The first round's fetch fails in a way that may pass; the second finds the stamp gone.
     let leased: Work | undefined;
     const during = async () => {
       const before = await workOf(t, quote.id);
@@ -2604,14 +2455,12 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     };
     t.web.fail(stamp, 503);
     await roundWith(t, stamp, during)();
-    // The claim drew a new generation; the replay during the fetch kept it.
     expect(leased?.generation).not.toBe(due.generation);
     expect(await quoteOf(t, quote.id)).toMatchObject({
       state: "accepted",
       attempts: 1,
       verify_after: NOW + QUOTE_BACKOFF_MS[0]!,
     });
-    // Backing off, a replay changes nothing either.
     const backingOff = await workOf(t, quote.id);
     await replay();
     expect(await workOf(t, quote.id)).toEqual(backingOff);
@@ -2632,7 +2481,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
         expect(await workOf(t, quote.id)).toEqual({ ...before, recheck: 1 });
       }
     });
-    // The round's fetch finds the stamp valid; the Delete that raced it asks for one more check, due at once.
     expect(await round()).toBe(true);
     expect(raced).toBe(true);
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted", verify_after: NOW, attempts: 0 });
@@ -2641,7 +2489,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted", verify_after: null });
   });
 
-  // A pending quote of carol's (known) status, stored with its work due and no round run yet.
   async function pendingQuote() {
     const w = await world();
     await followed(w.t, w.carol);
@@ -2659,8 +2506,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { t, quote, stamp } = await pendingQuote();
     let checked = false;
     await roundWith(t, stamp, async () => {
-      // The round's first stage stored the quoted status, which linked this quote: the lease still holds, and no other
-      // round can claim the work.
       expect(await quoteOf(t, quote.id)).toMatchObject({ quoted_status_id: expect.any(String) });
       const work = await workOf(t, quote.id);
       expect(work.lease_until).not.toBeNull();
@@ -2678,8 +2523,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const claimedAgain = deferred();
     const firstDone = deferred();
     let second: Promise<boolean> | undefined;
-    // The second round claims the work once the first's lease has expired, and its fetch finds the stamp gone, but only
-    // after the first round, whose fetch found it valid, has finished.
     const secondRound = roundWith(
       t,
       stamp,
@@ -2694,12 +2537,10 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       const before = await workOf(t, quote.id);
       second = secondRound();
       await claimedAgain.promise;
-      // Claimed again: a new generation and a new lease.
       const after = await workOf(t, quote.id);
       expect(after.generation).not.toBe(before.generation);
       expect(after.lease_until).toBe(later + QUOTE_LEASE_MS);
     })();
-    // The first round's valid stamp was for a generation that is gone: nothing changed.
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "pending", verify_after: later + QUOTE_LEASE_MS });
     firstDone.resolve();
     await second;
@@ -2724,10 +2565,8 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
         object: stamp,
       };
       expect(await t.postOnly(dan, relay)).toBe(202);
-      // Leased: the generation, lease and due time are kept; only the recheck is marked.
       expect(await workOf(t, quote.id)).toEqual({ ...before, recheck: 1 });
     });
-    // The fetch found the stamp valid: accepted, and checked once more at once.
     expect(await round()).toBe(true);
     expect(raced).toBe(true);
     expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted", verify_after: NOW });
@@ -2750,7 +2589,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     for (const quote of quotes) {
       expect(await t.postOnly(bob, create(bob, quote))).toBe(202);
     }
-    // One round claims both; the first stores the target, and the second, held by the same round, is not stranded.
     await verifyQuotes(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW });
     for (const quote of quotes) {
       expect(await quoteOf(t, quote.id)).toMatchObject({ state: "accepted", verify_after: null });
@@ -2764,7 +2602,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const carolId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", carol.uri))[0]!.id;
     const bobId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", bob.uri))[0]!.id;
     const pair = quotedPair(t, bob, carol);
-    // Before the quote arrives, 150 idle pending quotes of another of carol's statuses name the same stamp.
     await sql(
       t.store,
       `INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -2804,7 +2641,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     })();
     expect(marked).toBe(true);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "accepted", verify_after: NOW });
-    // The idle ones are left as they were.
     expect(
       await sql(
         t.store,
@@ -2831,7 +2667,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const dan = await mastodonActor(t.web, "dan", { origin: RELAY, key: 6 });
     let marked = false;
     await roundWith(t, second.stamp, async () => {
-      // The first quote stored the target; this one is held by the round, its target not linked yet.
       expect(
         await sql(
           t.store,
@@ -2850,7 +2685,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       marked = (await workOf(t, second.quote.id)).recheck === 1;
     })();
     expect(marked).toBe(true);
-    // The valid stamp accepted it, and the raced Delete has it checked once more.
     expect(await quoteOf(t, second.quote.id)).toMatchObject({ state: "accepted", verify_after: NOW });
   });
 
@@ -2858,7 +2692,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { t, bob, carol } = await world();
     await followed(t, carol);
     const pair = quotedPair(t, bob, carol);
-    // carol's self-quote names the stamp too (accepted without it), and arrives first.
     const own = mastodonNote(carol);
     expect(await t.post(carol, create(carol, own))).toBe(202);
     const self = quoting(carol, own.id, pair.stamp);
@@ -2866,7 +2699,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(await quoteOf(t, self.id)).toMatchObject({ state: "accepted", verify_after: null });
     expect(await t.post(bob, create(bob, pair.quote))).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "accepted", verify_after: null });
-    // An unproven relay of carol's Delete renews the check of bob's quote, the one the stamp accepted.
     const dan = await mastodonActor(t.web, "dan", { origin: RELAY, key: 6 });
     const relay = {
       "@context": AS,
@@ -2880,8 +2712,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(await quoteOf(t, self.id)).toMatchObject({ verify_after: null });
   });
 
-  // erin, a quoted author on another server stored by an accepted quote of hers, aged a day; her document served again
-  // with a new avatar.
   async function staleQuoted(t: Setup, bob: TestActor) {
     const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 7 });
     const first = quotedPair(t, bob, erin);
@@ -2911,8 +2741,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
       )
     )[0]!;
 
-  // The quote of `pair` stored with its work due (stored), its quoted stage completed with the target: the work is at
-  // the author stage for `author`, read by `fetching`.
   async function atAuthorStage(t: Setup, pair: ReturnType<typeof quotedPair>, author: TestActor) {
     const { work, complete } = await stored(t, pair.quote);
     await complete(await work(), {
@@ -2923,14 +2751,12 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     return { work, complete, fetching };
   }
 
-  // One job round whose quoteWork reads are recorded as stage:fetch.
   async function recordedRound(t: Setup, now = NOW): Promise<string[]> {
     const { stages, round } = recording(t, now);
     await round;
     return stages;
   }
 
-  // One job round started (not awaited), its quoteWork reads recorded as stage:fetch; round: whether more is due.
   function recording(t: Setup, now = NOW): { stages: string[]; round: Promise<boolean> } {
     const stages: string[] = [];
     const store = t.store;
@@ -2943,7 +2769,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
             return work;
           };
         }
-        // The stub's RPC methods are called on the stub itself.
         return (...args: unknown[]) =>
           (target as unknown as Record<PropertyKey, (...args: unknown[]) => unknown>)[property]!(...args);
       },
@@ -2991,7 +2816,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     },
   );
 
-  // A 410 at the author's URI deletes the author (test/inbox-gone.test.ts).
   it.each([404])(
     "a stale quoted author’s refresh answering %i leaves the quote pending, its work done, and stamps nothing",
     async (status) => {
@@ -3014,7 +2838,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const profile = await erinRow(t, erin.uri);
     const pair = quotedPair(t, bob, erin);
     const { work, complete, fetching } = await atAuthorStage(t, pair, erin);
-    // A round claims the work meanwhile: a new generation.
     await t.store.claimQuotes(BUILD, { now: NOW, limit: QUOTE_ROUND });
     expect((await work()).generation).not.toBe(fetching.generation);
     await complete(fetching, { author: { kind: "transient" } });
@@ -3035,13 +2858,11 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { erin, avatar } = await staleQuoted(t, bob);
     const pair = quotedPair(t, bob, erin);
     const { work, complete, fetching } = await atAuthorStage(t, pair, erin);
-    // While that verifier fetches erin, a boost of another note of hers refreshes her.
     const other = mastodonNote(erin);
     t.web.serve(other.id, { "@context": AS, ...other });
     expect(await t.postOnly(bob, announce(bob, other.id))).toBe(202);
     expect(await erinRow(t, erin.uri)).toEqual({ avatar_url: avatar, fetched_at: new Date(NOW).toISOString() });
     expect(await work()).toMatchObject({ stage: "quoted", generation: fetching.generation });
-    // The late outcome belongs to a stage the work left: discarded, the work due, nothing charged.
     await complete(fetching, { author: { kind: "gone" } });
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ state: "pending", verify_after: NOW, attempts: 0 });
     await rounds(t, NOW);
@@ -3056,7 +2877,6 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const profile = await erinRow(t, erin.uri);
     const pair = quotedPair(t, bob, erin);
     const { complete, fetching } = await atAuthorStage(t, pair, erin);
-    // A boost's refetch of erin fails meanwhile and stamps her.
     t.web.fail(erin.uri, 500);
     const other = mastodonNote(erin);
     t.web.serve(other.id, { "@context": AS, ...other });
@@ -3074,18 +2894,15 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { erin, avatar } = await staleQuoted(t, bob);
     const pair = quotedPair(t, bob, erin);
     await stored(t, pair.quote);
-    // The round reaches its fetch of erin and waits there.
     const gate = t.web.hold(erin.uri);
     const { stages, round } = recording(t);
     await gate.reached;
     expect(stages).toEqual([`quoted:${pair.target.id}`, `author:${erin.uri}`]);
-    // Meanwhile a boost of another note of hers refreshes her.
     const other = mastodonNote(erin);
     t.web.serve(other.id, { "@context": AS, ...other });
     expect(await t.postOnly(bob, announce(bob, other.id))).toBe(202);
     gate.release();
     expect(await round).toBe(false);
-    // The late author outcome moved the work on within the round's stages.
     expect(stages).toEqual([
       `quoted:${pair.target.id}`,
       `author:${erin.uri}`,
@@ -3102,13 +2919,11 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     const { erin } = await staleQuoted(t, bob);
     const pair = quotedPair(t, bob, erin);
     await stored(t, pair.quote);
-    // The round's refetch of erin answers her document as it was before the Move (no movedTo), and is held.
     const gate = t.web.hold(erin.uri, { snapshot: true });
     const { stages, round } = recording(t);
     try {
       await gate.reached;
       expect(stages).toEqual([`quoted:${pair.target.id}`, `author:${erin.uri}`]);
-      // Her Move, signed with her fresh stored key, stores no document of her.
       const frank = await mastodonActor(t.web, "frank", {
         origin: OTHER,
         key: 8,
@@ -3137,12 +2952,9 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
           document_revision: expect.any(Number),
         },
       ]);
-      // Her next fetch fails in a way that may pass, so a refetch after the Move stores no document either.
       t.web.fail(erin.uri, 500);
       gate.release();
       await round;
-      // The superseded document stored nothing: the move stands. The work moved on to the author stage again (the row
-      // is still stale), whose failure only stamped fetched_at.
       expect(stages.slice(0, 3)).toEqual([`quoted:${pair.target.id}`, `author:${erin.uri}`, `author:${erin.uri}`]);
       expect(
         await sql(
@@ -3174,14 +2986,11 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
   });
 
   it("leases a claim for longer than a round can run", () => {
-    // A round: QUOTE_ROUND quotes of QUOTE_STAGES stages, each stage's fetches ending by its budget's deadline.
     expect(QUOTE_LEASE_MS).toBeGreaterThanOrEqual(2 * QUOTE_ROUND * QUOTE_STAGES * REQUEST_DEADLINE_MS);
   });
 });
 
 describe("the quoted status of a quote being verified (RES-7)", () => {
-  // completeQuote reads the target by its key, its withdrawal with it, whatever the statistics: the store grows by
-  // 50,000 statuses after ANALYZE, and the rows read stay those of the store as it was.
   it("reads it by its key past statuses grown after ANALYZE", async () => {
     const { t, bob, carol } = await world();
     const pair = quotedPair(t, bob, carol);
@@ -3218,8 +3027,6 @@ describe("the quoted status of a quote being verified (RES-7)", () => {
 });
 
 describe("the holder of a stamp (stampHolder, RES-6)", () => {
-  // carol's stamp accepted bob's quote; `ahead` self-quotes of carol's naming the same stamp (accepted without it, as
-  // only a flood of carol's own or an import makes them) stand before it in quotes_approval's order (lower rowids).
   async function flooded() {
     const { t, bob, carol } = await world();
     await followed(t, carol);
@@ -3267,8 +3074,6 @@ describe("the holder of a stamp (stampHolder, RES-6)", () => {
 
   it("reads at most STAMP_HOLDER_CANDIDATES quotes naming the stamp, past statistics taken before they grew", async () => {
     const { t, holderId, flood, read } = await flooded();
-    // Statistics taken with three self-quotes ahead; then the candidates at their cap (STAMP_HOLDER_CANDIDATES ahead of
-    // the holder), and 2,000 ahead, each passing the seek and failing the author filter.
     await flood(3);
     await sql(t.store, "ANALYZE");
     const before = { atCap: await read() };
@@ -3276,11 +3081,9 @@ describe("the holder of a stamp (stampHolder, RES-6)", () => {
     const atCap = await read();
     await flood(2000);
     const after = { atCap, grown: await read() };
-    // Within the cap, the holder is found past the self-quotes; at the cap or past it, it is not.
     expect(before.atCap.output).toBe(holderId);
     expect(after.atCap.output).toBeNull();
     expect(after.grown.output).toBeNull();
-    // The rows read stay those of a full cap: the seek's candidates and one status key each.
     expect(after.grown.rows).toBe(after.atCap.rows);
     expect(after.grown.rows).toBe(2 * STAMP_HOLDER_CANDIDATES);
   }, 60_000);

@@ -11,14 +11,9 @@ import { NOW } from "./app-helpers";
 import { attr, type Document, type Element, one, parseHtml, query, text } from "./web-dom";
 import { olderOf } from "./web-helpers";
 
-// The page reads of the feed pages (the profile tabs, the hashtag page) in tests: walking their older pages, their
-// frames and pins; and walking a paged list's HTML both ways (the feeds, the follow lists).
-
-// What a walk reads of a page: its stub, its statuses and its paging facts.
 type ListPage = { stub: { id: string } | null; statuses: readonly { id: string }[]; paging: Paging };
 
-// A feed page read walked by its older cursor from the first page to the last: the ids each page showed or
-// stubbed, in order, and what each page held. Every page moves on: its continuation is the last item it consumed.
+// Every page moves on: its continuation is the last item it consumed.
 export async function walkProfile<P extends ListPage>(read: (maxId: string | null) => Promise<P>, requests = 100) {
   const seen: string[] = [];
   const pages: { shown: number; stub: boolean }[] = [];
@@ -39,7 +34,6 @@ export async function walkProfile<P extends ListPage>(read: (maxId: string | nul
   return { seen, pages };
 }
 
-// Pins `ids` for `account` in that order, a second apart up to NOW, so the last is the newest pin.
 export async function pinStatuses(store: StoreStub, account: string, ids: readonly string[]): Promise<void> {
   for (const [i, id] of ids.entries()) {
     await sql(
@@ -52,8 +46,6 @@ export async function pinStatuses(store: StoreStub, account: string, ids: readon
   }
 }
 
-// The frame a profile answer reserves, stated apart from the read's own: its shape with no pins or posts,
-// the longest stub, both paging ends at 19 digits, and the site facts.
 export function profileFrameBytes(site: Site): number {
   return jsonBytes({
     status: "ok",
@@ -67,8 +59,6 @@ export function profileFrameBytes(site: Site): number {
   });
 }
 
-// The frame a hashtag answer reserves, stated apart from the read's own: its shape with the name, no posts, the
-// longest stub, both paging ends at 19 digits, and the site facts.
 export function tagFrameBytes(tag: string, site: Site): number {
   return jsonBytes({
     status: "ok",
@@ -81,7 +71,6 @@ export function tagFrameBytes(tag: string, site: Site): number {
   });
 }
 
-// A walk's page reader through the route: each page answers 200.
 export function viaRoute(h: { request: (path: string) => Promise<Response> }) {
   return async (url: string) => {
     const response = await h.request(url);
@@ -90,7 +79,6 @@ export function viaRoute(h: { request: (path: string) => Promise<Response> }) {
   };
 }
 
-// The links a page's pager offers, by their names (their full labels): null for one it does not offer.
 export function pagerLinks(main: Element, texts: { newer: string; older: string }) {
   const pager = query(main, "nav", "pager")[0];
   const link = (name: string) =>
@@ -102,14 +90,12 @@ export function pagerLinks(main: Element, texts: { newer: string; older: string 
   return { newer: link(texts.newer), older: link(texts.older) };
 }
 
-// The link a card names: its date link, or a stub's.
 export function cardLink(article: Element): string {
   const link = query(query(article, "p", "meta")[0] ?? article, "a")[0];
   expect(link, "a card links its post").toBeDefined();
   return attr(link!, "href") ?? "";
 }
 
-// Every cursor a page names (its pager's and any other link's).
 export function cursorsOf(main: Element): string[] {
   return query(main, "a").flatMap((a) => {
     const params = new URL(attr(a, "href") ?? "", "https://kopje.test").searchParams;
@@ -117,14 +103,12 @@ export function cursorsOf(main: Element): string[] {
   });
 }
 
-// The URL's cursor, as the route reads it.
 export function cursorOf(url: string) {
   const params = new URL(url, "https://kopje.test").searchParams;
   return pageCursor(params.get("max_id"), params.get("min_id"));
 }
 
-// Whether every cursor of the page at `url` is one of `candidates` or a boundary one step from the page's own cursor
-// (src/web/view/pager.ts): never another id.
+// Every cursor is a candidate or a boundary one step from the page's own cursor (src/web/view/pager.ts).
 export function expectCursors(url: string, cursors: readonly string[], candidates: ReadonlySet<string>) {
   const own = cursorOf(url);
   const x = own === null ? null : BigInt("maxId" in own ? own.maxId : own.minId);
@@ -134,8 +118,6 @@ export function expectCursors(url: string, cursors: readonly string[], candidate
   }
 }
 
-// What a page's account list shows (the follow lists, the Featured tab's endorsed accounts): each row's profile link,
-// the pager's links by their texts `pager`, and the empty lines.
 export function shownAccounts(html: string, pager: { newer: string; older: string }) {
   const main = one(parseHtml(html), "main");
   const list = query(main, "ul", "accounts")[0];
@@ -150,8 +132,6 @@ export function shownAccounts(html: string, pager: { newer: string; older: strin
   return { items, ...pagerLinks(main, pager), empty: query(main, "p", "muted").map(text) };
 }
 
-// What a feed page shows: its pinned posts and its list (each card's link: its date link, or a stub's), the links of
-// its reply-to lines, and its pager.
 export function shownFeed(page: string | Document) {
   const main = one(typeof page === "string" ? parseHtml(page) : page, "main");
   const pins: string[] = [];
@@ -166,12 +146,8 @@ export function shownFeed(page: string | Document) {
   return { pins, items, replyTo, ...pagerLinks(main, STRINGS.pager) };
 }
 
-// What a walk reads of a page's HTML: its items in order and its pager's links.
 type ShownPage = { items: string[]; newer: string | null; older: string | null };
 
-// A paged list walked to its oldest end by its older links, and back to its newest end by its newer links:
-// the items of each walk newest first, the number each page of the older walk showed, the first page as `shown` read
-// it, and every page's HTML. `shown` reads a page's items and pager; `check` asserts what each page must hold.
 export async function walkPages<P extends ShownPage>(
   get: (url: string) => Promise<string>,
   base: string,
@@ -214,9 +190,7 @@ export async function walkPages<P extends ShownPage>(
   return { down, up: upPages.toReversed().flat(), sizes, first, pages };
 }
 
-// A walk (walkPages) of a list of exactly `pages` full pages of `size`, nothing left out: each side a pager offers
-// leads to a full page, so the walk opens every page going down and all but the last again going up, never an empty
-// one past either end.
+// Each side a pager offers leads to a full page, never an empty one past either end.
 export function expectFullPages(
   walked: { sizes: number[]; pages: string[]; down: string[]; up: string[] },
   size: number,
@@ -228,7 +202,6 @@ export function expectFullPages(
   expect(walked.up).toEqual(walked.down);
 }
 
-// A feed page walked both ways (walkPages), with the first page's pins: pins lead only the first page.
 export async function walkFeed(get: (url: string) => Promise<string>, base: string) {
   const walked = await walkPages(get, base, shownFeed, (url, page) => {
     expect(url === base || page.pins.length === 0, `${url} shows no pins`).toBe(true);

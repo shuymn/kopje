@@ -5,6 +5,7 @@ import { selectSql } from "../src/db/columns";
 import { Db, RowMeter } from "../src/db/sql";
 import { type Account, credentialAccount, presentAccountById } from "../src/domain/accounts";
 import { adminAccountIdOnce, LOCAL_EMAIL_COLUMNS } from "../src/domain/admin-authority";
+import { insertLocalAccount } from "../src/domain/setup";
 import { suspendLocal, unsuspendLocal } from "../src/domain/suspension";
 import { ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
 import { seedAccount, setSetting, sql } from "./api-helpers";
@@ -12,9 +13,7 @@ import { NOW } from "./app-helpers";
 import { community, getJson } from "./status-helpers";
 import { recordingSql } from "./status-row-fixtures";
 
-// Account#uri, #roles and #noindex as REST::AccountSerializer shows them (Mastodon v4.5.11): the actor id for every
-// account, also an unavailable one (RES-2: '' past ACTOR_URI_LIMIT in UTF-8 bytes, raw or JSON-escaped); and, for a
-// local account only, its highlighted role (the OAuth admin's Owner) and noindex false.
+// Account#uri, #roles and #noindex as REST::AccountSerializer shows them (Mastodon v4.5.11); RES-2 for uri.
 
 const OWNER = [{ id: "3", name: "Owner", color: "" }];
 const ORIGIN = "https://kopje.test";
@@ -43,7 +42,6 @@ describe("uri", () => {
     expect(await account(h, remote)).toMatchObject({ suspended: true, uri: "https://remote.example/users/erin" });
   });
 
-  // Imported rows: the actor id is never cut, so one past the bound reads as '' (RES-2).
   it("is '' past ACTOR_URI_LIMIT bytes, raw or once escaped, NUL and astral characters measured in UTF-8", async () => {
     const { h } = await fixture();
     const base = "https://x.example/";
@@ -85,7 +83,6 @@ describe("roles and noindex", () => {
     expect(await account(h, bob.id)).toMatchObject({ roles: [], noindex: false });
     const other = await account(h, remote);
     expect("roles" in other || "noindex" in other).toBe(false);
-    // The credential account carries the same.
     for (const [user, roles] of [
       [alice, OWNER],
       [bob, []],
@@ -110,8 +107,6 @@ describe("roles and noindex", () => {
   });
 });
 
-// adminAccountIdOnce holds one lookup per operation, across its metered views, until a writer of the match forgets it
-// after its write (the memo warmed first).
 describe("the Owner role within one operation", () => {
   it("is read once for a credential account's role and roles", async () => {
     const { h } = await fixture();
@@ -136,7 +131,6 @@ describe("the Owner role within one operation", () => {
         const db = new Db(state.storage.sql);
         const metered = db.metered(new RowMeter(Infinity));
         const roles = (from: Db) => presentAccountById(from, alice.id, { origin: ORIGIN, viewerId: null })!.roles;
-        // Warmed through a metered view: the root's memo serves the operation.
         const before = roles(metered);
         const warm = adminAccountIdOnce(db);
         suspendLocal(db, alice.id, null, NOW);
@@ -153,5 +147,25 @@ describe("the Owner role within one operation", () => {
       whileSuspended: [],
       after: OWNER,
     });
+  });
+
+  it("VIS-29: is the new account after an account with the admin email is created, in the same operation", async () => {
+    const { h } = await fixture();
+    await setSetting(h.store, "admin_email", "owner@example.com");
+    const result = await runInDurableObject(h.store, (_instance, state) =>
+      state.storage.transactionSync(() => {
+        const db = new Db(state.storage.sql);
+        const warm = adminAccountIdOnce(db);
+        const id = insertLocalAccount(db, {
+          domain: "kopje.test",
+          username: "owner",
+          email: "owner@example.com",
+          key: { privkey: new Uint8Array([1]), salt: new Uint8Array([2]), pubkey: "k" },
+          now: NOW,
+        });
+        return { warm, id, owner: adminAccountIdOnce(db) };
+      }),
+    );
+    expect(result).toEqual({ warm: null, id: expect.any(String), owner: result.id });
   });
 });

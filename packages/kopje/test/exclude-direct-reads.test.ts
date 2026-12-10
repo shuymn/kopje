@@ -9,25 +9,19 @@ import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 import { measuredRead, plannedRun } from "./read-helpers";
 
-// exclude_direct on an account's statuses (RES-7, docs/visibility.md "Read bounds"). Alone, the window walks
-// statuses_feed, whose predicate is listEligibleSql, so the author's direct and limited statuses are not in the index
-// and add no read; with exclude_reblogs it walks statuses_account_originals and tests the fragment as a request
-// condition, so they cost at most CONDITION_WALK entries a page. Private statuses the audience refuses a non-follower
-// are in both indexes and are walked past as without exclude_direct (the RES-7 gap).
+// exclude_direct on an account's statuses (RES-7, docs/visibility.md "Read bounds").
 
 const AUTHOR = "720000000000000001";
 const STRANGER = "720000000000000002";
 const TOKENS = { [AUTHOR]: "exclude-direct-author", [STRANGER]: "exclude-direct-stranger" } as const;
 const PRESENT = { origin: "https://kopje.test" };
 const PAGE = { limit: 20 };
-// The author's public originals, older than every row of `hidden`.
 const SHOWN = 30;
 const PUBLIC = 721000000000000000n;
 const HIDDEN = 722000000000000000n;
 
 type Hidden = "direct and limited" | "private";
 
-// SHOWN public originals of the author, then `count` newer ones: direct and limited in turn, or private.
 async function world(hidden: Hidden, count: number): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
@@ -105,7 +99,6 @@ async function measured(store: StoreStub, request: ReturnType<typeof input>) {
   return { page: pageOf(output), rows };
 }
 
-// The newest `n` of the public originals.
 const newestPublic = (n: number) => Array.from({ length: n }, (_, i) => String(PUBLIC + BigInt(SHOWN - 1 - i)));
 
 describe("exclude_direct reads statuses_feed, and with exclude_reblogs a request condition (RES-7)", () => {
@@ -124,7 +117,6 @@ describe("exclude_direct reads statuses_feed, and with exclude_reblogs a request
       const expected = label === "min_id" ? newestPublic(SHOWN - 3).slice(-PAGE.limit) : newestPublic(PAGE.limit);
       expect([label, a.page.items.map((item) => item.id)]).toEqual([label, expected]);
       expect([label, b.rows]).toEqual([label, a.rows]);
-      // Main's statement, the same page without exclude_direct: it lists the author's direct and limited statuses.
       const main = await measured(few, input(AUTHOR, {}, page));
       expect([label, a.rows <= main.rows]).toEqual([label, true]);
       const run = await plannedRun({ store: many }, /INDEXED BY statuses_feed/, accountStatuses, request as never);
@@ -157,7 +149,6 @@ describe("exclude_direct reads statuses_feed, and with exclude_reblogs a request
       const request = input(AUTHOR, { excludeDirect: true, excludeReblogs: true });
       const cut = await measured(store, request);
       expect([count, cut.page.items, cut.page.cut]).toEqual([count, [], true]);
-      // The next page starts at the last entry the walk examined, CONDITION_WALK below the newest.
       expect([count, cut.page.oldest]).toEqual([count, String(HIDDEN + BigInt(count - CONDITION_WALK))]);
       rows.push(cut.rows);
     }

@@ -24,8 +24,7 @@ export function offDomain(request: { url: string; method: string }, domain: stri
   return misdirected();
 }
 
-// Whether `url` is on the instance domain, by its host (with any port) alone, whatever its scheme: the routes' test
-// (offDomain), and where a URL names a local collection (#1589's D3, collections.ts) or no remote one's id is.
+// Whether `url` is on the instance domain, by its host (with any port) alone, whatever its scheme.
 export function onDomain(url: URL, domain: string): boolean {
   return url.host === domain;
 }

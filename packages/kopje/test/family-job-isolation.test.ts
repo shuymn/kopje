@@ -45,16 +45,11 @@ import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
 import { act, world } from "./remote-suspension-helpers";
 import { community, remoteAccount } from "./status-helpers";
 
-// RES-5, RES-6: in every family besides the inbound jobs, each item's batch or round
-// runs in its own savepoint, and one that throws is recorded on its row (job-attempts.ts runJobItem), which backs off
-// and parks after MAX_JOB_ATTEMPTS, so it holds back no other item of its family.
+// RES-5, RES-6: each item's batch or round runs in its own savepoint, and one that throws is recorded on its row.
 
 type Key = readonly SqlStorageValue[];
 type World = Awaited<ReturnType<typeof community<"alice">>>;
 
-// A family's table, its Store call, and its items as their writers leave them: `seed` inserts `n` items in the order
-// the round takes them and returns their keys; `finished` tells whether an item's work is done; `state` reads what an
-// item holds besides its retry state (its row and what it staged), which a failed batch leaves as it was.
 type Family = {
   t: JobTable;
   run: (store: StoreStub, now: number) => Promise<unknown>;
@@ -70,7 +65,6 @@ const rowOf = async (store: StoreStub, t: JobTable, key: Key) =>
 
 const gone = (t: JobTable) => async (store: StoreStub, key: Key) => (await rowOf(store, t, key)) === undefined;
 
-// The row without its retry state.
 const rowState = (t: JobTable) => async (store: StoreStub, key: Key) => {
   const row = await rowOf(store, t, key);
   if (row === undefined) {
@@ -91,12 +85,9 @@ async function retryState(store: StoreStub, t: JobTable, key: Key): Promise<[num
 const setRetry = (store: StoreStub, t: JobTable, key: Key, attempts: SqlStorageValue, due: SqlStorageValue) =>
   sql(store, `UPDATE ${t.table} SET attempts = ?, due_at = ? WHERE ${match(t)}`, attempts, due, ...key);
 
-// Makes every batch or round of the item `key` fail at its own row's write (each writes its row: a cursor, a phase, the
-// end of a revocation, or its deletion), after its other writes; the retry state's writes pass.
 const failOn = (store: StoreStub, t: JobTable, key: Key, name: string) =>
   failItem(store, t.table, Object.fromEntries(t.key.map((column, i) => [column, key[i]!])), name);
 
-// `n` more local accounts (the first is alice), for the tables keyed by a local account.
 async function localAccounts(w: World, n: number): Promise<string[]> {
   const ids = [w.users.alice.id];
   for (let i = 1; i < n; i++) {
@@ -120,7 +111,6 @@ async function localAccounts(w: World, n: number): Promise<string[]> {
 
 const STAGED = 3;
 
-// `n` staged inboxes of the moderation job `id`.
 const stage = (store: StoreStub, id: string | number, n: number) =>
   sql(
     store,
@@ -133,8 +123,6 @@ const stage = (store: StoreStub, id: string | number, n: number) =>
 const count = async (store: StoreStub, query: string, ...params: SqlStorageValue[]) =>
   (await sql(store, query, ...params)).length;
 
-// Two notifications of `recipient` from `from` (a follow and a follow request), in `group` (null: none), filtered or
-// not.
 async function notifications(
   store: StoreStub,
   recipient: string,
@@ -159,7 +147,6 @@ const FAMILIES: Record<string, Family> = {
   local_moderation: {
     t: MODERATION_JOBS,
     run: (store, now) => store.runModerationJobs(BUILD, { now }),
-    // Suspension jobs of generations that ended, each with STAGED inboxes: a round drops them and ends the job.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
@@ -191,7 +178,6 @@ const FAMILIES: Record<string, Family> = {
   collection_removals: {
     t: COLLECTION_JOBS,
     run: (store, now) => store.runCollectionJobs(BUILD, { now }),
-    // Jobs of alice's in their drop phase, each with STAGED inboxes: a round drops them and ends the job.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
@@ -221,8 +207,6 @@ const FAMILIES: Record<string, Family> = {
   remote_moderation: {
     t: REMOTE_MODERATION_JOBS,
     run: (store, now) => store.runModerationJobs(BUILD, { now }),
-    // Account jobs of individually suspended remote accounts, each following alice: a round ends the follow with a
-    // Reject, then ends the job.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
@@ -266,8 +250,6 @@ const FAMILIES: Record<string, Family> = {
   revocations: {
     t: QUOTE_REVOCATIONS,
     run: (store, now) => store.runInboundJobs(BUILD, { now }),
-    // Revocations of a stamp a stored quote names, by the quoted author: a batch rejects the quote, then ends the
-    // revocation.
     seed: async (w, n) => {
       const keys: Key[] = [];
       const quoter = await remoteAccount(w.store, "quoter", "q.example");
@@ -320,8 +302,6 @@ const FAMILIES: Record<string, Family> = {
   domain_block_cleanups: {
     t: DOMAIN_BLOCK_CLEANUPS,
     run: (store, now) => store.runDomainBlockCleanups(BUILD, { now }),
-    // Cleanups of alice's blocks of domains she follows an account of: a batch ends the follow with an Undo, then
-    // ends the cleanup.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
@@ -366,8 +346,6 @@ const FAMILIES: Record<string, Family> = {
   notification_requests: {
     t: NOTIFICATION_REQUEST_JOBS,
     run: (store, now) => store.runNotificationRequestJobs(BUILD, { now }),
-    // Dismissed requests of alice's, each sender's two filtered notifications left: a batch deletes them, then ends
-    // the job.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
@@ -397,7 +375,6 @@ const FAMILIES: Record<string, Family> = {
   notification_clears: {
     t: NOTIFICATION_CLEARS,
     run: (store, now) => store.runNotificationRequestJobs(BUILD, { now }),
-    // Clears, each over two notifications of its account: a batch deletes them, then ends the clear.
     seed: async (w, n) => {
       const keys: Key[] = [];
       const from = await remoteAccount(w.store, "csender", "n.example");
@@ -421,7 +398,6 @@ const FAMILIES: Record<string, Family> = {
   notification_dismissals: {
     t: NOTIFICATION_DISMISSALS,
     run: (store, now) => store.runNotificationRequestJobs(BUILD, { now }),
-    // Dismissals of alice's groups, each of two notifications: a batch deletes them, then ends the dismissal.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
@@ -447,12 +423,10 @@ const FAMILIES: Record<string, Family> = {
   handshake_replays: {
     t: HANDSHAKE_REPLAYS,
     run: (store, now) => store.runHandshakeReplays(BUILD, { now }),
-    // Alice's pending follows of available accounts, each Follow held and due: a step records it and ends the hold.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
         const target = await remoteAccount(w.store, `h${i}`, "h.example");
-        // Ids no log could hold by chance.
         const [edge] = await sql<{ id: string }>(
           w.store,
           `INSERT INTO follows (id, account_id, target_account_id, state, uri)
@@ -478,11 +452,9 @@ const FAMILIES: Record<string, Family> = {
       ),
     }),
   },
-  // The held Rejects (migration 0092_reject_replays), the same family and rounds as the held handshakes.
   reject_replays: {
     t: REJECT_REPLAYS,
     run: (store, now) => store.runHandshakeReplays(BUILD, { now }),
-    // Alice's Rejects of available accounts' requests, each held and due: a step records it and ends the hold.
     seed: async (w, n) => {
       const keys: Key[] = [];
       for (let i = 0; i < n; i++) {
@@ -516,12 +488,9 @@ const FAMILIES: Record<string, Family> = {
 
 const NAMES = Object.keys(FAMILIES);
 
-// The fields an item's log carries (job-attempts.ts recordJobAttempt; errorFields' class).
 const LOGGED = new Set(["event", "family", "outcome", "attempts", "parked", "error", "name", "reason"]);
-// Ten years on: past every retry delay.
 const LATER = NOW + 10 * 365 * 86_400_000;
 
-// The kopje.jobs.item.* events logged, and everything logged.
 function itemLogs() {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -551,16 +520,13 @@ describe.each(NAMES)("%s", (name) => {
     for (let i = 0; i < MAX_JOB_ATTEMPTS; i++) {
       await f.run(w.store, at);
       if (i === 0) {
-        // The item behind the failing one ran in the same call.
         expect(await f.finished(w.store, other!)).toBe(true);
       }
       const state = await retryState(w.store, f.t, failing!);
       seen.push([state[0], state[1] === null ? null : state[1] - at]);
       at = state[1] ?? at;
     }
-    // Each failure waits its delay, the last parks it.
     expect(seen).toEqual([...JOB_RETRY_DELAYS_MS.map((ms, i) => [i + 1, ms]), [MAX_JOB_ATTEMPTS, null]]);
-    // Each failed batch was rolled back: the item holds what it held (its row, and what it staged).
     expect(await f.state(w.store, failing!)).toEqual(before);
     expect(await f.finished(w.store, failing!)).toBe(false);
     expect(logs.entries()).toEqual([
@@ -585,7 +551,6 @@ describe.each(NAMES)("%s", (name) => {
     for (const value of failing!.filter((v) => typeof v === "string")) {
       expect(logs.everything()).not.toContain(value);
     }
-    // Parked: no later call selects it (its trigger would fail it again), nor asks for another round.
     expect(await f.run(w.store, LATER)).toMatchObject({ pending: false });
     expect(await retryState(w.store, f.t, failing!)).toEqual([MAX_JOB_ATTEMPTS, null]);
     expect(logs.entries()).toHaveLength(MAX_JOB_ATTEMPTS + 1);
@@ -607,13 +572,11 @@ describe.each(NAMES)("%s", (name) => {
     itemLogs();
     await f.run(w.store, NOW);
     expect(await Promise.all(keys.map((key) => retryState(w.store, f.t, key)))).toEqual([
-      // The 5th failure was due: its 6th parks it.
       [6, null],
       [6, null],
       [1, NOW + JOB_RETRY_DELAYS_MS[0]!],
       [3, SAFE_MS],
     ]);
-    // The CHECKs, with the failing triggers (which would refuse first) gone.
     for (const i of keys.keys()) {
       await sql(w.store, `DROP TRIGGER test_fail_${i}_u`);
       await sql(w.store, `DROP TRIGGER test_fail_${i}_d`);
@@ -637,7 +600,6 @@ describe.each(NAMES)("%s", (name) => {
       );
     }
     await expect(setRetry(w.store, f.t, fresh, null, null)).rejects.toThrow(/NOT NULL constraint failed/);
-    // The guarded branch: the accepted pairs.
     for (const [attempts, due] of [
       [0, null],
       [1, 0],
@@ -659,7 +621,6 @@ describe("a new decision on a parked job", () => {
       )
     )[0];
 
-  // Rounds until the moderation jobs ask for none.
   async function drain(store: StoreStub): Promise<void> {
     for (let i = 0; i < 20; i++) {
       if (!(await store.runModerationJobs(BUILD, { now: NOW })).pending) {
@@ -675,10 +636,8 @@ describe("a new decision on a parked job", () => {
     const r = await remoteAccount(store, "r", "r.example");
     expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
     await sql(store, "UPDATE remote_moderation_jobs SET attempts = 6, due_at = NULL WHERE subject = ?", r);
-    // Parked: a round leaves it, and asks for none.
     expect(await store.runModerationJobs(BUILD, { now: NOW })).toMatchObject({ pending: false });
     expect(await remoteJob(store, r)).toEqual({ phase: "reports", attempts: 6, due_at: null });
-    // The admin's new decision resets the job, its retry state included; its rounds then run it through.
     expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
     expect(await remoteJob(store, r)).toEqual({ phase: "reports", attempts: 0, due_at: null });
     await drain(store);
@@ -690,11 +649,9 @@ describe("a new decision on a parked job", () => {
     const store = w.h.store;
     const block = await blockDomain(store, "d.example");
     await sql(store, "UPDATE remote_moderation_jobs SET attempts = 6, due_at = NULL WHERE kind = 'domain'");
-    // The block set to suspend again changes no host's coverage: the job stays parked (the guarded branch).
     await setSeverity(store, block.id, "suspend");
     expect(await remoteJob(store, "")).toEqual({ phase: "clear", attempts: 6, due_at: null });
     expect(await store.runModerationJobs(BUILD, { now: NOW })).toMatchObject({ pending: false });
-    // Lifting the block is a transition: the job starts again, fresh, and its rounds run it through.
     await unblockDomain(store, block.id);
     expect(await remoteJob(store, "")).toEqual({ phase: "clear", attempts: 0, due_at: null });
     await drain(store);
@@ -703,8 +660,6 @@ describe("a new decision on a parked job", () => {
 });
 
 describe("a due retry that runs through (RES-5)", () => {
-  // A failing item that is due, whose next batch succeeds and leaves work: it is fresh again, so its next failure is
-  // its first.
   it.each([
     [
       "remote_moderation",
@@ -719,7 +674,6 @@ describe("a due retry that runs through (RES-5)", () => {
         );
         return [row!.id] as Key;
       },
-      // One round (remoteModerationRound, as runModerationJobs runs it): a call's next round would end the job.
       (store: StoreStub) => writtenBy(store, (db) => remoteModerationRound(db, NOW)),
     ],
     [
@@ -730,7 +684,6 @@ describe("a due retry that runs through (RES-5)", () => {
           "INSERT INTO domain_blocks (account_id, domain, created_at) VALUES (?, 'd.example', '') RETURNING id",
           w.users.alice.id,
         );
-        // More follows than a call's batches scan: they move the cursor and leave the cleanup.
         await sql(
           w.store,
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -778,7 +731,6 @@ describe("retry-all over every job table (RES-5)", () => {
 			INSERT INTO inbound_jobs (kind, key, actor_uri, created_at) SELECT 'delete', printf('9%017d', i), 'https://x.example/u', i FROM n`,
       PER,
     );
-    // Half of each table's rows parked, the rest backing off (by rowid, or a revocation's time: no rowid).
     const tables = JOB_TABLES.map((t) => t.table);
     for (const table of tables) {
       const n = table === "quote_revocations" ? "revoked_at" : table === "inbound_jobs" ? "created_at" : "rowid";
@@ -809,7 +761,6 @@ describe("retry-all over every job table (RES-5)", () => {
     );
     expect(Object.values(await counts())).toEqual(tables.map(() => PER));
     expect(await w.store.retryParkedJobs(BUILD, {})).toEqual({ reset: RETRY_JOBS_LIMIT, more: true });
-    // The first tables in order, up to the limit: 6 whole tables and 10 rows of the seventh.
     expect(Object.values(await counts())).toEqual([
       0,
       0,
@@ -826,7 +777,6 @@ describe("retry-all over every job table (RES-5)", () => {
     expect(await w.store.retryParkedJobs(BUILD, {})).toEqual({ reset: 11 * PER - RETRY_JOBS_LIMIT, more: false });
     expect(Object.values(await counts())).toEqual(tables.map(() => 0));
     expect(await w.store.retryParkedJobs(BUILD, {})).toEqual({ reset: 0, more: false });
-    // Nothing but the retry state changed.
     expect(
       await Promise.all(
         NAMES.map(async (name) => {
@@ -842,8 +792,6 @@ describe("the seeks under stale statistics (RES-7)", () => {
   const PARKED = "CASE WHEN i <= ?1 THEN 6 ELSE 3 END";
   const DUE = "CASE WHEN i <= ?1 THEN NULL ELSE ?3 + 3600000 END";
   const N = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2 * ?1)`;
-  // 2 × ?1 failing rows of each table: ?1 parked, ?1 backing off (due an hour after ?3), of alice (?2) where they
-  // name a local account; with the rows they reference.
   const GROW: Record<string, readonly string[]> = {
     revocations: [
       `${N} INSERT INTO quote_revocations (authorization, actor_uri, revoked_at, pending, attempts, due_at)
@@ -893,7 +841,6 @@ describe("the seeks under stale statistics (RES-7)", () => {
       `${N} INSERT INTO handshake_replays (follow_id, check_at, attempts, due_at)
 			SELECT 700000 + i, 0, ${PARKED}, ${DUE} FROM n WHERE ?2 = ?2`,
     ],
-    // 100 local accounts hold them, HELD_REJECTS_PER_ACCOUNT each at most (0092's guard).
     reject_replays: [
       `WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 100)
 			INSERT INTO accounts (id, uri, username, domain)
@@ -908,7 +855,6 @@ describe("the seeks under stale statistics (RES-7)", () => {
 			FROM n WHERE ?2 = ?2`,
     ],
   };
-  // A round of held handshakes as Store.runHandshakeReplays runs its steps, in one transaction here.
   const handshakeRound: StoreOperation<{ now: number }, unknown> = {
     kind: "write",
     run: (sql, input, savepoint) => {
@@ -937,13 +883,11 @@ describe("the seeks under stale statistics (RES-7)", () => {
       const f = FAMILIES[name]!;
       const table = f.t.table;
       const w = await community(["alice"]);
-      // Two due retries and two fresh items, each of which a batch finishes.
       const items = await f.seed(w, 4);
       for (const key of items.slice(0, 2)) {
         await setRetry(w.store, f.t, key, 1, NOW - 1);
       }
       const credential = { tokenHash: await sha256Hex(w.users.alice.token), scope: "write" as const, now: NOW };
-      // The retry walk's statements, from its own run (the families' runs reset retry state too).
       let retry: Awaited<ReturnType<typeof plannedRun>>["plans"] = [];
       const { after } = await staleStatistics(w, {
         grow: async () => {
@@ -964,7 +908,6 @@ describe("the seeks under stale statistics (RES-7)", () => {
           for (let i = 0; i < 2; i++) {
             plans.push(...(await plannedRun(w, pattern, operation, { now: NOW }, true)).plans);
           }
-          // The request-time seeks of the families that have them.
           if (name === "notification_requests") {
             const input = { credential, ids: ["1"], now: NOW };
             plans.push(...(await plannedRun(w, pattern, acceptNotificationRequests, input, true)).plans);
@@ -979,20 +922,15 @@ describe("the seeks under stale statistics (RES-7)", () => {
           return plans;
         },
       });
-      // The rounds ran the two due retries and the two fresh items.
       for (const key of items) {
         expect(await f.finished(w.store, key)).toBe(true);
       }
-      // No statement scans the table (by its name, or the aliases the families' reads give it) but through one of its
-      // partial indexes, which a seek without a range (the oldest fresh item, the retry walk) reads from its start,
-      // within its LIMIT.
       for (const statement of after) {
         const scans = scansOf(statement.plan, [table, "j", "c"]).filter(
           (detail) => !new RegExp(`USING (?:COVERING )?INDEX ${table}_(?:fresh|failing)\\b`).test(detail),
         );
         expect(scans, statement.query).toEqual([]);
       }
-      // The one-row seeks (the retry walk's, which reads up to its limit, below).
       const seeks = after.filter(
         (s) =>
           s.query.includes(`INDEXED BY ${table}_`) &&
@@ -1004,16 +942,12 @@ describe("the seeks under stale statistics (RES-7)", () => {
       for (const seek of seeks) {
         expect(seek.rows, `${seek.query} ${seek.plan.join(" | ")}`).toBeLessThanOrEqual(2);
       }
-      // The retry walk: its seek of the failing index and its updates (one statement by key, or one per rowid).
       const walk = retry.filter(
         (s) =>
           s.query.startsWith(`UPDATE ${table} SET attempts = 0, due_at = NULL WHERE`) ||
           s.query.startsWith(`SELECT CAST(rowid AS TEXT) AS r FROM ${table} INDEXED BY ${table}_failing`),
       );
       expect(walk.length).toBeGreaterThan(0);
-      // At its cap (RETRY_JOBS_LIMIT failing rows reset): five reads per row reset (its failing-index entry, its entry
-      // of the keys' IN list, the seek of its key, its entry of the update's list and of its RETURNING), none for the
-      // 9,900 failing rows past the limit.
       expect(walk.reduce((sum, statement) => sum + statement.rows, 0)).toBeLessThanOrEqual(5 * RETRY_JOBS_LIMIT);
     },
     180_000,
@@ -1021,7 +955,6 @@ describe("the seeks under stale statistics (RES-7)", () => {
 });
 
 describe("job ids past 2^53 (DATA-6)", () => {
-  // 2^53, and 2^53 + 1, which a JavaScript number cannot tell from it.
   const TWO_53 = "9007199254740992";
   const NEXT = "9007199254740993";
   const attemptsOf = async (store: StoreStub, table: string, id: string) =>
@@ -1038,7 +971,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
         id,
       );
     }
-    // Only 2^53 + 1 parked: a call that rounded its id would reset 2^53 (fresh already) and leave it parked.
     await sql(w.store, "UPDATE remote_moderation_jobs SET attempts = 6 WHERE id = CAST(? AS INTEGER)", NEXT);
     expect(await w.store.retryParkedJobs(BUILD, {})).toEqual({ reset: 1, more: false });
     expect(await attemptsOf(w.store, "remote_moderation_jobs", NEXT)).toBe(0);
@@ -1047,8 +979,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
 
   it("records a failed round on its own job, next to 2^53", async () => {
     const w = await community(["alice"]);
-    // Two jobs of generations that ended, each with more staged inboxes than a round drops (its round drops them and
-    // saves its phase): 2^53 runs first.
     for (const id of [TWO_53, NEXT]) {
       await sql(
         w.store,
@@ -1073,7 +1003,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
     const sender = await remoteAccount(w.store, "sender", "n.example");
     await notifications(w.store, alice.id, imported, null, 1);
     await notifications(w.store, alice.id, sender, null, 1);
-    // The imported job, backing off, raises the jobs' sequence: the request's job is 2^53 + 1.
     await sql(
       w.store,
       `INSERT INTO notification_request_jobs (id, account_id, from_account_id, kind, cursor, attempts, due_at)
@@ -1095,7 +1024,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
       bearer(alice.token, json({ id: [request!.id] })),
     );
     expect(answered.status).toBe(200);
-    // The request's job ran (its sender's notifications unfiltered, the job done); the imported one is untouched.
     const filtered = (from: string) =>
       sql(w.store, "SELECT filtered FROM notifications WHERE from_account_id = ? ORDER BY id", from);
     expect(await filtered(sender)).toEqual([{ filtered: 0 }, { filtered: 0 }]);
@@ -1115,7 +1043,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
       alice.id,
       other,
     );
-    // An imported block of 2^53 with its cleanup backing off: the request's block is 2^53 + 1.
     await sql(
       w.store,
       "INSERT INTO domain_blocks (id, account_id, domain, created_at) VALUES (CAST(? AS INTEGER), ?, 'old.example', '')",
@@ -1149,7 +1076,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
     const { alice } = w.users;
     const other = await remoteAccount(w.store, "u", "far.example");
     const PLUS = (n: bigint) => String(9007199254740992n + n);
-    // One follow of alice's into the domain at 2^53 + 1; a cleanup from 2^53 to 2^53 + 4 (as a block left it).
     await sql(
       w.store,
       "INSERT INTO follows (id, account_id, target_account_id, state) VALUES (CAST(? AS INTEGER), ?, ?, 'accepted')",
@@ -1174,7 +1100,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
     expect(await w.store.runDomainBlockCleanups(BUILD, { now: NOW })).toMatchObject({ pending: false });
     expect(await follows()).toEqual([]);
     expect(await sql(w.store, "SELECT 1 FROM domain_block_cleanups")).toEqual([]);
-    // In the request: the newest follow, 2^53 + 3, bounds the block's cleanup, and its first batch ends it.
     const another = await remoteAccount(w.store, "v", "near.example");
     await sql(
       w.store,
@@ -1192,8 +1117,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
   it("ends every follow of a cleanup over a window ending at an id a number rounds up", async () => {
     const w = await community(["alice"]);
     const { alice } = w.users;
-    // 501 follows of alice's into the domain, 2^53 + 4 to 2^53 + 504: the request's batch ends 500 of them, its window
-    // ending at 2^53 + 503 (which a JavaScript number reads as 2^53 + 504, the bound).
     const COUNT = DOMAIN_BLOCK_WINDOW + 1;
     await sql(
       w.store,
@@ -1226,7 +1149,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
     const w = await community(["alice"]);
     const { alice } = w.users;
     const sender = await remoteAccount(w.store, "a", "n.example");
-    // The job's cursor is the newest notification's id, 2^53, which the job's batch must still read.
     await sql(
       w.store,
       `INSERT INTO notifications (id, account_id, type, from_account_id, filtered)
@@ -1281,8 +1203,6 @@ describe("job ids past 2^53 (DATA-6)", () => {
     const w = await community(["alice"]);
     const { alice } = w.users;
     const senders = [await remoteAccount(w.store, "a", "n.example"), await remoteAccount(w.store, "d", "n.example")];
-    // Each sender's filtered notification, at ids a JavaScript number rounds (2^53 + 1 down, 2^53 + 3 up), with its
-    // request: the first is accepted, the second dismissed.
     const requests: string[] = [];
     for (const [i, sender] of senders.entries()) {
       await sql(
@@ -1312,11 +1232,8 @@ describe("job ids past 2^53 (DATA-6)", () => {
         "SELECT CAST(id AS TEXT) AS id, filtered FROM notifications WHERE account_id = ? ORDER BY id",
         alice.id,
       );
-    // The accepted sender's is shown, the dismissed one's gone, and no job is left.
     expect(await stored()).toEqual([{ id: NEXT, filtered: 0 }]);
     expect(await sql(w.store, "SELECT 1 FROM notification_request_jobs")).toEqual([]);
-    // A later notification at 2^53 + 5 (which a number reads as 2^53 + 4), then a clear: every one goes, and the clear
-    // with them.
     await sql(
       w.store,
       "INSERT INTO notifications (id, account_id, type, from_account_id) VALUES (CAST(? AS INTEGER), ?, 'mention', ?)",
@@ -1332,9 +1249,7 @@ describe("job ids past 2^53 (DATA-6)", () => {
 
 describe("cursors and bounds past 2^53 in the moderation and notification jobs (DATA-6)", () => {
   const INT64_MAX = "9223372036854775807";
-  // 2^62 + n: a JavaScript number holds 2^62 to the nearest 1,024.
   const big = (n: number) => String(4611686018427387904n + BigInt(n));
-  // The inboxes the jobs' Updates were written to: their targets, expanded or not.
   const inboxes = async (store: StoreStub) =>
     (
       await sql<{ inbox: string }>(
@@ -1343,7 +1258,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
 				UNION SELECT inbox_url FROM deliveries ORDER BY 1`,
       )
     ).map((row) => row.inbox);
-  // A remote account of `host` with its own inbox.
   const remote = async (store: StoreStub, name: string, host: string) => {
     const id = await remoteAccount(store, name, host);
     await sql(
@@ -1375,8 +1289,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
   it("stages a full page of followers past 2^62 and moves on to the next", async () => {
     const w = await world();
     const store = w.h.store;
-    // REACH_ROUND + 1 followers of alice's, follows 2^62 + 524 to 2^62 + 1,024: the first page ends at 2^62 + 1,023,
-    // which a number reads as 2^62 + 1,024 or past it, the last follower.
     await sql(
       store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -1420,8 +1332,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
     const w = await world();
     const store = w.h.store;
     const r = await remote(store, "r", "r.example");
-    // 40 local accounts following r, follows 2^62 + 900 to 2^62 + 939 (each rounds to 2^62 + 1,024): more than a
-    // round's rows sever, so a round stops between them.
     for (let i = 0; i < 40; i++) {
       const id = `1${String(800 + i).padStart(17, "0")}`;
       await sql(
@@ -1440,7 +1350,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
       await follow(store, big(900 + i), id, r.id);
     }
     await blockDomain(store, "r.example");
-    // Past the domain job's bound (2^62 + 939): bob's follow of r at 2^62 + 940.
     await follow(store, big(940), w.bob.id, r.id);
     await drain(store);
     expect(
@@ -1452,7 +1361,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
     const w = await community(["alice"]);
     const { alice } = w.users;
     const from = [await remoteAccount(w.store, "a", "n.example"), await remoteAccount(w.store, "b", "n.example")];
-    // Marks at 2^53 + 3 (which a number reads as 2^53 + 4); a newer notification of each at 2^53 + 4.
     const mark = String(9007199254740992n + 3n);
     const newer = String(9007199254740992n + 4n);
     const notify = (id: string, sender: string, group: string | null, type: string) =>
@@ -1477,7 +1385,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
     await w.store.runNotificationRequestJobs(BUILD, { now: NOW });
     expect(await sql(w.store, "SELECT CAST(id AS TEXT) AS id FROM notifications ORDER BY id")).toEqual([{ id: newer }]);
     expect(await sql(w.store, "SELECT 1 FROM notification_clears")).toEqual([]);
-    // A group's dismissal the same way.
     const low = String(9007199254740992n + 7n);
     const high = String(9007199254740992n + 8n);
     await notify(low, from[1]!, "g", "follow");
@@ -1500,8 +1407,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
     const { alice } = w.users;
     const accepted = await remoteAccount(w.store, "a", "n.example");
     const dismissed = await remoteAccount(w.store, "d", "n.example");
-    // Each sender's filtered notification of an ordinary id; the dismissed sender's other one is the newest stored, at
-    // INT64_MAX (whose successor is no INTEGER).
     for (const [id, sender] of [
       ["100", accepted],
       ["101", dismissed],
@@ -1542,7 +1447,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
     const w = await community(["alice"]);
     const { alice } = w.users;
     const sender = await remoteAccount(w.store, "a", "n.example");
-    // A full window of the sender's filtered notifications, INT64_MIN to INT64_MIN + 499: below it is no INTEGER.
     await sql(
       w.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -1564,7 +1468,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
       bearer(alice.token, json({})),
     );
     expect(accepted.status).toBe(200);
-    // Its first batch walked the window and ended the job (the notifications, of no type notify writes, stay).
     expect(await sql(w.store, "SELECT 1 FROM notification_request_jobs")).toEqual([]);
   });
 
@@ -1583,7 +1486,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
         type,
         sender,
       );
-    // The sender's filtered notification is the newest stored, at INT64_MAX - 1; the dismissal's first batch fails.
     await notify(below, "follow");
     const [request] = await sql<{ id: string }>(
       w.store,
@@ -1606,7 +1508,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
     expect(
       await sql(w.store, "SELECT CAST(cursor AS TEXT) AS cursor, attempts FROM notification_request_jobs"),
     ).toEqual([{ cursor: below, attempts: 1 }]);
-    // A later filtered notification of the sender's, at INT64_MAX: the job's retry leaves it.
     await notify(INT64_MAX, "follow_request");
     await sql(w.store, "DROP TRIGGER test_dismiss_fails");
     await w.store.runNotificationRequestJobs(BUILD, { now: NOW + JOB_RETRY_DELAYS_MS[0]! });
@@ -1618,8 +1519,6 @@ describe("cursors and bounds past 2^53 in the moderation and notification jobs (
 });
 
 describe("the selection order (RES-5)", () => {
-  // Local jobs of generations that ended, each with 3 × REACH_ROUND staged inboxes (a round drops REACH_ROUND), in
-  // id order; the rounds each ran, from the inboxes left.
   async function jobs(w: World, n: number): Promise<string[]> {
     const ids: string[] = [];
     for (let i = 0; i < n; i++) {
@@ -1656,7 +1555,6 @@ describe("the selection order (RES-5)", () => {
 
   it("runs a due retry below the turn, past fresh jobs above it", async () => {
     const w = await community(["alice"]);
-    // The turn is past the third job; the first is a due retry, the others fresh.
     const ids = await jobs(w, 4);
     await setRetry(w.store, MODERATION_JOBS, [ids[0]!], 1, NOW - 1);
     const ran = await writtenBy(w.store, (db) => moderationRound(db, NOW, ids[2]));
@@ -1666,11 +1564,9 @@ describe("the selection order (RES-5)", () => {
 
   it("moves the turn past fresh jobs only: a due retry leaves it where it was", async () => {
     const w = await community(["alice"]);
-    // The due retry first by id, then three fresh jobs; one call runs MODERATION_ROUNDS rounds.
     const ids = await jobs(w, 4);
     await setRetry(w.store, MODERATION_JOBS, [ids[0]!], 1, NOW - 1);
     await w.store.runModerationJobs(BUILD, { now: NOW });
-    // The retry, then (now fresh, past the turn's start) the retry again, then the next two; the last waits.
     expect(await roundsRan(w.store, ids)).toEqual([2, 1, 1, 0]);
   });
 });

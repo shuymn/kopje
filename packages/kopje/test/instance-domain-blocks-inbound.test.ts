@@ -23,10 +23,7 @@ import {
 } from "./inbox-status-helpers";
 import { quoting, serveStamp } from "./quote-helpers";
 
-// An instance domain block through the real inbound and fetch paths (R38, VIS-30): a request held
-// at a fetch (RemoteWeb.hold) while the block commits, then released; and, once the block stands, what the Worker
-// still fetches. The writes decide (upsertRemoteActor, storeRemoteStatus and the Store's gate); the Worker's policy
-// read keeps requests away from the blocked host.
+// An instance domain block through the real inbound and fetch paths (R38, VIS-30).
 
 const DAY_MS = 86_400_000;
 const BLOCKED = "mastodon.example";
@@ -53,7 +50,6 @@ describe("a block that commits while an inbound request is at its fetch (rows 5,
     expect(await response).toBe(202);
     expect(await accountId(t.store, bob.uri)).toBeUndefined();
     expect(await follows(t.store)).toEqual([]);
-    // Once the block stands, the Worker refuses the Follow before any fetch.
     const fetched = t.web.fetched.length;
     expect(await t.post(bob, follow(bob, 2))).toBe(202);
     expect(t.web.fetched.slice(fetched)).toEqual([]);
@@ -92,7 +88,6 @@ describe("a block that commits while an inbound request is at its fetch (rows 5,
     expect(await response).toBe(202);
     expect(await statuses(t.store)).toEqual([]);
     expect(await accountId(t.store, carol.uri)).toBeUndefined();
-    // After the block, another Announce of a status there fetches nothing from it.
     const fetched = t.web.fetched.length;
     const later = mastodonNote(carol);
     t.web.serve(later.id, { "@context": AS, ...later });
@@ -114,7 +109,6 @@ describe("a blocked domain's cleanups are verified with stored keys only", () =>
     expect(await t.post(bob, create(bob, kept))).toBe(202);
     expect(await statusRow(t.store, note.id)).toBeDefined();
     await blockDomain(t.store, BLOCKED);
-    // Three days on, the stored key is past its 24 hours.
     clock.now = NOW + 3 * DAY_MS;
     const fetched = t.web.fetched.length;
     const keysBefore = await sql(t.store, "SELECT key_id, pem, fetched_at FROM remote_keys");
@@ -127,13 +121,11 @@ describe("a blocked domain's cleanups are verified with stored keys only", () =>
     });
     expect(await t.post(bob, deletion(note.id))).toBe(202);
     expect(await statusRow(t.store, note.id)).toBeUndefined();
-    // A key the Store does not hold (rotated): refused, and nothing fetched to learn it.
     const next = await mastodonActor(t.web, "bob", { key: 5 });
     const keyId = `${bob.uri}#key-2`;
     t.web.serve(bob.uri, { ...next.document, publicKey: { id: keyId, owner: bob.uri, publicKeyPem: next.pem } });
     expect(await t.post(bob, deletion(kept.id), { keyId, privateKey: next.privateKey })).toBe(401);
     expect(await statusRow(t.store, kept.id)).toBeDefined();
-    // Anything but a cleanup is ignored before any fetch.
     expect(await t.post(bob, create(bob, mastodonNote(bob)))).toBe(202);
     expect(
       await t.post(bob, {
@@ -151,8 +143,6 @@ describe("a blocked domain's cleanups are verified with stored keys only", () =>
 });
 
 describe("a covered actor's activities that Kopje does not read are judged before verification", () => {
-  // A Flag (a type Kopje does not read) and a Create whose object is malformed, each signed with a key on another,
-  // unblocked host: verification would fetch that key. bob is covered by his host, or, stored, by his stored domain.
   it.each(["host", "stored domain"] as const)("fetches nothing for them when bob is covered by his %s", async (by) => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -174,8 +164,6 @@ describe("a covered actor's activities that Kopje does not read are judged befor
       actor: bob.uri,
       object: 7,
     };
-    // Envelopes no handler reads: an actor array naming bob (valid ActivityStreams), and bob's activity without an id
-    // or a type. They are answered before verification, whoever the actor is.
     const create = { "@context": AS, id: `${bob.uri}/statuses/8/activity`, type: "Create", actor: bob.uri, object: 7 };
     const { id: _id, ...noId } = create;
     const { type: _type, ...noType } = create;
@@ -197,9 +185,7 @@ describe("an unusable envelope is checked with stored keys only (ID-1)", () => {
     const carol = await mastodonActor(t.web, "carol", { origin: OTHER, key: 2 });
     const body = { "@context": AS, id: `${bob.uri}/statuses/7/activity`, type: "Create", actor: [bob.uri], object: 7 };
     const fetched = t.web.fetched.length;
-    // bob's stored key id, signed with another key: the signature fails under a key the Store holds.
     expect(await t.post(bob, body, { keyId: bob.keyId, privateKey: carol.privateKey })).toBe(401);
-    // A key id the Store does not hold: ignored, as it would be once fetched.
     expect(await t.post(bob, body, { keyId: carol.keyId, privateKey: carol.privateKey })).toBe(202);
     expect(await t.post(bob, body, { keyId: bob.keyId, privateKey: bob.privateKey })).toBe(202);
     expect(t.web.fetched.slice(fetched)).toEqual([]);
@@ -233,7 +219,6 @@ describe("fetches outside the inbox after a block (rows 9, 10)", () => {
     expect(requestsTo(t, BLOCKED, fetched)).toEqual([]);
   });
 
-  // Job rounds as the Queue and cron run them, until no quote's work is due; how many it took.
   async function rounds(t: Setup): Promise<number> {
     const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW };
     let n = 1;
@@ -244,7 +229,6 @@ describe("fetches outside the inbox after a block (rows 9, 10)", () => {
     return n;
   }
 
-  // bob's quote of erin's status, whose author the round does not know yet.
   async function quoted(t: Setup) {
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);

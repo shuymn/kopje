@@ -9,9 +9,8 @@ import { NOW } from "./app-helpers";
 import { fixtureKeyGen, LEGACY, seedLocalAccount, setDomain } from "./federation-helpers";
 import { BUILD, migratedStore } from "./helpers";
 
-// A document served by remote.example that names a victim on another origin as its id through a JSON-LD alias
-// ("aliasId" mapped to "@id"), which the loader's literal id/@id pre-filter cannot see. The identity that counts is
-// the parsed object's id, and Fedify's consumers compare it with the final response origin.
+// A JSON-LD alias of @id, which the loader's literal id/@id pre-filter cannot see. Fedify's consumers compare the
+// parsed object's id with the final response origin.
 const ATTACKER = "https://remote.example/users/mallory";
 const VICTIM = "https://victim.example/users/bob";
 const AP = { "content-type": "application/activity+json" };
@@ -68,16 +67,13 @@ describe("remote identity behind a JSON-LD alias", () => {
     const ctx = await context(servingAliased(aliased()));
     expect(await ctx.lookupObject(ATTACKER)).toBeNull();
 
-    // Control: the same document naming its own URL is returned.
     const honest = await context(servingAliased(aliased({ aliasId: ATTACKER })));
     expect((await honest.lookupObject(ATTACKER))?.id?.href).toBe(ATTACKER);
   });
 
   it("cannot lend its key to the victim in signature verification", async () => {
-    // The pair differs only in the identity the document claims through the alias. The embedded key id equals the
-    // signing keyId and the owner stays the attacker in both, so only Fedify's origin checks on parsed ids tell them
-    // apart: fetchKey's check of the actor id against the document URL, and vocab's check of the embedded key id
-    // against the actor id. Either one alone rejects the victim claim; with both removed, it verifies.
+    // Only Fedify's origin checks on parsed ids tell the pair apart (fetchKey's and vocab's); either alone rejects the
+    // victim claim.
     const keyId = `${ATTACKER}#main-key`;
     const claiming = (id: string) =>
       aliased({ aliasId: id, publicKey: { id: keyId, owner: ATTACKER, publicKeyPem: LEGACY.pubkey } });
@@ -94,7 +90,7 @@ describe("remote identity behind a JSON-LD alias", () => {
       verified: false,
       reason: { type: "invalidSignature", keyId: new URL(keyId) },
     });
-    // Not a fetch failure: the document loads, and Fedify refuses the key it names.
+    // The document loads, and Fedify refuses the key it names.
     const fetched = await fetchKeyDetailed(new URL(keyId), CryptographicKey, { documentLoader: victim.documentLoader });
     expect(fetched).toEqual({ key: null, cached: false });
   });

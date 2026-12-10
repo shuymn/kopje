@@ -21,9 +21,6 @@ import { migratedStore } from "./helpers";
 import { pathOf } from "./media-helpers";
 import { community, post } from "./status-helpers";
 
-// The browser job serves its fixtures with pinned header literals; these are exactly the headers the
-// Worker sends for each page type it renders, so the browser runs under the production CSP and cannot drift from it.
-
 describe("the browser job headers", () => {
   it("equal every header the Worker sends with each fixture page type", async () => {
     const h = await community(["alice"]);

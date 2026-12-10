@@ -1,8 +1,6 @@
 import { type ApiHarness, bearer, sql } from "./api-helpers";
 import { community } from "./status-helpers";
 
-// The search suites' fixtures (test/search.test.ts, test/search-edge.test.ts).
-
 export type SearchResults = {
   accounts: { id: string; acct: string }[];
   statuses: { id: string; content: string }[];
@@ -16,8 +14,6 @@ export type SearchResults = {
   collections: { id: string; uri: string; url: string }[];
 };
 
-// alice, bob and carol; `search` asks GET /api/v2/search as alice unless a token is given, and `statusIds` the ids of
-// its statuses.
 export async function searchFixture() {
   const h = await community(["alice", "bob", "carol"]);
   const search = async (q: string, extra = "", token = h.users.alice.token) => {
@@ -32,7 +28,6 @@ export async function searchFixture() {
   return { h, search, statusIds };
 }
 
-// `count` public statuses by `author` with ids from `base` up, each with `content` (and no search hit for "deep").
 export async function fillerStatuses(
   h: Pick<ApiHarness, "store">,
   author: string,

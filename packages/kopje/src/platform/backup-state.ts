@@ -2,10 +2,8 @@
 // the media index in backup_media. Nothing here is secret: object keys, upload ids, fingerprints, sizes and digests
 // (DATA-9). Neither is part of a dump.
 //
-// One invocation at a time holds the runner lease. The lease is taken and checked inside the Store transaction, and
-// every write below is refused unless the caller still holds it, so an invocation that lost the lease learns so at its
-// next step. Its S3 requests already in flight cannot be stopped; they write only objects named for that invocation
-// (OPS-5), never the ones another invocation records.
+// Every write below is refused unless the caller still holds the runner lease. S3 requests already in flight write
+// only objects named for their invocation (OPS-5), never the ones another invocation records.
 
 type Failure = { id: string | null; at: number; stage: string | null; reason: string };
 
@@ -177,10 +175,8 @@ export function captureMedia(
 		 WHERE state = 'absent' OR (state = 'copied' AND destination IS NOT ?)`,
     destination,
   );
-  // Completed local uploads: their original is in R2 at originals/<id> (platform/media-files.ts). A thumbnail only if
-  // current when captured (domain/media-thumbnails.ts; one a point-in-time restore makes current again is captured by
-  // the next run), and every row the sweep may select (domain/media.ts expiredMedia) has gc_at set, so no row is both
-  // selected and captured.
+  // Completed local uploads, and a thumbnail only while current. Every row the sweep may select has gc_at set, so no
+  // row is both selected and captured.
   sql.exec(
     `INSERT INTO backup_media (source, required_run, state)
 		 SELECT 'originals/' || id, ?, 'pending' FROM media_attachments WHERE file_token IS NOT NULL AND processed = 1

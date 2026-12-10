@@ -10,16 +10,13 @@ import { checkKey } from "../security/keyring";
 
 type Check = { ok: boolean; [detail: string]: unknown };
 
-// The Store RPCs the report uses.
 export type HealthStore = Pick<StoreStub, "health" | "localKeys" | "backupState"> &
   Partial<Pick<StoreStub, "avActivation">>;
 
 export type HealthReport = { ok: boolean; build: string; checks: Record<string, Check> };
 
-// The detailed report: env validity and issues, the runtime's compatibility flags, Store reachability and build, schema
-// version, DB size, and the keys.
-// It is for the admin side only (a later /admin route behind Access); the public /health answers with publicHealth,
-// which skips the key check (an unwrap and an RSA signature per key is too much work for an unauthenticated GET).
+// The detailed report, for the admin side only; the public /health answers with publicHealth, which skips the key check
+// (an unwrap and an RSA signature per key is too much work for an unauthenticated GET).
 export async function healthReport(
   build: string,
   config: ConfigResult,
@@ -33,7 +30,6 @@ export async function healthReport(
   }: {
     checkKeys?: boolean;
     backup?: BackupConfigResult | undefined;
-    // Whether the processor's binding is present: the detailed report shows the media processor's state.
     mediaProcessor?: { binding: boolean } | undefined;
     now?: number;
     compatibilityFlags?: Readonly<Record<string, boolean>>;
@@ -71,19 +67,9 @@ export async function healthReport(
   return { ok: Object.values(checks).every((check) => check.ok), build, checks };
 }
 
-// The media processor's state (#1828 design 4.15; docs/media-processor.md), read from the Store's activation
-// (avActivation) and never starting a container, over the profiles the positive budgets need: normalize@standard-4 for
-// MEDIA_UPLOAD_MONTHLY_JOBS, still@standard-1 for MEDIA_STILL_MONTHLY_JOBS (remote stills). Each needed profile is
-//   provisioned  no verdict for this build yet: `lastProbe` "unavailable" when a probe was attempted for it and reached
-//                none, "never" when none was
-//   ready        a pass for this build: its kind is admitted; `imagesVerified` false when its Images step answered
-//                9422, and `infrastructureFailure` when a job met one since (a re-probe is due; admission stands)
-//   degraded     a failed probe for this build: its kind is refused
-// and the check's state is the worst of them (degraded, then provisioned, then ready), its qualifiers those of any
-// needed profile, with each profile's own under `profiles`. `disabled` when no budget is positive (`reason` "budget"),
-// or when one is and the binding is not ("binding", for either budget: a departure from design 4.15's degraded that
-// the documents state). With the uploads' month's spent units, budget and counting slots, and the stills' spent units
-// and budget. Only `degraded` is not ok.
+// The media processor's state (docs/media-processor.md), from the Store's activation and never starting a container,
+// over the profiles the positive budgets need. `disabled` when no budget is positive or the binding is missing; only
+// `degraded` is not ok.
 async function mediaProcessorCheck(
   build: string,
   config: Config,
@@ -120,7 +106,6 @@ async function mediaProcessorCheck(
   }
   const profiles = Object.fromEntries(needed.map(([profile, probe]) => [profile, profileState(build, probe)]));
   const states = Object.values(profiles);
-  // The worst state: degraded, then provisioned, then ready.
   const state = states.some((p) => p.state === "degraded")
     ? "degraded"
     : states.some((p) => p.state === "provisioned")
@@ -133,7 +118,6 @@ async function mediaProcessorCheck(
       ? { lastProbe: states.some((p) => p.lastProbe === "unavailable") ? "unavailable" : "never" }
       : {}),
     ...(state === "ready" ? { imagesVerified: states.every((p) => p.imagesVerified !== false) } : {}),
-    // Only a ready profile carries one, whatever the check's state.
     ...(states.some((p) => p.infrastructureFailure === true) ? { infrastructureFailure: true } : {}),
     ...usage,
     profiles,
@@ -147,7 +131,6 @@ type ProfileState = {
   infrastructureFailure?: true;
 };
 
-// One needed profile's state from its probe records for `build`.
 function profileState(build: string, { record, attempt, failure }: ProbeState): ProfileState {
   const verdict = record !== null && record.version === build ? record : null;
   if (verdict === null) {
@@ -164,8 +147,7 @@ function profileState(build: string, { record, attempt, failure }: ProbeState): 
   };
 }
 
-// The compatibility flags the code relies on, as the running Worker has them: an instance's own wrangler.jsonc may lack
-// one the template has. NET-1: global_fetch_strictly_public gives every outbound fetch public routing.
+// An instance's own wrangler.jsonc may lack a flag the template has. NET-1: global_fetch_strictly_public.
 const REQUIRED_FLAGS = ["global_fetch_strictly_public"] as const;
 
 function runtimeCheck(flags: Readonly<Record<string, boolean>>): Check {
@@ -179,9 +161,7 @@ function runtimeCheck(flags: Readonly<Record<string, boolean>>): Check {
       };
 }
 
-// Every local key (users and the instance actor) must unwrap with the configured KEK, and a signature made with it must
-// verify against the stored public key. An empty KEK, or one that wraps as the empty KEK does (wrapsAlike), is legal but
-// reported as a warning.
+// An empty KEK, or one that wraps as the empty KEK does (wrapsAlike), is legal but reported as a warning.
 async function keysCheck(build: string, config: Config, store: () => HealthStore): Promise<Check> {
   const kek = userKek(config);
   const warning = (await wrapsAlike(kek, "")) ? { warning: "USER_KEK is empty" } : {};
@@ -200,10 +180,8 @@ async function keysCheck(build: string, config: Config, store: () => HealthStore
   }
 }
 
-// The scheduled backup (jobs/backup.ts): its settings and the last success, failure and run. Enabled but not configured
-// is a warning, not a failure, so an instance whose operator has not chosen a storage provider yet stays healthy; a
-// failure newer than the last success fails the check. Nothing secret is shown: variable names, ids, times, sizes and
-// fixed reason codes only (DATA-9).
+// Enabled but not configured is a warning, so an instance whose operator has not chosen a storage provider stays
+// healthy. Nothing secret is shown (DATA-9).
 async function backupCheck(
   build: string,
   settings: BackupConfigResult,
@@ -252,7 +230,6 @@ async function backupCheck(
   };
 }
 
-// What the public /health discloses: ok or fail, nothing else.
 export async function publicHealth(
   build: string,
   config: ConfigResult,

@@ -48,12 +48,6 @@ import { plannedRun, type PlannedStatement, staleStatistics } from "./read-helpe
 import { mp4 } from "./remote-media-fixtures";
 import { auditBehind, claimWith, fence, mediaWorld, type MediaWorld } from "./remote-media-helpers";
 
-// Remote video stills, the Store's side (#1828 PR5-1; domain/remote-media-stills.ts and the cache's own transitions in
-// domain/remote-media.ts): the queue in the cache's record, the claim, admission, record and failure, each charge move
-// asserted on the ledger row, remote_media_usage and the audit accumulator together, the doom delay and the deletion's
-// keys, and the sweep's rule for keys no row names. The operations run in one transaction each at the test's time; the
-// restore marker is passed through withMarker with a counting reader, so each case states how often it was read.
-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.UTC(2026, 10, 1));
@@ -86,7 +80,6 @@ async function passStill(w: MediaWorld, build = BUILD, ok = true): Promise<void>
 
 let videos = 0;
 
-// A remote status's attachment of `type`, its file cached by a claim and its record with `stills`.
 async function video(
   w: MediaWorld,
   options: { type?: string; preview?: string | null; blurhash?: string; stills?: StillsActivation; url?: string } = {},
@@ -149,8 +142,6 @@ const leaseOf = async (w: MediaWorld) => {
 const chargeOf = async (w: MediaWorld, t: string) =>
   (await sql<{ charge: number }>(w.t.store, "SELECT charge FROM remote_media_objects WHERE token = ?", t))[0]?.charge;
 
-// The operation `op` at the world's time with the restore marker `marker`, read through withMarker: its answer and the
-// marker reads.
 async function marked<I extends object, O>(
   w: MediaWorld,
   op: StoreOperation<never, O>,
@@ -183,8 +174,6 @@ const failStill = (
 const admit = (w: MediaWorld, t: string, attempt: string, marker: Restore = null) =>
   marked(w, admitRemoteStill, { token: t, attempt }, marker);
 
-// Charge totals: the ledger's sums equal the usage row, and the audit, started before the change with every token
-// behind its cursor (auditBehind), completes after it without drift (chargeObject's accumulator kept the change).
 async function totalsAgree(w: MediaWorld): Promise<void> {
   await w.exact();
   const done = await w.op(maintainRemoteMedia, { now: w.clock.now, restoredAt: null, cap: CAP, retentionDays: 0 });
@@ -242,7 +231,6 @@ describe("the queue (P18a, P18b)", () => {
     }
     await video(w, stills === undefined ? {} : { stills });
     expect(await stillRows(w)).toEqual([]);
-    // The control: the same video with stills active is queued.
     await passStill(w);
     await video(w, { stills: STILLS });
     expect(await stillRows(w)).toHaveLength(1);
@@ -293,7 +281,6 @@ describe("the slot's seek (P19e)", () => {
     async () => {
       const w = await mediaWorld();
       await passStill(w);
-      // One pass of the three: a video's record queues its still, the claim walks to it, and its record names it.
       const capture = async () => {
         const account = await w.remote({ avatar: null });
         const { media } = await w.attach(account.id, `https://files.example/seek/${++videos}.mp4`, { type: "video" });
@@ -331,7 +318,6 @@ describe("the slot's seek (P19e)", () => {
         expect(media).not.toBe("");
         return [...queued.plans, ...claimed.plans, ...recorded.plans];
       };
-      // A cached video before ANALYZE, so the statistics are of a populated owner index (growth from it, not from none).
       await video(w);
       const { before, after } = await staleStatistics(w.t, {
         settle: async () => {
@@ -342,8 +328,6 @@ describe("the slot's seek (P19e)", () => {
           expect(Number(owner?.stat.split(" ")[0] ?? 0)).toBeGreaterThan(0);
         },
         capture,
-        // Past the 20,000 pending slots the cache keeps: attachment slots of other owners, around the video's in the
-        // owner index.
         grow: () =>
           sql(
             w.t.store,
@@ -355,7 +339,6 @@ describe("the slot's seek (P19e)", () => {
       });
       const shape = (plans: PlannedStatement[]) => plans.map((p) => p.query.slice(0, 40));
       expect(shape(after)).toEqual(shape(before));
-      // The queue's rule, the walk, the walk's slot, the record's ledger row and slot, and its write of the slot.
       expect(before).toHaveLength(6);
       for (const plans of [before, after]) {
         for (const { plan } of plans) {
@@ -384,7 +367,6 @@ describe("the claim (P19a)", () => {
     await passStill(w);
     await video(w, { stills: STILLS });
     expect(await claim(w, "unknown", input)).toEqual({ out: { status: "idle", reason }, reads: 0 });
-    // The control: claimed, the marker read once.
     expect(await claim(w)).toMatchObject({ out: { status: "claimed" }, reads: 1 });
   });
 
@@ -400,7 +382,6 @@ describe("the claim (P19a)", () => {
     at(w, w.clock.now + STILL_LEASE_MS);
     expect(await claim(w, null, { budget: 2 })).toMatchObject({ out: { status: "claimed", claims: 1 } });
     at(w, w.clock.now + STILL_LEASE_MS);
-    // Two units spent this month: no claim, no unit.
     expect(await claim(w, "unknown", { budget: 2 })).toEqual({ out: { status: "idle", reason: "spent" }, reads: 0 });
     const [spent] = await sql<{ value: string }>(
       w.t.store,
@@ -408,7 +389,6 @@ describe("the claim (P19a)", () => {
       `media_still_jobs:${new Date(w.clock.now).toISOString().slice(0, 7)}`,
     );
     expect(spent?.value).toBe("2");
-    // The month turns: a unit again.
     at(w, Date.UTC(2026, 11, 1));
     expect(await claim(w, null, { budget: 2 })).toMatchObject({ out: { status: "claimed" } });
   });
@@ -515,13 +495,11 @@ describe("the claim (P19a)", () => {
     await passStill(w);
     const v = await video(w, { stills: STILLS });
     const first = (await claim(w)).out as { attempt: string };
-    // The round died: its row is due again LATE_PUT_MS after the claim, its reservation unsettled.
     at(w, w.clock.now + LATE_PUT_MS);
     await auditBehind(w);
     const bytes = (await w.usage()).bytes;
     const pad = REMOTE_MEDIA_CACHE_MIN_BYTES;
     await sql(w.t.store, "UPDATE remote_media_usage SET bytes = bytes + ?", pad);
-    // The limit is the bytes charged now: only the net delta (0) fits.
     const { out } = await claim(w, null, { cap: bytes + pad + LANE1_HEADROOM });
     expect(out).toMatchObject({ status: "claimed", token: v.token, claims: 2 });
     expect((out as { attempt: string }).attempt).not.toBe(first.attempt);
@@ -578,7 +556,6 @@ describe("the claim (P19a)", () => {
     await claim(w);
     await w.db((db) => dropAttachmentFiles(db, v.media, w.clock.now));
     at(w, w.clock.now + LATE_PUT_MS);
-    // Due again though doomed (doomObject leaves it due no more): the walk must skip it on the object's state.
     await sql(w.t.store, "UPDATE remote_media_stills SET due_at = ? WHERE token = ?", w.clock.now, v.token);
     const before = await stillOf(w, v.token);
     expect(await claim(w)).toEqual({ out: { status: "walked", deleted: 0, deferred: 0 }, reads: 1 });
@@ -599,7 +576,6 @@ describe("the claim (P19a)", () => {
         still_charge: STILL_OUTPUT_LIMIT,
         due_at: n < 3 ? w.clock.now + LATE_PUT_MS : null,
       });
-      // Unsettled: due again LATE_PUT_MS after the claim, past the lease.
       at(w, w.clock.now + LATE_PUT_MS);
     }
     expect(await claim(w)).toEqual({ out: { status: "idle", reason: "none" }, reads: 0 });
@@ -637,7 +613,6 @@ describe("the claim (P19a)", () => {
       );
     }
     expect(await claim(w)).toMatchObject({ out: { status: "walked", deleted: STILL_CLAIM_WALK } });
-    // No lease without a claim.
     expect(await leaseOf(w)).toBeNull();
     expect(await claim(w)).toMatchObject({ out: { status: "claimed", token: live.token } });
   });
@@ -652,9 +627,7 @@ describe("admission (P19d, the Store's part)", () => {
     const attempt = ((await claim(w)).out as { attempt: string }).attempt;
     expect(await admit(w, v.token, attempt)).toEqual({ out: { admitted: true }, reads: 1 });
     expect(await admit(w, v.token, "f".repeat(32), "unknown")).toEqual({ out: { admitted: false }, reads: 0 });
-    // A restore at or after the claim.
     expect(await admit(w, v.token, attempt, claimedAt)).toEqual({ out: { admitted: false }, reads: 1 });
-    // An icon of its own: the video no longer qualifies.
     await sql(
       w.t.store,
       "UPDATE media_attachments SET preview_url = 'https://files.example/i.png' WHERE id = ?",
@@ -662,11 +635,9 @@ describe("admission (P19d, the Store's part)", () => {
     );
     expect(await admit(w, v.token, attempt)).toEqual({ out: { admitted: false }, reads: 0 });
     await sql(w.t.store, "UPDATE media_attachments SET preview_url = NULL WHERE id = ?", v.media);
-    // An expired lease.
     at(w, w.clock.now + STILL_LEASE_MS);
     expect(await admit(w, v.token, attempt)).toEqual({ out: { admitted: false }, reads: 0 });
     at(w, w.clock.now - STILL_LEASE_MS);
-    // A settled attempt.
     await failStill(w, v.token, attempt, "retry", true);
     expect(await admit(w, v.token, attempt)).toEqual({ out: { admitted: false }, reads: 0 });
   });
@@ -717,7 +688,6 @@ describe("the record (P19b)", () => {
     expect(await stillOf(w, v.token)).toMatchObject({ state: "stored", due_at: null, still_charge: 5000 });
     expect(await chargeOf(w, v.token)).toBe(reserved! - STILL_OUTPUT_LIMIT + 5000);
     expect(await leaseOf(w)).toBeNull();
-    // A repeat answers recorded before the marker, after a restore to a bookmark after the commit too.
     expect(await recordStill(w, v.token, attempt, 5000, "unknown")).toEqual({ out: { status: "recorded" }, reads: 0 });
     expect(await chargeOf(w, v.token)).toBe(reserved! - STILL_OUTPUT_LIMIT + 5000);
     await totalsAgree(w);
@@ -794,7 +764,6 @@ describe("the record (P19b)", () => {
     const v = await video(w, { stills: STILLS });
     const taken = await bookmark(w);
     const a = ((await claim(w)).out as { attempt: string }).attempt;
-    // A restore to the bookmark (claims 0), validated after its settle period.
     at(w, w.clock.now + 1000);
     const restoredAt = w.clock.now;
     await restoreTo(w, taken);
@@ -808,7 +777,6 @@ describe("the record (P19b)", () => {
     expect(out).toMatchObject({ status: "claimed", claims: 1 });
     const b = (out as { attempt: string }).attempt;
     expect(b).not.toBe(a);
-    // The old attempt is refused before the marker; the new one records.
     expect(await recordStill(w, v.token, a, 5000, restoredAt)).toEqual({ out: { status: "refused" }, reads: 0 });
     expect(await failStill(w, v.token, a, "retry", false, restoredAt)).toEqual({ out: { status: "stale" }, reads: 0 });
     expect(await recordStill(w, v.token, b, 5000, restoredAt)).toEqual({ out: { status: "recorded" }, reads: 1 });
@@ -845,17 +813,14 @@ describe("the failure (P19c, the Store's part)", () => {
     const due = Math.max(claimedAt + LATE_PUT_MS, claimedAt + 1000 + RETRY_DELAYS_MS[0]);
     expect(await stillOf(w, v.token)).toMatchObject({ outcome: "retry", still_charge: 0, due_at: due });
     expect(await chargeOf(w, v.token)).toBe(reserved! - STILL_OUTPUT_LIMIT);
-    // keepLease: the lease stays.
     const held = await leaseOf(w);
     expect(held).toMatchObject({ holder: attempt });
-    // A replay while the lease is live, asking for its release: a pure answer, the lease kept.
     at(w, claimedAt + 1001);
     expect(await failStill(w, v.token, attempt, "retry", false, "unknown")).toEqual({
       out: { status: "settled", outcome: "retry" },
       reads: 0,
     });
     expect(await leaseOf(w)).toEqual(held);
-    // Five hours on, asking for another outcome.
     at(w, claimedAt + 5 * 60 * 60 * 1000);
     expect(await failStill(w, v.token, attempt, "park", false, "unknown")).toEqual({
       out: { status: "settled", outcome: "retry" },
@@ -931,7 +896,6 @@ describe("the failure (P19c, the Store's part)", () => {
     await w.db((d) => dropAttachmentFiles(d, v.media, w.clock.now));
     const before = await stillOf(w, v.token);
     const charge = await chargeOf(w, v.token);
-    // A stop not known keeps it.
     expect(await failStill(w, v.token, attempt, "retry", true)).toEqual({ out: { status: "doomed" }, reads: 1 });
     expect(await leaseOf(w)).toEqual(held);
     expect(await failStill(w, v.token, attempt, "retry", false)).toEqual({ out: { status: "doomed" }, reads: 1 });
@@ -957,7 +921,6 @@ describe("the failure (P19c, the Store's part)", () => {
 });
 
 describe("dooms and deletions (P20d)", () => {
-  // Each caller that dooms a slot's object, run on a video whose still was claimed now.
   const callers = {
     "a dropped attachment": (w: MediaWorld, v: Awaited<ReturnType<typeof video>>) =>
       w.db((d) => dropAttachmentFiles(d, v.media, w.clock.now)),
@@ -1068,7 +1031,6 @@ describe("the sweep's rule for keys no row names (P20f)", () => {
       ]),
     ).toEqual({ orphans: [] });
     expect(await sweep(w, [{ key: unnamed, uploaded: now - LATE_PUT_MS - 1 }])).toEqual({ orphans: [unnamed] });
-    // A token the ledger does not hold: main's 24 hours, for every variant.
     const gone = "b".repeat(40);
     expect(
       await sweep(w, [
@@ -1099,7 +1061,6 @@ describe("the sweep's rule for keys no row names (P20f)", () => {
     const quiet = await plannedRun(w.t, lookups, remoteMediaOrphans, { keys: fresh, cursor: null, now: w.clock.now });
     expect(quiet.result).toEqual({ orphans: [] });
     expect(quiet.plans).toEqual([]);
-    // Past their ages, each is read once (a still's key twice: the ledger, then the still).
     const old = [
       { key: `remote/${"c".repeat(43)}/full`, uploaded: w.clock.now - 24 * 60 * 60 * 1000 },
       { key: `remote/${v.token}/s${"a".repeat(32)}`, uploaded: w.clock.now - LATE_PUT_MS - 1 },
@@ -1131,12 +1092,10 @@ describe("the sweep's rule for keys no row names (P20f)", () => {
     const attempt = ((await claim(w)).out as { attempt: string }).attempt;
     const key = `remote/${v.token}/s${attempt}`;
     expect(await admit(w, v.token, attempt)).toMatchObject({ out: { admitted: true } });
-    // The put was granted; the author's domain then gets reject_media before the record.
     const [author] = await sql<{ domain: string }>(w.t.store, "SELECT domain FROM accounts WHERE id = ?", v.account);
     await blockDomain(w.t.store, author!.domain, "noop", { rejectMedia: true });
     expect(await recordStill(w, v.token, attempt)).toEqual({ out: { status: "refused" }, reads: 0 });
     expect(await slotOf(w, v.slot)).toMatchObject({ still_key: null });
-    // Kept while the attempt could still record; collected once past its cut and LATE_PUT_MS after its upload.
     at(w, claimedAt + STILL_ROUND_MS - 1);
     expect(await sweep(w, [{ key, uploaded: claimedAt }])).toEqual({ orphans: [] });
     at(w, claimedAt + LATE_PUT_MS + 1);
@@ -1150,7 +1109,6 @@ describe("the sweep's rule for keys no row names (P20f)", () => {
     const claimedAt = w.clock.now;
     const attempt = ((await claim(w)).out as { attempt: string }).attempt;
     const key = `remote/${v.token}/s${attempt}`;
-    // The attempt held current and unsettled; the sweep classifies its key after the cut.
     at(w, claimedAt + STILL_ROUND_MS);
     expect(await sweep(w, [{ key, uploaded: claimedAt - LATE_PUT_MS - 1 }])).toEqual({ orphans: [key] });
     expect(await recordStill(w, v.token, attempt)).toEqual({ out: { status: "refused" }, reads: 0 });
@@ -1171,7 +1129,6 @@ describe("the sweep's rule for keys no row names (P20f)", () => {
     expect(await sweep(w, [{ key, uploaded: 0 }])).toEqual({ orphans: [] });
     const gone = `remote/${"c".repeat(40)}/${variant}`;
     expect(await sweep(w, [{ key: gone, uploaded: 0 }])).toEqual({ orphans: [] });
-    // The control: a well-formed unnamed key of the same token is collected.
     const good = `remote/${v.token}/s${"a".repeat(32)}`;
     expect(await sweep(w, [{ key: good, uploaded: 0 }])).toEqual({ orphans: [good] });
   });
@@ -1216,7 +1173,6 @@ describe("slot writers clear a named still (P21b)", () => {
 
 describe("presentation (P21a, P21c)", () => {
   const ORIGIN = "https://kopje.test";
-  // The attachment row as the status presenter reads it: the production column map.
   const presented = async (w: MediaWorld, media: string) => {
     const [row] = await sql<MediaRow>(
       w.t.store,
@@ -1314,7 +1270,6 @@ describe("presentation (P21a, P21c)", () => {
 });
 
 describe("the real round without the processor's binding (P18c, P-PITR1)", () => {
-  // A remote video the real round caches, with a `still@standard-1` pass recorded through the generic probe claim.
   async function cachedVideo(w: MediaWorld) {
     const claimed = await w.t.store.claimMediaProbe(BUILD, { profile: "still@standard-1", build: BUILD, due: false });
     if (claimed.status !== "claimed") {
@@ -1354,7 +1309,6 @@ describe("the real round without the processor's binding (P18c, P-PITR1)", () =>
       expect((await w.round()).validated).toBe(0);
       expect(await w.objects()).toMatchObject([{ token: t, state: "stored" }]);
       expect(await env.MEDIA.head(`remote/${t}/full`)).not.toBeNull();
-      // Served through the route as before the restore.
       const served = await harness(w.t.store, { MAINTENANCE: "readonly", MEDIA: env.MEDIA }).request(
         remoteMediaPath(t, "full", "video/mp4"),
       );
@@ -1388,7 +1342,6 @@ describe("the dump (DATA-3)", () => {
   });
 });
 
-// A PITR bookmark of the tables the stills' cases read, and the restore to it (the tables put back as they were).
 type Bookmark = Record<string, Record<string, SqlStorageValue>[]>;
 const REWOUND = ["remote_media", "remote_media_objects", "remote_media_stills", "remote_media_usage", "kopje_state"];
 

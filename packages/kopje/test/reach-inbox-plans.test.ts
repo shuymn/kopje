@@ -25,21 +25,8 @@ import {
 import { explainPlan, type SqlRow } from "./read-helpers";
 import { normalized } from "./sql-text";
 
-// RES-7 witness of the followers' and voters' readers beside main's statements (#1733, test/plan-witness.ts): their
-// inbox is now judged in SQL (audience.ts reachInboxSql), and nothing else in them changed. main's statements are their
-// literal baselines, each by its audited identity: recipientsFor's followers and voters for a content, an other and a
-// retraction activity, and the staged readers (stagedFollowers from the start and from a cursor, stagedVoters) for the
-// same three, which bound their inbox by TARGET_CHUNK_BYTES on main (its ?5). Each rewrite is main's statement with its
-// inbox projection replaced, and returns main's rows once each side's rows are read as their callers read them: an
-// inbox outside the rule is no target (main's value, which targetsOf later dropped only past its chunk bound; the
-// rewrite's NULL, dropped by targetsOf as before). Each reads as many rows as main's under the plan audit's singleton
-// statistics and after ANALYZE, by main's plan. The populations grow apart, each counted by its own predicate: alice's
-// followers and her poll's voters (the readers' own keys, read once per row by the whole readers, so linear, and flat
-// for the staged pages, which read a LIMIT), and the followers of the accounts on either side of her id and the voters
-// of the polls on either side of her poll's (flat for every reader). The world holds 35 followers at one inbox of
-// REACH_INBOX_BYTES bytes on 18 hosts (both provenance overflows at the largest inbox the rule admits) and an import's
-// inboxes outside the rule (past it, a NUL inside, a BLOB, empty, none), among her followers and voters. The addressed
-// reader recipientsFor also runs is allowed literally, by its count; any further statement fails the witness.
+// RES-7: the followers' and voters' readers, their inbox now judged in SQL (audience.ts reachInboxSql), beside main's
+// statements (test/plan-witness.ts): each returns main's rows as its callers read them and reads as many.
 
 const ALICE = "600000000000000001";
 const LOW = "500000000000000001";
@@ -49,9 +36,6 @@ const LOW_POLL = "500000000000000100";
 const HIGH_POLL = "700000000000000100";
 const PAGE = 10;
 
-// main's statements, as test text: the host of an actor URI (by bytes, as audience.ts uriHostSql cuts the walk's key;
-// by characters, main's cut, as inDomainSql still compares it), the policy a content activity's followers and addressed accounts pass (domain/audience.ts
-// leavesOutSql), and each reader around an inbox projection.
 const host = (t: string) =>
   `rtrim(lower(substr(CAST((CASE WHEN instr(CAST(${t}.uri AS BLOB), x'3A2F2F') THEN substr(${t}.uri, length(CAST(substr(CAST(${t}.uri AS BLOB), 1, instr(CAST(${t}.uri AS BLOB), x'3A2F2F') + 2) AS TEXT)) + 1) ELSE substr(${t}.uri, 3) END) || '/' AS BLOB), 1, min(instr(CAST((CASE WHEN instr(CAST(${t}.uri AS BLOB), x'3A2F2F') THEN substr(${t}.uri, length(CAST(substr(CAST(${t}.uri AS BLOB), 1, instr(CAST(${t}.uri AS BLOB), x'3A2F2F') + 2) AS TEXT)) + 1) ELSE substr(${t}.uri, 3) END) || '/' AS BLOB), x'2F'), instr(CAST((CASE WHEN instr(CAST(${t}.uri AS BLOB), x'3A2F2F') THEN substr(${t}.uri, length(CAST(substr(CAST(${t}.uri AS BLOB), 1, instr(CAST(${t}.uri AS BLOB), x'3A2F2F') + 2) AS TEXT)) + 1) ELSE substr(${t}.uri, 3) END) || ':' AS BLOB), x'3A')) - 1)), '.')`;
 const textHost = (t: string) => MAIN_URI_HOST(`${t}.uri`);
@@ -86,8 +70,7 @@ const stagedVotersSql = (visible: string, policy: string, inbox: string) =>
 const stagedFollowersSql = (from: ">=" | ">", policy: string, inbox: string) =>
   `SELECT CAST(w.id AS TEXT) AS key, CASE WHEN a.domain IS NOT NULL AND NOT ${policy} THEN a.id END AS id, ${inbox} FROM (SELECT f.id, f.account_id FROM main.follows f INDEXED BY follows_target WHERE f.target_account_id = ?1 AND f.state = 'accepted' AND f.id ${from} CAST(?2 AS INTEGER) AND f.id <= CAST(?3 AS INTEGER) ORDER BY f.id LIMIT ?4) w LEFT JOIN main.accounts a INDEXED BY sqlite_autoindex_accounts_1 ON a.id = w.account_id ORDER BY w.id`;
 
-// An inbox main's caller would send to and the rule admits: TEXT of 1 to REACH_INBOX_BYTES UTF-8 bytes without NUL.
-// The world holds no malformed UTF-8 within the bound (whose decoded length is not its raw length; RA1 covers it).
+// An inbox the rule admits: TEXT of 1 to REACH_INBOX_BYTES UTF-8 bytes without NUL.
 const admitted = (inbox: SqlStorageValue) =>
   typeof inbox === "string" &&
   inbox.length > 0 &&
@@ -95,12 +78,10 @@ const admitted = (inbox: SqlStorageValue) =>
   new TextEncoder().encode(inbox).length <= REACH_INBOX_BYTES;
 const set = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).toSorted();
 
-// A whole reader's rows as targetsOf reads them: main's within the rule, the rewrite's with an inbox.
 const whole = {
   main: (rows: SqlRow[]) => set(rows.filter((row) => admitted(row.inbox!))),
   mine: (rows: SqlRow[]) => set(rows.filter((row) => row.inbox !== null)),
 };
-// A staged page's rows as gather reads them: every row (its key is the cursor), an inbox outside the rule none.
 const staged = {
   main: (rows: SqlRow[]) =>
     rows.map((row) => (admitted(row.inbox!) ? row : { ...row, inbox: null, inbox_bytes: null })),
@@ -169,7 +150,6 @@ const WITNESS = new PlanWitness(
   { [addressedSql(ADDRESSED)]: 1, [addressedSql("0")]: 2 },
 );
 
-// The flow: recipientsFor and the staged readers for each kind, in the order expected.
 const ACTIVITIES: Record<OutboundKind, Record<string, unknown>> = {
   content: { type: "Update", object: { type: "Question" } },
   other: { type: "Update", object: { type: "Person", id: "https://kopje.test/ap/users/alice" } },
@@ -258,11 +238,8 @@ const follow = (sql: SqlStorage, account: string, target: string) =>
 const vote = (sql: SqlStorage, pollId: string, account: string, choice: number) =>
   sql.exec("INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, ?)", pollId, account, choice);
 
-// A deliverable https inbox of exactly `bytes` UTF-8 bytes on `host`.
 const sized = (host: string, bytes: number) => `https://${host}/` + "a".repeat(bytes - `https://${host}/`.length);
 
-// The world of `shape` (the header's), returning the staged followers' cursors: alice's highest follow id and her
-// fifth.
 function shaped(sql: SqlStorage, shape: Shape): Cursors {
   local(sql, LOW, "low");
   local(sql, ALICE, "alice");
@@ -270,7 +247,6 @@ function shaped(sql: SqlStorage, shape: Shape): Cursors {
   poll(sql, LOW_POLL, LOW);
   poll(sql, POLL, ALICE);
   poll(sql, HIGH_POLL, HIGH);
-  // A suspended instance and a domain alice blocks, neither of any follower's, so the policy walks each host.
   sql.exec(
     "INSERT INTO instance_domain_blocks (domain, severity, created_at, updated_at) VALUES ('suspended.example', 'suspend', ?1, ?1)",
     new Date(NOW).toISOString(),
@@ -332,7 +308,6 @@ const POPULATIONS = {
   otherVoters: `SELECT count(*) AS n FROM poll_votes WHERE poll_id IN ('${LOW_POLL}', '${HIGH_POLL}')`,
 };
 
-// Each rewrite's plan beside main's statement's, both explained with the parameters the flow gave them.
 type Plans = { id: string; mine: string; main: string }[];
 
 async function measured(statistics: Statistics, shape: Shape): Promise<{ run: Run; plans: Plans }> {
@@ -374,11 +349,7 @@ async function measured(statistics: Statistics, shape: Shape): Promise<{ run: Ru
   });
 }
 
-// The rows each whole reader reads per row its own population gains, main's statement's and the rewrite's alike (main's
-// plan): a follower's follows_target entry and account, the window's sort, and for a content activity the policy's
-// lookups of its account (local_accounts, the deleted and suspended indexes, its host's walk through the suspended
-// instances, alice's domain blocks; a voter's alice's blocks too); a voter's poll_votes entry and account, and the
-// DISTINCT.
+// Per row gained: a follower's follows_target entry and account, the sort, and a content activity's policy lookups.
 const WALKS: Readonly<Record<string, number>> = {
   [ID.followersContent]: 18,
   [ID.followersOther]: 11,
@@ -386,7 +357,6 @@ const WALKS: Readonly<Record<string, number>> = {
   [ID.votersOther]: 14,
   [ID.votersRetraction]: 14,
 };
-// The staged readers read a page (LIMIT), as many rows as main's.
 const STAGED_IDS: ReadonlySet<string> = new Set(
   Object.values(ID).filter((id) => WITNESS.baselines[id]!.result === staged),
 );
@@ -441,7 +411,6 @@ describe("followers' and voters' readers beside main's (#1733, RES-7)", () => {
           growth.walks.map((id) => [id, { population: growth.population, perRun: WALKS[id]! }]),
         ),
       });
-      // Each rewrite grows as main's statement does beside it, and the whole readers by at least a row per row gained.
       for (const [i, side] of grown.sides.entries()) {
         const before = base.sides[i]!;
         expect(side.mine.rows - before.mine.rows, side.id).toBe(side.main.rows - before.main.rows);
@@ -458,12 +427,7 @@ describe("followers' and voters' readers beside main's (#1733, RES-7)", () => {
   );
 });
 
-// What one inbox the rule admits may carry into the Worker (RES-2): at most REACH_INBOX_BYTES raw bytes, read as at
-// most as many UTF-16 code units; re-encoded as UTF-8 at most three bytes each (a malformed byte decodes to U+FFFD),
-// and as JSON at most six (a control character escapes as \u00XX), plus its quotes. Each ceiling is reached by an
-// inbox of the bound's own size, so none is claimed below it: 0xFF bytes (malformed, admitted: TEXT without NUL),
-// control characters, four-byte characters (two code units per four bytes) and ASCII. An inbox one byte past the
-// bound, of each, is not read.
+// RES-2: what one admitted inbox may carry into the Worker, each ceiling reached by an inbox of the bound's own size.
 describe("an admitted inbox's size in the Worker (#1733, RES-2)", () => {
   it("is at most the bound's raw bytes, its UTF-16 units, three times as UTF-8 and six times as JSON", async () => {
     const store = await migratedStore();
@@ -472,7 +436,6 @@ describe("an admitted inbox's size in the Worker (#1733, RES-2)", () => {
       local(sql, ALICE, "alice");
       const head = "https://big.example/";
       const room = REACH_INBOX_BYTES - head.length;
-      // Each value of the bound's own size (extra 0) and one byte past it (extra 1), set as an import leaves it.
       const fill = (byte: number) => (extra: number) => new Uint8Array(room + extra).fill(byte).buffer;
       const tails: ((extra: number) => SqlStorageValue)[] = [
         fill(0xff),

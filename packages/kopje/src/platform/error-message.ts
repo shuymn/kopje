@@ -23,9 +23,9 @@ const STANDARD_NAMES = new Set([
 ]);
 const REASONS = new Set<string>(MAINTENANCE_REASONS);
 
-// What a log may say about a thrown value (DATA-5): only allowlisted metadata. Its class, its name if that is a standard
-// one, and the reason of a StoreUnavailableError if it is a known one. Never the message, which can carry a token, an
-// Access assertion, a request body or post content, and never a free-form name or code.
+// What a log may say about a thrown value (DATA-5): only allowlisted metadata. Its class, its name if that is a
+// standard one, and the reason of a StoreUnavailableError if it is a known one. Never the message, which can carry a
+// token, an Access assertion, a request body or post content, and never a free-form name or code.
 export function errorFields(error: unknown): { error: string; name?: string; reason?: string } {
   if (typeof error !== "object" || error === null) {
     return { error: typeof error };

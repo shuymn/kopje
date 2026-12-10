@@ -1,23 +1,13 @@
 import { Parser } from "htmlparser2";
 import sanitizeHtml from "sanitize-html";
 
-// Remote HTML (bios, status content and profile field values) as Kopje stores and serves it (HTML-1): allowlisted by sanitize-html
-// with Mastodon's Sanitize::Config::MASTODON_STRICT as the reference. Kept: p br span a del s pre blockquote code b
-// strong u i em ul ol li ruby rt rp, with lang on each (any value, empty included, as `:all => %w(lang)` keeps it),
-// a@href (http and https only, HTML-3; Mastodon also allows dat, ipfs, gemini and the like), a@class, span@class,
-// p@class (Mastodon's class allowlist), a@translate and span@translate (only "no"), ol@start, ol@reversed and
-// li@value. Styles are never allowed. Every link gets rel="nofollow noopener" and target="_blank", as Mastodon adds
-// them. h1-h6 become <p><strong>, the strong keeping the heading's lang, as Mastodon's transformer renames and wraps
-// the element. Other tags are unwrapped (their text is kept), except the ones in DROPPED_WITH_CONTENT, which go with
-// everything inside them; comments are removed. A link whose href is not http(s) keeps its text without the href
-// (Mastodon replaces it with its text).
-//
-// sanitize-html reads with htmlparser2, a tokenizer rather than an HTML5 tree builder. Its output is safe however a
-// browser parses it because it only ever emits allowlisted tags with double-quoted, escaped attribute values and
-// escapes all other text; the vector suites (test/html.test.ts) check that with parse5, the spec parser.
+// Remote HTML as Kopje stores and serves it (HTML-1, HTML-3): sanitize-html with Mastodon's
+// Sanitize::Config::MASTODON_STRICT as the reference, except that a@href keeps http(s) only (MASTODON_STRICT also
+// allows dat, ipfs, gemini and the like). sanitize-html reads with htmlparser2, a tokenizer rather than an
+// HTML5 tree builder; its output is safe because it only emits allowlisted tags with double-quoted, escaped attribute
+// values and escapes all other text (the vector suites check it with parse5).
 
-// Raw cap before sanitizing (RES-1). A longer input is cut first; the sanitizer copes with the cut markup. Stored HTML
-// sanitized again is cut at STORED_HTML_LIMIT instead.
+// RES-1: raw cap before sanitizing. Stored HTML sanitized again is cut at STORED_HTML_LIMIT instead.
 export const REMOTE_HTML_RAW_LIMIT = 50_000;
 
 const DROPPED_WITH_CONTENT = [
@@ -42,13 +32,11 @@ const DROPPED_WITH_CONTENT = [
   "xmp",
 ];
 
-// Mastodon's CLASS_WHITELIST_TRANSFORMER: microformats prefixes, a few semantic classes, and quote-inline, the class
-// of a quote's fallback paragraph (`RE: <link>`), which clients that embed the quote hide.
+// Mastodon's CLASS_WHITELIST_TRANSFORMER; quote-inline marks a quote's `RE: <link>` fallback, which clients hide.
 const ALLOWED_CLASS = /^(?:(?:h|p|u|dt|e)-.|(?:mention|hashtag|ellipsis|invisible|quote-inline)$)/;
 
-// A heading is renamed to this placeholder, which becomes <p><strong> once the output is complete: a transform can
-// rename a tag but not wrap it. Text cannot produce it, since sanitize-html escapes every '<' it does not emit itself.
-// It carries only the heading's lang, which sanitize-html writes as ` lang="…"` with `"` escaped (HEADING_OPEN).
+// A transform can rename a tag but not wrap it, so a heading becomes this placeholder and then <p><strong>. Text
+// cannot forge it: sanitize-html escapes every '<' it does not emit itself.
 const HEADING = "kopje-heading";
 const HEADING_OPEN = new RegExp(`<${HEADING}( lang="[^"]*")?>`, "g");
 
@@ -66,7 +54,6 @@ function httpHref(value: string | undefined): string | undefined {
   }
 }
 
-// Only the attributes a tag keeps, filtered as Mastodon filters them, in a fixed order.
 function filtered(attribs: Attributes, extra: Attributes = {}): Attributes {
   const kept: Attributes = {};
   const classes = (attribs.class ?? "").split(/[\t\n\f\r ]+/).filter((c) => ALLOWED_CLASS.test(c));
@@ -79,14 +66,11 @@ function filtered(attribs: Attributes, extra: Attributes = {}): Attributes {
   return { ...kept, ...langOf(attribs), ...extra };
 }
 
-// The element's lang, as MASTODON_STRICT keeps it on every element.
 function langOf(attribs: Attributes): Attributes {
   return attribs.lang === undefined ? {} : { lang: attribs.lang };
 }
 
-// An anchor's attributes as the sanitizer reads them (entity references decoded), before they are filtered: what a
-// link card's capture judges (federation/remote-status.ts). Anchors inside the elements dropped with their content
-// are not seen.
+// Anchors inside the elements dropped with their content are not seen.
 export type RawAnchor = Readonly<Attributes>;
 
 // allowedEmptyAttributes is missing from @types/sanitize-html.
@@ -152,9 +136,7 @@ const OPTIONS: Options = {
   },
 };
 
-// The operator's documents (the extended description, the policies) on the web pages: OPTIONS, except that their
-// headings stay headings, as Mastodon's Markdown-rendered documents have them, under the page's own h1: h1 and h2
-// become h2, h3 stays, and h4 to h6 become h4. The tags carry no attributes. Federated HTML keeps MASTODON_STRICT.
+// The operator's documents keep their headings under the page's h1, as Mastodon's Markdown-rendered documents do.
 const heading = (tagName: string) => () => ({ tagName, attribs: {} });
 const DOCUMENT_OPTIONS: Options = {
   ...OPTIONS,
@@ -174,8 +156,7 @@ export function sanitizeDocumentHtml(html: string): string {
   return sanitizedWith(html, DOCUMENT_OPTIONS, REMOTE_HTML_RAW_LIMIT);
 }
 
-// The first `limit` code units of `text`, one fewer where the cut would split a surrogate pair, so well-formed text
-// stays well-formed (RES-2: the stored text writers' output is well-formed, platform/stored-bounds.ts storedText).
+// RES-2: stops before a split surrogate pair, so well-formed text stays well-formed.
 export function cutCodeUnits(text: string, limit: number): string {
   if (text.length <= limit) {
     return text;
@@ -186,7 +167,6 @@ export function cutCodeUnits(text: string, limit: number): string {
   return text.slice(0, splits ? limit - 1 : limit);
 }
 
-// OPTIONS with each anchor's raw attributes passed to `onAnchor`, in document order, before it is transformed.
 function capturing(onAnchor: (anchor: RawAnchor) => void): Options {
   return {
     ...OPTIONS,
@@ -204,16 +184,12 @@ export function sanitizeRemoteHtml(html: string, onAnchor?: (anchor: RawAnchor) 
   return sanitizedWith(html, onAnchor === undefined ? OPTIONS : capturing(onAnchor), REMOTE_HTML_RAW_LIMIT);
 }
 
-// Stored HTML sanitized again at a sink (web/safe-html.ts): sanitizeRemoteHtml, cut at STORED_HTML_LIMIT.
 export function sanitizeStoredHtml(html: string): string {
   return sanitizedWith(html, OPTIONS, STORED_HTML_LIMIT);
 }
 
-// sanitizeStoredHtml with `filter` applied to each run of text the sanitizer keeps. sanitize-html (2.18) passes a run
-// already escaped (`&`, `<` and `>`) and writes what the filter returns as it is, unescaped (`textFilter`; pinned by
-// test/web-emoji.test.ts), so the filter returns markup: it keeps the escaped text it is given and escapes whatever
-// it adds. A text node comes in runs split at its character references and tags; text inside the elements dropped
-// with their content and attribute values never reach the filter.
+// sanitize-html (2.18) passes each kept text run to `textFilter` already escaped and writes the result unescaped, so
+// `filter` returns markup: it keeps the escaped text it is given and escapes whatever it adds.
 export function sanitizeStoredHtmlFiltered(html: string, filter: (escaped: string) => string): string {
   return sanitizedWith(html, { ...OPTIONS, textFilter: (text) => filter(text) }, STORED_HTML_LIMIT);
 }
@@ -223,47 +199,35 @@ function sanitizedWith(html: string, options: Options, limit: number): string {
     sanitizeHtml(cutCodeUnits(html, limit), options)
       .replace(HEADING_OPEN, "<p><strong$1>")
       .replaceAll(`</${HEADING}>`, "</strong></p>")
-      // sanitize-html writes void tags XHTML-style and empty attributes with ="" ; Mastodon writes <br> and reversed.
-      // A br keeps only lang, written as ` lang="…"` with `"` escaped, so the pattern matches every br it writes.
+      // sanitize-html writes void tags XHTML-style and empty attributes with =""; Mastodon writes <br> and reversed.
+      // A br keeps only lang, so the pattern matches every br sanitize-html writes.
       .replace(/<br( lang="[^"]*")? \/>/g, "<br$1>")
       .replace(/<ol\b([^>]*) reversed=""/g, "<ol$1 reversed")
   );
 }
 
-// RES-2: a remote account's bio, as stored and shown, is at most this many UTF-8 bytes as a JSON string (escapes and
-// quotes included), so one presented account has a known size (account-columns.ts ACCOUNT_COLUMN_MAP). Realistic bios
-// stay far below it: Mastodon's 500 characters, Misskey's 1,500 and Pleroma's or GoToSocial's 5,000 characters of
-// Japanese with a link and a hashtag every 100 render to at most about 28 KB (test/account-answer-bytes.test.ts).
+// RES-2: as UTF-8 bytes of a JSON string. Realistic bios in Japanese render to at most about 28 KB.
 export const REMOTE_BIO_BYTES = 64 * 1024;
 
 const ENCODER = new TextEncoder();
 
-// The UTF-8 bytes of `text` as JSON.stringify writes it. Not dump-format's utf8Length: the cutover loads this module
-// from the sources on Node, which resolves no extensionless import, so it has none (cli/lib/cutover/kopje-runtime.js).
+// Not dump-format's utf8Length: the cutover loads this module from the sources on Node, which resolves no
+// extensionless import (cli/lib/cutover/kopje-runtime.js).
 export function jsonStringBytes(text: string): number {
   return ENCODER.encode(JSON.stringify(text)).length;
 }
 
-// RES-2: a status's content (a remote status's sanitized HTML, a local one's rendered text), as stored and shown, is
-// at most this many UTF-8 bytes as a JSON string, and its content warning at most SPOILER_BYTES, so one presented
-// status has a known size (domain/status-bounds.ts). Realistic posts stay far below them: Misskey's 3,000 characters
-// and Pleroma's, Akkoma's or GoToSocial's 5,000 of Japanese with links, mentions and hashtags take at most about 35 KB
-// (test/status-bounds.test.ts).
+// RES-2: as UTF-8 bytes of a JSON string; a content warning is held to SPOILER_BYTES. Realistic posts in Japanese take
+// at most about 35 KB.
 export const STATUS_CONTENT_BYTES = 128 * 1024;
 export const SPOILER_BYTES = 16 * 1024;
 
-// HTML-1, RES-2: the code units at which stored HTML is cut when sanitized again (sanitizeStoredHtml), at least every
-// stored value, so none is cut. Sanitizing lengthens its input past REMOTE_HTML_RAW_LIMIT (`"` in an attribute value
-// written `&quot;`, `&` in text `&amp;`), and a cut inside an attribute drops its element and all after it. A value
-// within B UTF-8 bytes as a JSON string is at most B - 2 code units, so the largest stored bound admits each: status
-// content and its edits, bios, and presented field values (domain/account-columns.ts REMOTE_FIELDS_BYTES; checked by
-// test/html.test.ts).
+// HTML-1, RES-2: at least every stored bound (status content, bios, presented field values), so none is cut: a cut
+// inside an attribute drops its element and all after it.
 export const STORED_HTML_LIMIT = Math.max(STATUS_CONTENT_BYTES, REMOTE_BIO_BYTES);
 
-// Sanitized remote HTML (HTML-1) that `fits`: sanitizeRemoteHtml's output when it fits, else the sanitized form of a
-// raw prefix whose output fits, found by halving (sanitizing can shrink as well as grow, so it need not be the longest
-// such prefix); always sanitizer output, so well-formed HTML; '' when none fits. onAnchor sees the anchors of the
-// whole input's pass (its first REMOTE_HTML_RAW_LIMIT code units) only.
+// Always sanitizer output, so well-formed HTML. Sanitizing can shrink as well as grow, so the prefix found by halving
+// need not be the longest. onAnchor sees only the whole input's pass.
 function sanitizeRemoteFitting(
   html: string,
   fits: (sanitized: string) => boolean,
@@ -286,29 +250,26 @@ function sanitizeRemoteFitting(
   return best;
 }
 
-// Sanitized remote HTML within `bytes` as a JSON string (sanitizeRemoteFitting).
 function sanitizeRemoteWithin(html: string, bytes: number, onAnchor?: (anchor: RawAnchor) => void): string {
   return sanitizeRemoteFitting(html, (sanitized) => jsonStringBytes(sanitized) <= bytes, onAnchor);
 }
 
-// Sanitized remote HTML within `points` code points (sanitizeRemoteFitting): a remote collection's description,
-// whose raw text Mastodon cuts at the same count before it sanitizes it on presentation
-// (process_featured_collection_service.rb truncated_summary); sanitizing may lengthen it past the cut.
+// Mastodon cuts a remote collection's raw description at the same count before it sanitizes it
+// (process_featured_collection_service.rb truncated_summary).
 export function sanitizeRemoteCodePoints(html: string, points: number): string {
   return sanitizeRemoteFitting(html, (sanitized) => [...sanitized].length <= points);
 }
 
-// RES-2: a remote bio within REMOTE_BIO_BYTES; shared with the cutover's conversion and verification.
+// RES-2.
 export function sanitizeRemoteBio(html: string): string {
   return sanitizeRemoteWithin(html, REMOTE_BIO_BYTES);
 }
 
-// RES-2: remote status content within STATUS_CONTENT_BYTES; shared with the cutover's conversion and verification.
+// RES-2.
 export function sanitizeRemoteContent(html: string, onAnchor?: (anchor: RawAnchor) => void): string {
   return sanitizeRemoteWithin(html, STATUS_CONTENT_BYTES, onAnchor);
 }
 
-// The UTF-8 bytes one code point takes in a JSON string, as JSON.stringify escapes it (a lone surrogate as \uXXXX).
 function jsonCodePointBytes(point: number): number {
   if ([0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x22, 0x5c].includes(point)) {
     return 2;
@@ -319,8 +280,6 @@ function jsonCodePointBytes(point: number): number {
   return point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
 }
 
-// Plain text (a content warning) within `bytes` as a JSON string: the text when it fits, else its longest prefix of
-// whole code points that does.
 export function cutJsonString(text: string, bytes: number): string {
   if (jsonStringBytes(text) <= bytes) {
     return text;
@@ -337,9 +296,7 @@ export function cutJsonString(text: string, bytes: number): string {
   return text.slice(0, end);
 }
 
-// The text of sanitized remote HTML, for search_text: tags dropped, line and paragraph breaks kept as spaces, the
-// entities sanitize-html writes decoded. Its input is sanitizeRemoteHtml's output, so a br is `<br>` or carries
-// attributes whose values escape `>`.
+// Input is sanitizeRemoteHtml's output, so a br is `<br>` or carries attribute values with `>` escaped.
 const TEXT_OPTIONS: sanitizeHtml.IOptions = {
   allowedTags: [],
   allowedAttributes: {},
@@ -349,7 +306,6 @@ const TEXT_OPTIONS: sanitizeHtml.IOptions = {
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
 
-// sanitizeHtml's text with TEXT_OPTIONS, its entities decoded.
 function htmlText(html: string): string {
   return sanitizeHtml(html, TEXT_OPTIONS).replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity);
 }
@@ -358,37 +314,22 @@ export function remoteHtmlText(html: string): string {
   return htmlText(html.replace(/<br\b[^>]*>|<\/p>/g, " $&"));
 }
 
-// The text of sanitized remote HTML as Mastodon's PlainTextFormatter extracts it for a remote status (what filters
-// match): a newline after each run of br elements and </p>, tags dropped (with the content of those Mastodon drops
-// whole), the entities sanitize-html writes decoded, and one trailing newline removed (Ruby's chomp). Every br ends a
-// line, whatever its spelling or attributes; Mastodon breaks only at `<br>` and `<br />` as the raw HTML writes them
-// (docs/mastodon-deviations.md, Filters).
+// Mastodon's PlainTextFormatter for a remote status (what filters match). Every br ends a line here; Mastodon breaks
+// only at `<br>` and `<br />` as written (docs/mastodon-deviations.md, Filters).
 export function remotePlainText(html: string): string {
   return htmlText(html.replace(/(?:<br\b[^>]*>|<\/p>)+/g, "$&\n")).replace(/(?:\r\n|\r|\n)$/, "");
 }
 
-// ---- An oEmbed video's iframe (federation/card-oembed.ts)
-
-// The elements Mastodon's Sanitize::Config::MASTODON_OEMBED keeps (sanitize_config.rb:139-155), and the attributes of
-// an iframe a card renders from (its other kept ones, allowfullscreen, frameborder and scrolling, are forced by the
-// card's template: domain/status-presenter.ts).
+// The elements Mastodon's Sanitize::Config::MASTODON_OEMBED keeps (sanitize_config.rb:139-155).
 const EMBED_ELEMENTS = new Set(["audio", "iframe", "source", "video"]);
 const IFRAME_ATTRIBUTES = new Set(["src", "width", "height"]);
-// Decoded UTF-16 code units of a captured attribute: past it, it is captured as refused (null). The longest a card
-// keeps (stored-bounds.ts CARD_EMBED_SRC_BYTES; a dimension's five digits are far below it).
+// The longest a card keeps is stored-bounds.ts CARD_EMBED_SRC_BYTES.
 const IFRAME_ATTRIBUTE_CHARS = 512;
 
-// What an iframe's attributes are captured as: absent (undefined), refused for its length (null), or decoded.
 export type IframeAttributes = { src?: string | null; width?: string | null; height?: string | null };
 
-// The decoded src, width and height of the one iframe of `html` (an oEmbed video's), or null unless `html` holds
-// exactly one of MASTODON_OEMBED's elements and it is an iframe. It reads with htmlparser2's streaming Parser,
-// the parser sanitize-html uses, with sanitize-html's parser options (entities decoded, names lowercased), so the
-// elements it counts are those sanitize-html would see; no sanitized output is built. An attribute's first occurrence
-// wins, as sanitize-html's attribs do. The caller judges the src and dimensions (stored-bounds.ts presentedEmbedSrc,
-// iframeDimension), as sanitize-html's allowedSchemesByTag (http, https) and allowProtocolRelative false would, more
-// strictly. Memory: the input, the parser's transient slices of it (each at most its length) and at most three
-// captured values of IFRAME_ATTRIBUTE_CHARS units; text and other attributes are not kept.
+// Reads with sanitize-html's parser options, so it counts the elements sanitize-html would see; an attribute's first
+// occurrence wins, as in sanitize-html. The caller judges src and dimensions (stored-bounds.ts).
 export function oembedIframe(html: string): IframeAttributes | null {
   const seen: { elements: number; iframe: IframeAttributes | null; capturing: IframeAttributes | null } = {
     elements: 0,

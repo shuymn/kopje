@@ -25,8 +25,6 @@ import { tokenUserReadOperation, userWriteOperation } from "./auth";
 import {
   type CustomEmoji,
   emojiHref,
-  // A time as the CHECKs of 0056 accept it (24 bytes, hour 00 to 23, read back by Date as itself), which the Worker
-  // makes with parseScheduledAt and toISOString.
   emojiInstant,
   localEmojiSnapshot,
   MAX_LOCAL_EMOJI_NAMES,
@@ -52,21 +50,15 @@ import {
 } from "./status-text";
 import { streamAnnouncement } from "./stream-journal";
 
-// Announcements (migration 0056_announcements), as Mastodon 4.5 serves them. The only module that reads or writes
-// announcements, announcement_reactions and announcement_dismissals (test-node/policy-boundary.test.ts).
-// Rules: R40 (docs/visibility.md), AUTH-5, HTML-2 and RES-3 (docs/threat-model.md), MD-4 (docs/mastodon-deviations.md).
+// Announcements, as Mastodon 4.5 serves them: R40, AUTH-5, HTML-2, RES-3, MD-4.
 
-// The content's JSON, quotes included, in UTF-8 bytes. An admin write whose rendering passes it is refused; a stored
-// row whose rendering passes it later (a mentioned account's url grew) presents its text escaped, with no link.
+// A stored row whose rendering passes it later (a mentioned account's url grew) presents its text escaped.
 export const ANNOUNCEMENT_CONTENT_BYTES = 65_536;
-// Distinct mention references looked up per announcement, and resolved accounts kept (and linked).
 export const MAX_MENTION_REFS = 64;
 export const MAX_ANNOUNCEMENT_MENTIONS = 16;
-// Accounts of one handle (domain and lowercased username) a reference judges at most, and the longest domain looked up
-// (an actor id of ACTOR_URI_LIMIT bytes, less "https://").
 const MENTION_CANDIDATES = 8;
 export const MENTION_DOMAIN_BYTES = ACTOR_URI_LIMIT - "https://".length;
-// Row heap derived from stored column caps (RES-3), verified by test/announcement-bounds.test.ts.
+// Row heap derived from stored column caps (RES-3).
 const ROW = (values: number, units: number) => ROW_OBJECT_BYTES + VALUE_BYTES * values + 2 * units;
 const LIST_ROWS_HEAP =
   MAX_LIVE_ANNOUNCEMENTS * ROW(10, 18 + ANNOUNCEMENT_TEXT_BYTES + 6 * 24) + MAX_LIVE_ANNOUNCEMENTS * ROW(1, 18);
@@ -74,12 +66,8 @@ const PRESENTATION_ROWS_HEAP =
   MAX_MENTION_REFS * ROW(6, 18 + USERNAME_LIMIT + MENTION_DOMAIN_BYTES + PROFILE_URL_LIMIT + ACTOR_URI_LIMIT) +
   MAX_LOCAL_EMOJI_NAMES * ROW(3, EMOJI_SHORTCODE_LIMIT + MEDIA_URL_LIMIT) +
   MAX_REACTION_NAMES * ROW(4, REACTION_NAME_BYTES + MEDIA_URL_LIMIT);
-// The RowMeter caps of the list's reads and of one presentation's; tests lower them to see the backstop act.
 export const ANNOUNCEMENT_ROW_CAPS = { list: LIST_ROWS_HEAP, presentation: PRESENTATION_ROWS_HEAP };
-// Hashtags an announcement presents; the content links every one.
 export const MAX_ANNOUNCEMENT_TAGS = 16;
-// A hashtag name presented: at most MAX_TAG_LENGTH code units and TAG_NAME_BYTES UTF-8 bytes (as status-bounds.ts
-// reads a status's).
 const ENCODER = new TextEncoder();
 
 type AnnouncementMention = { id: string; username: string; url: string; acct: string };
@@ -89,9 +77,8 @@ type Reaction = { name: string; count: number; me?: boolean; url?: string; stati
 
 type AnnouncementTag = { name: string; url: string };
 
-// REST::AnnouncementSerializer (app/serializers/rest/announcement_serializer.rb), in its key order; `read` only with a
-// viewer. `statuses` is always empty (MD-4). `reactions_allowed` (Mastodon 5.0) is always true: Mastodon makes it false
-// only under DISABLE_ANNOUNCEMENT_REACTIONS, and Kopje always serves reactions.
+// REST::AnnouncementSerializer, in its key order. `statuses` is always empty (MD-4). `reactions_allowed` (Mastodon 5.0)
+// is always true: Mastodon makes it false only under DISABLE_ANNOUNCEMENT_REACTIONS.
 export type Announcement = {
   id: string;
   content: string;
@@ -109,7 +96,6 @@ export type Announcement = {
   reactions: Reaction[];
 };
 
-// The Access admin's view of an announcement, published or not.
 export type AdminAnnouncement = {
   id: string;
   text: string;
@@ -140,13 +126,8 @@ const COLUMNS = "id, text, starts_at, ends_at, all_day, published, published_at,
 
 type MentionRow = { i: number; id: string; username: string; domain: string | null; url: string | null; uri: string };
 
-// The accounts of the first MAX_MENTION_REFS distinct references, each the first available account (R1) of its
-// username and domain (none: the instance's own host, as statuses.ts resolves mentions), in reference order, at most
-// MAX_ANNOUNCEMENT_MENTIONS accounts. One query: each reference reads at most MENTION_CANDIDATES rows of
-// accounts_domain_username (the lowest rowids of its handle; the row past them bounds the seek), and only those are
-// judged by R1, so a handle shared by any number of unavailable accounts costs the same; when all of them are
-// unavailable it stays text. Its account is read by rowid. A domain past MENTION_DOMAIN_BYTES names no account (an
-// actor id holds at most ACTOR_URI_LIMIT bytes), so it is not looked up.
+// Each reference judges at most MENTION_CANDIDATES rows by R1, so a handle shared by any number of unavailable
+// accounts costs the same.
 function resolveMentions(db: Db, refs: readonly MentionRef[], origin: string): Map<string, MentionRow> {
   const host = new URL(origin).host;
   const wanted = refs
@@ -174,7 +155,6 @@ function resolveMentions(db: Db, refs: readonly MentionRef[], origin: string): M
       JSON.stringify(wanted),
     )
     .toSorted((a, b) => a.i - b.i);
-  // Two references may name one account (@alice and @alice@<this host>): it is linked for both, counted once.
   const kept = new Map<string, MentionRow>();
   const accounts = new Set<string>();
   for (const row of rows) {
@@ -187,8 +167,6 @@ function resolveMentions(db: Db, refs: readonly MentionRef[], origin: string): M
   return kept;
 }
 
-// Incremental JSON size of renderStatusHtml output, matching its paragraph and trimming semantics.
-// The bound grows monotonically and is exact after the final piece, without joining the pieces.
 class ContentMeter {
   #kept = 2;
   #begun = false;
@@ -234,11 +212,7 @@ class ContentMeter {
 // JavaScript's trim set (WhiteSpace and LineTerminator), one code unit.
 const WHITE = /^\s$/;
 
-// The content of a text's segments within ANNOUNCEMENT_CONTENT_BYTES as JSON, and whether it is the linked rendering
-// (renderStatusHtml). Each segment's inline HTML is built and measured on its own (ContentMeter), and the rendering
-// stops at the first segment that passes the budget, so what is built past the budget is at most one segment (the
-// largest, a hashtag of 3,333 U+FDFA, is 310,064 bytes of JSON). Within the budget the content is built whole, at most
-// the budget once trimmed; past it the text is escaped instead, at most 60,009 bytes.
+// What is built past the budget is at most one segment; past it the text is escaped instead.
 function renderContent(
   segments: readonly Segment[],
   options: Parameters<typeof renderStatusHtml>[1],
@@ -257,8 +231,6 @@ function renderContent(
     : { content: fallback(), linked: false };
 }
 
-// The JSON size ContentMeter gives a text's linked rendering with no mention resolved (tests compare it with
-// renderStatusHtml's).
 export function meteredContentBytes(segments: readonly Segment[], options: Parameters<typeof renderStatusHtml>[1]) {
   const meter = new ContentMeter();
   for (const segment of segments) {
@@ -269,8 +241,6 @@ export function meteredContentBytes(segments: readonly Segment[], options: Param
 
 type Rendered = { content: string; linked: boolean; mentions: AnnouncementMention[]; tags: AnnouncementTag[] };
 
-// The text's content, mentions and hashtags as presented on `origin`. The text is within MAX_RAW_LENGTH as stored
-// (ANNOUNCEMENT_TEXT_BYTES); the cut only keeps the presenter from throwing on anything else.
 function render(db: Db, text: string, origin: string): Rendered {
   const parsed = parseStatusText(cutCodeUnits(text, MAX_RAW_LENGTH));
   const resolved = resolveMentions(db, parsed.mentions, origin);
@@ -297,10 +267,8 @@ function render(db: Db, text: string, origin: string): Rendered {
 
 type ReactionRow = { name: string; count: number; me: number | null; url: string | null };
 
-// The reactions of an announcement grouped by name (Mastodon groups by name and emoji; a replaced emoji's reactions
-// keep one entry here), in order of each name's first reaction, with the first reaction's emoji image (a disabled
-// emoji's included). Ids and the image stay in SQL, so an imported id past 2^53 keeps its order and image. One seek
-// of announcement_reactions_name, at most MAX_REACTION_NAMES groups. `name` narrows it to one name.
+// Grouped by name, where Mastodon groups by name and emoji. Ids and the image stay in SQL, so an imported id past 2^53
+// keeps its order and image.
 function reactionRows(db: Db, announcementId: string, viewer: string | null, name?: string): ReactionRow[] {
   return db.all<ReactionRow>(
     `SELECT g.name, g.count, g.me, m.url FROM
@@ -326,8 +294,7 @@ function reactionOf(row: ReactionRow, viewer: string | null): Reaction {
   };
 }
 
-// An announcement as presented to `viewer` (null: the streaming payload, with no `read` or `me`). Never throws on a
-// stored row: every part is bounded as presented, whatever was imported.
+// Never throws on a stored row: every part is bounded as presented, whatever was imported.
 function presentAnnouncement(
   db: Db,
   row: AnnouncementRow,
@@ -349,8 +316,6 @@ function presentAnnouncement(
     emojis: parts.emojis,
     reactions: parts.reactions,
   });
-  // The reads' runtime backstop: their row heap is at most ANNOUNCEMENT_ROW_CAPS.presentation by the per-column
-  // maxima; past it (only a bound broken elsewhere could), the announcement is shown escaped with nothing read for it.
   const metered = db.metered(new RowMeter(ANNOUNCEMENT_ROW_CAPS.presentation));
   try {
     const { content, mentions, tags } = render(metered, row.text, options.origin);
@@ -387,14 +352,9 @@ function publishedRow(db: Db, id: string): AnnouncementRow | undefined {
     : undefined;
 }
 
-// GET /api/v1/announcements: every published announcement (at most MAX_LIVE_ANNOUNCEMENTS, through
-// announcements_published), oldest first, each with the viewer's `read` (one query for all) and `me`. Admitted within
-// ARRAY_ANSWER_BYTES (a backstop: the maxima of RES-3 never reach it) with no continuation. `with_dismissed` is not
-// read, as Mastodon 4.5 reads it no more.
+// `with_dismissed` is not read, as Mastodon 4.5 reads it no more.
 export const listAnnouncements = tokenUserReadOperation<{ origin: string }, Announcement[]>(
   (db, { origin }, viewer) => {
-    // The runtime backstop of ANNOUNCEMENT_ROW_CAPS.list: it throws past it, which only a broken stored bound could
-    // reach.
     const listing = db.metered(new RowMeter(ANNOUNCEMENT_ROW_CAPS.list));
     const rows = listing
       .all<AnnouncementRow>(
@@ -421,8 +381,6 @@ export const listAnnouncements = tokenUserReadOperation<{ origin: string }, Anno
   },
 );
 
-// POST /api/v1/announcements/:id/dismiss (AnnouncementMute.find_or_create_by!): idempotent; not-found unless the
-// announcement is published.
 export const dismissAnnouncement = userWriteOperation<{ id: string }, "ok" | "not-found">((db, { id }, viewer) => {
   if (publishedRow(db, id) === undefined) {
     return "not-found";
@@ -437,11 +395,8 @@ export const dismissAnnouncement = userWriteOperation<{ id: string }, "ok" | "no
 
 export type Reacted = "ok" | "not-found" | "duplicate" | { status: "invalid"; errors: string[] };
 
-// PUT /api/v1/announcements/:announcement_id/reactions/:name, in Mastodon's order: the published announcement (404),
-// presence (a blank name stops there: AnnouncementReaction's presence validation, and ReactionValidator returns early),
-// the emoji (an enabled local custom emoji of that shortcode, else a Unicode emoji: isUnicodeEmoji) and the limit of
-// MAX_REACTION_NAMES names (a new name past it), both reported together, then the account's repeat of the name
-// (the unique index: "Duplicate record"). The `user` stream's announcement.reaction is journaled.
+// In Mastodon's order: the published announcement (404), presence (ReactionValidator returns early on a blank), the
+// emoji and the MAX_REACTION_NAMES limit reported together, then the repeat ("Duplicate record").
 export const reactToAnnouncement = userWriteOperation<{ id: string; name: string }, Reacted>(
   (db, { id, name }, viewer) => {
     if (publishedRow(db, id) === undefined) {
@@ -493,8 +448,6 @@ export const reactToAnnouncement = userWriteOperation<{ id: string; name: string
   },
 );
 
-// DELETE /api/v1/announcements/:announcement_id/reactions/:name: the account's reaction of that name on the published
-// announcement, else not-found.
 export const unreactToAnnouncement = userWriteOperation<{ id: string; name: string }, "ok" | "not-found">(
   (db, { id, name }, viewer) => {
     if (publishedRow(db, id) === undefined) {
@@ -514,10 +467,9 @@ export const unreactToAnnouncement = userWriteOperation<{ id: string; name: stri
   },
 );
 
-// ---- Streaming (streaming.ts streamUnit): presented with no viewer, as Mastodon's workers render them.
+// ---- Streaming: presented with no viewer, as Mastodon's workers render them.
 
-// The `announcement` event of a published announcement; `announcement.delete` (its id) for any other, so the state
-// when sent decides (R33, R40).
+// The state when sent decides (R33, R40).
 export function streamedAnnouncement(
   db: Db,
   id: string,
@@ -537,8 +489,7 @@ export type StreamedReaction = {
   announcement_id: string;
 };
 
-// The `announcement.reaction` payload of the subject `["<id>","<name>"]` while its announcement is published, with a
-// count of 0 and no image once no reaction of the name is left (PublishAnnouncementReactionWorker); null otherwise.
+// PublishAnnouncementReactionWorker: a count of 0 and no image once no reaction of the name is left.
 export function streamedAnnouncementReaction(db: Db, subject: string): StreamedReaction | null {
   let parsed: unknown;
   try {
@@ -558,8 +509,7 @@ export function streamedAnnouncementReaction(db: Db, subject: string): StreamedR
   return { ...reaction, announcement_id: id };
 }
 
-// ---- The Access admin (app/admin.ts): every write checks the admin in its transaction (AUTH-5) and is logged
-// (moderation-log.ts, Announcement targets), at the Store's own time (atStoreTime).
+// ---- The Access admin (app/admin.ts): every write checks the admin in its transaction (AUTH-5) and is logged.
 
 export type AnnouncementRefusal = {
   ok: false;
@@ -610,8 +560,6 @@ function rowById(db: Db, id: string): AnnouncementRow | undefined {
   return db.first<AnnouncementRow>(`SELECT ${COLUMNS} FROM announcements WHERE id = ?`, id);
 }
 
-// Published plus scheduled: disjoint (announcement_publication), each a covering scan of its partial index, as the
-// triggers count them.
 function liveCount(db: Db): number {
   return (
     db.first<{ n: number }>(
@@ -631,7 +579,6 @@ function rangeRefusal(startsAt: string | null, endsAt: string | null): Announcem
   return startsAt !== null && endsAt !== null && endsAt < startsAt ? refusal("invalid-times", TIMES_RULE) : null;
 }
 
-// Whether the text renders within ANNOUNCEMENT_CONTENT_BYTES on the instance's origin (none set: not judged).
 function contentRefusal(db: Db, text: string): AnnouncementRefusal | null {
   const origin = instanceOrigin(db);
   return origin === null || render(db, text, origin).linked
@@ -647,9 +594,7 @@ export type AnnouncementInput = {
   scheduledAt: string | null;
 };
 
-// POST /admin/announcements (Admin::AnnouncementsController#create): published now unless scheduledAt is after `now`
-// (Announcement#set_published; a past one is cleared), at most MAX_ANNOUNCEMENTS in all and MAX_LIVE_ANNOUNCEMENTS
-// live.
+// Admin::AnnouncementsController#create: a past scheduledAt is cleared (Announcement#set_published).
 export const createAnnouncement = writeOperation.atStoreTime("now")<
   AnnouncementInput & { authority: ImportAuthority; now: number },
   AnnouncementWritten
@@ -699,12 +644,8 @@ export const createAnnouncement = writeOperation.atStoreTime("now")<
   return { ok: true, announcement: adminAnnouncement(rowById(db, id)!) };
 });
 
-// What an update changes: undefined leaves a field as it is, null clears a time.
 export type AnnouncementChanges = Partial<AnnouncementInput>;
 
-// POST /admin/announcements/:id (Admin::AnnouncementsController#update): the text, the range (judged as it results),
-// all-day and, while unpublished, the schedule (a row that becomes scheduled is counted live). published_at is kept;
-// updated_at is set. Changing nothing answers the row and logs nothing. A published row's change is streamed.
 export const updateAnnouncement = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; changes: AnnouncementChanges; now: number },
   AnnouncementWritten
@@ -755,8 +696,8 @@ export const updateAnnouncement = writeOperation.atStoreTime("now")<
       return contented;
     }
   }
-  // The text is bound only when the change names one: a stored value is kept in SQL, never read and bound again.
   const at = iso(now);
+  // The text is bound only when the change names one: a stored value stays in SQL, never read and bound again.
   db.run(
     `UPDATE announcements SET text = CASE WHEN ?1 THEN ?2 ELSE text END, starts_at = ?3, ends_at = ?4,
 			all_day = coalesce(?5, all_day), scheduled_at = ?6, updated_at = ?7
@@ -784,8 +725,6 @@ export const updateAnnouncement = writeOperation.atStoreTime("now")<
   return { ok: true, announcement: adminAnnouncement(rowById(db, id)!) };
 });
 
-// POST /admin/announcements/:id/publish (Announcement#publish!): published now, its schedule cleared, even when it
-// was published already; counted live when it was not.
 export const publishAnnouncement = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; now: number },
   AnnouncementWritten
@@ -812,8 +751,6 @@ export const publishAnnouncement = writeOperation.atStoreTime("now")<
   return { ok: true, announcement: adminAnnouncement(rowById(db, id)!) };
 });
 
-// POST /admin/announcements/:id/unpublish (Announcement#unpublish!): unpublished, its schedule cleared; streamed as
-// announcement.delete when it was published.
 export const unpublishAnnouncement = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; now: number },
   AnnouncementWritten
@@ -837,15 +774,11 @@ export const unpublishAnnouncement = writeOperation.atStoreTime("now")<
 
 export type AnnouncementDeleted = { ok: true; deleted: string } | AnnouncementRefusal;
 
-// The rows one delete writes at most (RES-6), counted with total_changes() as a batched delete counts its own: the
-// reactions and dismissals (deleted first, so the row's own delete cascades nothing), the row, its log row with the
-// rows the log prunes, and its journal row. MAX_REACTION_NAMES + 1 rows per local account: 4,096 holds 453 accounts
-// that all reacted with every name; past it the delete is refused before it writes (unpublish it instead).
+// RES-6: past it the delete is refused before it writes (unpublish it instead).
 export const ANNOUNCEMENT_DELETE_ROWS = 4096;
 const DELETE_ANCILLARY = 1 + 1 + MODERATION_LOG_PRUNE + 1;
 
-// POST /admin/announcements/:id/delete (Admin::AnnouncementsController#destroy): the row with its reactions and
-// dismissals; the log keeps the text's first 200 code units. Streamed as announcement.delete when it was published.
+// Admin::AnnouncementsController#destroy; the log keeps the text's first 200 code units.
 export const deleteAnnouncement = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; now: number },
   AnnouncementDeleted
@@ -861,7 +794,6 @@ export const deleteAnnouncement = writeOperation.atStoreTime("now")<
   if (row === undefined) {
     return refusal("announcement-not-found", `no announcement has id ${id}`);
   }
-  // The children, counted up to one past what the budget leaves them, each a seek of its announcement's index.
   const room = ANNOUNCEMENT_DELETE_ROWS - DELETE_ANCILLARY;
   const children =
     db.first<{ n: number }>(
@@ -896,8 +828,7 @@ export const deleteAnnouncement = writeOperation.atStoreTime("now")<
 const ADMIN_ANNOUNCEMENT_PAGE = 20;
 const MAX_ADMIN_ANNOUNCEMENT_PAGE = 50;
 
-// GET /admin/announcements: every announcement, published or not, newest first by id, a primary-key range below
-// `before` (none: below ':', which sorts after every digit); next continues it while a page is full.
+// `before` defaults to ':', which sorts after every digit.
 export const adminAnnouncements = readOperation<
   { before?: string; limit?: number },
   { announcements: AdminAnnouncement[]; next: string | null }
@@ -916,10 +847,8 @@ export const adminAnnouncements = readOperation<
 
 // ---- The cron's round (jobs/scheduled.ts), in one transaction, bounded by the live cap (RES-6).
 
-// Publishes the scheduled announcements due at `now` (published_at = scheduled_at, as Mastodon's 5-minute scheduler
-// makes it about; streamed), then takes down the published ones whose ends_at has passed (Mastodon's
-// ScheduledStatusesScheduler#unpublish_expired_announcements!: update_all, so updated_at is kept and nothing is
-// streamed). Each is at most MAX_LIVE_ANNOUNCEMENTS rows, all that can be live, so one round does all that is due.
+// As Mastodon's 5-minute scheduler, then ScheduledStatusesScheduler#unpublish_expired_announcements! (update_all, so
+// updated_at is kept and nothing is streamed).
 export const announcementRound = writeOperation<{ now: number }, { published: number; expired: number }>(
   (db, { now }) => {
     const at = iso(now);

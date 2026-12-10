@@ -11,9 +11,7 @@ import { NOW } from "./app-helpers";
 import { BUILD, migratedStore, rejectionOf } from "./helpers";
 import { ACCESS, beginImport, dumpViaRpc, importChunks, importViaRpc, resetImport, setAccess } from "./ops-helpers";
 
-// The Access admin's write of the instance's public settings (domain/instance.ts setInstanceSettings, POST
-// /admin/instance, `kopje-admin instance`): AUTH-5, the bounds of INSTANCE_SETTING_BOUNDS in their units, the terms of
-// service's pairing on the merged state, stamps, and the settings as data (dumped, imported, reset).
+// The admin's write of the instance's public settings (domain/instance.ts setInstanceSettings): AUTH-5.
 
 const ENCODER = new TextEncoder();
 const astral = "\u{1F600}";
@@ -85,7 +83,6 @@ describe("POST /admin/instance", () => {
       ["access", "update_setting", "Setting", "show_domain_blocks", JSON.stringify({ identity: "admin@kopje.test" })],
       ["access", "remove_setting", "Setting", "title", JSON.stringify({ identity: "admin@kopje.test" })],
     ]);
-    // The import token reaches neither path; the configuration does not list these names.
     const token = { headers: { "Kopje-Import-Token": "import-token-0123456789abcdef0123456789" } };
     expect((await request("/admin/instance", token)).status).toBe(403);
     expect((await request("/admin/instance", json({ values: { title: "x" } }, token))).status).toBe(403);
@@ -107,7 +104,6 @@ describe("setInstanceSettings", () => {
         code: "wrong-authority",
       });
     }
-    // An admin whose email was changed away before the write.
     await setSetting(s, "admin_email", "someone-else@example.com");
     expect(await set(s, { title: "x" })).toMatchObject({ ok: false, code: "wrong-authority" });
     expect(await values(s)).toEqual({});
@@ -153,7 +149,6 @@ describe("setInstanceSettings", () => {
       expect((await values(s))[name]).toBe(at);
     }
     expect(await set(s, { wrapstodon: "maybe" })).toEqual(refusal("wrapstodon must be true or false"));
-    // The terms of service go with their date: at the bound and one byte past it.
     const date = { terms_of_service_effective_date: "2026-11-01" };
     expect(await set(s, { terms_of_service: `${DOCUMENT_AT}a`, ...date })).toEqual(
       refusal("terms_of_service is at most 50000 bytes of HTML"),
@@ -163,7 +158,6 @@ describe("setInstanceSettings", () => {
     expect(await set(s, { terms_of_service: `${DOCUMENT_AT}a` })).toEqual(
       refusal("terms_of_service is at most 50000 bytes of HTML"),
     );
-    // Blank (only space, tab, LF, VT, FF and CR) is refused; a Unicode space is text. NUL is removed.
     expect(await set(s, { title: " \t\n\v\f\r" })).toEqual(refusal("title is blank; send null to remove it"));
     expect(await set(s, { title: "　" })).toMatchObject({ ok: true });
     expect(await set(s, { title: "a\u0000b" })).toMatchObject({ ok: true, values: { title: "ab" } });
@@ -177,18 +171,16 @@ describe("setInstanceSettings", () => {
         refusal(/YYYY-MM-DD/),
       );
     }
-    // A refused request changes nothing, its valid values included.
     const before = await values(s);
     expect(await set(s, { title: "new", description: astral.repeat(201) })).toMatchObject({ ok: false });
     expect(await values(s)).toEqual(before);
   }, 60_000);
 
-  // The terms of service and their date are sent with a valid partner, so either may be accepted alone.
   const PARTNER: Record<string, Record<string, string>> = {
     terms_of_service: { terms_of_service_effective_date: "2026-11-01" },
     terms_of_service_effective_date: { terms_of_service: "<p>Terms</p>" },
   };
-  // One value each name accepts, trimmed as stored: the property's examples, which fast-check always runs first.
+  // The property's examples, which fast-check always runs first.
   const ACCEPTED: [name: (typeof INSTANCE_ADMIN_NAMES)[number], raw: string][] = [
     ["title", " Herd "],
     ["description", "A herd"],
@@ -206,8 +198,6 @@ describe("setInstanceSettings", () => {
     ["wrapstodon", "false"],
   ];
 
-  // Runs one admin write inside the transaction the operation would have, and checks that every stored value is one
-  // its name's writer keeps unchanged (the triggers would raise otherwise); a refusal writes nothing.
   function written(sql: SqlStorage, name: string, raw: unknown) {
     const result = setInstanceSettings.run(sql, {
       authority: ACCESS,
@@ -277,7 +267,6 @@ describe("setInstanceSettings", () => {
     ).toMatchObject({
       ok: true,
     });
-    // Text only, with the stored date; the date only, with the stored text.
     expect(await set(s, { terms_of_service: "<p>T2</p>" })).toMatchObject({ ok: true });
     expect(await terms()).toEqual(["<p>T2</p>", "2026-11-01"]);
     expect(await set(s, { terms_of_service_effective_date: "2026-12-01" })).toMatchObject({ ok: true });
@@ -286,7 +275,6 @@ describe("setInstanceSettings", () => {
       refusal(/cannot be removed while terms_of_service stays/),
     );
     expect(await terms()).toEqual(["<p>T2</p>", "2026-12-01"]);
-    // Removing the text removes both, with or without the date named.
     expect(await set(s, { terms_of_service: null })).toMatchObject({ ok: true });
     expect(await terms()).toEqual([null, null]);
     await set(s, { terms_of_service: "<p>T3</p>", terms_of_service_effective_date: "2026-11-01" });
@@ -362,17 +350,14 @@ describe("setInstanceSettings", () => {
     const stamp = new Date(NOW).toISOString();
     expect((await values(s)).privacy_policy_updated_at).toBe(stamp);
     const logged = (await logRows(s)).length;
-    // Identical: no write, no stamp, no log row.
     expect(await set(s, { privacy_policy: "<p>v1</p>" }, later)).toMatchObject({ ok: true });
     expect((await values(s)).privacy_policy_updated_at).toBe(stamp);
     expect(await logRows(s)).toHaveLength(logged);
-    // A converted, unstamped document resubmitted unchanged stays unstamped; an edit stamps it.
     await setSetting(s, "extended_description", "<p>converted</p>");
     await set(s, { extended_description: "<p>converted</p>" }, later);
     expect((await values(s)).extended_description_updated_at).toBeUndefined();
     await set(s, { extended_description: "<p>edited</p>" }, later);
     expect((await values(s)).extended_description_updated_at).toBe(new Date(later).toISOString());
-    // Removal removes the stamp.
     await set(s, { privacy_policy: null }, later);
     expect(await values(s)).not.toHaveProperty("privacy_policy_updated_at");
     expect(await values(s)).not.toHaveProperty("privacy_policy");
@@ -411,7 +396,6 @@ describe("instance settings are data", () => {
     const { id } = await importViaRpc(target, text);
     expect(await values(target)).toEqual(expected);
     expect((await target.config(BUILD)).values).toMatchObject({ domain: "target.example" });
-    // A completed, unpublished import is taken back by the cutover reset (import-reset takes back one in progress).
     expect(id).not.toBe("");
     for (;;) {
       const step = await target.cutoverReset(BUILD, ACCESS);

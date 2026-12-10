@@ -1,18 +1,8 @@
-// The follow lifecycle between one local account L and one remote account R, as two reference models in plain
-// TypeScript (test/follow-lifecycle.test.ts drives the Store and the API against them):
-//
-// - Policy: Kopje's documented rules (docs/threat-model.md ID-7, NET-2 and VIS-13, the accepted risks, and
-//   docs/mastodon-deviations.md for the unlock acceptance), written from the docs and never from src/: the edges
-//   both ways, the blocks both ways, L's lock, R's retracted ids, L's counts and follow notifications, and Kopje's
-//   outstanding intents for R in their lane, each with its delivery's state.
-// - Peer: R's server, Mastodon v4.7.5, written from its source (each rule cites the file and line it models),
-//   applying the bytes Kopje actually confirmed and sending back what Mastodon would.
-//
-// A change to a follow-lifecycle rule in docs/threat-model.md changes this file with it.
-
-// ---------------------------------------------------------------------------------------------------------------
-// Policy
-// ---------------------------------------------------------------------------------------------------------------
+// The follow lifecycle between a local account L and a remote account R as two reference models in plain TypeScript
+// (test/follow-lifecycle.test.ts drives the Store against them): Policy, written from docs/threat-model.md (ID-7,
+// NET-2, VIS-13, the accepted risks) and docs/mastodon-deviations.md, never from src/; and Peer, R's Mastodon v4.7.5
+// server, each rule citing the source it models. A change to a follow-lifecycle rule in docs/threat-model.md
+// changes this file with it.
 
 export type Edge = { state: "pending" | "accepted"; uri: string } | null;
 // R's follow of L: its uri is null for a follow stored without a Follow id (an imported one).
@@ -23,8 +13,7 @@ export const LEASE_MS = 60_000;
 // The most attempts a delivery gets: a run that reaches it has failed its eventual-delivery assumption.
 export const ATTEMPTS_BOUND = 15;
 
-// A delivery's state in its lane (NET-2: "Claims serialize each lane"): the head is pending (due at dueAt) or leased
-// (under one lease token until `until`); every row behind it is queued.
+// NET-2: claims serialize each lane; the head is pending or leased, every row behind it queued.
 export type Head = { kind: "pending"; dueAt: number } | { kind: "leased"; token: string; until: number };
 
 export type IntentType = "Follow" | "Undo" | "Accept" | "Reject" | "Block" | "Update";
@@ -35,14 +24,9 @@ export type Intent = {
   // What identifies the activity: a Follow's or a Block's own id, else the id of the activity it undoes or answers;
   // null for L's profile Update, which only holds its place in the lane.
   ref: string | null;
-  // What an Undo undoes (the type its embedded object names); null for every other activity.
   undoes: "Follow" | "Block" | null;
-  // What the activity is about: the id a retraction of it names.
   subject: string | null;
-  // An Accept or Reject of R's Follow (NET-2's follow answers).
   answer: boolean;
-  // A retraction supersedes the earlier activities about its subject (an Undo, a Reject that withdraws an accepted
-  // follow).
   retracts: boolean;
   superseded: boolean;
   head: Head | null;
@@ -65,17 +49,14 @@ export type Inbound =
   | { type: "Accept"; id: string; object: InboundRef }
   | { type: "Reject"; id: string; object: InboundRef };
 
-// A Misskey pair id (docs/threat-model.md: "a pair-shaped id (`/follows/<a>/<b>`)") names every generation of a
-// follow (ID-7).
+// ID-7: a Misskey pair id names every generation of a follow.
 export const pairShaped = (id: string): boolean => /^\/follows\/[^/]+\/[^/]+$/.test(URL.parse(id)?.pathname ?? "");
 
-// NET-2: a Follow tests the pair shape of the Follow id a Reject names only within 4,096 bytes ("the pair shape is
-// tested on ids of at most 4,096 bytes"); a longer one is kept like any other Reject naming another generation.
+// NET-2: the pair shape is tested on ids of at most 4,096 bytes.
 export const PAIR_SHAPE_BYTES = 4096;
 const utf8 = new TextEncoder();
 
-// VIS-30's held handshakes (docs/visibility.md, "Held handshakes"): the fixed wait before a hold's availability is read
-// again.
+// VIS-30 (docs/visibility.md, "Held handshakes").
 export const HANDSHAKE_RECHECK_MS = 5 * 60_000;
 
 const sameEdge = (a: RemoteEdge, b: RemoteEdge) => a?.state === b?.state && a?.uri === b?.uri;
@@ -83,14 +64,10 @@ const sameEdge = (a: RemoteEdge, b: RemoteEdge) => a?.state === b?.state && a?.u
 export class Policy {
   private rlEdge: RemoteEdge = null;
   private lrEdge: Edge = null;
-  // The held handshake of each edge (VIS-30): when its replay next reads availability, null for none. An edge holds
-  // one at most, and any change of the edge, its uri or its state ends it (the follow's delete cascades to its hold, and
-  // handshake_replays_generation ends it on an update).
+  // VIS-30: the held handshake of each edge, when its replay next reads availability.
   heldLR: number | null = null;
   heldRL: number | null = null;
-  // The held Reject of R's request (VIS-30, docs/visibility.md "Held Rejects"): the Follow it names (null for an edge
-  // without a Follow id) and when its replay next reads availability. Owed only while R holds no follow of L: a stored
-  // follow ends it (reject_replays_follow_stored), and a newer refused Reject replaces it.
+  // VIS-30 (docs/visibility.md "Held Rejects"): the held Reject of R's request.
   heldReject: { ref: string | null; checkAt: number } | null = null;
   blockRL: string | null = null;
   blockLR: string | null = null;
@@ -104,9 +81,7 @@ export class Policy {
   private readonly answerIds = new Set<string>();
   private seq = 0;
 
-  // unavailable (R38): whether the send-time check refuses every row to R now (docs/visibility.md, "The send-time
-  // check": R unavailable, or a block covering its inbox host), so a non-retraction is dropped at its claim and at its
-  // confirmation; a retraction never is. Machine 1's R is always available.
+  // unavailable (R38): the send-time check refuses every row to R now; a retraction is never dropped.
   constructor(
     readonly lUri: string,
     readonly rUri: string,
@@ -146,14 +121,12 @@ export class Policy {
     return this.lr?.state === "accepted" ? 1 : 0;
   }
 
-  // ID-7: "a superseded, undone, refused or blocked Follow id is recorded as retracted" (and a Block's old id, and an
-  // Undo's object). Only ids of R's own origin are recorded (an Undo is checked for that before).
+  // ID-7: recorded as retracted, only ids of R's own origin.
   private retract(uri: string): void {
     this.retracted.add(uri);
   }
 
-  // ID-7: "Misskey's pair-shaped Follow id ... is never recorded as retracted, whether the Undo or the stored edge
-  // carries it", nor is a Follow stored without an id.
+  // ID-7: a pair-shaped Follow id is never recorded as retracted, nor a Follow stored without an id.
   private retractFollow(uri: string | null): void {
     if (uri !== null && !pairShaped(uri)) {
       this.retract(uri);
@@ -182,14 +155,11 @@ export class Policy {
       undoes?: Intent["undoes"];
       answer?: boolean;
       retracts?: boolean;
-      // A replay of a held handshake, whose hold it consumed.
       replayed?: boolean;
     },
   ): void {
     const answer = input.answer === true;
-    // ID-7: an answer's id derives from the Follow it answers, so a pair-shaped Follow id, never recorded as retracted,
-    // answers each generation of the pair under the same id; any other id is answered once, except once more through
-    // each hold the send-time check consumed (a replay).
+    // ID-7: an answer's id derives from the Follow it answers, so a pair id answers each generation under one id.
     if (answer && input.replayed !== true && (input.ref === null || !pairShaped(input.ref))) {
       const key = `${input.type} ${input.ref}`;
       if (this.answerIds.has(key)) {
@@ -198,8 +168,7 @@ export class Policy {
       this.answerIds.add(key);
     }
     const retracts = input.retracts === true;
-    // A retraction supersedes every earlier activity about its object (VIS-13: the Block's Undo "supersedes a Block
-    // still waiting"; NET-2: "The same holds for an Accept that a block's withdrawing Reject superseded").
+    // VIS-13, NET-2: a retraction supersedes every earlier activity about its object.
     if (retracts && input.subject !== null) {
       for (const earlier of this.lane) {
         if (earlier.subject === input.subject) {
@@ -237,8 +206,7 @@ export class Policy {
     });
   }
 
-  // NET-2: "A remote Follow cancels, in its receive transaction, the answers of its pair it replaces that are not
-  // leased ... A leased answer is kept and holds its lane ... its intent is superseded". Returns the answers it caught.
+  // NET-2: a remote Follow cancels the unleased answers of its pair it replaces. Returns the answers it caught.
   private cancelAnswers(now: number, replaces: (answer: Intent) => boolean): Intent[] {
     const caught = this.lane.filter((i) => i.answer && replaces(i));
     for (const intent of caught) {
@@ -261,8 +229,7 @@ export class Policy {
     this.notifications.delete("follow_request");
   }
 
-  // VIS-13: "A local block ... sends, in order, the Undo of our follow, a Reject of theirs (one that withdraws it if
-  // it was accepted)". The ended remote Follow is recorded as retracted (ID-7).
+  // VIS-13: a local block's Undo and Reject; the ended remote Follow is recorded as retracted (ID-7).
   private endRemoteFollow(now: number): void {
     if (this.rl === null) {
       return;
@@ -309,13 +276,10 @@ export class Policy {
     if (this.retracted.has(id)) {
       return { applied: false, reason: "retracted" };
     }
-    // A follower that blocks the target is taken as any other (VIS-13; docs/visibility.md R21, as Mastodon's
-    // follow.rb:18 refuses only a follower the target blocks), but no notification of it is written
-    // (docs/mastodon-deviations.md, follow requests from an account that blocks the local one).
+    // VIS-13, R21: a follower that blocks the target is taken (follow.rb:18), but no notification of it is written
+    // (docs/mastodon-deviations.md).
     const notify = this.blockRL === null;
-    // VIS-13: while the block lasts the blocked account may not follow (a remote Follow is answered with a Reject);
-    // the refused id is recorded (ID-7), and NET-2: "A Follow the target refuses because it blocks the follower
-    // records its Reject and cancels nothing".
+    // VIS-13, ID-7, NET-2: while the block lasts a remote Follow is answered with a Reject, its id recorded.
     if (this.blockLR !== null) {
       this.retractFollow(id);
       this.answerOf("Reject", id, now);
@@ -324,8 +288,7 @@ export class Policy {
     if (this.rl?.uri === id) {
       return { applied: false, reason: "duplicate" };
     }
-    // NET-2: "It replaces every Accept, and a Reject of that generation: one naming its own id or the edge's current
-    // one, naming no id or a Misskey pair id ..., or already superseded. Any other Reject ... is kept and delivered".
+    // NET-2: the answers of that generation it replaces.
     const current = this.rl?.uri ?? null;
     const caught = this.cancelAnswers(
       now,
@@ -338,8 +301,7 @@ export class Policy {
         (utf8.encode(answer.ref).byteLength <= PAIR_SHAPE_BYTES && pairShaped(answer.ref)),
     );
     if (this.rl !== null) {
-      // ID-7: a new generation; the superseded id is recorded as retracted. A pending request keeps waiting; an
-      // accepted follow is accepted again under the new id.
+      // ID-7: a new generation; the superseded id is recorded as retracted.
       this.retractFollow(this.rl.uri);
       this.rl = { state: this.rl.state, uri: id };
       if (this.rl.state === "pending") {
@@ -376,9 +338,7 @@ export class Policy {
       this.blockRL = id;
       return { applied: true, reason: "block-updated" };
     }
-    // VIS-13: a remote Block does what Mastodon's Block handler does (block.rb:14-16): it ends the blocker's accepted
-    // follow with a Reject that withdraws it (an Accept of it not yet sent is superseded, NET-2) and the local
-    // account's follow and request of the blocker, and keeps the blocker's pending request.
+    // VIS-13: as Mastodon's Block handler (block.rb:14-16).
     if (this.rl?.state === "accepted") {
       this.endRemoteFollow(now);
     }
@@ -387,14 +347,7 @@ export class Policy {
     return { applied: true, reason: "blocked" };
   }
 
-  // ID-6: "an undone `Follow` or `Block` named by its type requires its `object` to be a single IRI of a local account,
-  // or the `Undo` changes and records nothing, and ends the edge from the verified sender ... to that account whatever
-  // id the edge carries"; "an undone `Accept` named by its type turns the local account's accepted follow of the
-  // sender whose id its `object` names back into a request" (undoAccept); one "given without a type is sought by its
-  // id" (any other undone type is not modelled, and fails the run). ID-7: the untyped one "decides the undone type
-  // first (embedded, or a stored block with that id)"; its object is recorded as retracted whether or not it matched,
-  // so an Undo that overtook its activity keeps it from applying later, except a Follow's pair-shaped id, which "the
-  // same pair can undo a later generation" with.
+  // ID-6, ID-7: an Undo, typed or untyped.
   private undo(ref: InboundRef, now: number): Answer & { caught?: Intent[] } {
     if (ref.actor !== null && ref.actor !== this.rUri) {
       return { applied: false, reason: "not-own" };
@@ -412,11 +365,7 @@ export class Policy {
     if (ref.type !== null) {
       throw new Error(`policy: an Undo of ${ref.type} is not modelled`);
     }
-    // NET-2: "An Undo of a Follow cancels and supersedes the same way the answers of the generation it undoes, typed,
-    // embedded without a type or naming the Follow by its id alone ..., its edge stored or already ended (its id
-    // retracted), and a Misskey pair Undo every answer of the pair".
-    // The pair is known by the Undo's local target or the stored Follow its id names; "An Undo naming no local target
-    // looks for the pairs through the local accounts", by an answer naming its id.
+    // NET-2: an Undo of a Follow cancels and supersedes the answers of the generation it undoes.
     const named = ref.object === this.lUri || this.lane.some((i) => i.answer && i.ref === id);
     if (this.retracted.has(id)) {
       return { applied: false, reason: "retracted", caught: this.undoneAnswers(id, named, now) };
@@ -441,10 +390,7 @@ export class Policy {
     return { applied: true, reason: undone ? "undone" : "retraction-recorded", caught };
   }
 
-  // The answers of the generation an Undo of a Follow `id` undoes: those naming it, and a pair id's every answer of the
-  // pair once the pair is known (`ofPair`). The held Reject goes by the same rule within the pair, which a named hold
-  // makes known too (NET-2). `ended`: the edge a typed Undo ends by the pair, whose own answers go too ("the answers
-  // naming its id or the ended edge's, and, for an edge stored without an id, that edge's own Accept").
+  // NET-2: the answers of the generation an Undo of a Follow `id` undoes.
   private undoneAnswers(id: string, ofPair: boolean, now: number, ended: RemoteEdge = null): Intent[] {
     const known = ofPair || this.heldReject?.ref === id;
     if (this.heldReject !== null && (this.heldReject.ref === id || (known && pairShaped(id)))) {
@@ -460,8 +406,7 @@ export class Policy {
     );
   }
 
-  // ID-6 and ID-7: a typed Undo of a Follow or a Block ends R's edge to L by the pair, whatever its id, "unless the
-  // undone id has a live retraction, and both ids are recorded (a Follow's pair id excepted)".
+  // ID-6, ID-7: a typed Undo ends R's edge to L by the pair, unless the undone id has a live retraction.
   private undoTyped(
     id: string,
     type: "Follow" | "Block",
@@ -498,9 +443,7 @@ export class Policy {
     return { applied: true, reason: ended === null ? "retraction-recorded" : "undone", caught };
   }
 
-  // ID-6 (#1775): R's Undo of its Accept of L's Follow, by the Follow's id, puts L's accepted follow of R back to a
-  // request, as Mastodon's undo_accept; ID-7: nothing is recorded, so the Accept delivered again accepts it again.
-  // VIS-30: L's Follow under that id is retired (superseded), so no hold owes it again; a copy still queued goes.
+  // ID-6, ID-7, VIS-30: R's Undo of its Accept of L's Follow, as Mastodon's undo_accept.
   private undoAccept(followUri: string | null): Answer {
     if (this.lr === null || this.lr.state !== "accepted" || followUri === null || this.lr.uri !== followUri) {
       return { applied: false, reason: "unknown-follow" };
@@ -542,8 +485,7 @@ export class Policy {
 
   // ---- L's actions through the API ----
 
-  // VIS-13: while a block lasts the blocked account may not start a follow of the blocker; and L may not follow an
-  // account it blocks (docs/visibility.md R21, followableBySql). An existing follow only changes its options.
+  // VIS-13, R21: no follow across a block either way; an existing follow only changes its options.
   localFollow(now: number, uri: () => string): number {
     if (this.blockLR !== null || this.blockRL !== null) {
       return 403;
@@ -562,8 +504,7 @@ export class Policy {
     return 200;
   }
 
-  // POST /api/v1/follow_requests/:id/authorize: the answer, then the follow notification Mastodon's controller queues
-  // (follow_requests_controller.rb:16), under the inbound Follow's rule (none while R blocks L).
+  // The answer, then the follow notification Mastodon's controller queues (follow_requests_controller.rb:16).
   authorize(now: number): number {
     const status = this.acceptRequest(now);
     if (status === 200 && this.blockRL === null) {
@@ -583,7 +524,7 @@ export class Policy {
     return 200;
   }
 
-  // ID-7: "a local reject of a request (which records the remote Follow as retracted ...)".
+  // ID-7.
   rejectRequest(now: number): number {
     if (this.rl?.state !== "pending") {
       return 404;
@@ -615,7 +556,7 @@ export class Policy {
     return 200;
   }
 
-  // VIS-13: "an unblock sends the Block's Undo, which supersedes a Block still waiting".
+  // VIS-13.
   localUnblock(now: number): number {
     if (this.blockLR !== null) {
       this.undoOf(this.blockLR, "Block", now);
@@ -624,8 +565,7 @@ export class Policy {
     return 200;
   }
 
-  // docs/mastodon-deviations.md: unlocking accepts the pending requests as a job; relocking stops it. A profile
-  // change sends L's followers an Update; an update that changes nothing sends none.
+  // docs/mastodon-deviations.md: unlocking accepts the pending requests as a job; relocking stops it.
   lock(locked: boolean, now: number): number {
     const was = this.locked;
     this.locked = locked;
@@ -635,7 +575,6 @@ export class Policy {
       this.unlockJob = true;
     }
     if (locked !== was) {
-      // A profile Update supersedes the earlier ones, whoever it reaches.
       for (const earlier of this.lane.filter((i) => i.type === "Update")) {
         earlier.superseded = true;
       }
@@ -646,8 +585,7 @@ export class Policy {
     return 200;
   }
 
-  // One round of the unlock acceptance: it accepts the pending request as the authorize API does, but writes no
-  // notification, as Mastodon's AuthorizeFollowWorker, and ends.
+  // It writes no notification, as Mastodon's AuthorizeFollowWorker.
   unlockRound(now: number): boolean {
     if (!this.unlockJob) {
       return false;
@@ -656,12 +594,8 @@ export class Policy {
     return !this.locked && this.acceptRequest(now) === 200;
   }
 
-  // ---- R38's severing of one follow (docs/visibility.md, the remote suspension paragraphs and "Instance domain
-  // blocks") ----
+  // ---- R38's severing of one follow ----
 
-  // `out`, R's follow of L: an accepted one ends as a removal ends it, with a Reject that withdraws it and supersedes
-  // the Accepts still waiting; a request is deleted with no Reject. Either way its id is recorded as retracted and its
-  // follow notifications go. `in`, L's follow or request of R: it ends with its Undo. Returns the intent recorded.
   sever(side: "out" | "in", now: number): Intent | null {
     const before = this.lane.length;
     if (side === "in") {
@@ -683,8 +617,6 @@ export class Policy {
     return head?.head?.kind === "leased" && head.head.token === token ? head : undefined;
   }
 
-  // A claim leases the lane's head once it is due (an expired lease is due again); a superseded follow answer is
-  // dropped instead, and the lane promoted.
   claim(now: number, token: string): { leased: Intent | null; dropped: Intent | null; gaveUp: Intent | null } {
     const head = this.lane[0];
     const none = { leased: null, dropped: null, gaveUp: null };
@@ -711,8 +643,7 @@ export class Policy {
     return { ...none, leased: head };
   }
 
-  // Completion and confirmation require the current lease token (NET-2), so a stale one settles nothing; a
-  // superseded answer under lease is dropped at its confirmation and at a failed completion, never sent or retried.
+  // NET-2: completion and confirmation require the current lease token.
   confirm(token: string, now: number): { status: "send"; intent: Intent } | { status: "stale" | "dropped" } {
     const intent = this.leased(token);
     if (intent === undefined) {
@@ -730,9 +661,7 @@ export class Policy {
     return { status: "send", intent };
   }
 
-  // VIS-30: a row the send-time check refuses holds its follow when it is that follow's owed handshake, not superseded:
-  // a Follow of L's pending follow under its id, or an Accept of R's accepted follow under the Follow it answers; and a
-  // Reject of R's request holds the pair while R holds no follow of L, replacing the pair's earlier hold.
+  // VIS-30: a refused row holds its follow when it is that follow's owed handshake.
   private hold(intent: Intent, now: number): void {
     if (intent.superseded || intent.retracts) {
       return;
@@ -751,8 +680,6 @@ export class Policy {
     }
   }
 
-  // A held handshake replayed (handshake-replays.ts): the edge's current generation's Follow or Accept is recorded
-  // again with its id, and the hold is consumed.
   replay(side: "lr" | "rl" | "reject", now: number): void {
     if (side === "reject") {
       const ref = this.heldReject!.ref;
@@ -795,19 +722,15 @@ export class Policy {
   }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Peer: R's server, Mastodon v4.7.5
-// ---------------------------------------------------------------------------------------------------------------
+// ---- Peer: R's server, Mastodon v4.7.5 ----
 
 export type PeerEdge = { state: "requested" | "accepted"; uri: string } | null;
 
 // Six hours, activity.rb:102-104 (delete_later!).
 export const UNDO_CACHE_MS = 6 * 60 * 60 * 1000;
 
-// What R's server sends Kopje, as the Store's receive takes it.
 export type PeerMessage = { seq: number; activity: Inbound };
 
-// A body Kopje sent, as the peer parses it.
 export type Body = {
   type: string;
   id: string;
@@ -815,7 +738,6 @@ export type Body = {
   object: string | { id?: string; type?: string; actor?: string; object?: string };
 };
 
-// The events the quiescence exceptions read, each naming the generation it concerns.
 export type PeerEvents = {
   // block.rb:16: Kopje's Block dropped R's request g (RejectFollowService, nothing sent).
   blockDroppedRequest: Set<string>;
@@ -829,9 +751,7 @@ export type PeerEvents = {
   undoBeforeFollow: number;
   // A Follow of L's processed again after an Undo removed that very follow: the follow is recreated.
   replayAfterUndo: Set<string>;
-  // The id named by the typed Undo that ended L's follow of R (undo.rb:89-101) and L's block of R (undo.rb:116-126)
-  // at R's server, while that end stands. Mastodon matches both by the account pair, so the id may be an older one
-  // than the relationship it ended.
+  // The id named by the typed Undo that ended L's follow (undo.rb:89-101) and block (:116-126), matched by the pair.
   undoEnded: { follow: string | null; block: string | null };
   // The ids named by a typed Undo that ended a different follow or block of L's (by the pair): no cached Undo then
   // suppresses the named Follow or Block (activity.rb:98-104), which applies when it is processed later.
@@ -839,7 +759,6 @@ export type PeerEvents = {
 };
 
 export class Peer {
-  // R's follow of L, and L's follow of R as R's server holds them (Follow or FollowRequest).
   rl: PeerEdge = null;
   rBlocks: string | null = null;
   locked = false;
@@ -849,7 +768,6 @@ export class Peer {
   jobs = 0;
   // delete_upon_arrival keys (activity.rb:98-104): the undone object's id and its expiry.
   readonly cache = new Map<string, number>();
-  // Messages to Kopje not yet delivered, and bodies from Kopje received but not processed.
   outbox: PeerMessage[] = [];
   inbox: { seq: number; body: Body; tag: string }[] = [];
   readonly sent: PeerMessage[] = [];
@@ -862,9 +780,7 @@ export class Peer {
     undoEnded: { follow: null, block: null },
     undoNamedOther: { follow: new Set(), block: new Set() },
   };
-  // R's newest Follow id.
   lastRGeneration: string | null = null;
-  // R's Follow ids, oldest first.
   readonly generations: string[] = [];
   // L's follow ids an Undo removed at R's server (the follow it removed, whatever id the Undo named).
   private readonly undoneLocal = new Set<string>();
@@ -877,8 +793,6 @@ export class Peer {
     readonly lUri: string,
   ) {}
 
-  // L's follow of R and L's block of R: any change of either but an Undo's (processUndoFollow, processUndoBlock) ends
-  // what undoEnded records for it.
   get lr(): PeerEdge {
     return this.lrEdge;
   }
@@ -972,11 +886,8 @@ export class Peer {
     return true;
   }
 
-  // BlockService (block_service.rb:6-22, :26-30): R's accepted follow is undone (UnfollowService), L's follow of R
-  // ends with a Reject (UnfollowService sends one for a remote follower, unfollow_service.rb:35-36) and L's request is
-  // rejected (RejectFollowService); R's own request stays. Then the Block. Nothing guards a block R already holds (the
-  // API's block calls BlockService every time, accounts_controller.rb:54-57): the cleanup runs again, and the Block is
-  // sent again under its id (block! finds the existing block, interactions.rb:72-75, whose uri BlockSerializer names).
+  // BlockService (block_service.rb:6-22, :26-30): R's follow undone, L's follow rejected; nothing guards a block R
+  // already holds (accounts_controller.rb:54-57), so the cleanup runs again and the Block is resent under its id.
   block(): boolean {
     if (this.rl?.state === "accepted") {
       this.unfollow();
@@ -1054,7 +965,6 @@ export class Peer {
 
   // ---- Bodies from Kopje, processed in any order (each is its own job) ----
 
-  // A body L's server POSTed; `tag` names that reception (the attempt that carried it) in the events.
   receive(body: Body, tag = ""): void {
     this.inbox.push({ seq: ++this.seq, body, tag });
   }

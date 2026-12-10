@@ -26,10 +26,7 @@ import {
 } from "./inbox-status-helpers";
 import { block, domainBlock, outbound } from "./status-helpers";
 
-// Polls over ActivityPub (domain/polls.ts, remote-statuses.ts, activities.ts), as Mastodon 4.5 federates them: a
-// Question stored with its poll, an Update(Question) refreshing its counts, a vote Note counted in a local poll and
-// never stored as a status, a local vote in a remote poll delivered as Mastodon's vote Note, and a local poll served
-// and sent as a Question. Federation runs against the synthetic remote web of the inbox tests only.
+// Polls over ActivityPub as Mastodon 4.5 federates them (domain/polls.ts, remote-statuses.ts, activities.ts).
 
 function question(actor: TestActor, extra: Record<string, unknown> = {}): Note {
   return mastodonNote(actor, {
@@ -45,7 +42,6 @@ function question(actor: TestActor, extra: Record<string, unknown> = {}): Note {
   });
 }
 
-// The Question as a Note: the same status with no poll.
 function withoutPoll(object: Note): Note {
   const POLL_KEYS = ["oneOf", "anyOf", "votersCount", "endTime", "closed"];
   return {
@@ -160,7 +156,6 @@ describe("a remote Question", () => {
       media: [[`${MASTODON}/system/media/1.png`, "image 1"]],
       choices: ["cats", "dogs"],
     });
-    // A newer version with other media and other choices.
     const edited = question(bob, {
       id: object.id,
       attachment: [png(2), png(3)],
@@ -235,7 +230,6 @@ describe("a remote Question", () => {
       { options: '["birds","fish"]', votes_count: 0 },
     ]);
     expect((await api<Poll>(t, `/api/v1/polls/${id}`)).body).toMatchObject({ voted: false, own_votes: [] });
-    // The dropped votes go in the cron's next round.
     await endPolls(t.env, { build: () => BUILD, now: () => NOW, store: () => t.store });
     expect(await sql(t.store, "SELECT count(*) AS n FROM poll_votes")).toEqual([{ n: 0 }]);
     const history = await api<{ poll: unknown }[]>(t, `/api/v1/statuses/${id}/history`);
@@ -267,7 +261,6 @@ describe("a remote Question", () => {
     expect(await t.post(bob, v2)).toBe(202);
     const after2 = [{ tallies: "[5,5]", votes_count: 10, voters_count: 10, expires_at: "2026-10-12T03:00:00.000Z" }];
     expect(await stored()).toEqual(after2);
-    // V1 after V2, and V1 again: nothing.
     await t.post(bob, v1);
     await t.post(bob, { ...v1, id: `${v1.id}-again` });
     expect(await stored()).toEqual(after2);
@@ -300,12 +293,10 @@ describe("a remote Question", () => {
     const stored = async () =>
       (await sql<{ options: string; tallies: string }>(t.store, "SELECT options, tallies FROM polls"))[0]!;
     expect(JSON.parse((await stored()).options) as string[]).toHaveLength(MAX_REMOTE_OPTIONS);
-    // A vote in the last choice kept is counted; the one past it does not exist.
     const vote = (choice: number) =>
       api(t, `/api/v1/polls/${id}/votes`, { method: "POST", body: JSON.stringify({ choices: [String(choice)] }) });
     expect((await vote(MAX_REMOTE_OPTIONS)).status).toBe(422);
     expect((await vote(MAX_REMOTE_OPTIONS - 1)).status).toBe(200);
-    // New counts for the same choices (and the one past the bound) are an implicit update: the vote stays.
     const counted = question(bob, {
       id: object.id,
       oneOf: undefined,
@@ -317,7 +308,6 @@ describe("a remote Question", () => {
     expect(await t.post(bob, implicitUpdate(bob, counted, 1))).toBe(202);
     expect(JSON.parse((await stored()).tallies)).toEqual(Array.from({ length: MAX_REMOTE_OPTIONS }, (_, i) => i + 2));
     expect((await api<Poll>(t, `/api/v1/polls/${id}`)).body).toMatchObject({ own_votes: [MAX_REMOTE_OPTIONS - 1] });
-    // A change of the last choice kept is an edit, which drops the votes cast.
     const edited = question(bob, {
       id: object.id,
       oneOf: undefined,
@@ -331,9 +321,7 @@ describe("a remote Question", () => {
     expect((await api<Poll>(t, `/api/v1/polls/${id}`)).body).toMatchObject({ voted: false, own_votes: [] });
   });
 
-  // RES-2: choices are stored well-formed and cut without splitting a pair, and an edit's snapshot holds P of them as
-  // SQLite projects them (recordEdit), never a value read into the Worker and bound again. A choice holding a lone
-  // surrogate makes the Question JSON that does not parse (#1718); one stored by an earlier version is projected.
+  // RES-2: choices are stored well-formed and cut without splitting a pair; an edit snapshots them in SQLite.
   it("snapshots a split pair, and a stored choice of lone surrogates, as fixed points of their projection", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -364,7 +352,6 @@ describe("a remote Question", () => {
       { options: JSON.stringify(expected), fixed: 1 },
       { options: JSON.stringify(expected), fixed: 1 },
     ]);
-    // A choice stored with lone surrogates (an earlier version's row) is snapshotted inside SQLite all the same.
     const raw = `["${lone}","${split}"]`;
     const fixed = await runInDurableObject(t.store, (_instance, state) =>
       state.storage.transactionSync(() => {
@@ -456,7 +443,6 @@ describe("a remote Question", () => {
     });
     expect(refused.status).toBe(422);
     expect(await sql(t.store, "SELECT count(*) AS n FROM poll_votes")).toEqual([{ n: 0 }]);
-    // The same version shortening it back is a change of choices too, which only a newer version makes.
     const shortened = { ...object, id: object.id };
     await t.post(bob, { ...update(bob, shortened, "2026-10-11T12:30:00Z"), id: `${object.id}#updates/again` });
     expect(await sql(t.store, "SELECT cut_options FROM polls")).toEqual([{ cut_options: "[0]" }]);
@@ -475,9 +461,8 @@ describe("a remote Question", () => {
   });
 });
 
-// Poll#last_fetched_at (#1655): polls.fetched_at is the Store's time of the last Update whose poll was accepted,
-// changed or not, delivered or fetched; a Create, a refused implicit change and a removal leave it. The Store's clock
-// is faked (StoreKernel reads Date at each call), each step a second apart, so the time names the step that wrote it.
+// Mastodon's Poll#last_fetched_at: the Store's time of the last Update whose poll was accepted. The Store's clock is
+// faked (StoreKernel reads Date at each call), each step a second apart, so the time names the step that wrote it.
 describe("the time a remote poll was fetched", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -511,19 +496,16 @@ describe("the time a remote poll was fetched", () => {
           { type: "Note", name: "dogs", replies: { type: "Collection", totalItems: 1 } },
         ],
       });
-    // An implicit update with new counts: written.
     const written = at(2);
     expect(await t.post(bob, implicitUpdate(bob, counts(5), 1))).toBe(202);
     const afterWritten = await stamp(t);
     expect(afterWritten).toMatchObject({ fetched_at: written, tallies: "[5,1]" });
     expect(afterWritten.revision).not.toBe(created.revision);
-    // The same counts again: accepted, unchanged, and marked all the same (the revision moves with the mark).
     const unchanged = at(3);
     expect(await t.post(bob, implicitUpdate(bob, counts(5), 2))).toBe(202);
     const afterUnchanged = await stamp(t);
     expect(afterUnchanged).toMatchObject({ fetched_at: unchanged, tallies: "[5,1]" });
     expect(afterUnchanged.revision).not.toBe(afterWritten.revision);
-    // New choices without a newer version: refused, its counts kept, and not marked.
     at(4);
     const renamed = {
       ...counts(9),
@@ -534,18 +516,15 @@ describe("the time a remote poll was fetched", () => {
     };
     expect(await t.post(bob, implicitUpdate(bob, renamed, 3))).toBe(202);
     expect(await stamp(t)).toEqual(afterUnchanged);
-    // The same choices with a newer version: an edit, accepted and marked.
     const edited = at(5);
     expect(await t.post(bob, update(bob, renamed, "2026-10-11T12:30:00Z"))).toBe(202);
     expect(await stamp(t)).toMatchObject({ fetched_at: edited, options: '["birds","fish"]' });
-    // A newer version without a poll: removed, and not marked.
     at(6);
     expect(await t.post(bob, update(bob, withoutPoll(renamed), "2026-10-11T12:40:00Z"))).toBe(202);
     expect(await sql(t.store, "SELECT removed, fetched_at FROM polls")).toEqual([{ removed: 1, fetched_at: edited }]);
   });
 
-  // Each write of a poll's values costs one more row, the trigger's. Derived by running the same steps on two
-  // Stores, one without polls_revision: the difference in SQLite's total_changes() at each step is the trigger's rows.
+  // Derived from total_changes() on a Store without polls_revision: the difference is the trigger's rows.
   it("costs one more row for each write of a poll", async () => {
     const steps = async (withTrigger: boolean) => {
       const t = await setup();
@@ -610,7 +589,6 @@ describe("a remote vote in a local poll", () => {
     const bob = await mastodonActor(t.web, "bob");
     const status = await localPoll(t);
     expect(await t.post(bob, voteNote(bob, status.uri, "dogs", 1))).toBe(202);
-    // Again, another choice of a single-choice poll, and a choice it does not have: none counts.
     await t.post(bob, voteNote(bob, status.uri, "dogs", 2));
     await t.post(bob, voteNote(bob, status.uri, "cats", 3));
     await t.post(bob, voteNote(bob, status.uri, "birds", 4));
@@ -618,7 +596,6 @@ describe("a remote vote in a local poll", () => {
       { tallies: "[0,1]", votes_count: 1, voters_count: 1 },
     ]);
     expect((await statuses(t.store)).map((s) => s.uri)).toEqual([status.uri]);
-    // The Update of the counts falls due.
     expect(await sql(t.store, "SELECT update_due_at IS NOT NULL AS due FROM polls")).toEqual([{ due: 1 }]);
   });
 

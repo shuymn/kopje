@@ -10,11 +10,9 @@ import {
 import { recordNotFound, validationFailed } from "./errors";
 import { parseBoolean } from "./params";
 
-// Reports (Mastodon 4.5's Api::V1::ReportsController, app/controllers/api/v1/reports_controller.rb); the Store does
-// the work (domain/reports.ts).
+// Mastodon 4.5's Api::V1::ReportsController; the Store does the work (domain/reports.ts).
 
-// POST /api/v1/reports: account_id, comment, category, forward, forward_to_domains[], status_ids[], collection_ids[]
-// and rule_ids[] (report_params, Mastodon 4.7.5's reports_controller.rb:24-26).
+// report_params, Mastodon 4.7.5's reports_controller.rb:24-26.
 export const createReport: ApiHandler = withParams(async (c, deps, p) => {
   const input = {
     credential: userCredential(c, deps),
@@ -32,7 +30,6 @@ export const createReport: ApiHandler = withParams(async (c, deps, p) => {
   return reportResponse(authorized(await storeCall(c, deps, (s, b) => s.createReport(b, input))), c);
 });
 
-// A report operation's answer (domain/reports.ts), the user's or an admin's, as the RPC returns it.
 type ReportAnswer =
   | { status: "ok"; report: object }
   | { status: "not_found" }

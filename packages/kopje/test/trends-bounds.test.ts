@@ -36,11 +36,10 @@ import {
   YESTERDAY,
 } from "./trend-helpers";
 
-// The round's raw windows (RES-7): each cut is crossed by one row, and the rows it returns are measured (RES-3).
+// RES-7, RES-3.
 
 const candidates = readOperation<{ now: number }, string[]>((db, { now }) => candidateTags(db, now).map((c) => c.key));
 
-// A round run inside the Store over a SqlStorage that hands every statement's rows to `seen`.
 async function observedRound(store: StoreStub, seen: (rows: readonly SqlRow[], query: string) => void, now = AT) {
   return runInDurableObject(store, (_instance, state) =>
     trendsRound.run(observedSql(state.storage.sql, seen), { now }),
@@ -49,7 +48,7 @@ async function observedRound(store: StoreStub, seen: (rows: readonly SqlRow[], q
 
 const CANDIDATES = /WITH w AS MATERIALIZED/;
 
-// `count` statuses with no hashtag, newer than everything else (published from today 06:00).
+// Newer than everything else.
 function filler(by: string, count: number, tags: (i: number) => readonly string[] = () => []): TrendStatus[] {
   return Array.from({ length: count }, (_, i) => ({
     author: by,
@@ -88,8 +87,7 @@ describe("the round’s windows (RES-7)", () => {
     expect(stored).not.toContain("a100");
   });
 
-  // The raw rows are cut at 8,000 in window order (newest first): 7,995 or 7,996 filler rows come before the five
-  // uses, so the fifth is the 8,000th row or the 8,001st.
+  // 7,995 or 7,996 filler rows come before the five uses, so the fifth is the 8,000th row or the 8,001st.
   it.each([
     [TREND_TAG_ROWS - 5, true],
     [TREND_TAG_ROWS - 4, false],
@@ -113,8 +111,7 @@ describe("the round’s windows (RES-7)", () => {
     60_000,
   );
 
-  // An imported status with 10,000 rejected rows takes 100 raw places: with it newest, 7,895 filler rows and the
-  // five uses make 8,000.
+  // With it newest, 7,895 filler rows and the five uses make 8,000.
   it("lets one imported status crowd at most 100 raw places", async () => {
     const store = await migratedStore();
     const a = await authors(store, 6);
@@ -161,15 +158,14 @@ describe("the round’s windows (RES-7)", () => {
     expect(returned).toEqual(names.slice(0, TREND_TAG_CANDIDATES).map(hex));
   }, 60_000);
 
-  // 400 keys that are not well-formed UTF-8, each with 6 accounts, do not starve a valid key with 5. A name not
-  // in its own normalized form (é, which normalizeTag folds to e) never trends; one that is (カフェ) does.
+  // normalizeTag folds é to e, so a name not in its own normalized form never trends.
   it("keeps unrepresentable keys out of the candidates", async () => {
     const store = await migratedStore();
     const a = await authors(store, 6);
     await setTrendSetting(store, "trendable_by_default", true);
     const ids = await trendStatuses(store, [
       ...uses(a.slice(0, 5), ["ok", "\u00e9", "e\u0301", "カフェ"], TODAY + HOUR),
-      // 4 statuses of each of 6 authors, each with 100 of the 400 malformed keys (a status's first 100 are read).
+      // A status's first 100 hashtags are read.
       ...a.flatMap((author, i) => [0, 1, 2, 3].map((j) => ({ author, published: TODAY + 2 * HOUR + i, seq: 1 + j }))),
     ]);
     await runInDurableObject(store, (_instance, state) => {
@@ -183,7 +179,6 @@ describe("the round’s windows (RES-7)", () => {
         );
       }
     });
-    // The statement returns every group of 5 or more: the 400 malformed ones, then the four of five accounts.
     let groups = 0;
     await runInDurableObject(store, (_instance, state) => {
       const watched = observedSql(state.storage.sql, (rows, query) => {
@@ -222,8 +217,7 @@ describe("the round’s windows (RES-7)", () => {
 });
 
 describe("what the round holds (RES-3)", () => {
-  // 4,000 statuses with 2 distinct one-use names of 1,024 bytes each are 8,000 groups, none of 5 accounts, so the
-  // statement returns none of them (it returns at most TREND_TAG_GROUPS).
+  // The statement returns at most TREND_TAG_GROUPS groups, none of them under 5 accounts.
   it("returns no group of one-use names when every name is distinct and maximal", async () => {
     const store = await migratedStore();
     const [a] = await authors(store, 1);
@@ -247,17 +241,12 @@ describe("what the round holds (RES-3)", () => {
     expect(returned).toBe(0);
   }, 120_000);
 
-  // The heaviest rows each read can return: TREND_TAG_GROUPS (1,600) hashtag groups and 250 stored hashtags of
-  // 1,024-byte names, 250 stored statuses and 400 + 250 status candidates, 400 link candidates of 2,048-byte URLs in
-  // mn-Mong with their 400 reviews, 250 other stored links with 253-byte domains, and the 8 copies of each of the 650
-  // links read to choose its shown copy, their texts at their read bounds. Their measured heap is the cap; a cap one
-  // byte below stops the round.
+  // The heaviest rows each read can return; a cap one byte below stops the round.
   it("meters the round’s rows within TREND_ROW_CAPS.round", async () => {
     const store = await migratedStore();
     const a = await authors(store, 650);
     await setTrendSetting(store, "trendable_by_default", true);
     const name = (i: number) => String.fromCodePoint(0x20000 + i) + "\u{20001}".repeat(255);
-    // TREND_TAG_GROUPS (1,600) groups, each used by 5 accounts today: every one of the 8,000 raw rows.
     const tags = Array.from({ length: TREND_TAG_GROUPS }, (_, i) => name(i));
     await trendStatuses(
       store,
@@ -270,7 +259,6 @@ describe("what the round holds (RES-3)", () => {
         })),
       ),
     );
-    // 250 stored hashtags of their own, within their cooldown.
     await runInDurableObject(store, (_instance, state) => {
       for (let i = 0; i < 250; i++) {
         state.storage.sql.exec(
@@ -280,7 +268,6 @@ describe("what the round holds (RES-3)", () => {
         );
       }
     });
-    // 650 eligible statuses with 10 favourites, one per author, 250 of them stored.
     const ids = await trendStatuses(
       store,
       a.map((author, i) => ({ author, published: AT - HOUR, seq: 100 + i, favourites: 10 })),
@@ -290,9 +277,7 @@ describe("what the round holds (RES-3)", () => {
         state.storage.sql.exec("INSERT INTO trend_statuses (status_id, account_id, score) VALUES (?, ?, 1)", id, a[i]!);
       }
     });
-    // TREND_LINK_CANDIDATES links of CARD_URL_LIMIT bytes on a LINK_DOMAIN_BYTES host, each with 5 accounts today, and
-    // MAX_TREND_LINKS other stored ones; every link with TREND_LINK_COPIES qualifying copies whose texts are at their
-    // read bounds (ASCII, so they present) in mn-Mong, all read to choose the shown one.
+    // ASCII texts at their read bounds, so they present.
     const host = Array.from({ length: 127 }, () => "a").join(".");
     expect(host).toHaveLength(LINK_DOMAIN_BYTES);
     const link = (i: number) => {
@@ -315,7 +300,7 @@ describe("what the round holds (RES-3)", () => {
       await linkPosts(store, a.slice(0, TREND_LINK_COPIES), link(i), older(i), { copy });
       await storedLink(store, link(i), 0.5, 0.5, AT - HOUR, { domain: host, language: "mn-Mong" });
     }
-    // The cap one byte below the fill stops the round (its transaction rolls back), then the round at the cap runs.
+    // The round's transaction rolls back.
     const cap = TREND_ROW_CAPS.round;
     TREND_ROW_CAPS.round = cap - 1;
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -332,7 +317,6 @@ describe("what the round holds (RES-3)", () => {
       }
     });
     console.log(JSON.stringify({ event: "trends-round-heap", heap, cap }));
-    // Every row at its column's maximum: the fill is the cap, and the cap is what each part's rows take.
     expect(heap).toBe(cap);
     expect(cap).toBe(33_855_900);
   }, 120_000);

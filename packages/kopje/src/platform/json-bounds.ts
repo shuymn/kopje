@@ -1,6 +1,6 @@
 // Structural bounds of a parsed JSON document from a remote server (RES-2). The body bound (1 MiB) caps the bytes, not
-// the work: a megabyte of nested arrays or tiny objects costs JSON-LD expansion far more than a real actor or note does.
-// Every inbound activity and every fetched document is checked before it is read or handed to JSON-LD, so one
+// the work: a megabyte of nested arrays or tiny objects costs JSON-LD expansion far more than a real actor or note
+// does. Every inbound activity and every fetched document is checked before it is read or handed to JSON-LD, so one
 // activity's processing is bounded by REQUEST_MAX_FETCHES documents of at most these sizes.
 //
 // A JSON text whose string token, a key or a value, holds an unpaired surrogate does not parse (jsonTextMalformed):

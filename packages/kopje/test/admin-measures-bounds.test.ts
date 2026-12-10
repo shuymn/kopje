@@ -39,15 +39,12 @@ import { storeClock } from "./helpers";
 import { observedSql, plannedRun, rowsRead, scansOf, type SqlRow, staleStatistics } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
 
-// The measure walks' bounds (RES-7; domain/admin-measures.ts): each walk's cap on raw candidates, its plan under
-// statistics older than the Store's growth, with no Bloom filter on follows, and the rows a measure and a whole request
-// read at saturation against the approved budget.
+// RES-7: the measure walks' bounds (domain/admin-measures.ts): caps, plans under stale statistics, rows at saturation.
 
 const WALK = new RegExp(`LIMIT ${MEASURE_ROWS + 1}\\)`);
 const LOGINS = /FROM activity_logins/;
 const DAY_NS = 86_400_000_000_000n;
 
-// The keys counted by a walk: all but active_users, which reads the login rows (ACTIVITY_LOGINS_SQL).
 const WALKED = SERVED_MEASURES.filter((key): key is WalkedMeasure => key !== "active_users");
 
 afterEach(() => {
@@ -64,7 +61,6 @@ function periodOf(start: string, end: string): MeasurePeriod {
   return period;
 }
 
-// The opcodes of a Bloom filter (FilterAdd, Filter) in the walk's statement as SQLite compiles it.
 async function bloomOpcodes(w: World, key: WalkedMeasure, includeSubdomains: boolean): Promise<number> {
   return runInDurableObject(w.h.store, (_instance, state) => {
     const query = walkSql(walkOf(key, includeSubdomains));
@@ -80,7 +76,6 @@ async function input(w: World, key: ServedMeasure, extra: Partial<MeasureInput> 
   return measureInput(w, { key, domain: "d.example", includeSubdomains: false, period: null, ...extra });
 }
 
-// The walk statement's rows read and the result.
 async function walked(w: World, key: ServedMeasure, extra: Partial<MeasureInput> = {}) {
   const run = await plannedRun(w.h, WALK, adminMeasure, await input(w, key, extra));
   expect(run.plans).toHaveLength(1);
@@ -89,7 +84,6 @@ async function walked(w: World, key: ServedMeasure, extra: Partial<MeasureInput>
 
 const tooMany = (rows: string) => ({ status: "ok", value: { status: "too_many", rows } });
 
-// The tables a walk reads past its root, which no plan may scan.
 const SEARCHED = ["f", "a", "follows", "accounts", "k", "m", "o", "st", "x"];
 
 describe("the walks under stale statistics (RES-7)", () => {
@@ -100,8 +94,7 @@ describe("the walks under stale statistics (RES-7)", () => {
     await followersOn(w, w.alice.id, 1, "d.example");
     const base = await remoteAccountsOn(w, 1, "sub.d.example");
     await reportsOf(w, 1, w.alice.id, String(base + 1).padStart(18, "0"), "2026-10-01T00:00:00.000Z");
-    // A cached video on sub.d.example, and one on an account after it, so the slot probe reads the next entry of
-    // remote_media_account before the growth as after it.
+    // A cached video after it, so the slot probe reads the next entry of remote_media_account before and after growth.
     await remoteAccountsOn(w, 1, "later.example");
     await videosOf(w, "a.domain IN ('sub.d.example', 'later.example')");
     const capture = async () => {
@@ -120,8 +113,6 @@ describe("the walks under stale statistics (RES-7)", () => {
     };
     const { before, after } = await staleStatistics(w.h, {
       capture,
-      // Rows no walk reads: remote accounts' follows of each other's domain (stored by an import), accounts on
-      // another domain, and remote reporters' reports are not grown here (every report is a candidate).
       grow: async () => {
         const far = await remoteAccountsOn(w, 100_001, "far.example");
         await videosOf(w, "a.domain = 'far.example' AND CAST(a.id AS INTEGER) % 10 = 0");
@@ -137,9 +128,7 @@ describe("the walks under stale statistics (RES-7)", () => {
     for (const [name, run] of Object.entries(after)) {
       expect(run.bloom, name).toBe(0);
       expect(run.plan.join(" | "), name).not.toContain("BLOOM");
-      // The tables are searched by key or by an index range; only the candidates' own roots are scanned.
       expect(scansOf(run.plan, SEARCHED), name).toEqual([]);
-      // Each statement reads what it read before the growth, give or take the peers' one more domain.
       expect(run.rows, name).toBeLessThanOrEqual(before[name]!.rows + 4);
     }
   }, 120_000);
@@ -152,9 +141,8 @@ describe("the walks under stale statistics (RES-7)", () => {
     await sql(w.h.store, "ANALYZE");
     await followed(w, w.bob.id, 100_001, "big.example");
     await followersOn(w, w.bob.id, 100_001, "fans.example");
-    // The hazard the follow walks avoid: through the partial index follows_accepted, whose state term culls the
-    // join, SQLite builds a Bloom filter on follows when its statistics say the table is small, and the filter's
-    // build loops over every follow before the cap. The walks use full indexes with no term on follows but the join.
+    // SQLite builds a Bloom filter on follows through the partial index follows_accepted when statistics call the table
+    // small, and the build loops over every follow before the cap; the walks use full indexes.
     const partial = await runInDurableObject(w.h.store, (_instance, state) => {
       const query = `SELECT count(*) FROM (SELECT f.created_at FROM local_accounts l
 				CROSS JOIN follows f INDEXED BY follows_accepted ON f.account_id = l.account_id AND f.state = 'accepted'
@@ -171,8 +159,7 @@ describe("the walks under stale statistics (RES-7)", () => {
       expect(run.result).toEqual(tooMany("follows"));
       expect(run.plan.join(" | ")).not.toContain("BLOOM");
       expect(await bloomOpcodes(w, key, false)).toBe(0);
-      // Each local account's probe, then three rows per candidate (index entry and row, the other side by key,
-      // the co-routine's row).
+      // Each local account's probe, then three rows per candidate (index entry, row, other side, co-routine row).
       expect(run.rows).toBeLessThanOrEqual(1_000 + 3 * (MEASURE_ROWS + 1));
     }
   }, 120_000);
@@ -237,7 +224,6 @@ describe("the walks stop at MEASURE_ROWS raw candidates", () => {
       String(base + 1).padStart(18, "0"),
     );
     expect((await walked(w, "instance_accounts")).result).toEqual(tooMany("accounts"));
-    // Under several domains: each under the cap, together past it.
     await remoteAccountsOn(w, MEASURE_ROWS / 2, "a.e.example");
     await remoteAccountsOn(w, MEASURE_ROWS / 2, "b.e.example");
     const e = { domain: "e.example", includeSubdomains: true };
@@ -275,7 +261,6 @@ describe("the walks stop at MEASURE_ROWS raw candidates", () => {
     });
     await pad(5_000);
     expect((await walked(w, "instance_accounts", sub)).rows).toBe(beyond.rows);
-    // The exact domain reads its own range only.
     expect((await walked(w, "instance_accounts")).rows).toBeLessThan(10);
   }, 120_000);
 
@@ -305,27 +290,14 @@ describe("the walks stop at MEASURE_ROWS raw candidates", () => {
   }, 120_000);
 });
 
-// ---- The rows a measure and a request read at saturation.
-
 // The deployment assumption the OAuth admin's match rests on (admin-authority.ts oauthAdmin), approved for this bound.
 const LOCALS = 1_000;
-// The approved rows-read budgets: one measure key, and one whole request.
 const KEY_BUDGET = 200_000;
 const REQUEST_BUDGET = 700_000;
 
-// The rows each key reads at most, from the constants: the handler's authorization and the operation's (each the
-// token, the admin_email row, every local account and the one match's account by key: AUTH; two or more matches
-// refuse the request before any walk), and the walk: per candidate the co-routine's row and each row it reads (a
-// follow walk's follow and other side, a report's target; the media walk's account, its slot and the next entry of
-// remote_media_account, which its equality probe reads past the account's slots, so a candidate reads most when its
-// account has one slot, then the object, the still and the attachment row, which a slot of another kind does not
-// read); a follow walk also reads each local account and its probe, empty or not; the skip-scan reads each domain's
-// index entry and queue row, and the queue twice more (the matched domains and the domain count), and each matched
-// domain's range of accounts_domain_username reads the entry that ends it. The grouped buckets are not rows read.
-// active_users reads one range of the activity_logins primary key: each candidate row it returns, at most
-// MEASURE_ROWS + 1 by its LIMIT (more than MEASURE_ROWS candidates refuse), or fewer and the entry that ends the range,
-// which is read but is not a candidate. Each MEASURE_ROWS + 1: a walk reads one candidate past its cap,
-// and MEASURE_DOMAINS + 1 bounds the domains.
+// Each key's most rows: the authorization (AUTH: the token, admin_email, every local account and the match by key),
+// and the walk's rows per candidate one past the cap (R) and per domain (D) for the skip-scan. active_users reads one
+// primary-key range of at most R rows.
 const AUTH = LOCALS + 9;
 const R = MEASURE_ROWS + 1;
 const D = MEASURE_DOMAINS + 1;
@@ -341,13 +313,9 @@ const WALK_ROWS: Record<ServedMeasure, number> = {
   instance_media_attachments: 7 * R + 5 * D,
 };
 const keyMaximum = (key: ServedMeasure) => 2 * AUTH + WALK_ROWS[key];
-// A request of all nine keys: the handler's authorization once, each operation's own and its walk.
 const requestMaximum = AUTH + SERVED_MEASURES.reduce((sum, key) => sum + AUTH + WALK_ROWS[key], 0);
 
-// The buckets one walk returns at most: the days between the windows' ends and the axis', and 'skip', 'undated',
-// 'bad', 'out' and 'domains'. An axis of at most MEASURE_DAYS steps spans less than MEASURE_DAYS days, the dates as
-// written lie within a day of their instants, and the previous window starts at most MEASURE_DAYS + 1 days before the
-// start date: at most 2 * MEASURE_DAYS + 5 days, so 2 * MEASURE_DAYS + 10 buckets.
+// The days between the windows' ends and the axis' (at most 2 * MEASURE_DAYS + 5), and five named buckets.
 const GROUPS_MAX = 2 * MEASURE_DAYS + 10;
 // Each bucket as it leaves SQLite: its name (at most 10 UTF-8 bytes, a four-digit-year date) and two integers, three
 // for a value walk (its sum `s`).
@@ -370,8 +338,6 @@ const loginBytes = (rows: readonly SqlRow[]) =>
     0,
   );
 
-// The rows the statements `pattern` matches return, as they leave SQLite (a walk's buckets, or the login rows), and
-// the result.
 async function rowsOf(w: World, pattern: RegExp, given: Awaited<ReturnType<typeof input>>) {
   return runInDurableObject(w.h.store, (_instance, state) => {
     const rows: SqlRow[] = [];
@@ -402,7 +368,6 @@ describe("the rows a measure reads", () => {
 
   it(`read at most each key's maximum with ${LOCALS} local accounts, every walk saturated after ANALYZE`, async () => {
     const w = await world();
-    // A small populated store, analyzed, then grown to saturation: the statistics are older than the Store.
     const seeded = await remoteAccountsOn(w, 1, "m.example");
     await videosOf(w, "a.domain = 'm.example'");
     await followed(w, w.alice.id, 1, "targets.example");
@@ -413,8 +378,6 @@ describe("the rows a measure reads", () => {
     await sql(w.h.store, "INSERT INTO activity_logins (day, account_id) VALUES ('2026-05-01', '299999999999999999')");
     await sql(w.h.store, "ANALYZE");
     await localAccounts(w, LOCALS - 5, "2026-10-01T00:00:00.000Z");
-    // The walks' candidates, each at MEASURE_ROWS: accounts on m.example and its subdomains (below), follows of
-    // targets.example, followers on fans.example, reports of reported.example.
     const locals = (await sql<{ id: string }>(w.h.store, "SELECT account_id AS id FROM local_accounts")).map(
       (r) => r.id,
     );
@@ -430,9 +393,7 @@ describe("the rows a measure reads", () => {
       left -= n;
     }
     await reportsOf(w, MEASURE_ROWS - 1, w.alice.id, target, "2026-01-01T00:00:00.000Z");
-    // active_users' login rows: MEASURE_ROWS in the 174 days of the window (2025-10-01 to 2026-10-01) kept at NOW
-    // (2026-04-11 to 2026-10-13), the seeded one included; 1,000 in the window before the kept days, which the read
-    // never reaches; and some after the window, the first of which ends the range.
+    // MEASURE_ROWS logins in the kept days, 1,000 before them that the read never reaches, and some after the window.
     await sql(
       w.h.store,
       `WITH RECURSIVE n(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM n WHERE k < ?1 - 1)
@@ -446,10 +407,8 @@ describe("the rows a measure reads", () => {
 			INSERT INTO activity_logins (day, account_id)
 			SELECT date('2026-04-01', '+' || (k % 10) || ' days'), printf('%018d', 400000000000000000 + k) FROM n
 			UNION ALL SELECT date('2026-10-02', '+' || (k % 3) || ' days'), printf('%018d', 500000000000000000 + k) FROM n`,
-    ); // The domains the skip-scan visits: MEASURE_DOMAINS in all, every one but the follow and report walks' domains a
-    // subdomain of m.example whose name is 1,000 bytes (an import's: accounts.domain has no byte bound), each with one
-    // account, so the subdomain walks read one range of accounts_domain_username for each, and m.example the rest of
-    // MEASURE_ROWS accounts.
+    );
+    // MEASURE_DOMAINS in all, 1,000-byte subdomains of m.example (accounts.domain has no byte bound), one account each.
     const subdomains = MEASURE_DOMAINS - (await knownDomains(w));
     await sql(
       w.h.store,
@@ -468,8 +427,6 @@ describe("the rows a measure reads", () => {
       (await sql<{ n: number }>(w.h.store, `SELECT count(DISTINCT domain) AS n FROM accounts a WHERE ${matched}`))[0]!
         .n,
     ).toBeGreaterThan(MEASURE_DOMAINS - 10);
-    // Each other account of m.example and its subdomains with a stored video, its queued still and its attachment row:
-    // MEASURE_ROWS media candidates, each reading every row of the walk.
     await videosOf(w, `${matched} AND a.id <> ?1`, String(seeded + 1).padStart(18, "0"));
     expect(
       (await sql<{ n: number }>(w.h.store, "SELECT count(*) AS n FROM remote_media_stills WHERE state = 'queued'"))[0]!
@@ -508,7 +465,6 @@ describe("the rows a measure reads", () => {
       instance_reports: "reported.example",
       instance_media_attachments: "m.example",
     };
-    // The kept days are judged at NOW: inputOf's storeNow, and the Store's clock for the request below.
     const inputOf = async (key: ServedMeasure) =>
       input(w, key, { domain: domains[key] ?? null, includeSubdomains: true, period });
     const credential = (await inputOf("new_users")).credential;
@@ -518,7 +474,6 @@ describe("the rows a measure reads", () => {
     const figures: Record<string, number> = {};
     let request = handlerAuth;
     for (const key of SERVED_MEASURES) {
-      // The production statement's plan under the stale statistics, and its rows.
       const statement = key === "active_users" ? LOGINS : WALK;
       const given = await inputOf(key);
       const run = await plannedRun(w.h, statement, adminMeasure, given);
@@ -530,7 +485,6 @@ describe("the rows a measure reads", () => {
       const operation = await rowsRead(w.h, adminMeasure, given);
       const out = await rowsOf(w, statement, given);
       if (key === "active_users") {
-        // Not a walk: one range of the primary key, its rows returned to the Store's code (no buckets).
         expect(run.plans[0]!.query).toBe(ACTIVITY_LOGINS_SQL);
         expect(run.plans[0]!.plan).toEqual(["SEARCH activity_logins USING PRIMARY KEY (day>? AND day<?)"]);
         expect(out.result).toMatchObject({ value: { status: "ok", measure: { data: { length: MEASURE_DAYS } } } });
@@ -551,7 +505,6 @@ describe("the rows a measure reads", () => {
       expect(figures[key], key).toBeGreaterThan(keyMaximum(key) - 100);
     }
     expect(request).toBeLessThanOrEqual(requestMaximum);
-    // The request itself: all nine keys, each computed once, at the Store's clock NOW.
     const body: Record<string, unknown> = { keys: [...SERVED_MEASURES], start_at: start, end_at: end };
     for (const [key, domain] of Object.entries(domains)) {
       body[key] = { domain, include_subdomains: true };
@@ -568,7 +521,6 @@ describe("the rows a measure reads", () => {
 
   it("keep the buckets within GROUPS_MAX at the first and last measurable years", async () => {
     const w = await world();
-    // A local account on each of 1,100 days from 1582-01-01 and from 9996-06-01 (to 9999-06-04).
     for (const from of ["1582-01-01", "9996-06-01"]) {
       await localAccounts(w, 1_100, `${from}T00:00:00.000Z`);
     }

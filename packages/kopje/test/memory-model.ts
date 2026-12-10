@@ -10,8 +10,7 @@ import {
   OEMBED_TEMPLATE_BYTES,
 } from "../src/platform/stored-bounds";
 
-// The cron rounds' memory models (RES-6), computed from the bounds: V8's sizes estimate each value (a heap number, a
-// string of n units, an array of n elements, an object of n properties), each at the worst shape its bound allows.
+// RES-6: V8's sizes, each value at the worst shape its bound allows.
 
 function v8Model(value: unknown): number {
   let bytes = 0;
@@ -36,8 +35,7 @@ function v8Model(value: unknown): number {
   return bytes;
 }
 
-// The worst parsed value of a JSON text of `units` code units, over the shapes that maximize each estimate (nested
-// arrays, checked to be the worst).
+// Nested arrays are the worst shape (checked).
 function worstParsed(units: number): number {
   const fill = (open: string, item: string, close: string) =>
     `${open}${Array.from({ length: Math.floor((units - open.length - close.length + 1) / (item.length + 1)) }, () => item).join(",")}${close}`;
@@ -64,18 +62,8 @@ function worstParsed(units: number): number {
   return worst;
 }
 
-// The memory model of one link card claim, held CARD_CONCURRENCY times at once: the larger of its two phases, which
-// never overlap (the page's scan is dropped before the endpoint chain, the endpoint's buffers before the cached path's
-// page chain).
-// - The page phase: the body prefix (bytes), the scan's strings (UTF-16 code units, two bytes each, links included),
-//   one JSON-LD script being parsed (its text, decoded) and its parsed value. Scripts are parsed one at a time and
-//   each is dropped once its fields are read (link-details.ts structuredData).
-// - The oEmbed phase: the body buffer (limit + 1) and its copy (readBodyPrefix), the decoded text, its parsed value
-//   (rejected shapes included: the caps are judged after JSON.parse), the iframe capture's input (a string of the
-//   document, counted apart from the worst parsed shape) and its captured attributes, the page's fields retained at
-//   their stored bounds with the endpoint and its template, and the expanded endpoint URL.
-// Not counted: lol-html's native buffers (its 3 MiB limit), JSON.parse's internals and htmlparser2's parser state
-// (its transient slices and stack).
+// The larger of two phases that never overlap. Not counted: lol-html's native buffers (its 3 MiB limit), JSON.parse's
+// internals and htmlparser2's parser state.
 export function linkCardRoundMemory() {
   const units = SCAN_LIMITS.jsonLdChars;
   const scriptParsed = worstParsed(units);

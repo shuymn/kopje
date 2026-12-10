@@ -12,9 +12,7 @@ import { accountView, address, displayName } from "../view/account";
 import { emojiAllowance } from "../view/emoji";
 import { postView } from "../view/post";
 
-// /authorize_interaction: the look-up form, and what a look-up found with the form that follows it. Both
-// post with the session's anti-forgery token when there is a session (WEB-4); without one, the look-up goes to sign
-// in first and comes back to this form.
+// /authorize_interaction's pages (WEB-4).
 
 const LOOK_UP = "/authorize_interaction";
 const FOLLOW = "/authorize_interaction/follow";
@@ -55,8 +53,7 @@ export const InteractionPage: FC<{ site: Site; uri: string; csrf: string | null 
   );
 };
 
-// The follow of an account the look-up found; `uri` is the look-up's target, so a session that has to sign in again
-// comes back to it.
+// A session that has to sign in again comes back to `uri`.
 const FollowForm: FC<{ accountId: string; uri: string; csrf: string; label: string }> = ({
   accountId,
   uri,
@@ -74,8 +71,7 @@ const FollowForm: FC<{ accountId: string; uri: string; csrf: string; label: stri
   </form>
 );
 
-// What a look-up found, as an anonymous viewer would see it (VIS-4): an account with its follow form, or a post with
-// the follow form of its author.
+// VIS-4.
 export const InteractionResultPage: FC<{
   site: Site;
   target: Exclude<InteractionTarget, { kind: "not_found" }>;
@@ -87,16 +83,14 @@ export const InteractionResultPage: FC<{
   const account = target.kind === "account" ? target.account : target.status.account;
   const name = displayName(account);
   const post = target.kind === "account" ? null : postView(target.status, null, domain, emojiAllowance());
-  // Follow sits beside what it follows (the avatar, or the post's author), which names it.
   const follow = <FollowForm accountId={account.id} uri={uri} csrf={csrf} label={m.interact.follow} />;
   return (
     <Layout title={m.profile.title(name, address(account, domain))} chrome={site}>
       <BackLink href={LOOK_UP} label={m.interact.lookUpAnother} />
       {post === null ? (
-        // The follow sits beside the avatar, where the profile page has its own.
         <ProfileCard account={accountView(account, domain, emojiAllowance())} action={follow} />
       ) : (
-        // This page's CSP allows no media (a private page's): video and audio are links here.
+        // This page's CSP allows no media: video and audio are links here.
         <PostCard post={post} variant="focal" playback={false} action={follow} />
       )}
     </Layout>

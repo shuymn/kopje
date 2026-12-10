@@ -3,8 +3,6 @@ import { describe, expect, it } from "vitest";
 import { Icon } from "../src/web/components/icon";
 import { ICONS } from "../src/web/icons";
 
-// The icon contract: labelled or decorative, chosen at every call site.
-
 const render = (node: unknown) => String(node);
 
 describe("Icon", () => {

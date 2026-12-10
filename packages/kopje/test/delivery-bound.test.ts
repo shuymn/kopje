@@ -21,12 +21,8 @@ import { mentionWorld, type MentionWorld, plainActor } from "./mention-helpers";
 import { deliveryDeps, quoteAccept } from "./quote-helpers";
 import { remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 
-// RES-3's DELIVERY_BYTES (src/domain/answer-bytes.ts): what the author starts (a post, a schedule, a content edit) is
-// refused with TOO_LONG when an activity it would send passes the bound for a copy to an addressee within
-// ACTOR_URI_LIMIT (deliveries.ts deliveredBytes); what the author does not start is delivered best effort and logged
-// (kopje.delivery.oversized_activity). Each case reaches the bound exactly, through the descriptions of three uploads
-// whose ASCII bytes move the activity one byte at a time (calibrated), and shows the branch ran with a case one byte
-// lower that passes.
+// RES-3's DELIVERY_BYTES. Each case reaches the bound exactly through three uploads' ASCII descriptions, which move the
+// activity one byte at a time, and passes one byte lower.
 
 const TOO_LONG = { error: "Validation failed: Text character limit of 500 exceeded" };
 const ZWJ = "‍";
@@ -35,14 +31,12 @@ const at = (ms: number) => new Date(ms).toISOString();
 const utf8 = new TextEncoder();
 const bytesOf = (text: string) => utf8.encode(text).byteLength;
 
-// The remote accounts the fill mentions, each with an actor id of ACTOR_URI_LIMIT bytes and a domain of the same
-// length (d000.example …), so each mention adds the same bytes.
+// Each fill account's actor id and domain are ACTOR_URI_LIMIT bytes, so each mention adds the same bytes.
 const FILL = 160;
 const FILL_BASE = 950_000_000_000_000_000n;
 const fillId = (i: number) => String(FILL_BASE + BigInt(i));
 const fillDomain = (i: number) => `d${String(i).padStart(3, "0")}.example`;
-// The uploads: the first described by U+0001 (written \u0001 in JSON), the other three by ASCII of the lengths a case
-// gives, at most MAX_DESCRIPTION code points each (MAX_MEDIA_DESCRIPTION_LENGTH).
+// The first upload is described by U+0001 (\u0001 in JSON).
 const MEDIA = ["900000000000000000", "900000000000000001", "900000000000000002", "900000000000000003"];
 const MAX_DESCRIPTION = 10_000;
 const FIXED_DESCRIPTION = "\u0001".repeat(MAX_DESCRIPTION);
@@ -54,8 +48,6 @@ afterEach(() => {
 
 type Measured = { type: string; bytes: number; activity: Record<string, unknown> };
 
-// Records each activity the admission measures (statuses.ts withinDeliveryBound, through deliveredBytes) while `run`
-// runs, with the size it answered.
 async function measuring<T>(run: () => Promise<T>): Promise<{ value: T; measured: Measured[] }> {
   const measure = vi.spyOn(deliveries, "deliveredBytes");
   try {
@@ -71,7 +63,6 @@ async function measuring<T>(run: () => Promise<T>): Promise<{ value: T; measured
   }
 }
 
-// The text that mentions the first `n` fill accounts, with `&` and an astral character before them.
 function fillText(n: number, extra = ""): string {
   const mentions = Array.from({ length: n }, (_, i) => `@a@${fillDomain(i)}`).join(ZWJ);
   return `& \u{1F600} ${extra}${mentions}`;
@@ -79,7 +70,6 @@ function fillText(n: number, extra = ""): string {
 
 type World = MentionWorld & { fan: string };
 
-// alice, a remote follower at fan.example (a shared inbox), `fill` fill accounts and alice's four uploads.
 async function world(fill = FILL): Promise<World> {
   const w = await mentionWorld();
   const fan = await remoteAccount(w.t.store, "fan", "fan.example");
@@ -114,7 +104,6 @@ async function world(fill = FILL): Promise<World> {
   return { ...w, fan };
 }
 
-// The uploads' descriptions: the fixed one, then ASCII of `lengths`.
 async function describe3(w: World, lengths: readonly number[]): Promise<void> {
   const descriptions = [FIXED_DESCRIPTION, ...lengths.map((n) => "x".repeat(n))];
   for (const [i, id] of MEDIA.entries()) {
@@ -129,11 +118,8 @@ async function answer(response: Promise<Response>): Promise<{ status: number; bo
   return { status: answered.status, body: await answered.json<Record<string, unknown>>() };
 }
 
-// One attempt of a case: the fill's first `mentions` accounts and the three lengths; `ready` runs once the uploads
-// are described, right before the request.
 type Attempt = (mentions: number, lengths: readonly number[], ready?: () => Promise<void>) => Promise<Answer>;
 
-// The size the admission measured for the last activity of `type`.
 function sizeOf(answered: Answer, type: string): number {
   const found = answered.measured.filter((m) => m.type === type).at(-1);
   if (found === undefined) {
@@ -142,7 +128,6 @@ function sizeOf(answered: Answer, type: string): number {
   return found.bytes;
 }
 
-// The three lengths at least 1 each, of `total` bytes in all.
 function spread(total: number): number[] {
   expect(total).toBeGreaterThanOrEqual(3);
   expect(total).toBeLessThanOrEqual(3 * MAX_DESCRIPTION);
@@ -150,8 +135,7 @@ function spread(total: number): number[] {
   return [0, 1, 2].map((i) => 1 + Math.min(MAX_DESCRIPTION - 1, Math.max(0, rest - i * (MAX_DESCRIPTION - 1))));
 }
 
-// The fill that puts the activity of `type` past the bound at the three lengths' maxima by at most one mention's bytes,
-// from two refused attempts at FILL and FILL - 10 mentions; `lengths(size)` makes it measure `size`.
+// From two refused attempts at FILL and FILL - 10 mentions.
 async function calibrate(attempt: Attempt, type: string) {
   const full = await attempt(FILL, MAX_LENGTHS);
   const fewer = await attempt(FILL - 10, MAX_LENGTHS);
@@ -166,7 +150,6 @@ async function calibrate(attempt: Attempt, type: string) {
   return { mentions, lengths: (size: number) => spread(3 * MAX_DESCRIPTION - (atMost - size)) };
 }
 
-// Calibrates the case's attempts on the activity they measure, from the fill's sizes at the lengths' maxima.
 async function atBound(attempt: Attempt, type: string, mentions?: number) {
   if (mentions === undefined) {
     return calibrate(attempt, type);
@@ -188,7 +171,6 @@ const posting =
     return { ...value, measured };
   };
 
-// The rows a refused write must leave as they were, by content.
 const SNAPSHOT_TABLES = [
   "kopje_state",
   "statuses",
@@ -228,8 +210,6 @@ async function storedActivities(w: World): Promise<Stored[]> {
   return rows.map((row) => ({ id: row.id, activity: JSON.parse(row.activity) as Stored["activity"] }));
 }
 
-// A remote account `username` of `domain` whose actor id is `bytes` bytes of ASCII and whose only inbox is its
-// personal one: its copies are personal copies.
 async function longAccount(
   w: World,
   username: string,
@@ -249,7 +229,6 @@ async function longAccount(
   return { id, uri };
 }
 
-// A fetch that answers every POST 202 and keeps its URL and body.
 function recordingFetch() {
   const sent: { url: string; body: string }[] = [];
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -262,7 +241,6 @@ function recordingFetch() {
 
 const roundEnv = { ...env, USER_KEK: LEGACY_EMPTY_KEK.kek } as unknown as Env;
 
-// One delivery round over the world's Store, every POST answered 202.
 async function deliver(w: World) {
   const recording = recordingFetch();
   await deliveryRound(
@@ -282,8 +260,7 @@ const oversized = (warn: { mock: { calls: unknown[][] } }) =>
     .filter((entry) => entry.event === "kopje.delivery.oversized_activity");
 
 describe("a post (AC1)", () => {
-  // A public reply, to a remote status whose author's actor id is ACTOR_URI_LIMIT bytes: its personal copy is the
-  // largest a bounded addressee receives.
+  // Its personal copy is the largest a bounded addressee receives.
   async function replying() {
     const w = await world();
     const parent = await longAccount(w, "p", "parent.example", ACTOR_URI_LIMIT);
@@ -302,7 +279,6 @@ describe("a post (AC1)", () => {
     expect(past.body).toEqual(TOO_LONG);
     expect(sizeOf(past, "Create")).toBe(DELIVERY_BYTES + 1);
     expect(await snapshot(w)).toEqual(before);
-    // At the bound: written, its Create recorded, which measures DELIVERY_BYTES with its personal copy's reserve.
     const within = await attempt(mentions, lengths(DELIVERY_BYTES));
     expect(within.status).toBe(200);
     const admitted = sizeOf(within, "Create");
@@ -314,8 +290,6 @@ describe("a post (AC1)", () => {
     expect(text).toContain("\\u0001");
     expect(text).toContain("&amp;");
     expect(text).toContain("\u{1F600}");
-    // The copies sent: the neutral one to fan.example is the bytes admitted less the reserve, and the personal one to
-    // the parent's author adds the author to both `to` (bodyFor), within the bound.
     const sent = await deliver(w);
     const neutral = sent.find((s) => s.url === "https://fan.example/inbox");
     const personal = sent.find((s) => s.url === "https://parent.example/users/p/inbox");
@@ -347,7 +321,6 @@ describe("a post (AC1)", () => {
     const [account] = await sql<{ id: string }>(w.t.store, "SELECT id FROM accounts WHERE uri = ?", bob.uri);
     expect(account).toBeDefined();
     expect(await sql(w.t.store, "SELECT id FROM statuses WHERE account_id = ?", ALICE)).toEqual([]);
-    // Control: the same post at the bound is written, mentioning bob.
     const { mentions, lengths } = await atBound(attempt, "Create");
     const within = await attempt(mentions, lengths(DELIVERY_BYTES));
     expect(within.status).toBe(200);
@@ -356,7 +329,7 @@ describe("a post (AC1)", () => {
 });
 
 describe("a post quoting a dump-restored remote status (AC1, D9)", () => {
-  // A remote status whose raw uri is `bytes` long (no CHECK holds statuses.uri), quotable by anyone.
+  // No CHECK holds statuses.uri.
   async function quoting(bytes: number) {
     const w = await world();
     const author = await remoteAccount(w.t.store, "q", "quoted.example");
@@ -378,7 +351,6 @@ describe("a post quoting a dump-restored remote status (AC1, D9)", () => {
     expect(measured.map((m) => m.type)).toEqual(["Create", "QuoteRequest"]);
     expect(create!.bytes).toBeLessThanOrEqual(DELIVERY_BYTES);
     expect(quoteRequest!.bytes).toBeGreaterThan(DELIVERY_BYTES);
-    // P7: an unaddressed activity takes no reserve, an addressed one PERSONAL_COPY_BYTES.
     expect(quoteRequest!.bytes).toBe(bytesOf(JSON.stringify(quoteRequest!.activity)));
     expect(create!.bytes).toBe(bytesOf(JSON.stringify(create!.activity)) + PERSONAL_COPY_BYTES);
   }, 120_000);
@@ -416,14 +388,11 @@ describe("the reserve of an activity (P7)", () => {
       expect(Array.isArray((activity as { to?: unknown }).to)).toBe(false);
       expect(deliveredBytes(activity, false)).toBe(bytesOf(JSON.stringify(activity)));
     }
-    // An immutable activity's copies are the same bytes whatever the addressee.
     const addressed = { type: "Create", to: [PUBLIC], cc: [], object: { to: [PUBLIC] } };
     expect(deliveredBytes(addressed, true)).toBe(bytesOf(JSON.stringify(addressed)));
   });
 });
 
-// A content edit of alice's status `id`: the fill's text and the uploads, their last three described by ASCII of the
-// lengths given (media_attributes).
 const editing =
   (w: World, id: string): Attempt =>
   async (mentions, lengths, ready) => {
@@ -447,7 +416,6 @@ describe("a content edit (AC2)", () => {
     const first = await posting(w)(mentions, [1, 1, 1]);
     expect(first.status).toBe(200);
     const id = first.body.id as string;
-    // A follower on a server that has not received the status: an Update to it is preceded by a Create (P12).
     await remoteFollows(w.t.store, await remoteAccount(w.t.store, "fresh", "fresh.example"), ALICE);
     const attempt = editing(w, id);
     const { lengths } = await atBound(attempt, "Update", mentions);
@@ -464,9 +432,6 @@ describe("a content edit (AC2)", () => {
     const stored = await storedActivities(w);
     const update = stored.find((s) => s.activity.type === "Update")!;
     expect(deliveredBytes(update.activity, false)).toBe(DELIVERY_BYTES);
-    // P12: the edit's two intents, the Update and the companion Create of the current version (its Note edited) for
-    // the servers that have not received the status, which replaces the first Create still waiting for them; the
-    // Create is no larger than the Update.
     expect(stored.map((s) => s.activity.type).toSorted()).toEqual(["Create", "Update"]);
     const companion = stored.find((s) => s.activity.type === "Create")!;
     expect((companion.activity.object as { updated?: string }).updated).toBeDefined();
@@ -474,8 +439,6 @@ describe("a content edit (AC2)", () => {
   }, 300_000);
 });
 
-// alice's status written as the cutover converts one: addressed to the first `mentions` fill accounts, its text
-// "hello", its quote policy nobody; past the bound.
 async function convertedStatus(w: World, mentions: number): Promise<string> {
   const id = await seedStatus(w.t.store, {
     accountId: ALICE,
@@ -532,7 +495,6 @@ describe("a quote policy change (AC3)", () => {
         id,
       );
       expect(row?.quote_policy).not.toBe(0);
-      // The Update, and the Create of the current version for fan.example, which has not received the status.
       expect((await storedActivities(w)).map((s) => s.activity.type)).toEqual(["Create", "Update"]);
       expect(oversized(warn)).toEqual([
         { event: "kopje.delivery.oversized_activity", type: "Create", bytes: expect.any(Number), copy: "any" },
@@ -549,15 +511,13 @@ describe("a quote policy change (AC3)", () => {
 const LATER = at(NOW + 10 * MINUTE);
 const PUBLISHED_AT = NOW + 20 * MINUTE;
 
-// The Store's publication round at PUBLISHED_AT (jobs/scheduled.ts publishScheduled's call).
 const publishRound = (w: World) =>
   w.t.store.publishScheduled(BUILD, { now: PUBLISHED_AT, objectIds: [crypto.randomUUID()] });
 
 describe("a schedule's trial (AC1, D5)", () => {
   it("leaves the Store and the log as they were but for the schedule, when admitted (P10)", async () => {
     const w = await world();
-    // A featured hashtag (its counter), a public remote parent whose author has no inbox (a stray recordOutbound
-    // warns kopje.delivery.no_personal_inbox), a local mention and a local quote (their notifications).
+    // The parent's author has no inbox, so a stray recordOutbound warns kopje.delivery.no_personal_inbox.
     await sql(
       w.t.store,
       "INSERT INTO featured_tags (id, account_id, name, display_name) VALUES ('800000000000000001', ?, 'trial', 'trial')",
@@ -588,14 +548,12 @@ describe("a schedule's trial (AC1, D5)", () => {
     );
     expect(scheduled.status).toBe(200);
     expect(scheduled.body.scheduled_at).toBe(LATER);
-    // The trial ran: it measured the Create (no QuoteRequest for a local quote).
     expect(measured.map((m) => m.type)).toEqual(["Create"]);
     expect(warn).not.toHaveBeenCalled();
     const after = await snapshot(w);
     expect(after.scheduled_statuses).toHaveLength(1);
     const held = (after.media_attachments as Record<string, unknown>[]).find((m) => m.id === MEDIA[0])!;
     expect(held).toMatchObject({ scheduled_status_id: scheduled.body.id, gc_at: null, status_id: null });
-    // Everything else as before: no status, mention, quote, tag, notification, counter or outbound row.
     const expected = {
       ...before,
       kopje_state: after.kopje_state,
@@ -610,7 +568,6 @@ describe("a schedule's trial (AC1, D5)", () => {
 
   it("schedules beside a stored status of any uri, its trial's status taking a fresh one", async () => {
     const w = await world();
-    // The uri a trial with a fixed object id would take.
     await seedStatus(w.t.store, {
       accountId: DAVE,
       visibility: "public",
@@ -641,7 +598,6 @@ describe("a schedule's trial (AC1, D5)", () => {
         "SELECT id FROM media_attachments WHERE status_id IS NOT NULL OR scheduled_status_id IS NOT NULL",
       ),
     ).toEqual([]);
-    // The checks before it keep their answers: a time too soon, and params past their bound.
     const soon = await posting(w, { scheduled_at: at(NOW + MINUTE) })(mentions, lengths(DELIVERY_BYTES + 1));
     expect(soon).toMatchObject({
       status: 422,
@@ -650,7 +606,6 @@ describe("a schedule's trial (AC1, D5)", () => {
     const allowed = Array.from({ length: 7_000 }, (_, i) => fillId(i % FILL));
     const params = await scheduling(w, { allowed_mentions: allowed })(mentions, lengths(DELIVERY_BYTES + 1));
     expect(params).toMatchObject({ status: 422, body: { error: "Record invalid" } });
-    // At the bound: held.
     const within = await attempt(mentions, lengths(DELIVERY_BYTES));
     expect(within.status).toBe(200);
     expect(sizeOf(within, "Create")).toBe(DELIVERY_BYTES);
@@ -740,7 +695,6 @@ describe("a scheduled status's publication (AC5)", () => {
     const within = await attempt(mentions, lengths(DELIVERY_BYTES - 15_000));
     expect(within.status).toBe(200);
     expect(sizeOf(within, "Create")).toBe(DELIVERY_BYTES - 15_000);
-    // The three ASCII descriptions, of fewer than 15,000 bytes in all, revised to MAX_DESCRIPTION each.
     const revised = "y".repeat(MAX_DESCRIPTION);
     for (const [i, method] of ["PUT", "PATCH", "PUT"].entries()) {
       expect((await api(w, method, `/api/v1/media/${MEDIA[i + 1]}`, { description: revised })).status).toBe(200);
@@ -799,7 +753,6 @@ describe("an activity the author does not start (AC4)", () => {
     });
     expect(changed.status).toBe(500);
     expect(oversized(warn)).toEqual([]);
-    // Control: without the trigger, the same change records and logs.
     await sql(w.t.store, "DROP TRIGGER refuse_outbound");
     expect(
       (await api(w, "PUT", `/api/v1/statuses/${id}/interaction_policy`, { quote_approval_policy: "public" })).status,
@@ -832,8 +785,7 @@ describe("an activity the author does not start (AC4)", () => {
     expect(deliveredBytes(undo!.activity, false)).toBeGreaterThan(DELIVERY_BYTES);
   }, 120_000);
 
-  // A restored row's body is any JSON: a profile edit that overwrites a staged intent's body is written whatever it
-  // holds, and the overwrite is not logged (docs/observability.md).
+  // docs/observability.md: the overwrite is not logged.
   it("leaves a profile edit written, unlogged, over a staged intent whose body is not an envelope", async () => {
     const w = await world(0);
     const body = JSON.stringify(["x".repeat(984_000)]);

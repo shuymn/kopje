@@ -32,9 +32,7 @@ import { field, MAX_BIO, maxFields, movedAtCaps, MOVED_ROW_SQLITE_MAX } from "./
 import { longestString, observedSql } from "./read-helpers";
 import { community, post, remoteAccount, seedStatus } from "./status-helpers";
 
-// RES-2: one presented account has a known size, as stored and as read, so a page of accounts does too. RES-3: an
-// answer of many accounts (list members and endorsements with limit=0, familiar followers) stays within
-// ANSWER_BYTES as serialized, reading at most one chunk past it; a typical answer is never cut.
+// RES-2: one account's presented size is bounded; RES-3: an answer of many accounts stays within ANSWER_BYTES.
 
 const ORIGIN = "https://kopje.test";
 const LIST = "800000000000000001";
@@ -46,7 +44,6 @@ type Profile = {
   avatar: string;
   header: string;
   attachment: unknown[];
-  // Both image descriptions; '' for none.
   description?: string;
 };
 
@@ -57,7 +54,6 @@ const media = (kind: string, i: number) =>
   `https://files.social.example/accounts/${kind}/109/348/${String(i).padStart(3, "0")}/456/789/012/original/` +
   "0123456789abcdef.png";
 
-// A Mastodon user's profile as Mastodon renders it: a two-paragraph bio with a link and a hashtag, four fields.
 const typical = (i: number): Profile => ({
   displayName: `Alice Example ${i} 🦬`,
   note:
@@ -89,9 +85,7 @@ const large = (i: number): Profile => ({
   ),
 });
 
-// Every variable part an account presents at its bound (RES-2): a bio of REMOTE_BIO_BYTES (MAX_BIO), a display name of
-// DISPLAY_NAME_LIMIT characters that escape to six bytes each, URLs of PROFILE_URL_LIMIT, fields of about
-// REMOTE_FIELDS_BYTES (maxFields), and image descriptions of PROFILE_DESCRIPTION_LIMIT such characters.
+// Every variable part an account presents at its bound (RES-2).
 const atLimit = (prefix: string) => prefix.padEnd(PROFILE_URL_LIMIT, "u");
 const maximal = (i: number): Profile => ({
   displayName: "\u0001".repeat(DISPLAY_NAME_LIMIT),
@@ -102,13 +96,11 @@ const maximal = (i: number): Profile => ({
   attachment: maxFields(),
   description: "\u0001".repeat(PROFILE_DESCRIPTION_LIMIT),
 });
-// What one such account is at most as read from SQLite and as serialized (ACCOUNT_COLUMN_MAP's comment); read with
-// the account it moved to (movedAtCaps), MOVED_ROW_SQLITE_MAX more.
+// One such account at most, as read from SQLite and as serialized; MOVED_ROW_SQLITE_MAX more with its moved-to account.
 const READ_MAX = 115_000;
 const MOVED_READ_MAX = READ_MAX + MOVED_ROW_SQLITE_MAX;
 const SHOWN_MAX = 125_000;
 
-// `count` remote accounts from `base` with the profile of each, oldest id first.
 async function accounts(t: Setup, count: number, base: bigint, profile: (i: number) => Profile): Promise<string[]> {
   const ids = Array.from({ length: count }, (_, i) => String(base + BigInt(i)));
   const rows = ids.map((id, i) => {
@@ -164,13 +156,11 @@ async function listOf(t: Setup, members: readonly string[]): Promise<void> {
 
 type Read = { answer: unknown; profiles: number; bytes: number };
 
-// Runs a read over a SqlStorage that measures the account rows leaving SQLite: how many, and their UTF-8 bytes.
 async function measured<I>(t: Setup, operation: StoreOperation<I, unknown>, input: I): Promise<Read> {
   return runInDurableObject(t.store, (_instance, state) => {
     let profiles = 0;
     let bytes = 0;
     const real = state.storage.sql;
-    // The profiles' rows, and their moved-to accounts' (the query of MOVED_ACCOUNT_COLUMNS).
     const counting = observedSql(real, (rows, query) => {
       const moved = query.includes(selectSql(MOVED_ACCOUNT_COLUMNS.columns));
       for (const row of moved ? rows : []) {
@@ -207,7 +197,6 @@ async function membersAnswer(t: Setup, path: string): Promise<Answer> {
   return { ids: (JSON.parse(body) as { id: string }[]).map((a) => a.id), bytes: utf8Length(body), next };
 }
 
-// Follows each Link next from `path` to the end: every answer, in order.
 async function walk(t: Setup, path: string): Promise<Answer[]> {
   const answers = [await membersAnswer(t, path)];
   for (let next = answers[0]!.next; next !== null; next = answers.at(-1)!.next) {
@@ -226,7 +215,6 @@ const listInput = async (t: Setup) => ({
 });
 
 const BASE = 600_000_000_000_000_000n;
-// The ids of the accounts they moved to.
 const MOVED_BASE = 610_000_000_000_000_000n;
 
 async function follows(t: Setup, followers: readonly string[], followed: readonly string[], state = "accepted") {
@@ -269,8 +257,6 @@ describe("one account has a known size (RES-2)", () => {
       const input = await remoteActorInput(await Person.fromJsonLd(document), document);
       const note = input!.note;
       expect(jsonStringBytes(note)).toBeLessThanOrEqual(REMOTE_BIO_BYTES);
-      // Most of the bound is used, and the stored bio parses as HTML without a structural error (no tag cut
-      // mid-way); control characters in text are the sender's, kept as the sanitizer keeps them.
       expect(jsonStringBytes(note)).toBeGreaterThan(REMOTE_BIO_BYTES / 2);
       const errors: string[] = [];
       parseFragment(note, { onParseError: (error) => errors.push(error.code) });
@@ -298,21 +284,18 @@ describe("one account has a known size (RES-2)", () => {
       expect(sanitizeRemoteBio(bio)).toBe(sanitizeRemoteHtml(bio));
       return jsonStringBytes(sanitizeRemoteBio(bio));
     });
-    // 1,437, 4,509, 15,037 and 27,712 bytes: the largest under half the bound.
     expect(Math.max(...sizes)).toBeLessThan(REMOTE_BIO_BYTES / 2);
   });
 
-  // #1734: as Mastodon stores `url || @uri`, an account with no stored URL is linked by its actor id.
+  // Mastodon stores `url || @uri`.
   it("shows a mention with no stored URL by its actor id, in a status and in a composed one", async () => {
     const h = await community(["alice"]);
     const carol = await remoteAccount(h.store, "carol");
     await sql(h.store, "UPDATE accounts SET url = NULL WHERE id = ?", carol);
     const derived = "https://remote.example/users/carol";
-    // Composed: the mention links the actor id.
     const status = await post(h, h.users.alice, { status: "@carol@remote.example hi" });
     expect(status.content).toContain(`href="${derived}"`);
     expect(status.mentions).toEqual([{ id: carol, username: "carol", url: derived, acct: "carol@remote.example" }]);
-    // Presented: a stored status mentioning the account.
     const stored = await seedStatus(h.store, {
       accountId: h.users.alice.id,
       visibility: "public",
@@ -326,15 +309,13 @@ describe("one account has a known size (RES-2)", () => {
   it("shows a mention of a converted account by its cut username, in a status and in a composed one", async () => {
     const h = await community(["alice"]);
     const [carol, dave] = [await remoteAccount(h.store, "carol"), await remoteAccount(h.store, "dave")];
-    // A converted 64 KiB username (no text can name it), and one of 300 characters a post can name; both with no
-    // stored URL.
+    // A converted 64 KiB username no text can name, and one of 300 characters a post can name; neither has a URL.
     const huge = `c${"u".repeat(64 * 1024)}`;
     const named = `d${"v".repeat(299)}`;
     await sql(h.store, "UPDATE accounts SET username = ?, url = NULL WHERE id = ?", huge, carol);
     await sql(h.store, "UPDATE accounts SET username = ?, url = NULL WHERE id = ?", named, dave);
     const credential = (scope: string) =>
       sha256Hex(h.users.alice.token).then((tokenHash) => ({ tokenHash, scope, now: NOW }));
-    // Each mention carries the username cut at USERNAME_LIMIT, the acct derived from it, and its actor id as URL.
     const expectMention = (mention: Record<string, unknown>, id: string, username: string, uri: string) => {
       const cut = username.slice(0, USERNAME_LIMIT);
       expect(mention).toEqual({
@@ -352,7 +333,6 @@ describe("one account has a known size (RES-2)", () => {
         const counting = observedSql(real, (rows) => {
           most = Math.max(most, longestString(rows));
         });
-        // The storage's savepoint, as the kernel passes it (a post is written in one, statuses.ts writePost).
         let answer = operation.run(counting, input as never, (fn) => state.storage.transactionSync(fn)) as Record<
           string,
           unknown
@@ -362,7 +342,6 @@ describe("one account has a known size (RES-2)", () => {
         }
         return { most, status: answer as unknown as { content: string; mentions: unknown[] } };
       });
-    // Composed: the 300-character username resolves and is shown cut; the 64 KiB one stays text.
     const composed = await runLongest(postStatus, {
       credential: await credential("write:statuses"),
       text: `@${named}@remote.example @${huge.slice(0, 100)}@remote.example hi`,
@@ -380,7 +359,6 @@ describe("one account has a known size (RES-2)", () => {
       named,
       "https://remote.example/users/dave",
     );
-    // Presented: a stored status mentioning both.
     const stored = await seedStatus(h.store, {
       accountId: h.users.alice.id,
       visibility: "public",
@@ -415,13 +393,11 @@ describe("one account has a known size (RES-2)", () => {
     });
     expect(read.profiles).toBe(80);
     expect(read.bytes).toBeLessThanOrEqual(80 * MOVED_READ_MAX);
-    // 80 accounts near their bound pass ANSWER_BYTES (RES-3): the page answers those that fit, cut by bytes.
     const { body, bytes } = await shownBytes(t, `/api/v1/accounts/${ALICE}/followers?limit=80`);
     const shown = (body as unknown[]).length;
     expect(shown).toBeLessThan(80);
     expect(bytes).toBeLessThanOrEqual(ANSWER_BYTES);
     expect(bytes + SHOWN_MAX).toBeGreaterThan(ANSWER_BYTES);
-    // Each account is near its bound.
     expect(bytes).toBeGreaterThan(shown * 100_000);
   }, 60_000);
 });
@@ -434,7 +410,6 @@ describe("answers of many accounts are bounded in bytes (RES-3)", () => {
     const answer = await membersAnswer(t, `/api/v1/lists/${LIST}/accounts?limit=0`);
     expect(answer.ids).toEqual([...ids].toReversed());
     expect(answer.next).toBeNull();
-    // 2,266 bytes a member.
     expect(answer.bytes).toBeLessThan((ANSWER_BYTES * 28) / 100);
   }, 60_000);
 
@@ -443,7 +418,6 @@ describe("answers of many accounts are bounded in bytes (RES-3)", () => {
     const ids = await accounts(t, MAX_LIST_MEMBERS_ANSWERED, BASE, large);
     await listOf(t, ids);
     const answers = await walk(t, `/api/v1/lists/${LIST}/accounts?limit=0`);
-    // About 8 KiB a member: two answers.
     expect(answers).toHaveLength(2);
     for (const answer of answers) {
       expect(answer.bytes).toBeLessThanOrEqual(ANSWER_BYTES);
@@ -469,7 +443,7 @@ describe("answers of many accounts are bounded in bytes (RES-3)", () => {
       }
       expect(answers.flatMap((answer) => answer.ids)).toEqual([...ids].toReversed());
     }
-    // About 68 fit: the first two chunks are read, however many members there are.
+    // About 68 fit: the first two chunks of 50 are read.
     expect(read[0]!.profiles).toBe(100);
     expect(read[1]!.profiles).toBe(100);
     expect((read[1]!.answer as { items: unknown[] }).items.length).toBeGreaterThan(50);
@@ -509,7 +483,6 @@ describe("answers of many accounts are bounded in bytes (RES-3)", () => {
     const t = await setup();
     const ids = await accounts(t, 200, BASE, maximal);
     await listOf(t, ids);
-    // Every third member is being deleted; every other one is followed with a pending request only.
     const gone = ids.filter((_, i) => i % 3 === 0);
     await sql(
       t.store,
@@ -562,7 +535,6 @@ describe("familiar followers share the answer bytes (RES-3)", () => {
     const followers = await accounts(t, MAX_FAMILIAR_FOLLOWERS / 2, BASE, maximal);
     await follows(t, [ALICE], followers);
     await follows(t, followers, [target!]);
-    // 40 accounts of about 120 KB: 4.8 MB.
     expect((await ask(t, [target!])).get(target!)).toEqual([...followers].toReversed());
   }, 60_000);
 
@@ -581,7 +553,6 @@ describe("familiar followers share the answer bytes (RES-3)", () => {
     for (const id of empty) {
       expect(first.get(id)).toEqual([]);
     }
-    // 80 such accounts pass the budget; about 68 fit, far more than a twentieth of it.
     const shown = first.get(big!)!;
     expect(shown).toEqual([...followers].toReversed().slice(0, shown.length));
     expect(shown.length).toBeGreaterThan(60);
@@ -601,7 +572,6 @@ describe("familiar followers share the answer bytes (RES-3)", () => {
     for (const id of targets.slice(1)) {
       expect(forward.get(id)).toEqual([...light].toReversed());
     }
-    // The typical ones take about 3.2 MB; the large one takes what is left.
     const shown = forward.get(targets[0]!)!;
     expect(shown).toEqual([...heavy].toReversed().slice(0, shown.length));
     expect(shown.length).toBeGreaterThan(30);
@@ -619,8 +589,7 @@ describe("familiar followers share the answer bytes (RES-3)", () => {
 describe("unexpected_accounts (RES-3)", () => {
   it("answers as many of the post’s unexpected accounts as fit, in mention order, the first always", async () => {
     const t = await setup();
-    // As many mentions as 500 characters allow: `@a@d<i>.example ` counts three (the local part and a space), each
-    // of an account at every bound of its profile on a domain of its own.
+    // `@a@d<i>.example ` counts three characters (the local part and a space).
     const count = Math.floor(500 / 3);
     const ids = await accounts(t, count, BASE, maximal);
     await sql(
@@ -661,7 +630,6 @@ describe("unexpected_accounts (RES-3)", () => {
         bytes: utf8Length(body),
       }),
     );
-    // Nothing was written.
     expect(await sql(t.store, "SELECT count(*) AS n FROM statuses")).toEqual([{ n: 0 }]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM outbound_activities")).toEqual([{ n: 0 }]);
   }, 120_000);

@@ -8,16 +8,9 @@ import { migratedStore } from "./helpers";
 import { singletonStatistics } from "./plan-audit-store";
 import { type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
 
-// RES-7 witness of the settings page's authorizations (web-session.ts authorizationsOf), under the plan audit's
-// singleton statistics and after ANALYZE:
-//   - the apps the viewer authorized, through oauth_tokens_account, each app by its key, read the same rows as other
-//     accounts' tokens and apps grow (on both sides of the viewer's account and app ids), and grow by at most three
-//     rows per token of the viewer's own (its index entry, the token, its app or credential epoch by key): the page
-//     lists every app the viewer authorized;
-//   - the count of the viewer's other web sessions walks the web client's tokens through oauth_tokens_client, every
-//     account's web sessions (a row each), a gap of #1481: no index holds an account's tokens by client, and the
-//     viewer's own tokens through oauth_tokens_account can be the larger walk. Web sessions are those of the local
-//     accounts, operator-sized (docs/threat-model.md, "Deployment assumptions"), but any number each.
+// RES-7: the settings page's authorizations (web-session.ts authorizationsOf): the apps read the same rows as others'
+// grow, at most three more per own token; the other sessions' count walks every account's web sessions (an open gap:
+// no index holds an account's tokens by client; local accounts are operator-sized).
 
 const VIEWER = "600000000000000002";
 const BELOW = "600000000000000001";
@@ -25,8 +18,6 @@ const ABOVE = "600000000000000003";
 const WEB = "web";
 const STATISTICS = ["singleton", "analyzed"] as const;
 
-// The viewer's web session and `own` tokens of its own (one app each, its apps named v…), and `n` tokens of each of
-// the accounts below and above it, of apps named a… and z….
 async function world(n: number, own: number): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
@@ -74,7 +65,6 @@ async function world(n: number, own: number): Promise<StoreStub> {
         prefix,
         account,
       );
-      // Web sessions too, as many.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 				INSERT INTO oauth_tokens (token_hash, kind, client_id, account_id, scopes)
@@ -111,8 +101,6 @@ async function planned(statistics: (typeof STATISTICS)[number], n: number, own: 
       },
       (fn) => fn(),
     );
-    // The populations: others' tokens of apps and the apps they hold, others' web sessions, the viewer's own tokens
-    // and its own apps.
     const count = (what: string, where: string) =>
       sql.exec<{ n: number }>(`SELECT count(${what}) AS n FROM oauth_tokens WHERE ${where}`, VIEWER, WEB).one().n;
     const others = {
@@ -134,8 +122,6 @@ describe("the settings page's authorizations (RES-7)", () => {
       const many = await planned(statistics, 400, 0);
       const ownFew = await planned(statistics, 20, 100);
       const ownMany = await planned(statistics, 20, 200);
-      // Others' app tokens, the apps they hold and their web sessions grow by 400 each; the viewer's own tokens by 200,
-      // its own apps by 100.
       expect(many.others.apps - few.others.apps).toBe(400);
       expect(many.others.clients - few.others.clients).toBe(400);
       expect(many.others.web - few.others.web).toBe(400);
@@ -148,7 +134,6 @@ describe("the settings page's authorizations (RES-7)", () => {
         expect(scansOf(plan, ["t", "c"])).toEqual([]);
       }
       const [apps, sessions] = [0, 1];
-      // The apps: the same rows as others' tokens grow, at most three more per token of the viewer's own (200 more).
       expect(many.plans[apps]!.rows).toBe(few.plans[apps]!.rows);
       const ownGrowth = ownMany.plans[apps]!.rows - ownFew.plans[apps]!.rows;
       expect(ownGrowth).toBeGreaterThanOrEqual(ownMany.own - ownFew.own);

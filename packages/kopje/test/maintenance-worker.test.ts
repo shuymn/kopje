@@ -19,13 +19,7 @@ import { AP, mastodonActor, RemoteWeb, signedInit } from "./inbox-helpers";
 import { ADMIN_AUD, ADMIN_EMAIL, importViaRpc, setAccess } from "./ops-helpers";
 import { QueueSim } from "./queue-sim";
 
-// The cutover's maintenance worker (docs/cutover-runbook.md, step 3). The global setup (test-node/cutover-global-setup
-// .ts) converts a synthetic legacy export and writes its `_worker.js` with the real CLI and bundles; here the snapshot
-// it carries is served next to a real Store that imported the same export, and what the worker spools is replayed
-// into that Store by Kopje's own consumer.
-//   OPS-6: no write but the spool, the same refusals as Kopje's gate, nothing touched but Kopje's Queue.
-//   OPS-7: the documents are the ones Kopje serves after the import, keys included.
-//   OPS-1: a spooled request is replayed and verified against the time it was spooled.
+// OPS-1, OPS-6, OPS-7.
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -35,7 +29,6 @@ declare module "vitest" {
 }
 
 const ORIGIN = "https://kopje.test";
-// A signature of the right shape (only replay verifies it).
 const SIGNED = {
   "content-type": AP,
   signature: 'keyId="https://remote.example/users/a#main-key",headers="(request-target) host date",signature="x"',
@@ -46,7 +39,6 @@ function snapshotOf(source: string): MaintenanceSnapshot {
   return JSON.parse(line.slice("const KOPJE_MAINTENANCE_SNAPSHOT = ".length, -1)) as MaintenanceSnapshot;
 }
 
-// Every binding a legacy Pages project has; any use of one fails the test.
 function legacyBindings(): Record<string, unknown> {
   const touched = (name: string) =>
     new Proxy(
@@ -90,13 +82,10 @@ async function imported() {
   } as const;
   const { report } = await importViaRpc(h.store, dump, 16 * 1024, authority);
   expect(report).toMatchObject({ ok: true });
-  // Published, as after step 9: the replay tests run against a Store that accepts writes.
   expect(await h.store.publish(BUILD, authority)).toMatchObject({ ok: true });
   return h;
 }
 
-// The same request to Kopje after the import and to the maintenance worker: same status, the headers that matter to
-// peers and caches, and the same body.
 async function expectParity(
   h: Awaited<ReturnType<typeof imported>>,
   request: (path: string, init?: RequestInit) => Response | Promise<Response>,
@@ -113,7 +102,6 @@ async function expectParity(
   expect(await served.text(), label).toBe(await live.text());
 }
 
-// The request a peer would send for a snapshot key.
 function requestFor(key: string): [string, RequestInit] {
   if (key.startsWith("path:")) {
     return [key.slice("path:".length), { headers: { accept: AP } }];
@@ -158,9 +146,6 @@ describe("the maintenance snapshot (OPS-7)", () => {
     }
   });
 
-  // What peers send besides the canonical requests: other ActivityPub Accept values, HEAD, WebFinger in other cases
-  // and for unknown names, actor paths in another case. Status, the headers peers and caches read, and the body
-  // equal Kopje's after the import.
   it.each<[string, RequestInit]>([
     [
       "/ap/users/alice",
@@ -175,7 +160,6 @@ describe("the maintenance snapshot (OPS-7)", () => {
     ["/.well-known/webfinger?resource=acct:alice@KOPJE.test", {}],
     ["/.well-known/webfinger?resource=acct:bob@kopje.test", {}],
     ["/.well-known/webfinger?resource=acct:nobody@kopje.test", {}],
-    // Not the instance actor's handle, which keeps the domain's case (federation.ts isInstanceHandle).
     ["/.well-known/webfinger?resource=acct:KOPJE.TEST@kopje.test", {}],
     ["/.well-known/webfinger?resource=acct:alice@other.example", {}],
     ["/.well-known/webfinger?resource=https://kopje.test/ap/users/ALICE", {}],
@@ -213,7 +197,6 @@ describe("the maintenance snapshot (OPS-7)", () => {
   });
 });
 
-// Kopje itself answers the rest of the window (steps 7 and 8) with the same maintenance answer.
 describe("Retry-After through the whole window", () => {
   it("is on Kopje's own maintenance answers, in full and in readonly maintenance", async () => {
     const full = await apiHarness({ MAINTENANCE: "full" });
@@ -418,8 +401,6 @@ describe("spooled inbox requests replay into Kopje (OPS-1)", () => {
       expect(options).toEqual({ contentType: "v8" });
       expect(queue.pending[0]!.body).toMatchObject({ kind: "spool", url: `${ORIGIN}${path}`, spooledAt: NOW });
 
-      // Kopje's consumer after publication: its clock is a day past the signature, which still verifies against
-      // the time the request was spooled.
       const deps = { ...inboxDeps(() => h.store, web.loader), now: () => NOW + 24 * 60 * 60 * 1000 };
       const env = { ...h.env, MAINTENANCE: "off", QUEUE: new QueueSim().queue } as Env;
       await queue.deliver((batch) => handleQueue(batch, env, deps));
@@ -463,7 +444,7 @@ describe("spooled inbox requests replay into Kopje (OPS-1)", () => {
 describe("the generated _worker.js", () => {
   it("is the bundle with its snapshot, and serves and spools as the module does", async () => {
     const { workerPath, source } = inject("maintenance");
-    const module = (await import(/* @vite-ignore */ workerPath)) as {
+    const module = (await import(workerPath)) as {
       default: ExportedHandler<Record<string, unknown>>;
     };
     const queue = new QueueSim();

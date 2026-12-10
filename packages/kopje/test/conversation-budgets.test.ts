@@ -5,10 +5,8 @@ import { NOW } from "./app-helpers";
 import { answer, bigStatus, expectByteCutWalk, expectStatusBudgetCut, statusBudgetEdge, walk } from "./budget-helpers";
 import { community, remoteAccount } from "./status-helpers";
 
-// RES-3: the conversation list is an id-cursor answer within STATUS_ANSWER_BYTES, each conversation admitted whole
-// with its participants and last status, cut pages continuing from their last admitted conversation's last status.
+// RES-3: the conversation list is an id-cursor answer within STATUS_ANSWER_BYTES.
 
-// A conversation of `owner`'s whose last status, direct to them from `author`, is `status`.
 async function conversation(h: ApiHarness, owner: string, author: string, status: string) {
   const [row] = await sql<{ id: string }>(
     h.store,
@@ -67,7 +65,6 @@ describe("conversations within STATUS_ANSWER_BYTES (RES-3)", () => {
     });
     const page = await answer(h, "/api/v1/conversations?limit=40", alice.token);
     expect(page.body.map((c) => c.id)).toEqual(big.map((status) => conversations.get(status)));
-    // The third-size conversation alone, an array of one.
     const alone = await answer(h, `/api/v1/conversations?limit=1&max_id=${big.at(-1)!}`, alice.token);
     expect(alone.body.map((c) => c.id)).toEqual([conversations.get(edge)]);
     expectStatusBudgetCut("conversations", page.bytes, alone.bytes - 2);

@@ -26,11 +26,8 @@ import { type Bookmark, forgetRestore, putTablesBack, snapshotTables } from "./m
 import { mp4 } from "./remote-media-fixtures";
 import { auditBehind, bucketWith, mediaWorld, type MediaWorld } from "./remote-media-helpers";
 
-// PITR validation of remote stills (#1828 PR5-2, P-PITR2; domain/remote-media.ts validationBatch and
-// recordRemoteMediaValidation, federation/remote-media.ts validate): a still is headed only where a stored row names
-// it, each variant reported present, missing or unknown, the result applied only for the batch of the restore the
-// marker and the walk both name; a named still missing, or unknown VALIDATION_FAILURES times, takes the still-only
-// reset, the video kept. The restores are the tables put back as a bookmark held them and the marker written.
+// PITR validation of remote stills (domain/remote-media.ts validationBatch, recordRemoteMediaValidation): a result
+// applies only for the batch of the restore the marker and the walk both name.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -67,8 +64,6 @@ const stillsRound = (w: MediaWorld) =>
     now: () => Date.now(),
   });
 
-// A remote video the real round caches with stills active, and (`record`) its still made and recorded by the stills'
-// round: the token, the slot, the attempt and the named still's key.
 async function cachedVideo(w: MediaWorld, record = true) {
   await sql(
     w.t.store,
@@ -112,8 +107,7 @@ const slotStill = async (w: MediaWorld, slot: string) =>
     )
   )[0];
 
-// A PITR bookmark of the tables these cases read, and the restore to it: the tables put back (children emptied first,
-// parents filled first) and the marker written.
+// The restore puts the tables back (children emptied first, parents filled first) and writes the marker.
 const REWOUND = ["remote_media", "remote_media_objects", "remote_media_stills", "remote_media_usage", "kopje_state"];
 
 const bookmark = (w: MediaWorld): Promise<Bookmark> => snapshotTables(w.t.store, REWOUND);
@@ -123,7 +117,6 @@ async function restoreTo(w: MediaWorld, taken: Bookmark): Promise<number> {
   return mark(w);
 }
 
-// The restore marker at the Store's time.
 async function mark(w: MediaWorld): Promise<number> {
   const restoredAt = Date.now();
   await env.MEDIA.put(restoreMarkerKey(w.t.store.id.toString()), JSON.stringify({ at: restoredAt }));
@@ -139,7 +132,6 @@ const served = async (w: MediaWorld, token: string, variant: RemoteVariant, type
     )
   ).status;
 
-// The attachment as the Mastodon API presents it.
 const ORIGIN = "https://kopje.test";
 const presented = async (w: MediaWorld, media: string) => {
   const [row] = await sql<MediaRow>(
@@ -150,9 +142,6 @@ const presented = async (w: MediaWorld, media: string) => {
   return presentMedia({ ...row!, description: row!.description ?? "" }, ORIGIN);
 };
 
-// After the restore's settle period, validation reaches the token: the API advertises the restored still until then
-// and the poster after the still-only reset, the video kept and served, the row queued again with its claims back to
-// 0, the charge totals exact; once claims resume, a new still is made under a new URL.
 async function expectStillReset(w: MediaWorld, v: Awaited<ReturnType<typeof cachedVideo>>, restoredAt: number) {
   const video = `${ORIGIN}/media/r/${v.token}/full.mp4`;
   const restored = `${ORIGIN}/media/r/${v.token}/s${v.attempt}.webp`;
@@ -167,7 +156,6 @@ async function expectStillReset(w: MediaWorld, v: Awaited<ReturnType<typeof cach
     attempt: null,
     still_charge: 0,
   });
-  // The object's charge is its file's again: the still's released.
   expect(await w.objects()).toMatchObject([{ token: v.token, state: "stored", charge: v.charge }]);
   expect(await served(w, v.token, "full", "video/mp4")).toBe(200);
   expect(await presented(w, v.media)).toMatchObject({ url: video, preview_url: `${ORIGIN}/assets/video-poster.png` });
@@ -193,8 +181,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
     }
   });
 
-  // P21b: the reset releases the still's charge through the ledger, usage and an audit already past the
-  // token, and clears every still field of the slot, its blurhash included.
   it("releases the still's charge through an audit past its token, and clears the slot's still and blurhash", async () => {
     const w = await mediaWorld();
     const v = await cachedVideo(w);
@@ -256,8 +242,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
     }
   });
 
-  // Failed heads alternating between the paths (a failed `full` skips the still's head) still end the wait: each path
-  // keeps its own count across the other's failures.
   it("finishes validation when full HEAD errors interrupt a failing still HEAD", async () => {
     const w = await mediaWorld();
     const v = await cachedVideo(w);
@@ -282,9 +266,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
     }
   });
 
-  // Failed heads of one path, then of the other: each path keeps its own count (a named still's never spend the
-  // allowance of `full`, and the still's is kept while a failed `full` skips its head), and the decision comes on the
-  // path that reaches VALIDATION_FAILURES (the still's reset, or the object's doom), never the other's.
   const times = (n: number, path: "still" | "full") => Array.from({ length: n }, () => path);
   const below = VALIDATION_FAILURES - 1;
   it.each([
@@ -317,7 +298,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
       for (const [n, path] of ticks.entries()) {
         at(w, start + n * 5 * 60_000);
         failing = path === "still" ? v.key! : full;
-        // A failed head validates nothing; only the decision moves the walk on.
         expect((await w.round({ bucket: () => bucket }, VARS)).validated).toBe(0);
         if (n < ticks.length - 1) {
           expect(await slotStill(w, v.slot)).toMatchObject({ still_key: `s${v.attempt}` });
@@ -355,7 +335,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
         at(w, start + n * 5 * 60_000);
         await w.round({ bucket: () => failing }, VARS);
       }
-      // The row now names another attempt: its first failure is its first.
       await sql(w.t.store, "UPDATE remote_media_stills SET attempt = ? WHERE token = ?", later, v.token);
       await sql(w.t.store, "UPDATE remote_media SET still_key = ? WHERE id = ?", `s${later}`, v.slot);
       at(w, start + VALIDATION_FAILURES * 5 * 60_000);
@@ -370,7 +349,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
   it("heads no still for a row that names none, and the sweep deletes a forgotten key past its bound", async () => {
     const w = await mediaWorld();
     const v = await cachedVideo(w, false);
-    // A still a restore forgot: its key in R2, no row naming it.
     const forgotten = `remote/${v.token}/s${"c".repeat(32)}`;
     await env.MEDIA.put(forgotten, new Uint8Array([1]));
     const uploaded = (await env.MEDIA.head(forgotten))!.uploaded.getTime();
@@ -420,8 +398,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
     }
   });
 
-  // A result of restore A's batch delivered after restore B rewound the walk to A's cursor: the walk's restore is A,
-  // the marker's B, so nothing applies. Through the Store's RPC, which reads the marker itself.
   it("applies nothing from an earlier restore's batch once the marker names a later one", async () => {
     const w = await mediaWorld();
     const v = await cachedVideo(w);
@@ -447,7 +423,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
       expect(await w.t.store.recordRemoteMediaValidation(BUILD, input)).toEqual({ status: "stale" });
       expect(await slotStill(w, v.slot)).toMatchObject({ still_key: `s${v.attempt}` });
       expect(await stillRow(w, v.token)).toMatchObject({ state: "stored", attempt: v.attempt });
-      // The guarded branch: the same result under A's marker resets the still.
       await env.MEDIA.put(restoreMarkerKey(w.t.store.id.toString()), JSON.stringify({ at: a }));
       expect(await w.t.store.recordRemoteMediaValidation(BUILD, input)).toEqual({
         status: "recorded",
@@ -459,8 +434,6 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
     }
   });
 
-  // An old still result naming attempt k while the token's stored row names a later attempt, marker and cursor
-  // valid: the reset's attempt fence holds.
   it("resets nothing for a result naming an attempt the stored row no longer names", async () => {
     const w = await mediaWorld();
     const v = await cachedVideo(w);
@@ -494,9 +467,7 @@ describe("validation of named stills after a restore (P-PITR2, W-S9)", () => {
   });
 });
 
-// A stale attempt's failed head counts toward neither allowance: the walk moves past the token.
-// Results of batches delivered late, once a later batch completed the walk and the next pass marked the restore
-// validated: stale, decided before the marker is asked for (`unread` answers), and nothing changes.
+// Results of batches delivered late, after the walk completed and the restore was marked validated, are stale.
 describe("a result delivered after its restore's walk completed", () => {
   it.each([
     ["the named still", "still"],
@@ -523,7 +494,6 @@ describe("a result delivered after its restore's walk completed", () => {
         now: Date.now(),
       });
       const delayed = path === "still" ? result("present", "unknown") : result("unknown", "unknown");
-      // A later batch sees both present; the next pass finds nothing past the cursor and ends the walk.
       expect(await w.op(recordRemoteMediaValidation, { ...result("present", "present"), restoredAt })).toEqual({
         status: "recorded",
         reset: 0,
@@ -582,21 +552,18 @@ describe("a stale attempt's result", () => {
   });
 });
 
-// The second accepted limitation of the PR5 plan's 1.6 (main's cached-URL exception, docs/threat-model.md): after a
-// restore, a named still whose key is gone answers 404 until validation reaches its token, then the still-only reset.
+// The accepted limitation (docs/threat-model.md): a named still whose key is gone answers 404 until validation.
 describe("a named still lost across a restore", () => {
   it("a sweep delete classified before a restore and landing after it: 404 until validation, then the reset", async () => {
     const w = await mediaWorld();
     const v = await cachedVideo(w);
     const taken = await bookmark(w);
-    // After the bookmark the still is unnamed (the walk deleted its row), and the sweep classifies its key.
     await sql(w.t.store, "DELETE FROM remote_media_stills WHERE token = ?", v.token);
     await sql(
       w.t.store,
       "UPDATE remote_media SET still_ext = NULL, still_key = NULL, still_blurhash = NULL WHERE id = ?",
       v.slot,
     );
-    // As R2 lists it, on the Store's clock (the put landed at the record).
     const uploaded = Date.now();
     at(w, uploaded + LATE_PUT_MS + 1);
     const classified = await w.op(remoteMediaOrphans, {
@@ -605,7 +572,6 @@ describe("a named still lost across a restore", () => {
       now: Date.now(),
     });
     expect(classified.orphans).toEqual([v.key]);
-    // The restore names the still again; the held delete lands during it.
     const restoredAt = await restoreTo(w, taken);
     await env.MEDIA.delete(classified.orphans);
     try {

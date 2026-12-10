@@ -13,8 +13,7 @@ import { packagePath } from "./paths.js";
 //   `c.req.url`, `request.url`) or a raw error (`error`).
 // - `console` is used for nothing else; EXCEPTIONS lists the reviewed sites that do otherwise.
 //
-// The rule checks each file; test-node/log-events.test.ts reads every event through logCall() for what needs the whole
-// tree: that LEGACY_NAMES and EXCEPTIONS hold only what still occurs, and that the docs name only logged events.
+// test-node/log-events.test.ts checks what needs the whole tree, through logCall().
 
 const AREAS = new Set([
   "activity",

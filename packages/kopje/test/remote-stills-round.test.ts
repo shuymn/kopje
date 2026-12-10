@@ -28,9 +28,8 @@ import { mp4 } from "./remote-media-fixtures";
 import { claimWith, fence, mediaWorld, type MediaWorld } from "./remote-media-helpers";
 import { encodeWebp } from "./webp-fixtures";
 
-// The remote stills' round (#1828 PR5-2; jobs/remote-stills.ts) over the production Store: a fake StillMaker answers as
-// the processor's object would, TestCodec stands in for Images, and the media bucket is the real one. Each case states
-// the disposition of 1.4 of the PR5 plan (retry or park, the lease, the infrastructure failure) from the Store's rows.
+// The remote stills' round (jobs/remote-stills.ts) over the production Store: a fake StillMaker, TestCodec for
+// Images, and the real media bucket.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -62,7 +61,6 @@ async function passStill(w: MediaWorld, ok = true): Promise<void> {
   );
 }
 
-// A remote video's attachment cached with stills active: its still queued, due now.
 async function video(w: MediaWorld) {
   const n = ++videos;
   const account = await w.remote({ avatar: null });
@@ -115,7 +113,6 @@ const infraFailure = async (w: MediaWorld) =>
     )
   ).length > 0;
 
-// A still maker whose remote() answers `answer`, recording its calls.
 function maker(answer: (token: string, attempt: string) => StillOutcome | Promise<StillOutcome>) {
   const calls: { token: string; attempt: string; ms: number }[] = [];
   const stills: RemoteStillMaker = {
@@ -129,7 +126,6 @@ function maker(answer: (token: string, attempt: string) => StillOutcome | Promis
 
 const made = async (): Promise<StillOutcome> => ({ ok: true, png: await stillPng(), image: "media@sha256:test" });
 
-// The media bucket, its puts recorded (`before` runs ahead of each).
 function recordingBucket(before?: (key: string) => Promise<void>) {
   const puts: { key: string; type: string | undefined }[] = [];
   const options: (R2PutOptions | undefined)[] = [];
@@ -144,7 +140,6 @@ function recordingBucket(before?: (key: string) => Promise<void>) {
   return { puts, options, bucket };
 }
 
-// The Store with `hooks` run after the named calls answer, and every call counted.
 function storeWith(store: StoreStub, hooks: Record<string, (answer: unknown) => Promise<void> | void> = {}) {
   const calls: string[] = [];
   const proxy = new Proxy(store, {
@@ -190,13 +185,10 @@ describe("the round makes, checks, puts and records one still (P20a, P20c, P22, 
     const round = await remoteStillsRound(deps(w, stills, { bucket, images: codec }));
     expect(round).toMatchObject({ status: "recorded", token: v.token });
     const attempt = (round as { attempt: string }).attempt;
-    // One container call on the claim's token and attempt, within the processor's own bound.
     expect(calls).toEqual([{ token: v.token, attempt, ms: STILL_CALL_MS }]);
     expect(puts).toEqual([{ key: `remote/${v.token}/s${attempt}`, type: "image/webp" }]);
-    // A plain put: no condition (onlyIf), nothing adopted.
     expect(options).toEqual([{ httpMetadata: { contentType: "image/webp" } }]);
-    // Two Images transformations (the WebP and its RGBA) and one metadata call (the WebP's info), none charged to the
-    // Images budgets (P20c, P22).
+    // None charged to the Images budgets.
     expect(codec.encodeCalls.map((call) => call.format)).toEqual(["image/webp", "rgba"]);
     expect(codec.infoCalls).toBe(1);
     expect(await sql(w.t.store, "SELECT name FROM kopje_state WHERE name LIKE '%transform%'")).toEqual([]);
@@ -211,7 +203,6 @@ describe("the round makes, checks, puts and records one still (P20a, P20c, P22, 
       v.slot,
     );
     expect(slot).toEqual({ still_key: `s${attempt}`, still_ext: "webp" });
-    // Served through the real route, GET and HEAD.
     const app = harness(w.t.store, { MAINTENANCE: "readonly", MEDIA: env.MEDIA });
     const path = remoteMediaPath(v.token, `s${attempt}`, "image/webp");
     expect(path).toBe(`/media/r/${v.token}/s${attempt}.webp`);
@@ -309,13 +300,12 @@ describe("each outcome of the PR5 plan's 1.4 (P19c, design 4.14)", () => {
     expect(puts).toEqual([]);
   });
 
-  // MEDIA-6 (P20e): Images' WebP that stillWebpSize refuses (here: past STILL_LONG_EDGE) is never put.
+  // MEDIA-6: Images' WebP that stillWebpSize refuses is never put.
   it("parks a WebP that stillWebpSize refuses, with no put", async () => {
     const w = await mediaWorld();
     await passStill(w);
     const v = await video(w);
     const codec = new TestCodec();
-    // Images' WebP answered at 1000x10, past the still's long edge.
     const wide = await encodeWebp(1000, 10, { fill: "flat" });
     codec.encodeResponder = (options) => (options.format === "image/webp" ? wide : null);
     const { puts, bucket } = recordingBucket();
@@ -361,7 +351,6 @@ describe("each outcome of the PR5 plan's 1.4 (P19c, design 4.14)", () => {
 });
 
 describe("put admission (P19d, W-S7, W-S10)", () => {
-  // The extraction held while the change happens: admission refuses, so nothing is put, and the attempt is retried.
   it.each([
     ["reject_media on the author's domain", "reject"],
     ["an icon of the attachment's own", "icon"],
@@ -482,8 +471,7 @@ describe("put admission (P19d, W-S7, W-S10)", () => {
     expect(puts).toEqual([]);
   });
 
-  // The cron's recheck reads the invocation's env snapshot through the config reader (remoteStillsDeps): an env in
-  // maintenance refuses the put after a timely grant.
+  // The cron's recheck reads the invocation's env snapshot through the config reader (remoteStillsDeps).
   it("puts nothing after a timely grant when the invocation's env snapshot is in maintenance", async () => {
     const w = await mediaWorld();
     await passStill(w);
@@ -506,13 +494,10 @@ describe("put admission (P19d, W-S7, W-S10)", () => {
       disposition: { reason: "admission" },
     });
     expect(puts).toEqual([]);
-    // The guarded branch: the same env out of maintenance puts.
     expect(await remoteStillsRound(cron("off"))).toMatchObject({ status: "recorded" });
     expect(puts).toHaveLength(1);
   });
 
-  // A timely grant then a Store-only gate change (reject_media) with the env unchanged: the put happens, its
-  // record is refused, and its key, which no row names, is swept past its bound.
   it("puts after a timely grant when only the Store's gate changed, refuses the record, and the sweep takes the key", async () => {
     const w = await mediaWorld();
     await passStill(w);
@@ -561,13 +546,10 @@ describe("the round's bounds (P-RND, G1, RES-6)", () => {
     await cron(null, "5");
     await cron(maker(made).stills, "0");
     expect(counted.calls).toEqual([]);
-    // The guarded branch: with both, the cron claims.
     await cron(maker(made).stills, "5");
     expect(counted.calls[0]).toBe("claimRemoteStill");
   });
 
-  // The claim committed and its reply lost: the round starts nothing, and the claim recovers as after a round that
-  // died after it (W-S2): the lease lapses and the row is due again LATE_PUT_MS after its claim.
   it("starts nothing when the claim's reply is lost, and the next claim after its retry time records", async () => {
     const w = await mediaWorld();
     await passStill(w);
@@ -595,7 +577,6 @@ describe("the round's bounds (P-RND, G1, RES-6)", () => {
     expect(await stillOf(w, v.token)).toMatchObject({ state: "stored", claims: 2 });
   });
 
-  // A timely claim and call, then the clock past what Images needs before the round's end: no Images call.
   it("starts no Images call when what is left of the round does not fit it", async () => {
     const w = await mediaWorld();
     await passStill(w);
@@ -616,7 +597,6 @@ describe("the round's bounds (P-RND, G1, RES-6)", () => {
     expect(await stillOf(w, v.token)).toMatchObject({ state: "queued", claims: 1 });
   });
 
-  // Images answered in time, then the clock past what the admission and the put need: no admission, no put.
   it("asks for no admission when what is left of the round does not fit it and the put", async () => {
     const w = await mediaWorld();
     await passStill(w);
@@ -665,8 +645,7 @@ describe("the round's bounds (P-RND, G1, RES-6)", () => {
     ).toEqual([{ n: 1 }]);
   });
 
-  // A still answered past its call's bound (STILL_CALL_MS and its way back) is not used: whether the container
-  // stopped is not known, so the lease is kept and the attempt retried, nothing put.
+  // Whether the container stopped is not known, so the lease is kept and the attempt retried.
   it("gives up a still answered past its call's bound, keeping the lease and putting nothing", async () => {
     const w = await mediaWorld();
     await passStill(w);
@@ -757,7 +736,6 @@ describe("an infrastructure failure makes the probe due; a failed probe stops cl
 });
 
 describe("the remote media round queues stills only when they are active (P18, D18)", () => {
-  // A remote video the real round caches with `vars` in its env.
   async function cached(w: MediaWorld, vars: Record<string, unknown>) {
     const author = await w.remote({ avatar: null });
     const url = `https://files.example/rq/${++videos}.mp4`;

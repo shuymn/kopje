@@ -9,7 +9,6 @@ import { END_LINE, HEADER_PREFIX, TRAILER_PREFIX } from "../format.js";
  */
 
 /**
- * Splits a whole dump text into its header, statements and trailer.
  * @param {string} text
  * @returns {{ header: unknown, trailer: unknown, statements: Generator<DumpStatement> }}
  */

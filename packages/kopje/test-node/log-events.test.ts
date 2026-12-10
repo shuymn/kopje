@@ -8,9 +8,8 @@ import { EXCEPTIONS, LEGACY_NAMES, logCall, logEvents, nameProblem } from "../li
 import { blocks, codeSpans } from "./code-spans.js";
 import { parse, sources, walk, type Source } from "./source-scan.js";
 
-// The kopje/log-events rule (lint/log-events.js) checks each log call's shape, name and fields. This file checks what
-// needs the whole tree: that LEGACY_NAMES and EXCEPTIONS hold only what still occurs, and that the docs name only
-// events the code logs.
+// What needs the whole tree: LEGACY_NAMES and EXCEPTIONS hold only what still occurs, and the docs name only events
+// the code logs.
 RuleTester.describe = describe;
 RuleTester.it = it;
 
@@ -103,7 +102,6 @@ describe("log events", () => {
     expect(references).toContain("kopje.store.upgrade.failed");
   });
 
-  // The docs are held to the code above; this event, the other way: it is logged and named in docs/observability.md.
   it("documents kopje.delivery.oversized_activity in docs/observability.md", () => {
     const observability = DOCS.find(({ name }) => name === "observability.md")!;
     expect(NAMES).toContain("kopje.delivery.oversized_activity");

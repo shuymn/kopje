@@ -1,11 +1,8 @@
 import { quoteIdentifier } from "../../src/platform/dump-literals";
 import { toHex } from "../../src/platform/hex";
 
-// A digest of what the migration bench's seed left in a Store, so that a change to how the seed is written can be shown
-// to leave the same rows (test/fixtures/bench-seed-snapshot.json). Each table but the kernel's own (kopje_*) and
-// workerd's and SQLite's (_cf_*, sqlite_*) is read whole, every column through quote(), rows in primary-key order
-// (rowid order for a table without one); a column whose declared default reads the clock is masked, since a row that
-// takes it holds the time of the run.
+// A digest of what the migration bench's seed left in a Store (test/fixtures/bench-seed-snapshot.json). A column whose
+// default reads the clock is masked.
 
 const CLOCK_DEFAULT = /'now'|current_(?:timestamp|date|time)|unixepoch\(\s*\)/i;
 

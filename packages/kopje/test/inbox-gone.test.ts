@@ -23,16 +23,11 @@ import {
 } from "./inbox-status-helpers";
 import { quoting, serveStamp } from "./quote-helpers";
 
-// A 410 at an actor's URI (federation/actor-gone.ts, domain/inbox.ts actorGone, ID-1, ID-7): a stored remote actor
-// whose own URI answers 410, with no redirect, is deleted as by its Delete (the purge job, deleted_at, a round asked
-// for), under the revision read before that fetch (ID-1); a 404, a redirected 410, a 410 fetched before another store
-// of the actor committed, a 410 of an actor never stored and a probe's 410 delete nothing. One case per path that
-// fetches an actor's document and can see its 410.
+// ID-1, ID-7.
 
 const iso = (at: number) => new Date(at).toISOString();
 
-// The fetches a test holds and the requests it leaves running, released and settled after each test, also when an
-// assertion failed before the test released them (docs/engineering.md, "Tests").
+// Released and settled after each test, also when an assertion failed (docs/engineering.md, "Tests").
 const holds: { release: () => void }[] = [];
 const outstanding: Promise<unknown>[] = [];
 afterEach(async () => {
@@ -51,7 +46,7 @@ function track<T>(request: Promise<T>): Promise<T> {
   return request;
 }
 
-// More statuses of `uri` than one purge batch removes, so the deletion is still running after the request.
+// More than one purge batch removes, so the deletion is still running after the request.
 async function seedStatuses(store: StoreStub, uri: string, prefix = 3): Promise<void> {
   await sql(
     store,
@@ -65,7 +60,6 @@ async function seedStatuses(store: StoreStub, uri: string, prefix = 3): Promise<
   );
 }
 
-// Whether the deletion of `uri` started: its deleted_at and its purge jobs.
 async function deletion(store: StoreStub, uri: string) {
   const [row] = await sql<{ deleted_at: string | null }>(store, "SELECT deleted_at FROM accounts WHERE uri = ?", uri);
   const [jobs] = await sql<{ n: number }>(
@@ -79,11 +73,9 @@ async function deletion(store: StoreStub, uri: string) {
 const started = { stored: true, deletedAt: iso(NOW), purges: 1 };
 const untouched = { stored: true, deletedAt: null, purges: 0 };
 
-// Whether the requests since `t.queue.pending` was emptied asked the Queue for a jobs round.
 const roundAsked = (t: Setup) =>
   t.queue.pending.some((message) => (message.body as { kind?: string }).kind === "inbound-jobs");
 
-// bob (mastodon.example), followed by alice, with more statuses than a purge batch.
 async function bobWorld() {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -94,8 +86,7 @@ async function bobWorld() {
   return { t, bob };
 }
 
-// An Update(Person) naming its actor by URI (Mastodon's dereference_object!): it fetches the actor's document whatever
-// its key, where one embedding the document fetches only for its key (test/inbox-actor-update.test.ts).
+// Mastodon's dereference_object! fetches the actor's document whatever its key.
 const updateOf = (actor: TestActor) => ({
   "@context": AS,
   id: `${actor.uri}#updates/${nextId()}`,
@@ -123,8 +114,7 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(status === 410);
   });
 
-  // The stored key a day old: its verification fetches bob's document, which is gone; the actor's document is that
-  // same fetch (the memo), so it is fetched once.
+  // The key fetch and the actor's document are one fetch (the memo).
   it.each([
     [410, 202, started],
     [404, 401, untouched],
@@ -138,7 +128,6 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(status === 410);
   });
 
-  // dan relays bob's LD-signed Delete of his status; the proof's author document is gone.
   it.each([
     [410, started],
     [404, untouched],
@@ -155,8 +144,6 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(status === 410);
   });
 
-  // bob's own LD-signed Delete of a status alice boosted: the Store asks for its proof (forwarding), whose author
-  // document is gone.
   it.each([
     [410, started],
     [404, untouched],
@@ -173,7 +160,6 @@ describe("each path that fetches a stored actor's document", () => {
     t.web.fail(bob.uri, status);
     const signed = await mastodonSigned(mastodonDelete(bob, note.id, `${note.id}#delete-${nextId()}`), bob);
     expect(await t.post(bob, signed)).toBe(202);
-    // The proof round ran: bob's document was fetched for it.
     expect(t.web.fetched).toContain(bob.uri);
     expect(await deletion(t.store, bob.uri)).toEqual(expected);
     expect(roundAsked(t)).toBe(status === 410);
@@ -203,7 +189,6 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(status === 410);
   });
 
-  // erin, stored by a first boost and aged a day: bob's boost of her new status refreshes her first.
   it.each([
     [410, started],
     [404, untouched],
@@ -226,7 +211,6 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(status === 410);
   });
 
-  // erin, stored and aged a day, is the author of a status bob quotes: the verification's author stage refetches her.
   it.each([
     [410, started],
     [404, untouched],
@@ -245,10 +229,8 @@ describe("each path that fetches a stored actor's document", () => {
     t.web.fetched.length = 0;
     t.web.fail(erin.uri, status);
     const more = await verifyQuotes(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW });
-    // The quoted stage, then the author stage (the work may go on to the quoted status again).
     expect(t.web.fetched.slice(0, 2)).toEqual([target.id, erin.uri]);
     expect(await deletion(t.store, erin.uri)).toEqual(expected);
-    // The round asks for another: the purge has a batch left.
     if (status === 410) {
       expect(more).toBe(true);
     }
@@ -270,7 +252,6 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(status === 410);
   });
 
-  // The URL is a stored actor's id: its revision is read before any fetch, and the URL is fetched as that actor.
   it.each([
     [410, started],
     [404, untouched],
@@ -284,8 +265,7 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(status === 410);
   });
 
-  // Revision 0 is a stored actor's too (resolve.ts resolveUrl compares it with null): an account the cutover carried,
-  // whose handle 0096_remote_handles invalidated, is fetched as that actor, without a probe, and its 410 deletes it.
+  // resolve.ts resolveUrl compares the revision with null.
   it("a search for the URL of an invalidated account of revision 0 answering 410", async () => {
     const { t, bob } = await bobWorld();
     await sql(t.store, "UPDATE accounts SET document_revision = 0, username = '! ' || id WHERE uri = ?", bob.uri);
@@ -297,7 +277,6 @@ describe("each path that fetches a stored actor's document", () => {
     expect(roundAsked(t)).toBe(true);
   });
 
-  // The control: a status URL's 410 is not its author's.
   it("a search for a status URL answering 410 deletes nothing", async () => {
     const { t, bob } = await bobWorld();
     const note = mastodonNote(bob);
@@ -310,7 +289,6 @@ describe("each path that fetches a stored actor's document", () => {
 });
 
 describe("a 410 that deletes nothing", () => {
-  // bob's URI redirects, on its own origin, to a URL that answers 410: the 410 is not bob's own.
   it("after a same-origin redirect", async () => {
     const { t, bob } = await bobWorld();
     t.web.served.set(bob.uri, { status: 301, location: `${MASTODON}/retired` });
@@ -320,9 +298,6 @@ describe("a 410 that deletes nothing", () => {
     expect(await deletion(t.store, bob.uri)).toEqual(untouched);
   });
 
-  // A request fetches bob's document, which answers 410, and is held there; bob's server answers again, and bob's
-  // Update(Person) stores the document. The held 410 was fetched under the revision read before that store: an
-  // Update(Person)'s, or a search for bob's URL, which reads his revision before any fetch.
   it.each([
     ["an Update(Person)", (t: Setup, bob: TestActor) => t.post(bob, updateOf(bob)), 202],
     [
@@ -344,7 +319,6 @@ describe("a 410 that deletes nothing", () => {
     expect(await deletion(t.store, bob.uri)).toEqual(untouched);
   });
 
-  // carol was never stored: the Worker hands her 410 to the Store (no revision row: null), which finds no row.
   it("of an actor never stored, which writes nothing", async () => {
     const { t, bob } = await bobWorld();
     const counting = countingStore(t.store);
@@ -376,7 +350,6 @@ describe("a 410 that deletes nothing", () => {
     const [alice] = await sql(t.store, "SELECT deleted_at FROM accounts WHERE uri = ?", ALICE_URI);
     expect(alice).toEqual({ deleted_at: null });
     expect(await sql(t.store, "SELECT kind FROM inbound_jobs WHERE key = ?", ALICE_URI)).toEqual([]);
-    // The same call for a stored remote actor under its revision deletes it (the branch ran).
     const [stored] = await sql<{ revision: number }>(
       t.store,
       "SELECT document_revision AS revision FROM accounts WHERE uri = ?",

@@ -5,10 +5,7 @@ import { community, seedStatus } from "./status-helpers";
 import { attr, parseHtml, query } from "./web-dom";
 
 // The robots meta of every public page and of its 404 and 410, as Mastodon 4.7.5 answers the same URL
-// (docs/web-pages.md, "Robots"; app/public-pages.tsx mastodonShell; web/components/layout.tsx Robots): `noindex` where
-// Mastodon serves its web app's shell (home#index, config/routes.rb:179) or its own page marks it so; where Mastodon
-// renders its own page or error page without it, none on the first page and `noindex, follow` with a cursor
-// (docs/mastodon-deviations.md, "Public pages").
+// (docs/web-pages.md, "Robots").
 
 const CURSORS = ["?max_id=900000000000000000", "?min_id=1"];
 
@@ -84,15 +81,13 @@ describe("robots on the public pages", () => {
       [`/@alice@kopje.test/${id}`, "home#index", 200, SHELL, SHELL],
       [`/@alice@kopje.test/${id}/reblogs`, "home#index", 200, SHELL, SHELL],
       ["/@alice@kopje.test/followers", "home#index", 200, SHELL, SHELL],
-      // A remote account: Kopje serves no page of it (a known one's tagged URL moves to its own server).
       ["/@bob@remote.example", "home#index", 404, SHELL, null],
       ["/@bob@remote.example/tagged/walks", "home#index", 404, SHELL, null],
     ]);
   });
 
-  // cutover keeps a local actor's last path segment as its username (cli/lib/cutover/convert.js), so a stored local
-  // username may hold a dot, which Mastodon's account routes refuse in the middle of a name: every page under it is
-  // home#index's but the profile itself, which its accounts#show takes as the name and a format.
+  // cutover keeps a local actor's last path segment as its username (cli/lib/cutover/convert.js), so it may hold a dot,
+  // which Mastodon's account routes refuse in the middle of a name.
   it("reads a stored local username with a dot as Mastodon's routes read it", async () => {
     const h = await community(["carol"]);
     const id = await seedStatus(h.store, { accountId: h.users.carol.id, visibility: "public", tags: ["walks"] });
@@ -144,7 +139,6 @@ describe("robots on the public pages", () => {
       ["/@nobody.json", "accounts#show (format json)", 404, [], null],
       ["/@dave", "accounts#show", 410, [], null],
       ["/@dave/media", "accounts#show", 410, [], null],
-      // Rails squeezes `//` and drops a trailing `/` before it matches a route.
       ["/@nobody//media", "accounts#show", 404, [], null],
       ["/@nobody/media/", "accounts#show", 404, [], null],
       // No route takes an empty name, nor any path outside `/@`: Mastodon's 404.

@@ -28,12 +28,10 @@ import { BUILD } from "./helpers";
 import { CONSERVATIVE_JSON } from "./presented-maxima";
 import { block, community, remoteAccount, type User } from "./status-helpers";
 
-// Collections (src/domain/collections.ts, src/mastodon/collections.ts): the routes, their errors and paging, R45 and
-// the stored bounds, as Mastodon 4.7.5 answers them (design §6, PR 1).
+// Collections (src/domain/collections.ts, src/mastodon/collections.ts) as Mastodon 4.7.5 answers them; R45.
 
 const T = "2026-10-11T00:00:00.000Z";
 
-// The members of an answer the tests read: each route's own, and an error's.
 type Body = {
   collection: Collection;
   collections: Collection[];
@@ -62,7 +60,6 @@ const discoverable = (h: ApiHarness, ...ids: string[]) =>
     JSON.stringify(ids),
   );
 
-// Accounts that may be featured: local, discoverable, unlocked.
 async function members(h: ApiHarness, count: number, prefix = "m"): Promise<string[]> {
   const ids: string[] = [];
   for (let i = 0; i < count; i++) {
@@ -107,7 +104,6 @@ const nested = (problems: [string, string, string][]) =>
     },
   });
 
-// A collection of `owner` written directly (a remote owner's with a URI), and items of it.
 const collectionId = (n: number) => String(500000000000000000n + BigInt(n));
 const itemId = (n: number) => String(600000000000000000n + BigInt(n));
 
@@ -155,8 +151,6 @@ async function seedItem(h: ApiHarness, collection: string, n: number, fields: Re
   return row.id;
 }
 
-// `count` remote collections of `owner` from number `from`, each with one item of `member` (or an unresolved one) in
-// `state`, written in two statements.
 async function seedMany(
   h: ApiHarness,
   owner: string,
@@ -231,7 +225,6 @@ describe("collections: routes", () => {
     const inCollections = await call(h, "GET", `/api/v1/accounts/${carol.id}/in_collections`, carol.token);
     seen.push(["in_collections", inCollections]);
     expect(inCollections.body.collections.map((c: { id: string }) => c.id)).toContain(id);
-    // No user: require_user!'s 422; another account: 403.
     const anonymous = await call(h, "GET", `/api/v1/accounts/${carol.id}/in_collections`);
     expect([anonymous.status, anonymous.body]).toEqual([422, { error: "This method requires an authenticated user" }]);
     seen.push(["in_collections without a user", anonymous]);
@@ -273,7 +266,6 @@ describe("collections: routes", () => {
     const collection = await created(h, alice, { account_ids: [bob.id, carol.id] });
     const id = collection.id;
     const [bobItem, carolItem] = collection.items.map((item) => item.id);
-    // In an order in which each succeeds under /api/v1.
     const requests: [string, string, string | undefined, unknown][] = [
       ["GET", `/accounts/${alice.id}/collections`, undefined, undefined],
       ["GET", `/accounts/${bob.id}/in_collections`, bob.token, undefined],
@@ -303,9 +295,7 @@ describe("collections: routes", () => {
     expect(await run("/api/v1")).toEqual(requests.map(([method, path]) => [`${method} ${path}`, 200]));
   });
 
-  // WEB-7: CollectionsController#index and #show, and InCollectionsController#index, run cache_if_unauthenticated!
-  // (Mastodon 4.7.5): a 2xx without Authorization is public for 15 s; with one, an error, or a write, private; each
-  // varies by Authorization.
+  // WEB-7: Mastodon 4.7.5 runs cache_if_unauthenticated! here: a 2xx without Authorization is public for 15 s.
   it("caches the anonymous reads as Mastodon's index and show, and nothing else", async () => {
     const { h, alice, bob } = await world();
     const PUBLIC = "max-age=15, public, stale-while-revalidate=30, stale-if-error=86400";
@@ -404,7 +394,6 @@ describe("collections: validation", () => {
       [{ language: "xx" }, [["language", "ERR_INVALID", "is invalid"]]],
       [{ sensitive: undefined }, [["sensitive", "ERR_INCLUSION", "is not included in the list"]]],
       [{ discoverable: null }, [["discoverable", "ERR_INCLUSION", "is not included in the list"]]],
-      // Tag.find_or_create_by_names: the Tag's own errors.
       [
         { tag_name: "#" },
         [
@@ -413,7 +402,6 @@ describe("collections: validation", () => {
           ["display_name", "ERR_INVALID", "is invalid"],
         ],
       ],
-      // Every problem at once, in Mastodon's order.
       [
         { name: "", description: "a".repeat(101), sensitive: undefined, language: "xx" },
         [
@@ -429,15 +417,12 @@ describe("collections: validation", () => {
       expect([JSON.stringify(body), answer.status, answer.text]).toEqual([JSON.stringify(body), 422, nested(problems)]);
     }
     expect(await count(h, "collections")).toBe(0);
-    // 40 and 100 characters of four bytes each, stored and presented whole.
     const full = await created(h, alice, { name: "😀".repeat(40), description: "😀".repeat(100) });
     expect([full.name, full.description]).toEqual(["😀".repeat(40), "😀".repeat(100)]);
-    // description: JSON null is nil, "" stays ""; language: null is nil.
     expect((await created(h, alice, { description: null, language: null })).description).toBeNull();
     expect((await created(h, alice, { description: "" })).description).toBe("");
   });
 
-  // Rails' params[name]: the query's value replaces the body's null, so a blank one is "" (not nil) and validated so.
   it("reads a field the query sends over the body's JSON null, as Rails merges them", async () => {
     const { h, alice } = await world();
     const withQuery = (query: string, body: Record<string, unknown>) =>
@@ -465,7 +450,6 @@ describe("collections: validation", () => {
     expect((await withQuery("language=xx", { language: null })).text).toBe(
       nested([["language", "ERR_INVALID", "is invalid"]]),
     );
-    // Without the query, each null is nil: accepted.
     const nulls = await withQuery("", { description: null, language: null, tag_name: null });
     expect([nulls.status, nulls.body.collection.description, nulls.body.collection.tag]).toEqual([200, null, null]);
   });
@@ -482,7 +466,6 @@ describe("collections: validation", () => {
       tag: { name: "kopje" },
       updated_at: new Date(NOW + 1000).toISOString(),
     });
-    // Nothing changed: updated_at stays.
     h.now.mockReturnValue(NOW + 2000);
     expect((await call(h, "PUT", path, alice.token, { name: "renamed" })).body.collection.updated_at).toBe(
       new Date(NOW + 1000).toISOString(),
@@ -497,7 +480,6 @@ describe("collections: validation", () => {
       ],
       display_name: [{ error: "ERR_INVALID", description: "is invalid" }],
     });
-    // A boolean sent blank is nil, which the inclusion refuses.
     const form = await h.request(
       path,
       bearer(alice.token, {
@@ -510,7 +492,6 @@ describe("collections: validation", () => {
       422,
       nested([["sensitive", "ERR_INCLUSION", "is not included in the list"]]),
     ]);
-    // Only the owner: 403; an unknown id: 404.
     expect((await call(h, "PATCH", path, bob.token, { name: "x" })).status).toBe(403);
     expect((await call(h, "DELETE", path, bob.token)).status).toBe(403);
     expect((await call(h, "PATCH", "/api/v1/collections/1", alice.token, { name: "x" })).body).toEqual({
@@ -539,11 +520,9 @@ describe("collections: validation", () => {
       422,
       nested([["collection_items", "ERR_TOO_MANY", "are too many, no more than 25 are allowed"]]),
     ]);
-    // Past 25 distinct ids nothing is resolved: 27 unknown ids answer the same 422, not 404.
     const unknown = Array.from({ length: 27 }, (_, i) => String(900000000000000000n + BigInt(i)));
     expect((await create(h, alice, { account_ids: unknown })).status).toBe(422);
     expect(await count(h, "collections")).toBe(0);
-    // 25 with duplicates.
     const full = await created(h, alice, { account_ids: [...ids.slice(0, 25), ids[0], ids[1]] });
     expect(full.item_count).toBe(25);
     expect(full.items.map((item) => item.account_id)).toEqual(ids.slice(0, 25));
@@ -553,8 +532,6 @@ describe("collections: validation", () => {
       '{"error":"Validation failed: Collection items are too many, no more than 25 are allowed"}',
     ]);
     expect(await count(h, "collection_items")).toBe(25);
-    // A pending item counts as live (an imported one: these routes write none yet): 24 accepted and 1 pending refuse
-    // the add the same way.
     await sql(
       h.store,
       "UPDATE collection_items SET state = 0 WHERE collection_id = ? AND account_id = ?",
@@ -564,8 +541,6 @@ describe("collections: validation", () => {
     const pending = await call(h, "POST", `/api/v1/collections/${full.id}/items`, alice.token, { account_id: ids[25] });
     expect([pending.status, pending.text]).toEqual([add.status, add.text]);
     expect(await count(h, "collection_items")).toBe(25);
-    // Precedence, each against the next: an unknown account before the validations, the tag before consent, consent
-    // before the validations.
     await sql(h.store, "UPDATE accounts SET discoverable = 0 WHERE id = ?", carol.id);
     expect((await create(h, alice, { name: "", account_ids: ["900000000000000000"] })).body).toEqual({
       error: "Record not found",
@@ -594,7 +569,6 @@ describe("collections: validation", () => {
       status: 422,
       body: { error: "`account_id` parameter is missing" },
     });
-    // The collection first: an unknown one is not found whatever the account.
     expect((await call(h, "POST", "/api/v1/collections/1/items", alice.token, {})).status).toBe(404);
     expect((await call(h, "POST", path, alice.token, { account_id: "1" })).status).toBe(404);
     expect((await call(h, "POST", path, bob.token, { account_id: alice.id })).status).toBe(403);
@@ -614,7 +588,6 @@ describe("collections: stored items", () => {
         updated_at: new Date(Date.parse(T) + (74 - i) * 1000).toISOString(),
       });
     }
-    // The oldest retired item is the last written.
     const added = await call(h, "POST", `/api/v1/collections/${collection}/items`, alice.token, { account_id: bob.id });
     expect(added.status, added.text).toBe(200);
     const left = await sql<{ live: number; retired: number; oldest: number }>(
@@ -624,7 +597,6 @@ describe("collections: stored items", () => {
       itemId(49),
     );
     expect(left).toEqual([{ live: 25, retired: 25, oldest: 0 }]);
-    // Positions after every other.
     expect(added.body.collection_item.account_id).toBe(bob.id);
     expect(await sql(h.store, "SELECT position FROM collection_items WHERE account_id = ?", bob.id)).toEqual([
       { position: 2 },
@@ -635,7 +607,6 @@ describe("collections: stored items", () => {
     const { h, alice } = await world();
     const old = new Date(NOW - 24 * 60 * 60 * 1000 - 1).toISOString();
     const young = new Date(NOW - 24 * 60 * 60 * 1000 + 1).toISOString();
-    // 11 collections of 48 items: 46 retired a day ago, one retired since, one live.
     await seedMany(h, alice.id, 0, 11, { state: 2, updated_at: old, per: 48 });
     await sql(h.store, "UPDATE collection_items SET state = 3 WHERE CAST(id AS INTEGER) % 2 = 1");
     await sql(
@@ -717,7 +688,6 @@ describe("collections: paging", () => {
     expect((await page("?limit=-5")).ids).toHaveLength(5);
     expect((await page("?limit=500")).ids).toHaveLength(12);
     expect(await page("")).toEqual({ ids: [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0], link: null });
-    // A limit sent without a value (nil) is the default, and the links carry none.
     expect(await page("?limit&offset=5")).toEqual({
       ids: [6, 5, 4, 3, 2, 1, 0],
       link: `<${at("offset=0")}>; rel="prev"`,
@@ -737,7 +707,6 @@ describe("collections: paging", () => {
   it("pages in_collections through a bounded window, linking past memberships it hides", async () => {
     const h = await community(["carol"]);
     const { carol } = h.users;
-    // 200 memberships, one per collection, of 4 remote owners; the newest 150 are those of 3 suspended owners.
     const owners: string[] = [];
     for (let o = 0; o < 4; o++) {
       owners.push(await remoteAccount(h.store, `owner${o}`));
@@ -760,12 +729,10 @@ describe("collections: paging", () => {
       return { ids: body.collections.map((c) => c.id), next };
     };
     const first = await read(`/api/v1/accounts/${carol.id}/in_collections?limit=40`);
-    // readWindow(40) = 120 candidates, all hidden: an empty page that links on from the 120th.
     expect(first).toEqual({
       ids: [],
       next: `https://kopje.test/api/v1/accounts/${carol.id}/in_collections?limit=40&max_id=${itemId(80)}`,
     });
-    // A limit sent without a value (nil) is the default, 40, and the link carries none.
     expect(await read(`/api/v1/accounts/${carol.id}/in_collections?limit`)).toEqual({
       ids: [],
       next: `https://kopje.test/api/v1/accounts/${carol.id}/in_collections?max_id=${itemId(80)}`,
@@ -778,7 +745,6 @@ describe("collections: paging", () => {
       next = page.next;
     }
     expect(seen).toEqual(Array.from({ length: 50 }, (_, i) => collectionId(49 - i)));
-    // An offset is a raw skip inside the window: 120 candidates past the first 150 give the available 30 newest.
     const skipped = await read(`/api/v1/accounts/${carol.id}/in_collections?limit=40&offset=150`);
     expect(skipped.ids).toEqual(Array.from({ length: 40 }, (_, i) => collectionId(49 - i)));
     expect((await read(`/api/v1/accounts/${carol.id}/in_collections?offset=400`)).ids).toEqual([]);
@@ -789,7 +755,6 @@ describe("collections: paging", () => {
   it("reads offset + readWindow(limit) candidates of in_collections at most", async () => {
     const h = await community(["carol"]);
     const { carol } = h.users;
-    // 600 memberships, every owner suspended: the page is empty, and links on from the last candidate it read.
     for (let o = 0; o < 12; o++) {
       const owner = await remoteAccount(h.store, `owner${o}`);
       await seedMany(h, owner, o * 50, 50, { member: carol.id });
@@ -797,7 +762,6 @@ describe("collections: paging", () => {
     }
     const answer = await h.request(`/api/v1/accounts/${carol.id}/in_collections?offset=400`, bearer(carol.token));
     expect(await answer.json()).toEqual({ collections: [] });
-    // The 400 skipped and 120 read: the 520th newest of 600.
     expect(answer.headers.get("link")).toContain(`max_id=${itemId(600 - 520)}`);
   });
 });
@@ -814,28 +778,22 @@ describe("collections: R45", () => {
       );
     const items = async (token?: string) =>
       (await call(h, "GET", `/api/v1/collections/${open.id}`, token)).body.collection.items.map((i) => i.account_id);
-    // Discoverable only, but to the owner.
     expect(await list(bob.token)).toEqual([open.id]);
     expect(await list()).toEqual([open.id]);
     expect(await list(alice.token)).toEqual([hidden.id, open.id]);
-    // A non-discoverable collection is still shown by its id.
     expect((await call(h, "GET", `/api/v1/collections/${hidden.id}`, bob.token)).status).toBe(200);
-    // A pending item: the owner's alone.
     await sql(h.store, "UPDATE collection_items SET state = 0 WHERE account_id = ?", dave);
     expect([await items(alice.token), await items(bob.token), await items()]).toEqual([
       [carol.id, dave],
       [carol.id],
       [carol.id],
     ]);
-    // An item whose account the viewer blocks: left out for that viewer, items and accounts.
     await block(h.store, bob.id, carol.id);
     expect(await items(bob.token)).toEqual([]);
     expect((await call(h, "GET", `/api/v1/collections/${open.id}`, bob.token)).body.accounts).toHaveLength(1);
     expect(await items()).toEqual([carol.id]);
-    // An unavailable member: left out for everyone.
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", T, carol.id);
     expect(await items(alice.token)).toEqual([dave]);
-    // A viewer the owner blocks: no collections, and 403 by id.
     await block(h.store, alice.id, bob.id);
     expect(await list(bob.token)).toEqual([]);
     expect(await call(h, "GET", `/api/v1/collections/${open.id}`, bob.token)).toMatchObject({
@@ -869,7 +827,6 @@ describe("collections: R45", () => {
         call(h, "GET", `/api/v1/accounts/${owner}/collections`),
         call(h, "GET", `/api/v1/accounts/${owner}/collections?offset=1`),
       ]);
-    // Listed while available, and an offset links back.
     for (const [name, owner] of Object.entries(owners)) {
       for (const [i, answer] of (await answers(owner)).entries()) {
         expect(answer.status, `${name} ${i}`).toBe(200);
@@ -890,7 +847,6 @@ describe("collections: R45", () => {
       T,
     );
     await sql(h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", T, owners.deleted);
-    // Every owner, with and without an offset: one comparison, so each case shows in a failure.
     const after: Record<string, unknown[][]> = {};
     for (const [name, owner] of Object.entries(owners)) {
       after[name] = (await answers(owner)).map((a) => [a.status, a.text, a.headers.get("link")]);
@@ -913,7 +869,6 @@ describe("collections: R45", () => {
     const hiding = await seedAccount(h.store, { username: "hiding" });
     const remote = await remoteAccount(h.store, "far");
     await discoverable(h, locked, remote);
-    // A remote account whose actor states no canFeature (missing) is refused.
     for (const id of [locked, hiding, remote]) {
       await refused(id);
     }
@@ -922,7 +877,6 @@ describe("collections: R45", () => {
     await refused(bob.id);
     await refused(carol.id);
     expect(await count(h, "collections")).toBe(1);
-    // Followed by the owner (accepted): a locked account consents.
     await sql(
       h.store,
       "INSERT INTO follows (account_id, target_account_id, state, created_at) VALUES (?, ?, 'accepted', ?)",
@@ -931,10 +885,7 @@ describe("collections: R45", () => {
       T,
     );
     expect((await add(locked)).status).toBe(200);
-    // The owner itself, while discoverable.
     expect((await add(alice.id)).status).toBe(200);
-    // A remote account whose canFeature approves the public automatically: added pending, to be asked
-    // (test/federation-feature-requests.test.ts).
     await sql(h.store, "UPDATE accounts SET feature_policy = ? WHERE id = ?", 2 << 16, remote);
     const asked = await add(remote);
     expect([asked.status, asked.body.collection_item.state]).toEqual([200, "pending"]);
@@ -960,7 +911,6 @@ describe("collections: R45", () => {
     expect(memberships.body.collections.map((c: { id: string; items: unknown[] }) => [c.id, c.items.length])).toEqual([
       [collection.id, 1],
     ]);
-    // An item of another collection, or none: not found.
     expect((await call(h, "POST", `/api/v1/collections/${collection.id}/items/1/revoke`, carol.token)).status).toBe(
       404,
     );
@@ -971,10 +921,8 @@ describe("collections: maxima", () => {
   const LONG_ORIGIN = `https://${"h".repeat(253 - ".example".length)}.example`;
   const language = [...TREND_LANGUAGES].reduce((a, b) => (b.length > a.length ? b : a));
   const escaped = (n: number) => "\u0001".repeat(n);
-  // A text of `n` characters at its CHECK's widest decoding, as a restored row may hold it: `n` - 1 characters JSON
-  // escapes to six bytes, then a lead byte and continuation bytes (malformed), which the CHECK counts as one character
-  // and the read decodes to a U+FFFD each, three JSON bytes, up to the CHECK's 4 * `n` bytes: 15 * `n` - 3 JSON bytes,
-  // where `n` well-formed characters give 6 * `n` at most.
+  // `n` - 1 characters JSON escapes to six bytes, then one malformed character the CHECK counts once and the read
+  // decodes to a U+FFFD per byte: the widest a restored row decodes to.
   const widest = (n: number) => {
     const bytes = new Uint8Array(4 * n);
     bytes.fill(0x01, 0, n - 1);
@@ -982,10 +930,8 @@ describe("collections: maxima", () => {
     return bytes.buffer;
   };
   const widestJson = (n: number) => 6 * (n - 1) + 3 * (3 * n + 1);
-  // A four-byte character a hashtag holds as it is (an ideograph: NFKC and lowercase keep it).
   const tag = "\u{20000}".repeat(MAX_TAG_LENGTH);
 
-  // The collection `id` as GET /api/v1/collections/:id presents it on LONG_ORIGIN, with no viewer.
   async function shownAtLongOrigin(h: ApiHarness, id: string) {
     const shown = await runInDurableObject(h.store, (_instance, state) =>
       showCollection.run(state.storage.sql, { credential: null, now: NOW, id, present: { origin: LONG_ORIGIN } }),
@@ -996,8 +942,6 @@ describe("collections: maxima", () => {
     return shown.value.value;
   }
 
-  // The bound's skeleton: every string empty, the booleans false, the counts at their longest, its 25 items' strings
-  // empty.
   const skeleton = (collection: Collection) =>
     jsonBytes({
       ...collection,
@@ -1012,8 +956,6 @@ describe("collections: maxima", () => {
       tag: { name: "", url: "" },
       items: collection.items.map(() => ({ id: "", state: "accepted", created_at: "", account_id: "" })),
     });
-  // What both bounds share past the skeleton: the id, language, account_id, timestamps, tag and its URL on
-  // LONG_ORIGIN (each byte of its name encoded in three), and each item's id, created_at and account_id.
   const shared =
     18 +
     language.length +
@@ -1042,17 +984,12 @@ describe("collections: maxima", () => {
         await seedItem(h, collection, c * 100 + i, { account_id: member, object_uri: null, state: 1 });
       }
     }
-    // The shown collection at the stored maximum: 25 revoked items beside the 25 accepted, which it does not show.
     for (const [i, member] of retired.entries()) {
       await seedItem(h, collectionId(0), 50 + i, { account_id: member, object_uri: null, state: 3 });
     }
-    // The list at limit=100, on the API's origin: the account's 10 collections.
     const listed = await call(h, "GET", `/api/v1/accounts/${owner}/collections?limit=100`, alice.token);
     expect(listed.body.collections).toHaveLength(10);
     expect(jsonBytes(listed.body)).toBeLessThanOrEqual(10 * (COLLECTION_JSON_MAX + 1) + jsonBytes({ collections: [] }));
-    // Its stored actor id at ACTOR_URI_LIMIT, as JSON too (a restored row: localCollectionUri builds the id under any
-    // actor id the account presenter shows, withinIdentityBound), on LONG_ORIGIN, where the answer is presented; and
-    // the shown collection's name and description at their widest decoding (widest), as restored.
     const actor = `${LONG_ORIGIN}/ap/users/`.padEnd(ACTOR_URI_LIMIT, "o");
     await sql(h.store, "UPDATE accounts SET uri = ? WHERE id = ?", actor, owner);
     await sql(
@@ -1065,31 +1002,24 @@ describe("collections: maxima", () => {
     const { collection, accounts } = await shownAtLongOrigin(h, collectionId(0));
     expect(collection.items).toHaveLength(25);
     expect(accounts).toHaveLength(26);
-    // The bound: the skeleton and each string at its most, as JSON: its name and description at their widest decoding,
-    // its uri under the actor id at its bound, and its url on LONG_ORIGIN.
     expect(collection.uri).toBe(`${actor}/collections/${collectionId(0)}`);
     const max =
       skeleton(collection) +
       shared +
-      (ACTOR_URI_LIMIT + "/collections/".length + 18) + // uri
+      (ACTOR_URI_LIMIT + "/collections/".length + 18) +
       widestJson(COLLECTION_NAME_LENGTH.local) +
       widestJson(COLLECTION_DESCRIPTION_LENGTH.local) +
-      (LONG_ORIGIN.length + "/collections/".length + 18); // url
+      (LONG_ORIGIN.length + "/collections/".length + 18);
     expect(max).toBe(LOCAL_COLLECTION_JSON_MAX);
     expect(LOCAL_COLLECTION_JSON_MAX).toBeLessThan(COLLECTION_JSON_MAX);
     // The fill reaches the bound but for local and discoverable, true and one byte shorter than false.
     expect(LOCAL_COLLECTION_JSON_MAX - jsonBytes(collection)).toBe(2);
-    // An actor id whose JSON passes ACTOR_URI_LIMIT (its last byte a `"`, escaped to two), which the account presenter
-    // does not show either, builds no id (localCollectionUri): the collection is presented with the uri "".
     await sql(h.store, "UPDATE accounts SET uri = ? WHERE id = ?", `${actor.slice(0, -1)}"`, owner);
     expect((await shownAtLongOrigin(h, collectionId(0))).collection.uri).toBe("");
-    // CollectionWithAccounts: the collection and 26 accounts at the account occurrence's conservative bound.
     const frame = jsonBytes({ collection: {}, accounts: [] }) - 2;
     expect(COLLECTION_JSON_MAX + frame + 26 * (CONSERVATIVE_JSON.account + 1)).toBeLessThan(ANSWER_BYTES);
   });
 
-  // 5-T8: a remote collection's longer name and description, and its uri and url as stored (https and printable ASCII,
-  // a `"` escaped to two bytes), set COLLECTION_JSON_MAX.
   it("derives COLLECTION_JSON_MAX from a remote collection's bounds", async () => {
     const h = await community(["alice"]);
     const owner = await remoteAccount(h.store, "owner");
@@ -1119,14 +1049,13 @@ describe("collections: maxima", () => {
     const max =
       skeleton(collection) +
       shared +
-      (2 * COLLECTION_URI_BYTES - "https://".length) + // uri: each byte past the scheme a `"`
+      (2 * COLLECTION_URI_BYTES - "https://".length) +
       6 * COLLECTION_NAME_LENGTH.remote +
       6 * COLLECTION_DESCRIPTION_LENGTH.remote +
-      (2 * COLLECTION_URL_BYTES - "https://".length); // url
+      (2 * COLLECTION_URL_BYTES - "https://".length);
     expect(max).toBe(COLLECTION_JSON_MAX);
     // The fill reaches the bound but for discoverable, true and one byte shorter than false.
     expect(COLLECTION_JSON_MAX - jsonBytes(collection)).toBe(1);
-    // CollectionWithAccounts: the collection and 26 accounts at the account occurrence's conservative bound.
     const frame = jsonBytes({ collection: {}, accounts: [] }) - 2;
     expect(COLLECTION_JSON_MAX + frame + 26 * (CONSERVATIVE_JSON.account + 1)).toBeLessThan(ANSWER_BYTES);
   });

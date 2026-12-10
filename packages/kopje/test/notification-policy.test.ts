@@ -32,7 +32,6 @@ import {
 
 type Notification = { id: string; type: string; account: { id: string }; status?: Status; filtered?: unknown };
 
-// A notification's `filtered`, or 'absent' when it has no such key (REST::NotificationSerializer#filtered?).
 const flag = (n: { filtered?: unknown }) => (Object.hasOwn(n, "filtered") ? n.filtered : "absent");
 type Request = {
   id: string;
@@ -55,14 +54,12 @@ async function setPolicy(h: ApiHarness, user: User, policy: Record<string, strin
   return h.request("/api/v2/notifications/policy", bearer(user.token, json(policy, { method: "PUT" })));
 }
 
-// The recipient's notifications as [type, sender], newest first, with the query given.
 async function listed(h: ApiHarness, user: User, query = ""): Promise<[string, string][]> {
   const { status, body } = await getJson<Notification[]>(h, `/api/v1/notifications${query}`, user.token);
   expect(status).toBe(200);
   return body.map((n) => [n.type, n.account.id]);
 }
 
-// Every notification row of the recipient, filtered or not, as [type, sender, filtered].
 async function stored(h: ApiHarness, user: User): Promise<[string, string, number][]> {
   return (
     await sql<{ type: string; from_account_id: string; filtered: number }>(
@@ -79,7 +76,6 @@ async function requests(h: ApiHarness, user: User, query = ""): Promise<Request[
   return body;
 }
 
-// `count` direct statuses of `from` to the recipient, each a filtered mention, and the request they make.
 async function seedFilteredMentions(h: ApiHarness, recipient: User, from: string, count: number): Promise<void> {
   await sql(
     h.store,
@@ -161,13 +157,11 @@ describe("the notification policy", () => {
       for_limited_accounts: "drop",
       summary: { pending_requests_count: 0, pending_notifications_count: 0 },
     });
-    // PATCH too, a form, and the enum's integer.
     const patched = await h.request(
       "/api/v2/notifications/policy",
       bearer(alice.token, form({ for_new_accounts: "2", unknown: "x" }, { method: "PATCH" })),
     );
     expect(await patched.json()).toMatchObject({ for_not_following: "filter", for_new_accounts: "drop" });
-    // for_bots takes the three names and the enum's integers, 0 to 2.
     for (const [sent, stored] of [
       ["filter", "filter"],
       ["drop", "drop"],
@@ -179,7 +173,6 @@ describe("the notification policy", () => {
       const set = await setPolicy(h, alice, { for_bots: sent });
       expect([set.status, (await set.json<{ for_bots: string }>()).for_bots], sent).toEqual([200, stored]);
     }
-    // An unknown choice changes nothing, the other values sent included.
     const refused = await setPolicy(h, alice, { for_not_followers: "filter", for_private_mentions: "block" });
     expect({ status: refused.status, body: await refused.json() }).toEqual({
       status: 422,
@@ -214,7 +207,6 @@ describe("the notification policy", () => {
       for_private_mentions: "accept",
       for_bots: "accept",
     });
-    // filter_bots: true filters; a v2 drop shows as true.
     await h.request(
       "/api/v1/notifications/policy",
       bearer(alice.token, json({ filter_bots: true }, { method: "PUT" })),
@@ -222,7 +214,6 @@ describe("the notification policy", () => {
     expect((await getJson(h, "/api/v2/notifications/policy", alice.token)).body).toMatchObject({ for_bots: "filter" });
     await setPolicy(h, alice, { for_bots: "drop" });
     expect((await getJson(h, "/api/v1/notifications/policy", alice.token)).body).toMatchObject({ filter_bots: true });
-    // A form's "false" and "0" accept; filter_new_accounts=false turns drop into accept.
     await h.request(
       "/api/v1/notifications/policy",
       bearer(alice.token, form({ filter_not_following: "false", filter_new_accounts: "0" }, { method: "PATCH" })),
@@ -252,7 +243,6 @@ describe("the notification policy", () => {
         for_bots: "accept",
       });
     }
-    // Control: a value Rails casts true filters.
     await h.request(
       "/api/v1/notifications/policy",
       bearer(alice.token, form({ filter_bots: "on" }, { method: "PATCH" })),
@@ -264,7 +254,6 @@ describe("the notification policy", () => {
   it("refuses an unknown for_bots with 422 and changes nothing", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // Control: a known value is stored.
     expect((await setPolicy(h, alice, { for_bots: "filter" })).status).toBe(200);
     for (const value of ["block", "3", "-1", "Filter", ""]) {
       const refused = await setPolicy(h, alice, { for_not_following: "drop", for_bots: value });
@@ -291,7 +280,6 @@ describe("the notification policy", () => {
   it("summarizes at most 100 requests from available senders", async () => {
     const h = await community(["alice", "eve"]);
     const { alice, eve } = h.users;
-    // 150 remote senders with a request of 100 notifications each, and a suspended local sender's request.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150)
@@ -339,7 +327,6 @@ describe("the policy as notify writes", () => {
     await setPolicy(h, alice, { for_not_following: "drop" });
     await post(h, bob, { status: "@alice three" });
     expect(await stored(h, alice)).toHaveLength(2);
-    // Following the sender lets everything through.
     await follow(h, alice, bob.id);
     await post(h, bob, { status: "@alice four" });
     expect((await stored(h, alice))[0]).toEqual(["mention", bob.id, 0]);
@@ -353,7 +340,6 @@ describe("the policy as notify writes", () => {
     await act(h, bob, `/api/v1/statuses/${status.id}/favourite`);
     expect(await stored(h, alice)).toEqual([["favourite", bob.id, 1]]);
     await follow(h, bob, alice.id);
-    // A follow younger than three days counts as none.
     await sql(h.store, "UPDATE follows SET created_at = ? WHERE account_id = ?", iso(NOW - 3 * DAY + 1), bob.id);
     await act(h, bob, `/api/v1/statuses/${status.id}/reblog`);
     await sql(h.store, "UPDATE follows SET created_at = ? WHERE account_id = ?", iso(NOW - 3 * DAY), bob.id);
@@ -364,7 +350,6 @@ describe("the policy as notify writes", () => {
       ["reblog", bob.id, 1],
       ["favourite", bob.id, 1],
     ]);
-    // The follow notification itself came from a sender who did not follow yet.
     expect((await stored(h, alice)).find(([type]) => type === "follow")).toEqual(["follow", bob.id, 1]);
     await setPolicy(h, alice, { for_not_followers: "drop" });
     await sql(h.store, "DELETE FROM follows");
@@ -402,13 +387,10 @@ describe("the policy as notify writes", () => {
       post(h, user, { status: text, visibility: "direct", ...(reply === undefined ? {} : { in_reply_to_id: reply }) });
     const first = await direct(bob, "@alice hi");
     expect(await stored(h, alice)).toEqual([["mention", bob.id, 1]]);
-    // A public mention is not a private one.
     await post(h, bob, { status: "@alice public" });
-    // Alice's private mention of bob, and bob's answer to it, and to a status below it: answers.
     const asked = await direct(alice, "@bob @carol hello");
     const answer = await direct(bob, "@alice answer", asked.id);
     await direct(bob, "@alice more", answer.id);
-    // A reply to bob's own first message answers nothing of alice's.
     await direct(bob, "@alice again", first.id);
     expect((await stored(h, alice)).filter(([, from]) => from === bob.id)).toEqual([
       ["mention", bob.id, 1],
@@ -417,8 +399,6 @@ describe("the policy as notify writes", () => {
       ["mention", bob.id, 0],
       ["mention", bob.id, 1],
     ]);
-    // A parent that mentions the sender ends the walk even when someone else wrote it: carol's message to bob, under
-    // alice's to bob, is not alice's.
     const fromCarol = await direct(carol, "@bob @alice from carol", asked.id);
     await direct(bob, "@alice under carol", fromCarol.id);
     expect((await stored(h, alice))[0]).toEqual(["mention", bob.id, 1]);
@@ -435,8 +415,6 @@ describe("the policy as notify writes", () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     const asked = await post(h, alice, { status: "@bob question", visibility: "direct" });
-    // A chain of public statuses of bob's below alice's private mention, PRIVATE_MENTION_WALK + 1 long and then one
-    // more, seeded directly.
     const chain = async (length: number, top: string) => {
       await sql(
         h.store,
@@ -453,8 +431,6 @@ describe("the policy as notify writes", () => {
       );
       return `9${String(length * 1000 + length).padStart(17, "0")}`;
     };
-    // The parent and PRIVATE_MENTION_WALK statuses above it are read: alice's at the top of a chain of
-    // PRIVATE_MENTION_WALK is read, one further up is not.
     const near = await chain(PRIVATE_MENTION_WALK, asked.id);
     const far = await chain(PRIVATE_MENTION_WALK + 1, asked.id);
     await post(h, bob, { status: "@alice near", visibility: "direct", in_reply_to_id: near });
@@ -469,24 +445,20 @@ describe("the policy as notify writes", () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     await makeBot(h, bob);
-    // Accepted by default.
     await post(h, bob, { status: "@alice one" });
     expect(await stored(h, alice)).toEqual([["mention", bob.id, 0]]);
     await setPolicy(h, alice, { for_bots: "filter" });
     await post(h, bob, { status: "@alice two" });
     expect((await stored(h, alice))[0]).toEqual(["mention", bob.id, 1]);
     expect((await requests(h, alice)).map((r) => [r.account.id, r.notifications_count])).toEqual([[bob.id, "1"]]);
-    // A follow from the bot is filtered too.
     await follow(h, bob, alice.id);
     expect((await stored(h, alice))[0]).toEqual(["follow", bob.id, 1]);
     await setPolicy(h, alice, { for_bots: "drop" });
     await post(h, bob, { status: "@alice three" });
     expect(await stored(h, alice)).toHaveLength(3);
-    // Control: the same post under accept writes one.
     await setPolicy(h, alice, { for_bots: "accept" });
     await post(h, bob, { status: "@alice four" });
     expect(await stored(h, alice)).toHaveLength(4);
-    // Following the bot lets it through under filter and drop.
     await follow(h, alice, bob.id);
     for (const choice of ["filter", "drop"]) {
       await setPolicy(h, alice, { for_bots: choice });
@@ -543,7 +515,6 @@ describe("the policy as notify writes", () => {
       for_bots: "drop",
     });
     const status = await post(h, bob, { status: "mine" });
-    // Bob's boost of it, which a reblog notification needs.
     await act(h, bob, `/api/v1/statuses/${status.id}/reblog`);
     const types: NotificationType[] = ["status", "update", "poll", "mention", "favourite", "reblog", "follow"];
     for (const type of [...types, "follow_request" as const]) {
@@ -583,7 +554,6 @@ describe("the policy as notify writes", () => {
       "status:0",
       "update:0",
     ]);
-    // A filtered notification has no group, and opens no request unless it is a mention.
     expect(
       await sql(h.store, "SELECT count(*) AS n FROM notifications WHERE filtered = 1 AND group_key IS NOT NULL"),
     ).toEqual([{ n: 0 }]);
@@ -592,12 +562,10 @@ describe("the policy as notify writes", () => {
 });
 
 describe("filtered notifications in the reads", () => {
-  // Bob's filtered private mention and filtered favourite of alice, between carol's shown mention and favourite.
   async function scene() {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
     await setPolicy(h, alice, { for_not_followers: "filter", for_private_mentions: "accept" });
-    // Carol's follow is filtered (a follow of no time is none), and it counts from four days ago afterwards.
     await follow(h, carol, alice.id);
     await sql(h.store, "UPDATE follows SET created_at = ? WHERE account_id = ?", iso(NOW - 4 * DAY), carol.id);
     const status = await post(h, alice, { status: "hello" });
@@ -650,7 +618,6 @@ describe("filtered notifications in the reads", () => {
       ["favourite", [carol.id]],
       ["mention", [carol.id]],
     ]);
-    // Bob's favourite is filtered, so it is a group of its own and not in carol's.
     expect(await groups("?include_filtered=true")).toEqual([
       ["favourite", [carol.id]],
       ["favourite", [bob.id]],
@@ -662,7 +629,6 @@ describe("filtered notifications in the reads", () => {
       (await getJson<{ count: number }>(h, `/api/v2/notifications/unread_count${query}`, alice.token)).body.count;
     expect(await count()).toBe(2);
     expect(await count("?include_filtered=true")).toBe(5);
-    // The group of the status's favourites holds carol's alone, and its accounts too.
     const key = `favourite-${status.id}-${Math.floor(NOW / 3_600_000)}`;
     const group = (await getJson<Grouped>(h, `/api/v2/notifications/${key}`, alice.token)).body;
     expect(group.notification_groups.map((g) => g.sample_account_ids)).toEqual([[carol.id]]);
@@ -670,7 +636,6 @@ describe("filtered notifications in the reads", () => {
     expect(accounts.map((a) => a.id)).toEqual([carol.id]);
   });
 
-  // REST::NotificationSerializer's `attribute :filtered, if: :filtered?`: true on a filtered notification, else absent.
   it("presents filtered: true on a filtered notification alone", async () => {
     const { h, alice, bob, carol } = await scene();
     const shown = async (query: string) =>
@@ -700,8 +665,6 @@ describe("filtered notifications in the reads", () => {
     const [filtered] = await ids(h, `/api/v1/notifications?account_id=${bob.id}`, alice.token);
     const [unfiltered] = await ids(h, "/api/v1/notifications", alice.token);
     expect([await one(filtered!), await one(unfiltered!)]).toEqual([true, "absent"]);
-    // Grouped notifications and requests never carry it (REST::NotificationGroupSerializer,
-    // REST::NotificationRequestSerializer).
     const { body: grouped } = await getJson<{ notification_groups: Record<string, unknown>[] }>(
       h,
       "/api/v2/notifications?include_filtered=true",
@@ -725,7 +688,6 @@ describe("filtered notifications in the reads", () => {
     );
     expect(Object.hasOwn(shownRequest, "filtered")).toBe(false);
     expect(JSON.stringify(shownRequest)).not.toContain('"filtered":true');
-    // Accepting the request unfilters the sender's notifications, which no longer carry it.
     await h.request(`/api/v1/notifications/requests/${request!.id}/accept`, bearer(alice.token, form({})));
     expect(await shown(`?account_id=${bob.id}`)).toEqual([
       ["favourite", bob.id, "absent"],
@@ -739,7 +701,6 @@ describe("filtered notifications in the reads", () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     const LARGE = 1_000_000;
-    // Each stored value, as SQL, and what INTEGER affinity keeps of it.
     const values: [string, string, true | "absent"][] = [
       ["1", "integer", true],
       ["1.0", "integer", true],
@@ -751,7 +712,6 @@ describe("filtered notifications in the reads", () => {
       [`zeroblob(${LARGE})`, "blob", "absent"],
     ];
     for (const [value] of values) {
-      // A favourite of a status of its own each (notifications_natural).
       const status = await post(h, alice, { status: "hello" });
       await sql(
         h.store,
@@ -778,7 +738,6 @@ describe("filtered notifications in the reads", () => {
         values[i]![2],
       );
     }
-    // The list and the show read `filtered` as 0 or 1, and nothing near the large value's size leaves SQLite.
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "read" as const, now: NOW };
     const materialized = await runInDurableObject(h.store, (_instance, state) => {
       const flags: SqlStorageValue[] = [];
@@ -789,7 +748,6 @@ describe("filtered notifications in the reads", () => {
             if (column === "filtered") {
               flags.push(value);
             }
-            // UTF-8 bytes of a string, a buffer's bytes, 8 per number (as test/status-bounds.test.ts counts).
             bytes +=
               typeof value === "string" ? utf8Length(value) : value instanceof ArrayBuffer ? value.byteLength : 8;
           }
@@ -828,7 +786,6 @@ describe("filtered notifications in the reads", () => {
     expect(await sql(h.store, "SELECT count(*) AS n FROM conversations WHERE account_id = ?", alice.id)).toEqual([
       { n: 0 },
     ]);
-    // A shown one is pushed.
     await follow(h, alice, bob.id);
     await post(h, bob, { status: "@alice open", visibility: "direct" });
     expect(await sql(h.store, "SELECT count(*) AS n FROM push_deliveries")).toEqual([{ n: 1 }]);
@@ -836,7 +793,6 @@ describe("filtered notifications in the reads", () => {
 });
 
 describe("notification requests", () => {
-  // Bob, carol and dave send alice private mentions she filters: bob two, carol and dave one each.
   async function scene() {
     const h = await community(["alice", "bob", "carol", "dave"]);
     const { alice, bob, carol, dave } = h.users;
@@ -869,7 +825,6 @@ describe("notification requests", () => {
     expect(response.headers.get("link")).toContain(`min_id=${all[0]!.id}>; rel="prev"`);
     expect((await requests(h, alice, `?max_id=${all[1]!.id}`)).map((r) => r.id)).toEqual([all[2]!.id]);
     expect((await requests(h, alice, `?min_id=${all[2]!.id}&limit=1`)).map((r) => r.id)).toEqual([all[1]!.id]);
-    // Another account has none; a suspended sender's request is not listed, but is shown by id.
     expect(await requests(h, bob)).toEqual([]);
     await sql(
       h.store,
@@ -922,7 +877,6 @@ describe("notification requests", () => {
     expect(conversations.map((c) => c.accounts.map((a) => a.id))).toEqual([[bob.id], [bob.id]]);
     await post(h, bob, { status: "@alice later", visibility: "direct" });
     expect((await stored(h, alice)).filter(([, from]) => from === bob.id).map(([, , f]) => f)).toEqual([0, 0, 0]);
-    // Carol's stay filtered.
     expect(await listed(h, alice, `?account_id=${carol.id}`)).toEqual([["mention", carol.id]]);
     expect((await listed(h, alice)).some(([, from]) => from === carol.id)).toBe(false);
   });
@@ -966,7 +920,6 @@ describe("notification requests", () => {
     expect(await requests(h, alice)).toEqual([]);
     expect(await listed(h, alice, `?account_id=${dave.id}`)).toEqual([]);
     expect((await stored(h, alice)).some(([, from]) => from === dave.id)).toBe(false);
-    // Too many ids at once.
     const many = Array.from({ length: MAX_BULK_REQUESTS + 1 }, (_, i) => String(i + 1));
     const refused = await h.request("/api/v1/notifications/requests/accept", bearer(alice.token, json({ id: many })));
     expect(refused.status).toBe(422);
@@ -979,7 +932,6 @@ describe("notification requests", () => {
   it("commits the answers when one job’s first batch fails in a bulk accept, and runs the other job (RES-5)", async () => {
     const { h, alice, bob, carol } = await scene();
     const byAccount = new Map((await requests(h, alice)).map((r) => [r.account.id, r.id]));
-    // Every unfiltering of bob's notifications fails: his job's batches throw.
     await sql(
       h.store,
       `CREATE TRIGGER test_job_fails BEFORE UPDATE OF filtered ON notifications WHEN OLD.from_account_id = '${bob.id}'
@@ -987,7 +939,6 @@ describe("notification requests", () => {
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    // Alice's conversations' links to bob's statuses: his batch adds them before its failing unfiltering.
     const linked = () =>
       sql(
         h.store,
@@ -1005,13 +956,11 @@ describe("notification requests", () => {
         bearer(alice.token, json({ id: [byAccount.get(bob.id), byAccount.get(carol.id)] })),
       );
       expect({ status: accepted.status, body: await accepted.json() }).toEqual({ status: 200, body: {} });
-      // Both requests answered, both permissions recorded; carol's job ran, bob's failed once and backs off.
       expect((await requests(h, alice)).map((r) => r.account.id)).toEqual([h.users.dave.id]);
       expect(
         await sql(h.store, "SELECT from_account_id FROM notification_permissions ORDER BY from_account_id"),
       ).toEqual([bob.id, carol.id].toSorted().map((id) => ({ from_account_id: id })));
       expect(await listed(h, alice)).toEqual([["mention", carol.id]]);
-      // Bob's batch was rolled back whole: no conversation links his statuses, carol's alone joined.
       expect(await linked()).toEqual([]);
       const afterFailure = await conversations();
       expect(await sql(h.store, "SELECT from_account_id, attempts, due_at FROM notification_request_jobs")).toEqual([
@@ -1024,7 +973,6 @@ describe("notification requests", () => {
       expect(await conversations()).toEqual(afterFailure);
       await runStoreJobs(h.store, BUILD, { now: NOW + JOB_RETRY_DELAYS_MS[0]! });
       expect((await listed(h, alice)).map(([, from]) => from)).toEqual([carol.id, bob.id, bob.id]);
-      // The retry added them, as the batch does.
       expect(await linked()).toHaveLength(2);
       expect(await sql(h.store, "SELECT 1 FROM notification_request_jobs")).toEqual([]);
     } finally {
@@ -1035,7 +983,6 @@ describe("notification requests", () => {
   it("commits the answers when one job’s first batch fails in a bulk dismiss, and runs the other job (RES-5)", async () => {
     const { h, alice, bob, carol, dave } = await scene();
     const byAccount = new Map((await requests(h, alice)).map((r) => [r.account.id, r.id]));
-    // Every deletion of bob's notifications fails: his job's batches throw.
     await sql(
       h.store,
       `CREATE TRIGGER test_job_fails BEFORE DELETE ON notifications WHEN OLD.from_account_id = '${bob.id}'
@@ -1051,7 +998,6 @@ describe("notification requests", () => {
         bearer(alice.token, json({ id: [byAccount.get(bob.id), byAccount.get(carol.id)] })),
       );
       expect({ status: dismissed.status, body: await dismissed.json() }).toEqual({ status: 200, body: {} });
-      // Both requests answered; carol's job ran, bob's failed once and backs off.
       expect((await requests(h, alice)).map((r) => r.account.id)).toEqual([dave.id]);
       expect([await from(bob.id), await from(carol.id)]).toEqual([2, 0]);
       expect(
@@ -1090,8 +1036,6 @@ describe("notification requests", () => {
   it("shows no last status whose own mention the rule refuses, whatever other statuses it would show", async () => {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
-    // Bob's private mention of alice and carol, filtered; alice then blocks carol, so the rule refuses that mention
-    // (it names an account she blocks), while bob's other statuses and the status itself stay visible to her.
     const dm = await post(h, bob, { status: "@alice @carol hi", visibility: "direct" });
     await post(h, bob, { status: "public" });
     await act(h, alice, `/api/v1/accounts/${carol.id}/block`);
@@ -1141,7 +1085,6 @@ describe("notification requests", () => {
       (await sql<{ n: number }>(h.store, "SELECT count(*) AS n FROM notifications WHERE filtered = 1"))[0]!.n;
     expect(await filtered()).toBe(10);
     expect((await getJson(h, "/api/v1/notifications/requests/merged", alice.token)).body).toEqual({ merged: false });
-    // A row the request's batches did not reach is still filtered and presented so, until a round unfilters it.
     const [pending] = await sql<{ id: string }>(
       h.store,
       "SELECT CAST(id AS TEXT) AS id FROM notifications WHERE filtered = 1 ORDER BY id LIMIT 1",
@@ -1153,7 +1096,6 @@ describe("notification requests", () => {
     expect(await filtered()).toBe(0);
     expect(await pendingFlag()).toBe("absent");
     expect((await getJson(h, "/api/v1/notifications/requests/merged", alice.token)).body).toEqual({ merged: true });
-    // Each direct mention joined alice's conversations (one per status, each its own thread).
     expect(await sql(h.store, "SELECT count(*) AS n FROM conversations WHERE account_id = ?", alice.id)).toEqual([
       { n: count },
     ]);
@@ -1173,7 +1115,6 @@ describe("notification requests", () => {
     expect(await requests(h, alice)).toEqual([]);
     const filtered = async () =>
       (await sql<{ n: number }>(h.store, "SELECT count(*) AS n FROM notifications WHERE filtered = 1"))[0]!.n;
-    // The request's batches deleted REQUEST_JOB_BATCHES windows; a round deletes the rest.
     expect(await filtered()).toBe(10);
     expect(await runStoreJobs(h.store, BUILD, { now: NOW })).toMatchObject({ pending: false });
     expect(await filtered()).toBe(0);
@@ -1190,7 +1131,6 @@ describe("notification requests", () => {
       (await sql<{ n: number }>(h.store, "SELECT count(*) AS n FROM conversations WHERE account_id = ?", alice.id))[0]!
         .n;
     expect(await conversations()).toBe(REQUEST_JOB_WINDOW * REQUEST_JOB_BATCHES);
-    // The block clears alice's conversations with bob; the round that follows brings none of them back.
     expect((await act(h, alice, `/api/v1/accounts/${bob}/block`)).status).toBe(200);
     expect(await conversations()).toBe(0);
     expect(await runStoreJobs(h.store, BUILD, { now: NOW })).toMatchObject({ pending: false });
@@ -1208,7 +1148,6 @@ describe("answering a pair again while its job is pending", () => {
       // Each round is bounded; the loop runs them all.
     }
   };
-  // Bob's rows to alice as [filtered, how many].
   const rows = async (h: ApiHarness, alice: User, bob: string) =>
     (
       await sql<{ filtered: number; n: number }>(
@@ -1222,7 +1161,6 @@ describe("answering a pair again while its job is pending", () => {
     const [request] = await requests(h, alice);
     await h.request(`/api/v1/notifications/requests/${request!.id}/${how}`, bearer(alice.token, form({})));
   };
-  // A new filtered mention from bob, opening a new request.
   const mentionAgain = async (h: ApiHarness, alice: User, bob: string) => {
     await sql(
       h.store,
@@ -1272,7 +1210,6 @@ describe("answering a pair again while its job is pending", () => {
       [0, done],
       [1, COUNT - done],
     ]);
-    // The permission goes with a block, so bob's next mention is filtered again.
     await act(h, alice, `/api/v1/accounts/${bob}/block`);
     await act(h, alice, `/api/v1/accounts/${bob}/unblock`);
     await mentionAgain(h, alice, bob);
@@ -1311,7 +1248,6 @@ describe("a remote sender’s purge and a status’s removal", () => {
     expect(await requests(h, alice)).toMatchObject([
       { account: { id: bob }, last_status: { id: "800000000000000001" } },
     ]);
-    // The status's removal leaves the request without a last status.
     await runInDurableObject(h.store, (_instance, state) => {
       const db = new Db(state.storage.sql);
       while (deleteStatusBatch(db, "800000000000000001", NOW)) {

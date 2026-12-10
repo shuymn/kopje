@@ -54,22 +54,16 @@ import { linkCardRoundMemory } from "./memory-model";
 import { measuredStatements, type PlannedStatement, plannedRun, scansOf, staleStatistics } from "./read-helpers";
 import { community, post } from "./status-helpers";
 
-// The cron's link card round (federation/link-cards.ts) over the Store's claim and record (domain/link-cards.ts).
-
-// The rows one copy attempt reads for its target, by case, as workerd counts them: with no fresh copy of its URL, the
-// target row and the fresh index's empty range, as a miss reads at claim (no status read: the eligibility is judged
-// only for a candidate); with CARD_DONOR_CANDIDATES unusable ones, those donors too (their images' key seeks find no
-// row, and no candidate reaches the eligibility; a 9th is past the candidates); with a usable one among them, its
-// target status's eligibility as well.
+// Rows one copy attempt reads for its target, as workerd counts them: a miss reads the target row and the fresh index's
+// empty range; unusable donors add their rows; a usable one adds its target status's eligibility.
 const EMPTY_RANGE_ROWS = 4;
 const EIGHT_UNUSABLE_ROWS = EMPTY_RANGE_ROWS + CARD_DONOR_CANDIDATES - 1;
 const HIT_ROWS = EIGHT_UNUSABLE_ROWS + 4;
 
-// The 5-minute cron's rounds a day: the network claims a day at most.
+// The network claims a day at most.
 const CARD_DAY_ROUNDS = (24 * 60) / 5;
 
 const SITE = "https://site.example/a";
-// A link card's type and dimensions (no embed).
 const LINK = {
   type: "link",
   width: 0,
@@ -83,7 +77,6 @@ const LINK = {
   finalUrl: "",
   creator: null,
 } as const;
-// A card's fields as a round extracts them, `extra` replacing any.
 const cardFields = (extra: Partial<CardFields> = {}): CardFields => ({
   title: "Title",
   description: "",
@@ -163,7 +156,6 @@ async function world() {
     )[0];
   const op = <I, O>(operation: { run: (sql: SqlStorage, input: I) => O }, input: I) =>
     runInDurableObject(h.store, (_instance, s) => operation.run(s.storage.sql, input));
-  // A Store stub whose `method` calls are replaced by `replace` (the call's index among them, from 0).
   const wrapped = (method: string, replace: (n: number, real: () => Promise<unknown>) => Promise<unknown>) => {
     let n = 0;
     return new Proxy(h.store, {
@@ -199,7 +191,6 @@ async function world() {
   };
 }
 
-// Routes `url` to a page whose answer waits for `gate`, `reached` resolved once it is requested.
 function held(w: Awaited<ReturnType<typeof world>>, url = SITE) {
   const gate = deferred();
   const reached = deferred();
@@ -213,15 +204,12 @@ function held(w: Awaited<ReturnType<typeof world>>, url = SITE) {
   return { gate, reached };
 }
 
-// Sets the due times of the rows of `ids` (in increasing id order) to decrease as the ids increase: the first is due
-// at NOW - 1, the last earliest.
 async function dueOpposite(w: Awaited<ReturnType<typeof world>>, ids: readonly string[]) {
   for (const [rank, id] of ids.entries()) {
     await sql(w.h.store, "UPDATE status_cards SET due_at = ?1 WHERE status_id = ?2", NOW - rank - 1, id);
   }
 }
 
-// A status of alice's linking `url`, its row attached as fetched at `fetchedAt` (no image): a donor for the URL.
 async function donor(w: Awaited<ReturnType<typeof world>>, url: string, fetchedAt: number) {
   const id = await w.postLink(url);
   await sql(
@@ -232,8 +220,7 @@ async function donor(w: Awaited<ReturnType<typeof world>>, url: string, fetchedA
   );
 }
 
-// `count` rows of statuses of their own (ids 7…), enqueued at 0, so expired, and due far later, so only the expiry
-// reads them.
+// Enqueued at 0, so expired, and due far later, so only the expiry reads them.
 async function expiredRows(w: Awaited<ReturnType<typeof world>>, count: number, url: string) {
   await sql(
     w.h.store,
@@ -252,7 +239,6 @@ async function expiredRows(w: Awaited<ReturnType<typeof world>>, count: number, 
   );
 }
 
-// `count` public statuses of alice's, ids `prefix` (one digit) then i (1 to count) zero-padded to 17 digits.
 function prefixedStatuses(w: Awaited<ReturnType<typeof world>>, prefix: string, count: number) {
   return sql(
     w.h.store,
@@ -265,8 +251,7 @@ function prefixedStatuses(w: Awaited<ReturnType<typeof world>>, prefix: string, 
   );
 }
 
-// `count` rows of statuses of their own (ids 8…) due before every other row (from 1 on), given up, and `count` rows of
-// statuses of their own (ids 9…) due a day after NOW: the walk's index grown on both sides of what is due.
+// The walk's index grown on both sides of what is due.
 async function grownRows(w: Awaited<ReturnType<typeof world>>, count: number) {
   for (const prefix of ["8", "9"]) {
     await prefixedStatuses(w, prefix, count);
@@ -282,8 +267,7 @@ async function grownRows(w: Awaited<ReturnType<typeof world>>, count: number) {
   );
 }
 
-// Runs `write` with the trigger `name` dropped, then creates it again as it was: a row past its stored bound, as an
-// import with the triggers bypassed leaves it.
+// As an import with the triggers bypassed leaves a row.
 async function bypassingBounds(w: Awaited<ReturnType<typeof world>>, name: string, write: () => Promise<unknown>) {
   const [trigger] = await sql<{ sql: string }>(w.h.store, "SELECT sql FROM sqlite_master WHERE name = ?", name);
   await sql(w.h.store, `DROP TRIGGER ${name}`);
@@ -291,7 +275,6 @@ async function bypassingBounds(w: Awaited<ReturnType<typeof world>>, name: strin
   await sql(w.h.store, trigger!.sql);
 }
 
-// A cached oEmbed endpoint's template, and the endpoint cache as stored (card_oembed_endpoints).
 const TEMPLATE = "https://provider.example/oembed?url={url}&format=json";
 const cache = (w: Awaited<ReturnType<typeof world>>) =>
   sql<{ domain: string; template: string; expires_at: number }>(
@@ -317,7 +300,6 @@ describe("the link card round", () => {
       description: "About",
       fetched_at: NOW,
     });
-    // Nothing more is due.
     expect(await w.round()).toMatchObject({ claimed: 0 });
   });
 
@@ -334,7 +316,6 @@ describe("the link card round", () => {
       await w.postLink("https://site.example:8443/port"),
     ];
     expect(await w.round()).toMatchObject({ claimed: 4, attached: 0, none: 4 });
-    // The port was refused before any network step; the rows, due at once, are claimed from the latest status.
     expect(w.requests).toEqual([
       "GET https://site.example/missing",
       "GET https://site.example/json",
@@ -355,7 +336,7 @@ describe("the link card round", () => {
     expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ claims: [], attached: 1 });
     expect(await w.row(second)).toMatchObject({ title: "Site title", fetched_at: NOW, due_at: null, attempts: 0 });
     expect(w.requests).toEqual([`GET ${SITE}`]);
-    // A copy older than CARD_FRESH_MS is not taken: the URL is fetched again for the next status.
+    // A copy older than CARD_FRESH_MS is not taken.
     w.clock.t = NOW + CARD_FRESH_MS;
     const third = await w.postLink(SITE);
     expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ claims: [{ statusId: third }], attached: 0 });
@@ -384,7 +365,6 @@ describe("the link card round", () => {
     for (let i = 0; i < CARD_CLAIM_WALK; i++) {
       older.push(await w.postLink(`https://site${i}.example/`));
     }
-    // The target is due at NOW; the 64 rows of later statuses before it.
     await dueOpposite(w, older);
     const { claims } = await w.op(claimCards, { now: w.clock.t });
     expect(claims.map((c) => c.statusId)).toEqual([target, ...older.slice(0, CARD_ROUND_CLAIMS - 1)]);
@@ -397,8 +377,6 @@ describe("the link card round", () => {
     const b = await w.postLink(SITE);
     const first = w.round();
     await reached.promise;
-    // The walk claimed b, the latest, and deferred a to b's hold; a second round, while b's fetch is held, defers c as
-    // well.
     expect(await w.row(b)).toMatchObject({ attempts: 1, claim: 1 });
     expect(await w.row(a)).toMatchObject({ due_at: NOW + CARD_HOLD_MS, attempts: 0, claim: 0 });
     w.clock.t += 1000;
@@ -407,18 +385,16 @@ describe("the link card round", () => {
     expect(await w.row(c)).toMatchObject({ due_at: NOW + CARD_HOLD_MS, attempts: 0 });
     gate.resolve();
     expect(await first).toMatchObject({ claimed: 1, attached: 1 });
-    // Six other rows, due before the hold ends.
     w.clock.t = NOW + 2000;
     const others: string[] = [];
     for (let i = 0; i < CARD_ROUND_CLAIMS; i++) {
       others.push(await w.postLink(`https://site${i}.example/`));
     }
     w.clock.t = NOW + CARD_HOLD_MS;
-    // At the hold's end the deferred rows are due latest: walked first, they copy b's card, and the six are claimed.
     const claimed = await w.op(claimCards, { now: w.clock.t });
     expect(claimed).toMatchObject({ attached: 2, deferred: 0 });
     expect(claimed.claims.map((x) => x.statusId)).toEqual(others.toReversed());
-    // The copies keep the donor's fetched_at, the time b's record landed.
+    // The copies keep the donor's fetched_at.
     for (const id of [a, b, c]) {
       expect(await w.row(id)).toMatchObject({ title: "Site title", fetched_at: NOW + 1000, due_at: null });
     }
@@ -470,7 +446,6 @@ describe("the link card round", () => {
       const start = w.clock.t;
       const running = w.round();
       await both.promise;
-      // Two fetches in flight, four not started, as the fetches' deadline passes.
       const deadline = start + CARD_FETCHES_MS + 1;
       w.clock.t = deadline;
       gate.resolve();
@@ -483,7 +458,6 @@ describe("the link card round", () => {
         lost: 0,
       });
       for (const id of ids) {
-        // Released, the row is due at the release.
         expect(await w.row(id), `pass ${pass}`).toMatchObject({
           attempts: 0,
           fetched_at: null,
@@ -493,7 +467,6 @@ describe("the link card round", () => {
       }
       w.clock.t += 1000;
     }
-    // Released at the deadline, they are due then: claimed again before six rows of later statuses due before it.
     const released = w.clock.t - 1000;
     const others: string[] = [];
     for (let i = 0; i < CARD_ROUND_CLAIMS; i++) {
@@ -516,12 +489,12 @@ describe("the link card round", () => {
     for (const name of ["attached", "none", "ineligible", "past", "open", "edge"]) {
       ids[name] = await w.postLink(url(name));
     }
-    // Fresh donors; the ineligible row's has no image, so only the eligibility refuses it.
+    // The ineligible row's donor has no image, so only the eligibility refuses it.
     for (const name of ["attached", "ineligible", "past", "open"]) {
       await donor(w, url(name), NOW + 1);
     }
     const now = NOW + CARD_EXPIRE_MS + 1;
-    // Due far later, so only the expiry reads them; the open hold its own; the edge enqueued exactly a day before.
+    // Due far later, so only the expiry reads them; the edge enqueued exactly a day before.
     await sql(w.h.store, "UPDATE status_cards SET due_at = ?1 WHERE due_at IS NOT NULL", NOW + 10 * CARD_EXPIRE_MS);
     await sql(w.h.store, "UPDATE status_cards SET attempts = 1, due_at = ?1 WHERE status_id = ?2", now + 1, ids.open!);
     await sql(
@@ -558,7 +531,6 @@ describe("the link card round", () => {
   it("joins the pending image of a donor's card the walk copies, and not one the expiry copies", async () => {
     const w = await world();
     const image = "https://cdn.example/a.png";
-    // Status A's card fetched with an image: its row pending, queued earlier than any later card's.
     const a = await w.postLink(SITE);
     const [claim] = (await w.op(claimCards, { now: NOW })).claims;
     expect(claim?.statusId).toBe(a);
@@ -573,19 +545,17 @@ describe("the link card round", () => {
       )[0]!;
     const { id } = await imageRow();
     await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1", id, NOW - 1000);
-    // Status B links the same page: the walk attaches it from A's card, and the image is joined.
     w.clock.t = NOW + 1000;
     const b = await w.postLink(SITE);
     const changes = async () => (await sql<{ n: number }>(w.h.store, "SELECT total_changes() AS n"))[0]!.n;
     const before = await changes();
     expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ attached: 1, claims: [] });
-    // The copy and the join: one row each (claimCards' bound counts one more row per attached walked row).
+    // claimCards' bound counts one more row per attached walked row.
     expect((await changes()) - before).toBe(2);
     expect(await sql(w.h.store, "SELECT image_id FROM status_cards WHERE status_id = ?", b)).toEqual([
       { image_id: id },
     ]);
     expect(await imageRow()).toEqual({ id, due_at: NOW, enqueued_at: NOW + 1000 });
-    // An expired status C of the page, due far later so only the expiry reads it: attached, the image left.
     await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1", id, NOW - 1000);
     const c = await w.postLink(SITE);
     await sql(
@@ -606,10 +576,8 @@ describe("the link card round", () => {
     const w = await world();
     const id = await w.postLink(SITE);
     await donor(w, SITE, NOW + 1);
-    // CARD_EXPIRE_BATCH expired rows enqueued before it, of statuses of their own, due far later.
     await expiredRows(w, CARD_EXPIRE_BATCH, "https://site.example/old");
     await sql(w.h.store, "UPDATE status_cards SET claim = 2, attempts = 2 WHERE status_id = ?", id);
-    // A row enqueued exactly a day before, due: not expired, so claimed.
     const now = NOW + CARD_EXPIRE_MS + 1;
     const edge = await w.postLink("https://edge.example/");
     await sql(
@@ -660,7 +628,6 @@ describe("the fences of a record", () => {
     expect(response.status).toBe(200);
     gate.resolve();
     expect(await running).toMatchObject({ claimed: 1, attached: 0, lost: 1 });
-    // The edit's reset: a new generation, pending at once, the claim token kept.
     const after = (await w.row(edited))!;
     expect(after).toMatchObject({ due_at: NOW, attempts: 0, claim: before.claim, fetched_at: null, title: "" });
     expect(after.generation).not.toBe(before.generation);
@@ -762,7 +729,6 @@ describe("the fences of a record", () => {
     const outcome = { kind: "card" as const, fields: cardFields({ title: "t" }) };
     expect(await w.op(recordCard, { ...old, outcome, now: w.clock.t })).toEqual({ held: false });
     expect(await w.row(id)).toMatchObject({ attempts: 2, fetched_at: null });
-    // A claim never recorded twice is given up.
     w.clock.t += CARD_HOLD_MS;
     expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ givenUp: 1, claims: [] });
     expect(await w.row(id)).toBeUndefined();
@@ -796,7 +762,7 @@ describe("the admission of each hop", () => {
       error.mockRestore();
       expect(w.requests, `redirect: ${redirect}`).toEqual(redirect ? [`GET ${SITE}`] : []);
       await w.h.store.setMaintenance(BUILD, false);
-      // The claim stays open (its release was refused too) and is claimed again after its hold.
+      // Its release was refused too, so the claim stays open.
       expect(await w.row(id)).toMatchObject({ attempts: 1, fetched_at: null });
     }
   });
@@ -848,7 +814,6 @@ describe("the transitions of a claim", () => {
       template,
       w.clock.t + 1000,
     );
-  // One claim of SITE through a round over `routes`: the round, the requests, the stored row and the cache.
   const claim = async (
     routes: Record<string, Route>,
     setup?: (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>,
@@ -898,7 +863,6 @@ describe("the transitions of a claim", () => {
     // Two chains at most: the page, then the endpoint (each redirect a hop of it).
     expect(requests.slice(0, 2)).toEqual([`GET ${SITE}`, `GET ${ENDPOINT}`]);
     expect(new Set(requests).size).toBeLessThanOrEqual(2);
-    // T20: the endpoint cached under the page's host whatever the outcome.
     expect(rows).toEqual([
       { domain: "site.example", template: TEMPLATE, expires_at: w.clock.t + OEMBED_ENDPOINT_TTL_MS },
     ]);
@@ -990,11 +954,10 @@ describe("the transitions of a claim", () => {
     );
     expect(fallback.requests).toEqual([`GET ${ENDPOINT}`, `GET ${SITE}`]);
     expect(titled(fallback.row)).toBe("Site title");
-    // The TTL is not renewed, and the page's other endpoint is not cached.
     expect(fallback.cache).toEqual([
       { domain: "site.example", template: TEMPLATE, expires_at: fallback.w.clock.t + 1000 },
     ]);
-    // A transport failure of the cached endpoint is no card, the page not fetched (Mastodon's rescue).
+    // Mastodon's rescue: a transport failure of the cached endpoint is no card.
     const failed = await claim({ [ENDPOINT]: () => Promise.reject(new Error("reset")), [SITE]: page() }, (w) =>
       cached(w),
     );
@@ -1078,7 +1041,6 @@ describe("the admission of each hop in either chain", () => {
     expect(await w.row(id)).toMatchObject({ attempts: 1, fetched_at: null });
   });
 
-  // The page's hop is admitted twice (calls 0 and 1), then the endpoint's (2 and 3).
   it.each([
     ["before", 2],
     ["after", 3],
@@ -1115,7 +1077,6 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
         id,
       )
     )[0];
-  // `n` imported rows h<i>.example, live until `expires`.
   const imported = (w: Awaited<ReturnType<typeof world>>, n: number, expires: number) =>
     sql(
       w.h.store,
@@ -1132,7 +1093,7 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
     for (let i = 0; i < 6; i++) {
       ids.push(await w.postLink(`https://site${i}.example/`));
     }
-    // In the order of ids (a claim takes the latest status first).
+    // A claim takes the latest status first.
     const claims = (await w.op(claimCards, { now: w.clock.t })).claims.toReversed();
     expect(claims.map((c) => c.statusId)).toEqual(ids);
     const records: Partial<CardFields>[] = [
@@ -1223,7 +1184,7 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
     for (let i = 0; i < 5; i++) {
       ids.push(await w.postLink(`https://site${i}.example/`));
     }
-    // In the order of ids (a claim takes the latest status first).
+    // A claim takes the latest status first.
     const claims = (await w.op(claimCards, { now: w.clock.t })).claims.toReversed();
     expect(claims.map((c) => c.statusId)).toEqual(ids);
     const record = (
@@ -1236,9 +1197,7 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
     await record(1, { kind: "none" }, { host: "b.example", template: TEMPLATE });
     await record(2, { kind: "unattempted" }, { host: "c.example", template: TEMPLATE });
     expect(await w.row(ids[2]!)).toMatchObject({ attempts: 0, fetched_at: null });
-    // The fence refuses a stale token: nothing is cached.
     await record(3, { kind: "none" }, { host: "d.example", template: TEMPLATE }, { token: claims[3]!.token + 1 });
-    // Refused by the stored rules, dropped without failing the record.
     for (const endpoint of [
       { host: "E.example", template: TEMPLATE },
       { host: "e.example", template: "https://provider.example/oembed?url=x" },
@@ -1273,7 +1232,6 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
       await w.postLink(`https://${url}`);
     }
     const claims = (await w.op(claimCards, { now })).claims;
-    // The latest status first.
     expect(claims.map((c) => [c.url, c.oembed])).toEqual([
       ["https://live.example/b", TEMPLATE],
       ["https://future.example/a", null],
@@ -1315,7 +1273,6 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
     async () => {
       const w = await world();
       const now = w.clock.t;
-      // 60 expired (h1..h60), 60 live, 60 written for past the window, by import.
       await sql(
         w.h.store,
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 180)
@@ -1331,7 +1288,6 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
         );
       const name = (i: number) => `h${String(i).padStart(3, "0")}.example`;
       await w.op(claimCards, { now });
-      // All 60 expired, then the 40 latest past the window.
       const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => name(from + i));
       expect(await left()).toEqual([...range(61, 120), ...range(121, 140)]);
       expect(OEMBED_EXPIRE_BATCH).toBe(100);
@@ -1365,8 +1321,6 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
           return [...claimed.plans, ...recorded.plans];
         },
         grow: async () => {
-          // Live rows to fill the table past its capacity, and a prefix of expired and far-future ones beyond what
-          // one claim deletes.
           await sql(w.h.store, "DELETE FROM card_oembed_endpoints WHERE domain <> 'h1.example'");
           await sql(
             w.h.store,
@@ -1394,9 +1348,8 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
         );
         expect(lookup.rows).toBeLessThanOrEqual(1);
         expect(expired.rows).toBeLessThanOrEqual(4 * OEMBED_EXPIRE_BATCH);
-        // Each delete reads its candidates by the index and each row it deletes (its key and its index entry):
-        // a multiple of OEMBED_EXPIRE_BATCH, whatever the table holds. The capacity read: at most
-        // OEMBED_ENDPOINTS_MAX index entries.
+        // A multiple of OEMBED_EXPIRE_BATCH whatever the table holds; the capacity read at most OEMBED_ENDPOINTS_MAX
+        // entries.
         expect(insert.rows).toBeLessThanOrEqual(OEMBED_ENDPOINTS_MAX + 2);
       }
       expect(await sql(w.h.store, "SELECT count(*) AS n FROM card_oembed_endpoints")).not.toEqual([{ n: 0 }]);
@@ -1416,7 +1369,6 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
         settle: () => imported(w, 3, now + 1000),
         capture: async () => (await plannedRun(w.h, /card_oembed_endpoints/, claimCards, { now })).plans,
         grow: () =>
-          // Fewer expired rows than a claim deletes, and more far-future ones than the writer's capacity.
           sql(
             w.h.store,
             `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 + ?2)
@@ -1435,7 +1387,6 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
       expect(plan!.plan.join(" ")).toMatch(/USING (COVERING )?INDEX card_oembed_endpoints_expiry \(expires_at>\?\)/);
       expect(plan!.rows).toBeLessThanOrEqual(4 * OEMBED_EXPIRE_BATCH);
       expect(before.some(({ query }) => farEnd.test(query))).toBe(true);
-      // All the expired rows, then the latest OEMBED_EXPIRE_BATCH - 40 of the far-future ones; the live ones kept.
       const left = await sql<{ expired: number; far: number; live: number; first: string; last: string }>(
         w.h.store,
         `SELECT sum(expires_at <= ?1) AS expired, sum(expires_at > ?2) AS far, sum(domain GLOB 'h*') AS live,
@@ -1461,12 +1412,11 @@ describe("the stored embed and the oEmbed endpoint cache (0069_card_embeds)", ()
 describe("the bounds of a round", () => {
   it("derives its budgets and hold", () => {
     expect([CARD_SUBREQUESTS, CARD_STORE_CALLS, CARD_ADMISSIONS, CARD_OWN_STORE_CALLS]).toEqual([144, 48, 48, 7]);
-    // 48 requests and 96 DNS lookups; 48 policy reads before and 48 after the DNS checks.
     expect(CARD_SUBREQUESTS).toBe(CARD_ROUND_CLAIMS * CARD_CHAINS * (WEB_PAGE_MAX_REDIRECTS + 1) * 3);
     expect(CARD_HOLD_MS).toBeGreaterThanOrEqual(2 * CARD_ROUND_MS);
     expect(CARD_ROUND_CLAIMS * CARD_DAY_ROUNDS).toBe(1728);
     expect(CARD_ROUND_CLAIMS * CARD_CHAINS * CARD_DAY_ROUNDS).toBe(3456);
-    // The chains, CARD_CONCURRENCY at a time, each at the sink's timeout: 40 s within the 50 s window.
+    // CARD_CONCURRENCY chains at a time, each at the sink's timeout: 40 s within the 50 s window.
     const chainsMs = Math.ceil(CARD_ROUND_CLAIMS / CARD_CONCURRENCY) * CARD_CHAINS * WEB_PAGE_TIMEOUT_MS;
     expect({ concurrency: CARD_CONCURRENCY, chains: CARD_CHAINS, chainsMs, window: CARD_FETCHES_MS }).toEqual({
       concurrency: 3,
@@ -1477,7 +1427,7 @@ describe("the bounds of a round", () => {
     expect(CARD_OEMBED_BODY_LIMIT).toBe(65_536);
   });
 
-  // The memory model of one claim, held CARD_CONCURRENCY times at once: test/memory-model.ts.
+  // test/memory-model.ts.
   it("computes the memory model of a round from its bounds", () => {
     const { scriptParsed, page, documentParsed, retained, oembed, claim } = linkCardRoundMemory();
     expect({ scriptParsed, page, documentParsed, retained, oembed, claim, round: CARD_CONCURRENCY * claim }).toEqual({
@@ -1489,7 +1439,7 @@ describe("the bounds of a round", () => {
       claim: 2_773_112,
       round: 8_319_336,
     });
-    // The links' share of the page phase: 64 links at their bounds, two bytes a unit.
+    // 64 links at their bounds, two bytes a unit.
     expect(2 * (CARD_OUTPUT_MAX_UNITS - outputMaxUnits({ ...SCAN_LIMITS, relMe: 0, links: 0 }))).toBe(409_600);
   });
 
@@ -1510,10 +1460,8 @@ describe("the bounds of a round", () => {
           const { result, plans } = await plannedRun(w.h, walk, claimCards, { now: w.clock.t });
           return { result, plans, earliest: await w.row(ids.at(-1)!) };
         },
-        // Many more rows due earlier than the earliest, given up, and as many pending ones due later than the claim.
         grow: () => grownRows(w, 5_000),
       });
-      // The 64 latest due deleted, the earliest kept; the next claim deletes it with 63 grown rows due before it.
       expect(before.result).toMatchObject({ givenUp: CARD_CLAIM_WALK, claims: [] });
       expect(before.earliest).toMatchObject({ attempts: 2, due_at: NOW - ids.length });
       expect(after.result).toMatchObject({ givenUp: CARD_CLAIM_WALK, claims: [] });
@@ -1521,7 +1469,6 @@ describe("the bounds of a round", () => {
       for (const { plans } of [before, after]) {
         expect(plans).toHaveLength(1);
         const [{ plan, rows }] = plans as [PlannedStatement];
-        // The due index walked backward: no sort, and only the rows the walk takes.
         expect(plan.join(" | ")).toMatch(
           /^SEARCH status_cards USING (COVERING )?INDEX status_cards_due \(due_at<\?\)$/,
         );
@@ -1543,7 +1490,6 @@ describe("the bounds of a round", () => {
         ids.push(await w.postLink(`https://site${i}.example/`));
       }
       await dueOpposite(w, ids);
-      // The latest due row's url past its stored rule: outside the earliest 64 rows.
       const pastUrl = (id: string) =>
         bypassingBounds(w, "status_cards_bounds_update", () =>
           sql(w.h.store, "UPDATE status_cards SET url = 'https://site.example/b|c' WHERE status_id = ?", id),
@@ -1551,7 +1497,6 @@ describe("the bounds of a round", () => {
       const remove = /^DELETE FROM status_cards WHERE status_id IN \(SELECT status_id FROM status_cards INDEXED BY/;
       const { before, after } = await staleStatistics(w.h, {
         capture: async (phase) => {
-          // Before: the latest due; after: the latest still due once the first claim claimed six.
           const past = phase === "before" ? ids[0]! : ids[1 + CARD_ROUND_CLAIMS]!;
           await pastUrl(past);
           const { result, plans } = await plannedRun(w.h, remove, claimCards, { now: w.clock.t });
@@ -1579,13 +1524,9 @@ describe("the bounds of a round", () => {
     const w = await world();
     const status = await w.postLink(SITE);
     const now = NOW + CARD_EXPIRE_MS - 1;
-    // One more than the batch, written out: the 501st is left.
     const targets = 501;
     const donors = 5_000;
-    // Target i (ids 7…, https://t.example/<i>) enqueued at i, due far later, so only the expiry reads it. Donor j (ids
-    // 6…) of target 2 + (j - 1) % 500, fetched within the window, newest first by j, its image failed (an image_id
-    // with no card_images row). Target 1 has no donor. Target 2's 8 newest donors have failed images and its 9th is
-    // usable (no image); target 3's 8th newest is usable.
+    // Target 1 has no donor; target 2's 8 newest donors have failed images and its 9th is usable; target 3's 8th is.
     const target = (i: number) => `7${String(i).padStart(17, "0")}`;
     const grow = async () => {
       await sql(
@@ -1617,7 +1558,6 @@ describe("the bounds of a round", () => {
         CARD_EXPIRE_BATCH,
         NOW - 1000,
       );
-      // The donors of target 2 and 3 newest first: j, j + 500, ….
       const usable = (j: number) =>
         sql(
           w.h.store,
@@ -1643,7 +1583,7 @@ describe("the bounds of a round", () => {
     expect(result).toMatchObject({ expired: CARD_EXPIRE_BATCH - 1, attached: 1, claims: [{ statusId: status }] });
     expect(written).toBeLessThanOrEqual(CARD_EXPIRE_BATCH + 2 * CARD_CLAIM_WALK + OEMBED_EXPIRE_BATCH);
     for (const { query, plan } of plans) {
-      // ps also names availableSql's recursive CTE over the author's domain suffixes (bounded), not a table.
+      // ps names availableSql's recursive CTE over the author's domain suffixes (bounded), not a table.
       const scans = scansOf(plan, ["status_cards", "t", "f", "h", "i", "ce", "cm", "cq", "pl", "pa", "ps"]);
       expect(
         scans.filter((detail) => detail !== "SCAN ps"),
@@ -1653,16 +1593,12 @@ describe("the bounds of a round", () => {
     const copies = (i: number) =>
       plans.filter(({ query, params }) => query.includes("CROSS JOIN status_cards f") && params[0] === target(i));
     const rowsOf = (i: number) => copies(i).map(({ rows }) => rows);
-    // Each target copied once, the 501st not reached.
     expect([1, 2, 3, CARD_EXPIRE_BATCH, targets].map((i) => copies(i).length)).toEqual([1, 1, 1, 1, 0]);
     expect(await w.row(target(targets))).toMatchObject({ fetched_at: null });
-    // Empty range: the target row and the fresh index's range; no eligibility read.
     expect(rowsOf(1)).toEqual([EMPTY_RANGE_ROWS]);
     expect(await w.row(target(1))).toBeUndefined();
-    // Eight unusable donors read and their images by key, no eligibility: the usable 9th not seen.
     expect(rowsOf(2)).toEqual([EIGHT_UNUSABLE_ROWS]);
     expect(await w.row(target(2))).toBeUndefined();
-    // A hit: as many, then the status's eligibility and the copy.
     expect(rowsOf(3)).toEqual([HIT_ROWS]);
     expect(await w.row(target(3))).toMatchObject({
       title: "t",
@@ -1705,7 +1641,6 @@ describe("the bounds of a round", () => {
       const hit = await w.postLink(SITE);
       const grown = 5_000;
       const statuses = (prefix: string) => prefixedStatuses(w, prefix, grown);
-      // The hit row first in the walk's order, due latest, pending and unclaimed.
       const reset = () =>
         sql(
           w.h.store,
@@ -1720,7 +1655,6 @@ describe("the bounds of a round", () => {
           return (await plannedRun(w.h, statements, claimCards, { now: w.clock.t })).plans;
         },
         grow: async () => {
-          // A large prefix of expired holds and stale copies of the same URL, and many other pending rows due later.
           await statuses("8");
           await statuses("9");
           await sql(
@@ -1741,7 +1675,7 @@ describe("the bounds of a round", () => {
       });
       for (const plans of [before, after]) {
         for (const { query, plan } of plans) {
-          // ps also names availableSql's recursive CTE over the author's domain suffixes (bounded), not a table.
+          // ps names availableSql's recursive CTE over the author's domain suffixes (bounded), not a table.
           expect(
             scansOf(plan, ["status_cards", "t", "f", "h", "ce", "cm", "cq", "pl", "pa", "ps"]).filter(
               (detail) => detail !== "SCAN ps",
@@ -1749,15 +1683,12 @@ describe("the bounds of a round", () => {
             `${query}\n${plan.join("\n")}`,
           ).toEqual([]);
         }
-        // The hit row's two lookups, the first of the walk.
         const lookups = plans.filter(({ query }) => /CROSS JOIN status_cards [fh] INDEXED BY/.test(query)).slice(0, 2);
         expect(lookups.map(({ query }) => query.includes("status_cards_fresh"))).toEqual([true, false]);
-        // The miss of each lookup reads its target row and no holder or donor: the expired holds and stale copies of
-        // the URL are not met (a range seek on due_at and on fetched_at).
+        // A range seek on due_at and on fetched_at never meets the expired holds and stale copies.
         expect(lookups.map(({ rows }) => rows)).toEqual([4, 2]);
       }
-      // Hits: the 'after' claim took the hit row and deferred 63 older grown rows of its URL, which keep attempts = 1,
-      // so their holds are open; then a copy is made fresh.
+      // The deferred rows keep attempts = 1, so their holds are open.
       const first = async () => {
         await reset();
         const run = await plannedRun(w.h, /CROSS JOIN status_cards [fh] INDEXED BY/, claimCards, { now: w.clock.t });
@@ -1773,7 +1704,6 @@ describe("the bounds of a round", () => {
         "UPDATE status_cards SET fetched_at = ?1 WHERE status_id = (SELECT min(id) FROM statuses WHERE id GLOB '9*')",
         NOW,
       );
-      // The hit reads the status's eligibility too (the donor stage's).
       expect((await first()).slice(0, 1)).toEqual([[true, 8]]);
       expect(await w.row(hit)).toMatchObject({ due_at: null, fetched_at: NOW, title: "t" });
     },
@@ -1834,7 +1764,6 @@ describe("the trend identity of a card (0071_link_trends: link_type, final_url, 
       final_url: "https://site.example/after",
       public: 1,
     });
-    // The refused final URL fails closed: no trend identity, the card attached as its twins are.
     expect(await identity(w, ids[2]!)).toMatchObject({
       final_url: "",
       public: 0,
@@ -1854,7 +1783,6 @@ describe("the trend identity of a card (0071_link_trends: link_type, final_url, 
   it("takes the cold path's page for an oEmbed card (unknown), and the claim URL when a cached endpoint answers", async () => {
     const ENDPOINT = "https://provider.example/oembed?url=https%3A%2F%2Fsite.example%2Fa&format=json";
     const DOC = JSON.stringify({ version: "1.0", type: "link", title: "Embed title" });
-    // Cold: the claim redirects to the article page, which declares the endpoint.
     const cold = await world();
     const declaring = `<html><head><title>t</title><meta property="og:type" content="article">
 			<link rel="alternate" type="application/json+oembed" href="${ENDPOINT.replaceAll("&", "&amp;")}"></head></html>`;
@@ -1871,7 +1799,6 @@ describe("the trend identity of a card (0071_link_trends: link_type, final_url, 
       final_url: "https://site.example/final",
       public: 1,
     });
-    // Cached: the endpoint answers and no page is fetched.
     const warm = await world();
     await sql(
       warm.h.store,
@@ -1889,7 +1816,6 @@ describe("the trend identity of a card (0071_link_trends: link_type, final_url, 
       final_url: SITE,
       public: 1,
     });
-    // Cached, falling back to the page: the page's final URL.
     const fallback = await world();
     await sql(
       fallback.h.store,
@@ -1932,7 +1858,7 @@ describe("the trend identity of a card (0071_link_trends: link_type, final_url, 
     w.setRoutes({ [SITE]: page(ARTICLE), "https://other.example/": page(ARTICLE) });
     const donor = await w.postLink(SITE);
     expect(await w.round()).toMatchObject({ attached: 1 });
-    // The donor as a row from before 0071 holds it: unknown, no final URL, not public.
+    // A row from before 0071: unknown, no final URL, not public.
     await sql(
       w.h.store,
       "UPDATE status_cards SET link_type = 0, final_url = '', public = 0 WHERE status_id = ?",
@@ -1979,7 +1905,6 @@ describe("the unverified author (0098_card_attribution)", () => {
       w.alice.id,
     );
   let pages = 0;
-  // A new status of alice's linking a page of its own, claimed alone and recorded with the fields `extra`.
   const claimOne = async (w: CardWorld) => {
     const id = await w.postLink(`https://site.example/p${++pages}`);
     const claims = (await w.op(claimCards, { now: w.clock.t })).claims;
@@ -2002,18 +1927,15 @@ describe("the unverified author (0098_card_attribution)", () => {
       title: "Title",
       fetched_at: NOW,
     });
-    // A domain equal to the host, or a parent of it, credits the account.
     await setDomains(w, ["a.example"]);
     expect((await recorded(w, { creator: "@alice@kopje.test", finalUrl: PAGE_URL })).author).toBeNull();
     await setDomains(w, ["other.example", "example"]);
     expect((await recorded(w, { creator: "alice", finalUrl: PAGE_URL })).author).toBeNull();
-    // Compared exactly as stored: an uppercase domain, or a child of the host, credits nothing.
+    // Compared exactly as stored.
     for (const domain of ["A.example", "b.a.example"]) {
       await setDomains(w, [domain]);
       expect((await recorded(w, { creator: "ALICE@kopje.test/", finalUrl: PAGE_URL })).author, domain).toBe(w.alice.id);
     }
-    // A remote name, an unknown username, a blank creator or none, a final URL that is absent or that the stored rule
-    // refuses, and one whose host is past a DNS name's 253 bytes (the card is attached all the same): none.
     await setDomains(w, []);
     for (const extra of [
       { creator: "alice@remote.example", finalUrl: PAGE_URL },
@@ -2027,7 +1949,6 @@ describe("the unverified author (0098_card_attribution)", () => {
     ]) {
       expect(await recorded(w, extra), JSON.stringify(extra)).toMatchObject({ author: null, fetched_at: NOW });
     }
-    // The creator within CARD_CREATOR_CHARS, stripped; past it, none.
     const padded = `alice${" ".repeat(CARD_CREATOR_CHARS - 5)}`;
     expect((await recorded(w, { creator: padded, finalUrl: PAGE_URL })).author).toBe(w.alice.id);
     expect((await recorded(w, { creator: `${padded} `, finalUrl: PAGE_URL })).author).toBeNull();
@@ -2038,9 +1959,7 @@ describe("the unverified author (0098_card_attribution)", () => {
     const DOC = JSON.stringify({ version: "1.0", type: "link", title: "Embed title", author_name: "alice" });
     const declaring = `<html><head><title>Page title</title>${CREATOR}
 			<link rel="alternate" type="application/json+oembed" href="${ENDPOINT.replaceAll("&", "&amp;")}"></head></html>`;
-    // Each case in a world of its own, the page naming alice: cold (the page declares the endpoint) or with the endpoint
-    // cached (it is asked before the page), the endpoint answering or failing. The endpoint's card is kept without the
-    // page's creator; when the endpoint fails, the page's own card records alice.
+    // The endpoint's card is kept without the page's creator.
     for (const [cached, status, author, title] of [
       [false, 200, null, "Embed title"],
       [false, 404, "alice", "Page title"],
@@ -2075,7 +1994,7 @@ describe("the unverified author (0098_card_attribution)", () => {
     expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ attached: 1, claims: [] });
     expect(w.requests).toEqual([]);
     expect((await authorOf(w, copy))?.author).toBe(w.alice.id);
-    // A text edit enqueues the row again (enqueueCard), its author cleared with the card's fields.
+    // enqueueCard clears the author with the card's fields.
     const response = await w.h.request(
       `/api/v1/statuses/${donor}`,
       bearer(w.alice.token, json({ status: "again https://other.example/" }, { method: "PUT" })),
@@ -2090,9 +2009,8 @@ describe("the unverified author (0098_card_attribution)", () => {
     { timeout: 60_000 },
     async () => {
       const w = await world();
-      // At their caps at once: MAX_ATTRIBUTION_DOMAINS domains of ATTRIBUTION_DOMAIN_BYTES, none covering, so every
-      // one is compared; a final URL whose host has 127 labels within a DNS name's 253 bytes (127 variants); and a
-      // creator of CARD_CREATOR_CHARS whose name matches, so the account is read.
+      // Every cap at once: MAX_ATTRIBUTION_DOMAINS non-covering domains, 127 host labels within 253 bytes, and a
+      // creator of CARD_CREATOR_CHARS.
       const stored = Array.from(
         { length: MAX_ATTRIBUTION_DOMAINS },
         (_, i) => `${String(i).padStart(3, "0")}${"d".repeat(ATTRIBUTION_DOMAIN_BYTES - 3)}`,
@@ -2117,10 +2035,8 @@ describe("the unverified author (0098_card_attribution)", () => {
         return { author: (await authorOf(w, id))?.author, reads: reads.map((s) => [s.rows, s.returned]) };
       };
       expect(await measured(stored)).toEqual({ author: w.alice.id, reads: [[2, 1]] });
-      // The last of them covering the host ("b" is a variant) shows each is compared.
       expect((await measured([...stored.slice(0, -1), "b"])).author).toBeNull();
-      // A domain past MAX_ATTRIBUTION_DOMAINS is not read; nor is a column past ATTRIBUTION_DOMAINS_BYTES (an
-      // import's), read as none.
+      // A column past ATTRIBUTION_DOMAINS_BYTES (an import's) reads as none.
       expect((await measured([...stored, "b"])).author).toBe(w.alice.id);
       const past = `["b",${JSON.stringify(" ".repeat(ATTRIBUTION_DOMAINS_BYTES))}]`;
       expect((await measured(past)).author).toBe(w.alice.id);

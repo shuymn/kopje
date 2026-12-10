@@ -4,9 +4,6 @@ import { LOCAL_TIME, rewriteLocalTimes } from "../src/client/local-time.js";
 import { calendarDate, instant } from "../src/web/format.js";
 import { FakeElement, FakeTime as Time, fakePage as page } from "./local-time-dom.js";
 
-// The local-time rewrite on stub elements: which <time> it rewrites, to what, and what it never touches.
-// The browser job runs the real bundle in Chromium under the zones, a fixed clock and the production CSP.
-
 const local = (datetime: string, text = instant(datetime), mode = "") =>
   new Time({ datetime, "data-local": mode }, text);
 const fullIn = (timeZone: string) => new Intl.DateTimeFormat("en", { ...LOCAL_TIME, timeZone });

@@ -53,9 +53,7 @@ import {
 } from "./status-helpers";
 import { blurhashOf } from "./stored-bounds-fixtures";
 
-// Scheduled statuses (domain/scheduled-statuses.ts, mastodon/scheduled-statuses.ts), as Mastodon 4.5 has them:
-// POST /api/v1/statuses with scheduled_at, the scheduled_statuses endpoints, ScheduledStatus's validations and limits,
-// the media they hold, and the cron's publication through the path of an ordinary post.
+// Scheduled statuses (domain/scheduled-statuses.ts, mastodon/scheduled-statuses.ts) as Mastodon 4.5 has them.
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -93,8 +91,6 @@ async function refusal(response: Response): Promise<{ status: number; body: unkn
   return { status: response.status, body: await response.json() };
 }
 
-// The Store's clock starts at the harness's NOW: the uploads below are attachable for a day from it, judged at the
-// Store's time (media.ts liveMediaSql).
 beforeEach(() => {
   storeClock(NOW);
 });
@@ -103,7 +99,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A completed, unattached upload of the user's, attachable for a day.
 async function upload(h: ApiHarness, user: User, n: number): Promise<string> {
   const id = String(800000000000000000n + BigInt(n));
   await sql(
@@ -119,13 +114,11 @@ async function upload(h: ApiHarness, user: User, n: number): Promise<string> {
   return id;
 }
 
-// The publication round at `now`, on both clocks: the media it attaches are judged at the Store's time.
 function round(h: ApiHarness, now: number, doorbell = vi.fn(() => Promise.resolve())) {
   storeClock(now);
   return publishScheduled(h.env, { build: () => BUILD, now: () => now, store: () => h.store, doorbell });
 }
 
-// The publication of the scheduled status `id` at `now`, by the Store operation itself, with its answer.
 function publishDirectly(h: ApiHarness, id: string, now: number) {
   return runInDurableObject(h.store, (_instance, state) =>
     publishOne.run(state.storage.sql, { id, now, storeNow: now, objectId: crypto.randomUUID() }),
@@ -164,13 +157,11 @@ describe("scheduling a status", () => {
         language: "en",
         scheduled_at: null,
         in_reply_to_id: parent.id,
-        // The client_id of the app it was scheduled through.
         application_id: h.app.client_id,
         idempotency: null,
         with_rate_limit: false,
         allowed_mentions: null,
         quoted_status_id: null,
-        // None was sent: alice's default, resolved when it was scheduled.
         quote_approval_policy: "public",
       },
       media_attachments: [expect.objectContaining({ id: media, type: "image" })],
@@ -180,7 +171,6 @@ describe("scheduling a status", () => {
       body: created,
     });
     expect((await getJson(h, "/api/v1/scheduled_statuses", alice.token)).body).toEqual([created]);
-    // Not a status: nothing new to read.
     expect((await getJson(h, `/api/v1/statuses/${created.id}`, alice.token)).status).toBe(404);
     expect(await ids(h, "/api/v1/timelines/home", alice.token)).toEqual([parent.id]);
   });
@@ -218,7 +208,6 @@ describe("scheduling a status", () => {
         422,
         { error: "Validation failed: Deadline can't be blank, Choices must have more than one item" },
       ],
-      // A scalar poll[options] is no choice (#1888).
       [
         { status: "x", "poll[options]": "a", "poll[expires_in]": 300 },
         422,
@@ -244,7 +233,6 @@ describe("scheduling a status", () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     const day = Date.parse("2026-10-20T00:00:00.000Z");
-    // DAILY_LIMIT - 1 on the day, the rest the days after.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -262,7 +250,6 @@ describe("scheduling a status", () => {
       status: 422,
       body: { error: `Validation failed: You have exceeded the limit of ${DAILY_LIMIT} scheduled posts for today` },
     });
-    // The next UTC day has room; then the total is reached.
     expect((await schedule(h, alice, onDay(24))).status).toBe(200);
     expect(await refusal(await schedule(h, alice, onDay(-24 * 2)))).toEqual({
       status: 422,
@@ -274,7 +261,6 @@ describe("scheduling a status", () => {
         error: `Validation failed: Scheduled at date must be in the future, You have exceeded the limit of ${TOTAL_LIMIT} scheduled posts`,
       },
     });
-    // Another account's limits are its own.
     expect((await schedule(h, bob, onDay(2))).status).toBe(200);
   });
 
@@ -286,7 +272,6 @@ describe("scheduling a status", () => {
     const again = await (await schedule(h, alice, body, { "Idempotency-Key": "k1" })).json<Scheduled>();
     expect(again).toEqual(first);
     expect(await count(h, "scheduled_statuses")).toBe(1);
-    // Once published, the repeat is answered with the status.
     await round(h, NOW + 10 * MINUTE);
     const published = await (await schedule(h, alice, body, { "Idempotency-Key": "k1" })).json<Status>();
     expect(published).toMatchObject({ content: "<p>once</p>" });
@@ -315,7 +300,6 @@ describe("an Idempotency-Key expires an hour after what it made", () => {
     const hash = await sha256Hex("hour");
     expect(await keys(h, "scheduled_statuses")).toEqual([null]);
     expect(await keys(h, "statuses")).toEqual([hash]);
-    // The older scheduled status publishes without the key, which stays with the new status.
     await round(h, NOW + 3 * HOUR);
     expect(await count(h, "scheduled_statuses")).toBe(0);
     expect(await keys(h, "statuses")).toEqual([hash, null]);
@@ -375,7 +359,6 @@ describe("an Idempotency-Key expires an hour after what it made", () => {
       const h = await community(["alice"]);
       const { alice } = h.users;
       const created = await scheduled(h, alice, { status: name, scheduled_at: at(NOW + 10 * MINUTE) });
-      // The key is set directly: no repeated request clears it before the publication.
       await sql(
         h.store,
         `UPDATE scheduled_statuses SET client_key = 'direct', created_at = ${value} WHERE id = ?`,
@@ -396,7 +379,6 @@ describe("an Idempotency-Key expires an hour after what it made", () => {
       const repeat = await schedule(h, alice, { status: "anew" }, key);
       expect(await repeat.json(), stored).toMatchObject({ content: "<p>anew</p>" });
       expect(await keys(h, "scheduled_statuses")).toEqual([null]);
-      // Published, it carries no key.
       await round(h, NOW + 3 * HOUR);
       expect(await keys(h, "statuses")).toEqual([await sha256Hex("hour"), null]);
     }
@@ -500,7 +482,6 @@ describe("the scheduled_statuses endpoints", () => {
       );
       expect(await refusal(await send(h, alice, "PUT", path, { scheduled_at: invalid })), invalid).toEqual(invalidBody);
     }
-    // Ruby reads 24:00:00 as the next day's midnight.
     const midnight = await send(h, alice, "PUT", path, { scheduled_at: "2026-12-01T24:00:00Z" });
     expect(await midnight.json()).toMatchObject({ scheduled_at: "2026-12-02T00:00:00.000Z" });
     expect(await count(h, "scheduled_statuses")).toBe(1);
@@ -583,11 +564,9 @@ describe("publication", () => {
       scheduled_at: at(NOW + HOUR),
     });
     const doorbell = vi.fn(() => Promise.resolve());
-    // Not due yet.
     await round(h, NOW + HOUR - 1, doorbell);
     expect(await count(h, "statuses")).toBe(0);
     expect(doorbell).not.toHaveBeenCalled();
-    // Two overlapping runs, then a third: one status.
     const publishedAt = NOW + HOUR + 3 * MINUTE;
     await Promise.all([round(h, publishedAt, doorbell), round(h, publishedAt, doorbell)]);
     await round(h, publishedAt + 5 * MINUTE, doorbell);
@@ -629,7 +608,6 @@ describe("publication", () => {
     expect(await sql(h.store, "SELECT scheduled_status_id, gc_at FROM media_attachments WHERE id = ?", sent)).toEqual([
       { scheduled_status_id: created.id, gc_at: null },
     ]);
-    // A row restored with both, its upload held, as the API writes it.
     const params = { ...created.params, text: "restored", media_ids: [restored] };
     await sql(
       h.store,
@@ -675,7 +653,6 @@ describe("publication", () => {
     expect(
       (await getJson<Scheduled>(h, `/api/v1/scheduled_statuses/${created.id}`, alice.token)).body.params,
     ).toMatchObject({ text: "cw", spoiler_text: "", sensitive: true });
-    // Its length is that of the text it becomes: 500 characters as a warning, 504 as text.
     expect(
       await refusal(
         await schedule(h, alice, {
@@ -686,7 +663,6 @@ describe("publication", () => {
       ),
     ).toEqual({ status: 422, body: { error: "Validation failed: Text character limit of 500 exceeded" } });
     expect(await count(h, "scheduled_statuses")).toBe(1);
-    // A row an earlier release scheduled with a blank text, a CW and media, its upload held.
     const media = await upload(h, alice, 1);
     const earlier = "600000000000000001";
     await sql(
@@ -737,7 +713,6 @@ describe("publication", () => {
     await scheduled(h, bob, { status: "suspended later", scheduled_at: at(NOW + HOUR) });
     expect((await send(h, alice, "DELETE", `/api/v1/statuses/${parent.id}`)).status).toBe(200);
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", at(NOW), bob.id);
-    // The parent is withdrawn, not gone yet, when the reply's time comes: the reply is dropped all the same.
     await round(h, NOW + HOUR);
     expect(await sql(h.store, "SELECT id, withdrawn FROM statuses")).toEqual([{ id: parent.id, withdrawn: 1 }]);
     await settle(h.store);
@@ -758,7 +733,6 @@ describe("publication", () => {
     const media = await upload(h, alice, 1);
     const held = await scheduled(h, alice, { status: "x", media_ids: [media], scheduled_at: at(NOW + HOUR) });
     await sql(h.store, "DELETE FROM media_attachments WHERE id = ?", media);
-    // As PublishScheduledStatusWorker loses a post whose validate_media! raises.
     const publication = await publishDirectly(h, held.id, NOW + HOUR);
     expect(publication).toEqual({ status: "dropped", reason: "invalid" });
     expect(await count(h, "statuses")).toBe(0);
@@ -876,7 +850,6 @@ describe("publication", () => {
     const kept = await scheduled(h, alice, { status: "kept", scheduled_at: at(NOW + HOUR) });
     const orphaned = await scheduled(h, viaSecond, { status: "orphaned", scheduled_at: at(NOW + HOUR) });
     expect(orphaned.params.application_id).toBe(second.app.client_id);
-    // The second app is removed before the publication (its tokens go with it).
     await sql(h.store, "DELETE FROM oauth_clients WHERE id = ?", second.app.client_id);
     const publish = async (id: string) => {
       const publication = await publishDirectly(h, id, NOW + HOUR);
@@ -885,7 +858,6 @@ describe("publication", () => {
     };
     const keptId = await publish(kept.id);
     const orphanedId = await publish(orphaned.id);
-    // The dangling id is stored as the params held it, and presents no app.
     const stored = async (id: string) =>
       (
         await sql<{ application_id: string | null }>(h.store, "SELECT application_id FROM statuses WHERE id = ?", id)
@@ -935,7 +907,6 @@ describe("publication", () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     await upload(h, alice, 1);
-    // An error that is not a refusal of the post: the Store rolls the publication back.
     await sql(
       h.store,
       `CREATE TRIGGER fail_publication BEFORE INSERT ON statuses WHEN NEW.source_text LIKE 'fail%'
@@ -954,7 +925,6 @@ describe("publication", () => {
       at(NOW + HOUR),
     );
     await sql(h.store, "UPDATE media_attachments SET scheduled_status_id = '600000000000000000', gc_at = NULL");
-    // Due after them; written directly, as the rows above already fill the day's limit.
     const healthy = "600000000000000999";
     await sql(
       h.store,
@@ -972,7 +942,6 @@ describe("publication", () => {
     await round(h, t);
     expect(await sql(h.store, "SELECT content FROM statuses")).toEqual([{ content: "<p>healthy</p>" }]);
     expect((await getJson(h, `/api/v1/scheduled_statuses/${healthy}`, alice.token)).status).toBe(404);
-    // The failures back off and are retried, each failing again, until the last attempt drops them and frees the media.
     const attempts = await sql<{ attempts: number }>(h.store, "SELECT attempts FROM scheduled_statuses");
     expect(attempts.length).toBe(PUBLISH_ROUND);
     expect(attempts.every((row) => row.attempts >= 1 && row.attempts <= 2)).toBe(true);
@@ -1015,9 +984,7 @@ describe("publication", () => {
   });
 });
 
-// Nothing of a scheduled status is shown, notified or delivered before its publication (R26, VIS-1): whatever is
-// scheduled, by whom, mentioning whom and with which visibility, every other table stays as it was, and each account's
-// scheduled statuses are its own.
+// R26, VIS-1.
 describe("nothing leaks before publication", () => {
   const TABLES = [
     "statuses",
@@ -1092,8 +1059,6 @@ describe("nothing leaks before publication", () => {
 const HELD_REFUSED = /media_attachments: more media than a scheduled status may hold/;
 const CAP_FILE = MIGRATIONS.find((m) => m.name === "0109_scheduled_media_cap")?.sql ?? "";
 
-// Runs `write` as a Store before 0109 could (its triggers dropped), then the file's statements, as its upgrade runs
-// them: the detach of the uploads past each scheduled status's first four, and the triggers made again.
 async function beforeCap(h: ApiHarness, write: (sql: SqlStorage) => void): Promise<void> {
   await runInDurableObject(h.store, (_instance, state) => {
     const sql = state.storage.sql;
@@ -1104,12 +1069,8 @@ async function beforeCap(h: ApiHarness, write: (sql: SqlStorage) => void): Promi
   });
 }
 
-// The upload `i` of the restored scheduled status `n`.
 const heldUpload = (n: number, i: number) => String(810000000000000000n + BigInt(n * 1_000 + i));
 
-// A scheduled status `n` of `owner`, due a minute before NOW + HOUR, as a restore before 0109 may hold it: `held`
-// uploads of the owner's at positions held - 1 down to 0, so the first by position are the last written, and params
-// naming the first `named` by position; after `attempts` failed publications, the next due at NOW + HOUR.
 async function restoredHolding(
   h: ApiHarness,
   owner: string,
@@ -1163,9 +1124,6 @@ const heldBy = async (h: ApiHarness, id: string) =>
   ).map((row) => row.id);
 
 describe("a scheduled status holds at most four media (RES-6)", () => {
-  // Each caller of removeScheduled, on a scheduled status holding four after the upgrade, whatever it held before it
-  // (4, 40, 400) and whatever the account's other scheduled statuses hold (2, 10 and 100 holding four each): the rows
-  // each reads, the detach's among them, stay the same.
   it("detaches at most four uploads on a delete, a publication and a terminal failure, however many it or others held", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1190,7 +1148,6 @@ describe("a scheduled status holds at most four media (RES-6)", () => {
       failure: { status: "dropped" },
     };
     const reads: Record<string, number[][]> = { delete: [], publication: [], failure: [] };
-    // The subjects' ids lie between the others', which grow on both sides of them.
     let n = 500;
     let others = 0;
     for (const [held, grown] of [
@@ -1210,13 +1167,11 @@ describe("a scheduled status holds at most four media (RES-6)", () => {
         expect(kept, name).toEqual(Array.from({ length: MAX_STATUS_MEDIA }, (_, i) => heldUpload(n, held - 1 - i)));
         const { output, statements } = await run(id);
         expect(output, name).toMatchObject(outcomes[name as keyof typeof outcomes]);
-        // The author's statuses count is taken again over its statuses, one more for each publication of the run.
         const rows = (only?: RegExp) =>
           statements
             .filter((s) => (only === undefined ? !recount.test(s.query) : only.test(s.query)))
             .reduce((sum, s) => sum + s.rows, 0);
         reads[name]?.push([rows(detach), rows()]);
-        // Its four are detached, attachable for a day from the call.
         const freed = await sql<{ scheduled_status_id: string | null; gc_at: string }>(
           h.store,
           `SELECT scheduled_status_id, gc_at FROM media_attachments WHERE id IN (${kept.map(() => "?").join(", ")})`,
@@ -1246,7 +1201,6 @@ describe("a scheduled status holds at most four media (RES-6)", () => {
     const created = await scheduled(h, alice, { status: "four", media_ids: four, scheduled_at: at(NOW + HOUR) });
     expect(created.media_attachments.map((m) => m.id)).toEqual(four);
     const other = await scheduled(h, alice, { status: "one", media_ids: [fifth], scheduled_at: at(NOW + HOUR) });
-    // Moved from another scheduled status or from none, or held by a new row, a fifth is refused.
     const move = (to: string, id: string) =>
       sql(h.store, "UPDATE media_attachments SET scheduled_status_id = ?, gc_at = NULL WHERE id = ?", to, id);
     await expect(move(created.id, fifth)).rejects.toThrow(HELD_REFUSED);
@@ -1261,7 +1215,6 @@ describe("a scheduled status holds at most four media (RES-6)", () => {
         created.id,
       ),
     ).rejects.toThrow(HELD_REFUSED);
-    // A write that keeps each upload's scheduled status passes: a reorder that ties two positions shows them by id.
     await sql(
       h.store,
       `UPDATE media_attachments SET scheduled_status_id = scheduled_status_id, position = 3 - position / 2
@@ -1278,7 +1231,6 @@ describe("a scheduled status holds at most four media (RES-6)", () => {
     const { alice } = h.users;
     const past = await restoredHolding(h, alice.id, 1, MAX_STATUS_MEDIA + 1, { named: MAX_STATUS_MEDIA + 1 });
     const within = await restoredHolding(h, alice.id, 2, MAX_STATUS_MEDIA, { named: MAX_STATUS_MEDIA });
-    // The first by position is the last written: the upgrade detached the first written of the five.
     expect(await heldBy(h, past)).toEqual(Array.from({ length: MAX_STATUS_MEDIA }, (_, i) => heldUpload(1, 4 - i)));
     expect(
       await sql(h.store, "SELECT scheduled_status_id FROM media_attachments WHERE id = ?", heldUpload(1, 0)),
@@ -1300,11 +1252,8 @@ describe("a scheduled status holds at most four media (RES-6)", () => {
 const PARAMS_FILE = MIGRATIONS.find((m) => m.name === "0110_scheduled_params")?.sql ?? "";
 const PAST_BOUND = /scheduled_statuses: a value past its stored bound/;
 
-// `text` as a BLOB of its UTF-8 bytes.
 const blob = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
 
-// Runs `write` as a Store before 0110 could (its triggers dropped), then the file's statements, as its upgrade runs
-// them.
 async function beforeParamsBound(h: ApiHarness, write: (sql: SqlStorage) => void): Promise<void> {
   await runInDurableObject(h.store, (_instance, state) => {
     const sql = state.storage.sql;
@@ -1316,8 +1265,6 @@ async function beforeParamsBound(h: ApiHarness, write: (sql: SqlStorage) => void
 }
 
 describe("a scheduled status whose params cannot be read (RES-2)", () => {
-  // Restored before 0110: params of a JSON object followed by a NUL (json_valid stops at it) and a BLOB of one, beside
-  // a readable scheduled status, each due at NOW + HOUR but the BLOB's, a day later.
   it("is left out of the list, not found when shown or updated, deleted, and dropped as params when due", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1336,7 +1283,6 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
       sql.exec(insert, binary, alice.id, at(NOW + DAY), blob(params));
       sql.exec("UPDATE media_attachments SET scheduled_status_id = ?, gc_at = NULL WHERE id = ?", nul, held);
     });
-    // Both are stored as written, past the CHECK of 0011_scheduled_statuses.
     expect(
       await sql(
         h.store,
@@ -1347,7 +1293,6 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
       { id: nul, type: "text", bytes: utf8Length(params) + 5 },
       { id: binary, type: "blob", bytes: utf8Length(params) },
     ]);
-    // The list answers the readable one whole, and nothing of the others.
     const listed = await getJson<Scheduled[]>(h, "/api/v1/scheduled_statuses", alice.token);
     expect(listed).toEqual({ status: 200, body: [readable] });
     for (const id of [nul, binary]) {
@@ -1358,8 +1303,6 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
       expect(moved.status, id).toBe(404);
     }
     expect((await getJson(h, `/api/v1/scheduled_statuses/${readable.id}`, alice.token)).body).toEqual(readable);
-    // The due one is dropped as params in its first run, its upload detached, and no failure is recorded; the readable
-    // one is published.
     expect(await publishDirectly(h, nul, NOW + HOUR)).toEqual({ status: "dropped", reason: "params" });
     await round(h, NOW + HOUR);
     expect(await sql(h.store, "SELECT id, attempts FROM scheduled_statuses")).toEqual([{ id: binary, attempts: 0 }]);
@@ -1367,14 +1310,11 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
     expect(await sql(h.store, "SELECT scheduled_status_id, gc_at FROM media_attachments WHERE id = ?", held)).toEqual([
       { scheduled_status_id: null, gc_at: at(NOW + HOUR + DAY) },
     ]);
-    // The BLOB one is deleted as any other.
     const deleted = await send(h, alice, "DELETE", `/api/v1/scheduled_statuses/${binary}`);
     expect([deleted.status, await deleted.json()]).toEqual([200, {}]);
     expect(await count(h, "scheduled_statuses")).toBe(0);
   });
 
-  // A repeat of the Idempotency-Key that scheduled it answers as when nothing holds the key: the key is taken from the
-  // unreadable row and the post is scheduled anew.
   it("answers a repeated Idempotency-Key as if it had made nothing", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1396,10 +1336,7 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
     ]);
   });
 
-  // Restored before 0110: 42 scheduled statuses of alice (…001 to …042), some with unreadable params. A page reads
-  // toward its limit by the ids it read (Page.cut), so its Link header, from those ids, passes over the rows it leaves
-  // out, and a walk either way reaches every readable row once, as Mastodon's walk over the same rows with the
-  // unreadable ones absent does.
+  // Restored before 0110: 42 scheduled statuses of alice (…001 to …042), some with unreadable params.
   it("pages on past the rows it leaves out, by the ids it read", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1418,7 +1355,6 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
           );
         }
       });
-    // The pages a walk from `path` reaches by its `rel` link, until one links no further.
     const follow = async (path: string, rel: "next" | "prev") => {
       const pages: string[][] = [];
       let next: string | undefined = path;
@@ -1436,9 +1372,7 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
       // The newest unreadable: the first page shows 39 and links next from …003, the 40th id it read. Mastodon, with
       // …042 absent, shows …041 to …002 and links next from …002; either walk then reaches …001.
       { unreadable: (n) => n === 42, first: newestFirst(41, 3), readable: newestFirst(41, 1) },
-      // All but the oldest unreadable: the first page is empty and still links next from …003.
       { unreadable: (n) => n >= 2, first: [], readable: [id(1)] },
-      // All but the newest unreadable: a min_id page of none still links prev from the newest id it read.
       { unreadable: (n) => n <= 41, first: [id(42)], readable: [id(42)] },
     ];
     for (const { unreadable, first, readable } of cases) {
@@ -1449,20 +1383,15 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
       expect((await follow(base, "next")).flat()).toEqual(readable);
       expect((await follow(`${base}&min_id=0`, "prev")).toReversed().flat()).toEqual(readable);
     }
-    // The min_id page of …001 to …040, all unreadable: empty, linking prev from …040 and next from …001.
     const oldest = await h.request(`${base}&min_id=0`, bearer(alice.token));
     expect(await oldest.json()).toEqual([]);
     expect(oldest.headers.get("link")).toBe(link(1, 40));
   });
 
-  // The decision moves from JSON.parse alone to the read's SQL prefilter and storedParams. Over the values on which
-  // json_valid and JSON.parse disagree, and the forms near them: storedParams after paramsReadSql is null exactly where
-  // JSON.parse throws on what workerd returns (or reads no object), for every value the CHECK lets a restore store,
-  // and the trigger refuses only values JSON.parse would not read.
+  // Values on which SQLite's json_valid and JSON.parse disagree, and the forms near them.
   it("reads params as JSON.parse reads them, over the values json_valid and JSON.parse disagree on", async () => {
     const h = await community(["alice"]);
     const nested = (depth: number) => `${'{"a":'.repeat(depth - 1)}{}${"}".repeat(depth - 1)}`;
-    // [label, the value as SQL, whether the CHECK of 0011 passes it, whether JSON.parse reads an object from it]
     const cases: [string, string, boolean, boolean][] = [
       ["an object", `'{"a":1}'`, true, true],
       ["NUL after the object", `CAST(X'7B7D0078' AS TEXT)`, true, false],
@@ -1483,8 +1412,6 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
       ["whitespace JSON allows", `char(9, 10, 13, 32) || '{}' || char(32)`, true, true],
       ["an array", `'[]'`, false, false],
     ];
-    // Each value as a restore before 0110 stores it (the CHECK alone), read back as the Store reads params; then, with
-    // the triggers made again, whether they refuse it.
     const decided = await runInDurableObject(h.store, (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TRIGGER scheduled_statuses_params_insert");
@@ -1537,16 +1464,13 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
       cases.map(([label, , checked, parsed]) => [label, checked, parsed]),
     );
     for (const { label, checked, parsed, read, refused } of decided) {
-      // Where a restore can store it, the read reads it exactly where JSON.parse does.
       if (checked) {
         expect(read, label).toBe(parsed);
       }
-      // The trigger refuses only what JSON.parse would not read.
       if (refused) {
         expect(parsed, label).toBe(false);
       }
     }
-    // The trigger refuses exactly what the read's prefilter leaves out.
     expect(decided.filter((d) => d.refused).map((d) => d.label)).toEqual([
       "NUL after the object",
       "NUL inside a string",
@@ -1559,24 +1483,13 @@ describe("a scheduled status whose params cannot be read (RES-2)", () => {
 // ---- RES-3: a scheduled status's maximum, and the list within ANSWER_BYTES.
 
 const C = "\u0001";
-// The positive double JavaScript prints in the most characters, 24 (0.00000 and 17 digits; 25 with a sign): a double
-// at or past 1e21 or below 1e-6 prints in exponent form, at most 23 characters, and one between at most 21 digits.
 const LONGEST_DOUBLE = 1.2345678901234567e-6;
-// Stored params of MAX_PARAMS_BYTES that grow the most when presented (JSON.parse, then the answer's JSON): numbers
-// that print as 21 characters from 4 ("1e20"), the most any number grows with its separator (22/5 a stored byte,
-// "derives a scheduled status's maximum"). Escapes, whitespace and duplicate keys print as long or shorter, and a
-// malformed byte decodes to U+FFFD (3 bytes).
 const GROWING_PARAMS = (() => {
   const count = Math.floor((MAX_PARAMS_BYTES - '{"":[]}'.length + 1) / "1e20,".length);
   return `{"":[${Array.from({ length: count }, () => "1e20").join(",")}]}`;
 })();
 const PARAMS_JSON_MAX = Math.floor((22 * MAX_PARAMS_BYTES) / 5);
 
-// What each column of a scheduled status presents at most: its id (18 digits, the CHECK of 0011_scheduled_statuses),
-// its time (24 characters), params as above, and MAX_STATUS_MEDIA held attachments (the media read's LIMIT), each with
-// an 18-digit id, the longest type, its four URLs at MEDIA_URL_JSON_BYTES (presentedMediaUrl), every number of its
-// meta (a remote attachment's original with its declared duration, #1896) and focus at the longest a double prints, a description of MAX_MEDIA_DESCRIPTION_LENGTH code points escaped to
-// six bytes each and a blurhash of BLURHASH_BYTES.
 const SIZE_BOUND = {
   width: LONGEST_DOUBLE,
   height: LONGEST_DOUBLE,
@@ -1609,12 +1522,6 @@ const SCHEDULED_JSON_MAX =
   jsonBytes({}) +
   PARAMS_JSON_MAX;
 
-// A scheduled status of `owner` at its caps, as a restored row may hold it: GROWING_PARAMS, and `held` media of
-// `remote` (a remote account's attachment shows remote_url and preview_remote_url), the first held the last by
-// position, each with URLs of MEDIA_URL_LIMIT bytes of backslashes (two JSON bytes each), a description of
-// MAX_MEDIA_DESCRIPTION_LENGTH control characters, a meta (its duration included) and focus of the longest doubles
-// and a 5x5 blurhash; at
-// `scheduledAt`, a time a day ahead by default.
 async function maximalScheduled(
   h: ApiHarness,
   owner: string,
@@ -1652,7 +1559,6 @@ async function maximalScheduled(
       );
     }
   };
-  // Past MAX_STATUS_MEDIA, only a restore from before 0109 holds them, and its upgrade keeps the first four.
   if (held > MAX_STATUS_MEDIA) {
     await beforeCap(h, write);
   } else {
@@ -1664,8 +1570,6 @@ async function maximalScheduled(
 const readCredential = async (user: User) =>
   ({ tokenHash: await sha256Hex(user.token), scope: "read", now: NOW }) as const;
 
-// Runs `operation` and counts what leaves SQLite from the statements over scheduled statuses and their media: the rows
-// and the UTF-8 bytes of their values (eight per number).
 async function scheduledReads<I>(h: ApiHarness, operation: StoreOperation<I, unknown>, input: I) {
   return runInDurableObject(h.store, (_instance, state) => {
     let rows = 0;
@@ -1685,10 +1589,7 @@ async function scheduledReads<I>(h: ApiHarness, operation: StoreOperation<I, unk
 }
 
 describe("a scheduled status at its caps (RES-3)", () => {
-  // docs/threat-model.md "Maxima of presented units", "Scheduled status, derived from its caps".
   it("derives a scheduled status's maximum from its caps, above a witness at them", async () => {
-    // Every JSON number of at most 5 characters prints in at most 22/5 of its length with a separator, 1e20 at it; a
-    // longer one prints in at most 25 (LONGEST_DOUBLE), under 22/5 of 7.
     const characters = "0123456789-.eE+";
     const number = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
     let tokens = [""];
@@ -1711,8 +1612,6 @@ describe("a scheduled status at its caps (RES-3)", () => {
     const id = await maximalScheduled(h, alice.id, await remoteAccount(h.store, "far"), 0);
     const { output, rows } = await scheduledReads(h, getScheduled, { credential: await readCredential(alice), id });
     const shown = (output as { status: string; value: ScheduledStatus }).value;
-    // The bound has the presenter's keys, and the witness's columns are at the bound's, its URLs within their scheme,
-    // host and path ("https://m.example/0/?", 21 bytes).
     const [media] = shown.media_attachments;
     expect(Object.keys(media ?? {})).toEqual(Object.keys(MEDIA_BOUND));
     expect(Object.keys(media?.meta ?? {})).toEqual(Object.keys(MEDIA_BOUND.meta));
@@ -1731,8 +1630,6 @@ describe("a scheduled status at its caps (RES-3)", () => {
       ]),
     );
     expect(utf8Length(GROWING_PARAMS)).toBeLessThanOrEqual(MAX_PARAMS_BYTES);
-    // Within the bound but for the 7 stored bytes that are no number (the object, its key, the array and one spare
-    // byte), which the bound counts at 22/5 too: 24 bytes.
     expect(PARAMS_JSON_MAX - jsonBytes(shown.params)).toBe(24);
     expect({ params: jsonBytes(shown.params), witness: jsonBytes(shown), rows, derived: SCHEDULED_JSON_MAX }).toEqual({
       params: 576_692,
@@ -1743,10 +1640,6 @@ describe("a scheduled status at its caps (RES-3)", () => {
     expect(SCHEDULED_JSON_MAX).toBeLessThanOrEqual(0.85 * ANSWER_BYTES);
   });
 
-  // An imported scheduled_at that is no time passes the CHECK of 0011_scheduled_statuses: strftime cannot read it (the
-  // CHECK is then NULL), and length() stops at its NUL, so it may hold any bytes. It is judged by its bytes in SQL and
-  // shown as null, so the scheduled status stays within the derived maximum, listed or shown; an update must then send
-  // a time, as one whose time is unreadable.
   it("shows no time for an imported scheduled_at that is no time, within the derived maximum", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1768,7 +1661,6 @@ describe("a scheduled status at its caps (RES-3)", () => {
     const shown = (one.output as { status: string; value: ScheduledStatus }).value;
     expect(shown.scheduled_at).toBeNull();
     expect(jsonBytes(shown)).toBeLessThanOrEqual(SCHEDULED_JSON_MAX);
-    // None of its bytes leaves SQLite: the row reads as one at a time does, its 24 bytes a NULL (counted 8).
     const other = await scheduledReads(h, getScheduled, { credential, id: timed });
     expect(one.bytes).toBe(other.bytes - 24 + 8);
     const listed = await h.request("/api/v1/scheduled_statuses", bearer(alice.token));
@@ -1789,8 +1681,6 @@ describe("a scheduled status at its caps (RES-3)", () => {
     expect([moved.status, (await moved.json<Scheduled>()).scheduled_at]).toEqual([200, at(NOW + 2 * HOUR)]);
   }, 120_000);
 
-  // A restored row that held more keeps its first MAX_STATUS_MEDIA by (position, id) through the upgrade of
-  // 0109_scheduled_media_cap, and the media read takes them through media_attachments_scheduled: it reads no more.
   it("shows the first 4 held media by position, reading as many entries however many it held", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1802,7 +1692,6 @@ describe("a scheduled status at its caps (RES-3)", () => {
       const id = await maximalScheduled(h, alice.id, remote, n, held);
       const { output, statements } = await measuredStatements(h, getScheduled, { credential, id });
       const shown = (output as { status: string; value: ScheduledStatus }).value;
-      // Inserted with positions held - 1 down to 0: the last inserted come first.
       expect(shown.media_attachments.map((m) => m.id)).toEqual(
         Array.from({ length: MAX_STATUS_MEDIA }, (_, i) =>
           String(760000000000000000n + BigInt(n * 100 + held - 1 - i)),
@@ -1847,16 +1736,13 @@ describe("the scheduled statuses list within ANSWER_BYTES (RES-3)", () => {
     const older = await walk(h, alice, `/api/v1/scheduled_statuses?limit=${SCHEDULED_PAGE.max}`, "next");
     expect(older.flat()).toEqual(newest);
     expect(older.length).toBeGreaterThan(1);
-    // Each cut page links next from its last scheduled status (the walk follows those links).
     const response = await h.request(`/api/v1/scheduled_statuses?limit=${SCHEDULED_PAGE.max}`, bearer(alice.token));
     const first = (await response.json<Scheduled[]>()).map((s) => s.id);
     expect(first).toEqual(older[0]);
     expect(response.headers.get("link")).toContain(`max_id=${first.at(-1)}>; rel="next"`);
-    // min_id pages from the oldest: each cut page links prev from its newest, and the walk reaches every one once.
     const newer = await walk(h, alice, `/api/v1/scheduled_statuses?limit=${SCHEDULED_PAGE.max}&min_id=0`, "prev");
     expect(newer.length).toBeGreaterThan(1);
     expect(newer.toReversed().flat()).toEqual(newest);
-    // A page of small scheduled statuses is not cut.
     for (let i = 0; i < SCHEDULED_PAGE.max; i++) {
       await sql(
         h.store,
@@ -1872,7 +1758,6 @@ describe("the scheduled statuses list within ANSWER_BYTES (RES-3)", () => {
     );
   }, 120_000);
 
-  // The page reads ids only; past the budget it reads and presents the one scheduled status left out.
   it("reads one scheduled status past the budget", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1959,7 +1844,6 @@ describe("video and audio in a scheduled post (#1828 P10, decision C9)", () => {
     expect(
       await sql(w.store, "SELECT count(*) AS n FROM media_attachments WHERE scheduled_status_id IS NOT NULL"),
     ).toEqual([{ n: 0 }]);
-    // A completed video alone is scheduled, and shown with its facts.
     expect(await postAs(w, { status: "x", media_ids: [video.id], scheduled_at: AT })).toMatchObject({
       status: 200,
       body: { media_attachments: [{ id: video.id, type: "video", meta: { original: { frame_rate: "30/1" } } }] },
@@ -1972,7 +1856,6 @@ describe("video and audio in a scheduled post (#1828 P10, decision C9)", () => {
     const image = await imageUpload(w);
     const scheduled = await postAs(w, { status: "held", media_ids: [image], scheduled_at: AT });
     const id = (scheduled.body as { id: string }).id;
-    // Only a restore can leave a held upload unfinished: here, an upload still processing held in the image's place.
     const pending = await queued(w);
     await sql(w.store, "UPDATE media_attachments SET scheduled_status_id = NULL WHERE id = ?", image);
     await sql(w.store, "UPDATE media_attachments SET scheduled_status_id = ? WHERE id = ?", id, pending.id);
@@ -1998,7 +1881,6 @@ describe("video and audio in a scheduled post (#1828 P10, decision C9)", () => {
     const media = [await imageUpload(w), await imageUpload(w)];
     const scheduled = await postAs(w, { status: "held", media_ids: media, scheduled_at: AT });
     expect(scheduled.status).toBe(200);
-    // Held before the rule, as a converted scheduled status: one of its media is a video.
     await convertToVideo(w, media[0]!);
     await publishAt(w, T0 + 11 * MINUTE);
     expect(await sql(w.store, "SELECT id FROM scheduled_statuses")).toEqual([]);

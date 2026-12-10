@@ -15,17 +15,12 @@ import { getJson, post } from "./status-helpers";
 import { csrfOf, ORIGIN, signIn } from "./web-helpers";
 import { decodeFixture, twoFrameWebp } from "./webp-fixtures";
 
-// Account#avatar_static and #header_static (Mastodon v4.5.11 REST::AccountSerializer, account_serializer.rb:79-81,
-// 87-89): for an upload whose served file is animated, its still preview (domain/media.ts profileAssignSql, migration
-// 0061_account_static_images); otherwise the image. Shown only with the image (both defaults when it is not), each
-// within its presenter's URL bound as JSON writes it (RES-2).
+// Account#avatar_static and #header_static (Mastodon v4.5.11 account_serializer.rb:79-81, 87-89); RES-2.
 
 const DEFAULT_AVATAR = `${ORIGIN}/assets/avatar.jpg`;
 const DEFAULT_HEADER = `${ORIGIN}/assets/header.jpg`;
 const utf8 = (value: string) => new TextEncoder().encode(value).length;
 
-// Alice and a remote follower over a codec whose WebP served files are animated in their role's shape
-// (shapedFramesCodec).
 async function setup() {
   const codec = shapedFramesCodec();
   const h = await aliceWithFollower({ images: () => codec });
@@ -68,7 +63,7 @@ async function stored(h: H) {
   return row!;
 }
 
-// Stores alice's images and statics as given, `CAST(? AS TEXT)` for an ArrayBuffer (raw bytes).
+// An ArrayBuffer is stored as TEXT of its raw bytes.
 async function setImages(h: H, id: string, columns: Record<string, string | ArrayBuffer | null>) {
   const names = Object.keys(columns);
   await sql(
@@ -110,7 +105,6 @@ describe("avatar_static and header_static of uploads", () => {
     expect(
       await sql(h.store, "SELECT json_extract(meta, '$.animated') AS animated FROM media_attachments ORDER BY id"),
     ).toEqual([{ animated: 1 }, { animated: 1 }]);
-    // The same wherever the account is shown: verify_credentials, a status's account, the push icon's source.
     const verified = (await getJson<Account>(h, "/api/v1/accounts/verify_credentials", h.users.alice.token)).body;
     const status = await post(h, h.users.alice, { status: "hello" });
     const read = (await getJson<{ account: Account }>(h, `/api/v1/statuses/${status.id}`, h.users.alice.token)).body;
@@ -201,8 +195,6 @@ describe("profileAssignSql", () => {
   const UPLOAD = "900000000000000001";
   const IMAGE = "https://kopje.test/media/AAAA/full.webp";
 
-  // Assigns an upload of `preview` and `meta` as alice's avatar; her stored static. An ArrayBuffer is stored as TEXT
-  // of its raw bytes, or with `storage` 'blob' as a BLOB.
   async function assigned(
     h: H,
     preview: SqlStorageValue,
@@ -246,7 +238,6 @@ describe("profileAssignSql", () => {
     expect(malformed.avatar_url).toBe(IMAGE);
     expect(malformed.still).not.toBeNull();
     expect(new Uint8Array(malformed.still!)).toEqual(new Uint8Array(malformed.preview!));
-    // Past the bound, with a NUL, NULL, a BLOB, or a still upload: no static, the image set.
     for (const [name, preview, meta] of [
       ["513 bytes", `https://x/${"a".repeat(STATIC_URL_LIMIT - 9)}`],
       ["a NUL", "https://x/a\u0000b"],
@@ -280,7 +271,6 @@ describe("profileAssignSql", () => {
     check(await plan());
     const { before, after } = await staleStatistics(h, {
       capture: plan,
-      // The account's uploads grow past what the statistics saw: 10,000 more rows of one account.
       grow: () =>
         sql(
           h.store,
@@ -296,9 +286,8 @@ describe("profileAssignSql", () => {
 });
 
 describe("presented statics within their bounds (RES-2)", () => {
-  // The stored witnesses: 512 bytes that the trigger takes (11 + 192 malformed bytes + 309 backslashes), which
-  // serialize within PROFILE_URL_LIMIT (each 0xFF becomes %EF%BF%BD) but whose JSON doubles the backslashes past it;
-  // and an image of 2,048 stored bytes, within its stored bound, whose JSON is past it.
+  // The witnesses: 512 stored bytes whose URL fits PROFILE_URL_LIMIT but whose JSON doubles backslashes past it, and
+  // an image of 2,048 stored bytes within its stored bound whose JSON is past it.
   const STATIC_WITNESS = ESCAPED_STATIC_WITNESS;
   const IMAGE_WITNESS = `https://x/?${"\\".repeat(2037)}`;
   const VALID_STATIC = "https://kopje.test/media/AAAA/small.webp";
@@ -313,7 +302,6 @@ describe("presented statics within their bounds (RES-2)", () => {
     expect(new URL(IMAGE_WITNESS).href).toBe(IMAGE_WITNESS);
   });
 
-  // Alice (full and partial) and a remote account moved to her (nested), each image as `columns` stores it.
   async function shown(columns: Record<string, string | ArrayBuffer | null>) {
     const h = await setup();
     await setImages(h, h.users.alice.id, columns);

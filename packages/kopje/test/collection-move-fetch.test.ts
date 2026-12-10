@@ -28,11 +28,7 @@ import { actorDefaults, confirmedAs, LOCAL, MASTODON, mastodonActor, type TestAc
 import { accountId, AS, DAVE, DAVE_URI, mastodonNote, OTHER, type Setup, setup } from "./inbox-status-helpers";
 import { DEST, moveActivity, moveState, pendingBob, syncUntilDone, updated } from "./move-helpers";
 
-// The move part of a remote account's collection sync (domain/remote-collections.ts PART_MOVED,
-// federation/collections.ts readMoved): a stored document's movedTo naming an account Kopje does not hold is fetched one
-// hop, as the instance actor, without a redirect, and becomes the account's move once its handle is confirmed and its
-// own document names no move (Mastodon's ProcessAccountService#moved_account, FetchRemoteAccountService with
-// break_on_redirect).
+// Mastodon's ProcessAccountService#moved_account and FetchRemoteAccountService with break_on_redirect.
 
 const INSTANCE_KEY = `${LOCAL}/actor#main-key`;
 
@@ -44,7 +40,6 @@ function follow(actor: TestActor, n: number) {
   return { "@context": AS, id: `${actor.uri}#follows/${n}`, type: "Follow", actor: actor.uri, object: DAVE_URI };
 }
 
-// The destination as the Worker hands it over: its document with its claim confirmed.
 function destination(uri = DEST): RemoteActorInput {
   return {
     ...actorDefaults(),
@@ -64,7 +59,6 @@ async function claim(t: Setup, now = NOW): Promise<CollectionSync> {
   return sync;
 }
 
-// The read's end of `sync` with `parts` (the four collection parts the Worker reports, by default) read and `move` as the move part's outcome.
 function complete(
   t: Setup,
   sync: CollectionSync,
@@ -100,7 +94,7 @@ describe("the move part", () => {
     expect(await moveState(t, bob.uri)).toEqual({ moved: DEST, pending: 0, revision });
     const shown = await t.api<{ moved?: { url: string } }>(`/api/v1/accounts/${bobId}`, null);
     expect(shown.body.moved).toMatchObject({ acct: "dest@other.example" });
-    // DATA-7: the destination as the instance actor, its WebFinger unsigned; bob's collections by alice, his follower.
+    // DATA-7.
     const signed = (url: string) => t.web.keyIds.slice(from).filter((_, i) => t.web.fetched[from + i] === url);
     expect(signed(DEST)).toEqual([INSTANCE_KEY]);
     const webfinger = t.web.fetched.slice(from).findIndex((url) => url.includes("webfinger?resource=acct%3Adest"));
@@ -108,10 +102,7 @@ describe("the move part", () => {
     expect(signed(`${bob.uri}/collections/featured`)).toEqual([`${LOCAL}/ap/users/alice#main-key`]);
   });
 
-  // The read that stores the destination asks for its sync, due at once, in the transaction it commits; the round's
-  // next claim then throws an ordinary error. The family keeps that answer at its error boundary (queue.ts
-  // FamilyProgress.pending), so the jobs round asks for the round that runs the destination's sync. Fails if it waits
-  // for cron.
+  // queue.ts FamilyProgress.pending keeps the due sync at the family's error boundary.
   it("keeps the destination's due sync when the round's next claim throws", async () => {
     const t = await setup();
     const { bob } = await pendingBob(t);
@@ -156,8 +147,7 @@ describe("the move part", () => {
     expect(t.queue.pending.map((m) => m.body)).toEqual([{ kind: "inbound-jobs" }]);
   });
 
-  // fetch_remote_actor_service.rb:33: a destination that has moved too is not stored, and its own destination is not
-  // fetched. A blank movedTo is no move (present?), the control.
+  // Mastodon's fetch_remote_actor_service.rb:33. A blank movedTo is no move (present?).
   it.each([
     ["5", 5, false],
     ['"x"', "x", false],
@@ -182,8 +172,6 @@ describe("the move part", () => {
     t.web.fail(DEST, 503);
     const from = t.web.fetched.length;
     await syncUntilDone(t);
-    // The other parts read through in the first claim, which progressed; MAX_SYNC_ATTEMPTS claims without progress
-    // follow.
     expect(fetchesOf(t, DEST, from)).toBe(1 + MAX_SYNC_ATTEMPTS);
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: null, pending: 0 });
     expect(await sql(t.store, "SELECT 1 FROM collection_syncs")).toEqual([]);
@@ -210,8 +198,6 @@ describe("the move part", () => {
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: null, pending: 0 });
   });
 
-  // The part's bit is the Store's: a round that claims it read the part, with the destination still failing, leaves
-  // the move pending and the request unread.
   it("keeps the move pending whatever parts the round claims to have read", async () => {
     const t = await setup();
     const { bob } = await pendingBob(t);
@@ -235,7 +221,7 @@ describe("the move part", () => {
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: DEST, pending: 0 });
   });
 
-  // A collection of `items` that needs a whole round's budget: it and its first page each behind three redirects.
+  // The collection and its first page each behind three redirects.
   function wholeRound(t: Setup, url: string, items: unknown[]): void {
     const behind = (at: string, body: Record<string, unknown>) => {
       const hop = (n: number) => (n === 0 ? at : `${at}${at.includes("?") ? "&" : "?"}hop=${n}`);
@@ -254,7 +240,7 @@ describe("the move part", () => {
     });
   }
 
-  // Bob's every part answering 503 (a featuredCollections collection included, so the first claim makes no progress).
+  // A featuredCollections collection included, so the first claim makes no progress.
   async function failingBob(t: Setup) {
     const collections = `${MASTODON}/users/bob/collections/collections`;
     const pending = await pendingBob(t, { extra: { featuredCollections: collections } });
@@ -266,9 +252,6 @@ describe("the move part", () => {
     return pending;
   }
 
-  // The move part opens the generation with a claim of its own: the MAX_SYNC_ATTEMPTS claims after it rotate over the
-  // other parts as a read without a move does (featured, network, featuredTags), with the move last, and the read is
-  // given up after them.
   it("opens the generation with one more claim, after which the other parts rotate as without a move", async () => {
     const t = await setup();
     const { bob } = await failingBob(t);
@@ -293,10 +276,6 @@ describe("the move part", () => {
     expect(await sql(t.store, "SELECT 1 FROM collection_syncs")).toEqual([]);
   });
 
-  // A featured collection that needs a whole round's budget (its collection and first page each behind three
-  // redirects) keeps the full-budget first turn a read without a move gives it, through the real loaders: in the
-  // opening claim the move's destination answers 503 first, and the featured collection then has the claim after it
-  // whole.
   it("keeps a full-budget first turn for a featured collection that needs a whole round", async () => {
     const t = await setup();
     const { bob, bobId } = await failingBob(t);
@@ -308,10 +287,6 @@ describe("the move part", () => {
     expect(pinned.body.map((status) => status.uri)).toEqual([note.id]);
   });
 
-  // The bit cleared mid-read, by the claim's reconciliation of a destination stored since or by a verified Move, counts
-  // off the claim the move opened, so the claims left are exactly a read's without a move: a part that needs a whole
-  // round keeps its full-budget first turn, the featured collection's right after the opening claim and the
-  // featuredTags collection's, the last, after MAX_SYNC_ATTEMPTS claims.
   it.each([
     ["after the opening claim, by the claim's reconciliation", 1, "reconcile"],
     ["after the opening claim, by a verified Move", 1, "move"],
@@ -361,7 +336,6 @@ describe("the move part", () => {
     }
   });
 
-  // A streak the move did not open (a part read through, or the document part's) counts nothing off.
   it.each([
     ["a part is read through", "parts_read = 1"],
     ["the claims are the document part's", "refresh = 1"],
@@ -379,8 +353,7 @@ describe("the move part", () => {
     ]);
   });
 
-  // An edited dump's fractional count (collection_syncs' CHECK takes 0.5) is not lowered, so neither writer that clears
-  // the bit fails.
+  // collection_syncs' CHECK takes 0.5 in an edited dump.
   it.each([["the claim's reconciliation"], ["a verified Move"]])(
     "clears the bit through %s beside a fractional count of attempts",
     async (clear) => {
@@ -401,8 +374,7 @@ describe("the move part", () => {
     },
   );
 
-  // Mastodon takes the destination only when the document's literal id is the URL it fetched (json_ld_helper.rb
-  // fetch_resource: json['id'] == uri), so one naming the same URL in another spelling is refused.
+  // Mastodon's json_ld_helper.rb fetch_resource: json['id'] == uri.
   it("refuses a destination whose document spells its id otherwise than the URL fetched", async () => {
     const t = await setup();
     const { bob, dest } = await pendingBob(t);
@@ -425,7 +397,7 @@ describe("the move part", () => {
     expect(await accountId(t.store, DEST)).toBeUndefined();
   });
 
-  // NET-4: the sync's loaders never read the signed-document cache, the instance actor's included.
+  // NET-4.
   it("fetches the destination fresh, past a document cached for the instance actor", async () => {
     const t = await setup();
     const { bob } = await pendingBob(t);
@@ -448,7 +420,7 @@ describe("the move part", () => {
     ]);
   });
 
-  // P6, ID-4: a resolution moves no follower and carries no block or mute; a verified Move does (the control).
+  // ID-4.
   it("creates no follow, block or mute of the destination", async () => {
     const t = await setup();
     const { bob, bobId, dest } = await pendingBob(t);
@@ -498,8 +470,6 @@ describe("the move part and the destination's host blocked", () => {
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: null, pending: 0 });
   });
 
-  // The Store's own check, in the transaction that would store it: a block committed after the last request the round
-  // made (its WebFinger confirmation included).
   it("stores nothing when the block commits after the round's last request", async () => {
     const t = await setup();
     const { bob } = await pendingBob(t);
@@ -510,8 +480,6 @@ describe("the move part and the destination's host blocked", () => {
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: null, pending: 0 });
   });
 
-  // A destination stored by another path and then blocked is the source's move, as a store of the source would resolve
-  // it: presented redacted.
   it("takes a destination stored during the fetch and then blocked", async () => {
     const t = await setup();
     const { bob, dest } = await pendingBob(t);
@@ -538,9 +506,6 @@ describe("the move part and a destination stored by another path", () => {
     expect(fetchesOf(t, DEST, from)).toBe(0);
   });
 
-  // The read out of attempts (the streak the move opened, all its claims charged) is given up (the sync dropped, or
-  // given way to the pins it left), but a destination stored since the last attempt still becomes the move, with no
-  // further fetch.
   it.each([
     ["drops the sync", false],
     ["gives the read up to the pins it left", true],
@@ -575,8 +540,6 @@ describe("the move part and a destination stored by another path", () => {
     expect(fetchesOf(t, DEST, from)).toBe(0);
   });
 
-  // D3: the move is reconciled by a read; a claim of the document part (a refresh of the source's invalidated handle)
-  // leaves it to the read after it.
   it("leaves a destination stored before it to the read after a claim of the document part", async () => {
     const t = await setup();
     const { bob, bobId, dest } = await pendingBob(t);
@@ -609,7 +572,6 @@ describe("the move part and a destination stored by another path", () => {
 });
 
 describe("the move part's fences", () => {
-  // P4: what commits between the claim and the read's end leaves the outcome unused.
   it.each([
     ["the source's document stored naming another", (bob: TestActor) => ({ ...bob.document, movedTo: `${OTHER}/c` })],
     ["the source's document stored naming the same", (bob: TestActor) => ({ ...bob.document, movedTo: DEST })],
@@ -637,7 +599,6 @@ describe("the move part's fences", () => {
     await complete(t, sync, { kind: "moved", document: destination() });
     expect(await accountId(t.store, DEST)).toBeUndefined();
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: d.uri, pending: 0 });
-    // D deletes itself: the purge clears bob's move, and nothing pending is left to resolve the older declaration.
     expect(
       await t.post(d, { "@context": AS, id: `${d.uri}#delete`, type: "Delete", actor: d.uri, object: d.uri }),
     ).toBe(202);
@@ -660,8 +621,6 @@ describe("the move part's fences", () => {
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: null, pending: 0 });
   });
 
-  // A request that does not store the source's document (an inbound collection-item removal, the sweep, a handle
-  // invalidation: each calls requestCollectionSync) leaves the bit and the revision, so the fetch is still used.
   it.each([
     ["a plain request", false],
     ["a refresh request", true],
@@ -690,8 +649,7 @@ describe("the move part's fences", () => {
     expect(await moveState(t, bob.uri)).toMatchObject({ moved: DEST, pending: 0 });
   });
 
-  // A restored lease of the last attempt (dump-format.md): pending until the claim after it gives the read up. The
-  // streak the pending move opens has one claim more than MAX_SYNC_ATTEMPTS (moveOpened).
+  // dump-format.md: a restored lease.
   it("keeps a pending move under the last attempt's lease until the next claim gives the read up", async () => {
     const t = await setup();
     const { bob } = await pendingBob(t);
@@ -708,9 +666,6 @@ describe("the move part's fences", () => {
   });
 });
 
-// The destination confirms the handle the source holds (one domain, one username, as after a change of server
-// software): the source is invalidated and asked a refresh, inside the read's end. The read's record comes first, so
-// the claimed generation is read through and the new one starts with fresh parts.
 describe("the move part and the source's handle", () => {
   it("reads the claimed generation through and leaves the refresh's generation unread", async () => {
     const t = await setup();

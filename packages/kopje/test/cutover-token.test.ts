@@ -3,8 +3,8 @@ import { describe, expect, inject, it } from "vitest";
 import { BUILD, migratedStore } from "./helpers";
 import { ADMIN_AUD, ADMIN_EMAIL, importChunks, splitDump, TEAM_DOMAIN } from "./ops-helpers";
 
-// The cutover's IMPORT_TOKEN (docs/cutover-runbook.md, step 6), on the converted legacy dump of the global setup:
-// it begins one import into the empty Store and nothing after it (AUTH-5). The runbook also deletes the secret.
+// The cutover's IMPORT_TOKEN (docs/cutover-runbook.md, step 6) begins one import into the empty Store and nothing after
+// it (AUTH-5).
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -23,8 +23,6 @@ describe("IMPORT_TOKEN in the cutover (AUTH-5)", () => {
 
     const begun = await store.importBegin(BUILD, TOKEN, header);
     if (!begun.ok || begun.session === undefined) throw new Error("no session");
-    // While it runs, the token begins nothing else (bootstrap needs an empty Store with no import) and cannot change
-    // the configuration.
     expect(await store.importBegin(BUILD, TOKEN, header)).toMatchObject({ ok: false, code: "not-bootstrap" });
     expect(await store.setConfig(BUILD, TOKEN, { domain: "other.example" })).toMatchObject({
       ok: false,
@@ -38,10 +36,8 @@ describe("IMPORT_TOKEN in the cutover (AUTH-5)", () => {
     expect(await store.importFinish(BUILD, session, begun.progress.id, trailer)).toMatchObject({ ok: true });
     expect(await store.importVerify(BUILD, session, begun.progress.id)).toMatchObject({ report: { ok: true } });
 
-    // The Store holds the instance now, which ends bootstrap for an import: the token begins no second one.
     expect(await store.importBegin(BUILD, TOKEN, header)).toMatchObject({ ok: false, code: "not-bootstrap" });
 
-    // Setting the Access values ends bootstrap; from then on the token configures and begins nothing.
     const access = { access_team_domain: TEAM_DOMAIN, access_admin_aud: ADMIN_AUD, admin_email: ADMIN_EMAIL };
     expect(await store.setConfig(BUILD, TOKEN, access)).toMatchObject({ ok: true });
     expect(await store.setConfig(BUILD, TOKEN, { domain: "other.example" })).toMatchObject({

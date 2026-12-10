@@ -34,10 +34,7 @@ function scanOrFailure(page: string): Promise<PageScan | ScanFailure> {
 
 type Node = DefaultTreeAdapterMap["node"];
 
-// The oracle: the rel=me hrefs a spec parser with scripting off (as Mastodon's Nokogiri HTML5 parse) finds, in
-// document order, template contents included; HTML namespace only; the token "me" among all tokens, ASCII
-// case-insensitively, as Mastodon's NokogiriHandler.link_rel_include downcases the token list and the token; null for
-// a missing href, as the scan keeps it.
+// The oracle: the rel=me hrefs a spec HTML parser with scripting off finds, as Mastodon's Nokogiri HTML5 parse does.
 function parse5RelMe(page: string): (string | null)[] {
   const found: (string | null)[] = [];
   const walk = (node: Node) => {
@@ -95,7 +92,6 @@ describe("scanHtml collection", () => {
     const result = await scan(page);
     expect(result.relMe).toEqual(["h1", "h2", "h4", "h7", "h8", "h9", "h6"]);
     expect(result.relMe).toEqual(parse5RelMe(page));
-    // links[].rel is lowercased, for card extraction.
     expect(result.links.map((link) => link.rel)).toEqual([["me"], ["me"]]);
   });
 
@@ -116,10 +112,8 @@ describe("scanHtml collection", () => {
     expect(result.relMe).toEqual(["before"]);
     expect(result.relMeAfterLongRel).toBe(true);
     expect(result.dropped.relMe).toBe(2);
-    // A link's oversized rel likewise, its links[] entry kept with no tokens.
     const linked = await scan(`<link rel="${long}" href=l><a rel=me href=after>`);
     expect(linked).toMatchObject({ relMe: [], relMeAfterLongRel: true, links: [{ rel: [], href: "l" }] });
-    // At exactly REL_CHARS decoded units the rel is tokenized whole.
     const atCap = `${"x".repeat(REL_CHARS - 3)} me`;
     expect((await scan(`<a rel="${atCap}" href=h>`)).relMe).toEqual(["h"]);
   });
@@ -222,7 +216,6 @@ describe("scanHtml references and normalization", () => {
 });
 
 describe("scanHtml against a scripting-off parser", () => {
-  // Markup where a naive reading would find an anchor that the spec parser does not, and some where it does.
   it.each([
     ["script double escape", "<script><!--<script></script><a rel=me href=x></script>"],
     ["DOCTYPE quoted public id", '<!DOCTYPE html PUBLIC "<a rel=me href=x>">'],
@@ -311,7 +304,6 @@ describe("scanHtml against a scripting-off parser", () => {
     ["an element left open", "<body><noscript><div></noscript>"],
     ["end tags", "<noscript></p></br></div></a></noscript>"],
     ["text at the cap", `<noscript>${"x".repeat(NOSCRIPT_CHARS)}</noscript>`],
-    // The cap counts UTF-16 code units: an astral character is two.
     ["astral text at the cap", `<noscript>${"😀".repeat(NOSCRIPT_CHARS / 2)}</noscript>`],
   ])("collects rel=me again after a noscript holding %s", async (_label, region) => {
     const page = `<a rel=me href=before></a>${region}<a rel=me href=x>`;
@@ -387,8 +379,6 @@ describe("scanHtml against a scripting-off parser", () => {
       "B",
       "A",
     ]);
-    // A template that another element's end tag ends in the stream stays open in the tree, B inside it, where a
-    // template's insertion modes may later drop or move it: refused.
     const page = "<div><template></div><a rel=me href=B>";
     expect(parse5RelMe(page)).toEqual(["B"]);
     expect(await scan(page)).toMatchObject({ relMe: [], relMeInTemplate: true, resumed: { template: 0 } });
@@ -402,7 +392,6 @@ describe("scanHtml against a scripting-off parser", () => {
     ["<template><col><style></template><textarea></style></template><a rel=me href=x>", []],
     ["<template><col><style></template><a rel=me href=A></style></template><a rel=me href=B>", ["A", "B"]],
   ])("refuses rel=me after a raw-text element after a table-structure tag in a template: %s", async (page, oracle) => {
-    // The template's column-group mode ignores the <style>, which lol-html reads as raw text up to </style>.
     expect(parse5RelMe(page)).toEqual(oracle);
     expect(await scan(page)).toMatchObject({ relMe: [], relMeInTemplate: true });
   });
@@ -440,7 +429,6 @@ describe("scanHtml against a scripting-off parser", () => {
     if (result.relMe.length > 0 && !result.relMeOrderAfterTable) {
       expect(result.relMe[0]).toBe(oracle[0]);
     }
-    // The refusal ran wherever a candidate was reported (inside <svg><g> none is: every anchor there is SVG).
     if (result.dropped.relMe > 0 || oracle.length > 0) {
       expect(result.relMeInTemplate || result.relMeAfterForeign).toBe(true);
     }
@@ -456,7 +444,6 @@ describe("scanHtml against a scripting-off parser", () => {
       expect(result.relMe, page).toEqual([]);
       expect(result.relMeInTemplate, page).toBe(true);
     }
-    // Outside a template, the tag does not latch.
     expect((await scan(`<${tag}></${tag}><a rel=me href=x>`)).relMeInTemplate).toBe(false);
   });
 
@@ -472,7 +459,6 @@ describe("scanHtml against a scripting-off parser", () => {
       "<template><div>x</div></template><a rel=me href=x>",
       "<svg><path/></svg><template><template></template></template><a rel=me href=x>",
       "<TEMPLATE><div><span>t</span></div></TEMPLATE><a rel=me href=x>",
-      // Raw text in a template outside the table-structure modes is read alike.
       "<template><style>a{}</style><script>b</script><title>t</title><textarea>u</textarea></template><a rel=me href=x>",
     ]) {
       expect(parse5RelMe(page)).toEqual(["x"]);
@@ -482,10 +468,8 @@ describe("scanHtml against a scripting-off parser", () => {
 
   it("notes a rel=me collected after a table, whose order the scan does not model", async () => {
     const page = "<svg><path/></svg><table><tr><td><a rel=me href=A></td></tr><a rel=me href=B></table>";
-    // Foster parenting moves B before the table in the tree's document order.
     expect(parse5RelMe(page)).toEqual(["B", "A"]);
     expect(await scan(page)).toMatchObject({ relMe: ["A", "B"], relMeOrderAfterTable: true });
-    // A rel=me before the table only keeps its order.
     expect(await scan("<a rel=me href=A></a><table></table>")).toMatchObject({
       relMe: ["A"],
       relMeOrderAfterTable: false,
@@ -512,7 +496,6 @@ describe("scanHtml against a scripting-off parser", () => {
       const result = await scan(page);
       expect(result).toMatchObject({ relMe: [], relMeWithFrameset: true, outputUnits: 0 });
     }
-    // Read from the bytes, so a frameset in a comment or in SVG refuses too: that only misses.
     expect((await scan("<!-- <frameset> --><a rel=me href=x>")).relMe).toEqual([]);
     expect((await scan("<a rel=me href=x></a><frame>")).relMe).toEqual(["x"]);
   });
@@ -524,7 +507,6 @@ describe("scanHtml against a scripting-off parser", () => {
       "<svg><defs><linearGradient><stop/></linearGradient><radialGradient></radialGradient><clipPath><use/></clipPath>" +
         "<mask></mask><symbol></symbol></defs>text</svg><a rel=me href=x>",
       "<svg><path></svg><a rel=me href=x>",
-      // An SVG title or desc holding text (and comments) only, closed by its own end tag.
       '<svg><title>GitHub</title><path d="M0 0"/></svg><a rel=me href=x>',
       "<svg><desc>d<!-- c --></desc><path/></svg><a rel=me href=x>",
       "<svg><g><title>a &amp; b</title></g><desc></desc></svg><a rel=me href=x>",
@@ -532,7 +514,6 @@ describe("scanHtml against a scripting-off parser", () => {
       expect(parse5RelMe(page)).toEqual(["x"]);
       expect(await scan(page)).toMatchObject({ relMe: ["x"], relMeAfterForeign: false, resumed: { svg: 1 } });
     }
-    // Every region before the anchor, in order, and a rel=me before them kept first.
     const page = `<a rel=me href=first></a>${"<svg><path/></svg>".repeat(49)}<a rel="nofollow me" href=x>`;
     expect(await scan(page)).toMatchObject({ relMe: ["first", "x"], resumed: { svg: 49 } });
   });
@@ -574,7 +555,6 @@ describe("scanHtml against a scripting-off parser", () => {
     ]) {
       expect(await scan(page)).toMatchObject({ relMe: [], relMeAfterForeign: true });
     }
-    // Latched for good: a plain svg after a refused one does not resume.
     expect(await scan("<svg/><svg><path/></svg><a rel=me href=x>")).toMatchObject({
       relMe: [],
       relMeAfterForeign: true,
@@ -592,8 +572,6 @@ describe("scanHtml against a scripting-off parser", () => {
   });
 
   it("collects no rel=me hidden in a CDATA section Nokogiri reads in an SVG title", async () => {
-    // Nokogiri's HTML5 parser reads the CDATA section up to "]]>" and finds no rel=me; lol-html and parse5 end it at
-    // the first ">", so the differential run cannot see this.
     const page = "<svg><title><![CDATA[></title></svg><a rel=me href=x>]]>";
     expect(await scan(page)).toMatchObject({ relMe: [], relMeAfterForeign: true, resumed: { svg: 0 } });
   });
@@ -604,7 +582,6 @@ describe("scanHtml against a scripting-off parser", () => {
     expect(await scan(page)).toMatchObject({ relMe: [], relMeAfterForeign: true, dropped: { relMe: 2 } });
   });
 
-  // A token soup of the constructs above; Kopje may miss a rel=me the oracle finds, never find one it does not.
   const FRAGMENTS = [
     "<a rel=me href=ID>",
     '<A REL="me nofollow" HREF=ID>',
@@ -711,8 +688,6 @@ describe("scanHtml against a scripting-off parser", () => {
       runs(5000),
     );
   });
-  // The structured run: a soup, one to three regions with hostile fragments injected, a rel=me and a soup. A uniform
-  // soup almost never builds a region that ends and then a rel=me, so the run counts the regions that resumed.
   const SVG_ELEMENTS = [
     "g",
     "path",
@@ -815,8 +790,6 @@ describe("scanHtml against a scripting-off parser", () => {
     "<body>",
     "</template>",
   ];
-  // Template contents follow their own insertion modes: a <col> or <colgroup> context drops an <a> or <link>, a <tr>
-  // or <tbody> one moves it.
   const TEMPLATE_BODY = [
     "<div>x</div>",
     "<p>",
@@ -886,7 +859,6 @@ describe("scanHtml against a scripting-off parser", () => {
     .tuple(
       fc.constantFrom("<template>", "<TEMPLATE>", "<head><template>", "<svg><path/></svg><template>"),
       body(TEMPLATE_BODY, TEMPLATE_BREAKERS),
-      // Closed, closed upper-case, nested and closed twice, by another element's end tag, or never.
       fc.constantFrom("</template>", "</TEMPLATE>", "<template></template></template>", "</div>", ""),
     )
     .map((parts) => parts.join(""));
@@ -1029,7 +1001,6 @@ describe("scanHtml charset", () => {
   });
 
   it("transcodes ISO-2022-JP to UTF-8 first", async () => {
-    // ESC $ B 0x24 0x22 ESC ( B is あ.
     const page = new Uint8Array([
       ...encode("<title>"),
       0x1b,
@@ -1063,8 +1034,6 @@ describe("scanHtml bounds", () => {
     expect(outputMaxUnits({ ...l, relMe: 0 })).toBe(expected - l.relMe * l.valueChars);
   });
 
-  // One value of `units` decoded UTF-16 code units at its worst for JSON: &#1; escapes to \u0001 (6 bytes), a raw
-  // NUL decodes to U+FFFD (3 UTF-8 bytes) and &quot; to an escaped quote; an astral character is 2 units, 4 bytes.
   const worst = (units: number) => "&#1;".repeat(units - 2) + "\0&quot;";
   const astral = (units: number) => "😀".repeat(units / 2);
 
@@ -1085,7 +1054,6 @@ describe("scanHtml bounds", () => {
     for (let i = 0; i < l.jsonLd; i++) {
       parts.push(`<script type="application/ld+json">${"\u0001".repeat(l.jsonLdChars)}</script>`);
     }
-    // One more of each, past its cap.
     parts.push("<a rel=me href=x></a><link rel=x href=y><meta name=n content=c>");
     parts.push('<script type="application/ld+json">{}</script>');
     const result = await scan(parts.join(""));
@@ -1103,8 +1071,6 @@ describe("scanHtml bounds", () => {
     expect(utf8).toBeLessThanOrEqual(OUTPUT_MAX_UNITS * 3);
     const escaped = payload.reduce((sum, text) => sum + utf8Bytes(JSON.stringify(text)) - 2, 0);
     expect(escaped).toBeLessThanOrEqual(OUTPUT_MAX_UNITS * 6);
-    // The structure around the strings, from a skeleton with every entry at its cap, every string empty (or null,
-    // the longer) and every number at its longest.
     const big = Number.MAX_SAFE_INTEGER;
     const skeleton: PageScan = {
       lang: null,
@@ -1135,8 +1101,6 @@ describe("scanHtml bounds", () => {
 });
 
 describe("scanHtml on hostile 1 MiB pages", () => {
-  // Unclosed elements stay on lol-html's stack of open elements, and a start tag's attributes are charged to the same
-  // memory budget (test/html-rewriter-facts.test.ts): past it the scan fails, whole.
   it.each<readonly [string, string, "memory" | "scanned" | ((scan: PageScan) => void)]>([
     ["deep nesting", fill("<div>", "", "<a rel=me href=deep>"), "memory"],
     ["150k unclosed rel=me anchors", fill("<a rel=me>"), "memory"],
@@ -1163,7 +1127,6 @@ describe("scanHtml on hostile 1 MiB pages", () => {
       return;
     }
     expect(outcome).not.toBe("memory");
-    // A region flood also checks the path it ran.
     if (typeof outcome === "function") {
       outcome(result);
     }
@@ -1187,8 +1150,6 @@ describe("scanHtml on hostile 1 MiB pages", () => {
     expect(result).toMatchObject({ resumed: { svg: 0 } });
   });
 
-  // A tag within the attribute budget observed on this runtime: 32,766 extra attributes plus rel and href (32,768 in
-  // all) are scanned, its rel=me collected.
   it("scans a tag of 32,768 attributes and collects its rel=me", { timeout: 60_000 }, async () => {
     const result = await scanOrFailure(`<a rel=me href=z${" a=b".repeat(32_766)}>`);
     expect(result).toMatchObject({ relMe: ["z"] });

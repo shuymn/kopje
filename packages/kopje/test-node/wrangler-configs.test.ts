@@ -118,7 +118,7 @@ describe("shipped Kopje Worker configs", () => {
     expect(read("../../../deploy/wrangler.jsonc").workers_dev).toBe(false);
   });
 
-  // G1 (design #1828): the media processor is opt-in. Neither shipped config has a container or its binding.
+  // The media processor is opt-in: neither shipped config has a container or its binding.
   it.each(SHIPPED)("%s binds no media processor", (path) => {
     const config = read(path);
     expect(config.containers).toBeUndefined();

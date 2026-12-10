@@ -1,21 +1,6 @@
-// Instance domain blocks and remote suspension (R38, VIS-30) as a reference model in plain TypeScript, written from
-// docs/visibility.md ("Instance domain blocks", the remote suspension paragraphs, "The send-time check") and
-// docs/threat-model.md (VIS-30, RES-5), never from src/; test/instance-moderation.test.ts drives the Store and the API
-// against it. Three parts:
-//
-// - Coverage: a host's rule is its longest matching block, and an account is covered when the rule of its stored
-//   domain or of its actor host is a `suspend`.
-// - The work ledger: what each moderation job generation must do (its obligations, from documented eligibility), the
-//   job's durable frontier as a cut through its walk, and the checks a round or a call of rounds must pass.
-// - The P1 relation between a run and its twin whose rounds all ran at settlement.
-//
-// A change to an R38 rule in docs/visibility.md or docs/threat-model.md changes this file with it.
+// The world policy of instance domain blocks and remote suspension (R38, VIS-30, RES-5).
 
 import { HANDSHAKE_RECHECK_MS, type Intent, Policy } from "./follow-model";
-
-// ---------------------------------------------------------------------------------------------------------------
-// Coverage
-// ---------------------------------------------------------------------------------------------------------------
 
 export type Severity = "suspend" | "noop";
 export type Block = {
@@ -27,7 +12,6 @@ export type Block = {
 };
 export type Source = "account" | "domain" | null;
 
-// The suffixes of a host that a block may name (2 labels or more), longest first.
 function suffixes(host: string): string[] {
   const labels = host.split(".");
   return labels.map((_, i) => labels.slice(i).join(".")).filter((suffix) => suffix.split(".").length >= 2);
@@ -47,7 +31,6 @@ export function ruleOf(blocks: ReadonlyMap<string, Block>, host: string): Block 
 export const hostCovered = (blocks: ReadonlyMap<string, Block>, host: string): boolean =>
   ruleOf(blocks, host)?.severity === "suspend";
 
-// "Availability": covered by either key, the stored domain or the actor id's host.
 export const accountCovered = (blocks: ReadonlyMap<string, Block>, a: { domain: string; uri: string }): boolean =>
   hostCovered(blocks, a.domain) || hostCovered(blocks, new URL(a.uri).hostname);
 
@@ -66,18 +49,11 @@ export function stricterThan(block: { severity: string; rejectMedia: boolean; re
 export const hasSuspendBlock = (blocks: ReadonlyMap<string, Block>) =>
   [...blocks.values()].some((block) => block.severity === "suspend");
 
-// ---------------------------------------------------------------------------------------------------------------
-// The work ledger
-// ---------------------------------------------------------------------------------------------------------------
-
 // What the ledger reads of the Store, all ids as decimal TEXT (DATA-6).
 export type Snapshot = {
   blocks: ReadonlyMap<string, Block>;
-  // Every remote account.
   remotes: readonly { id: string; uri: string; domain: string; source: Source }[];
-  // Every follow between a local and a remote account, either way.
   follows: readonly { id: string; follower: string; target: string; state: string }[];
-  // Each local follower's list memberships of a remote account it follows.
   members: readonly { follower: string; target: string }[];
   reports: readonly { id: string; target: string; resolved: boolean; lastAction: number }[];
 };
@@ -99,10 +75,6 @@ export type JobRow = {
 const big = (id: string) => BigInt(id);
 const DECIMAL = /^[1-9][0-9]*$/;
 
-// A key in a job's walk (the comparator's rules 1, 2 and 5): domain job: stage 0 is the clear walk by account id,
-// stage 1 the mark walk by account, then within it the mark (part 0), the out follows by target (part 1) and the in
-// follows by (state, id) (part 2). Account job: stage 0 the reports by id, stage 1 out by target, stage 2 in by
-// (state, id).
 export type Key =
   | { job: "domain"; stage: 0; account: bigint }
   | { job: "domain"; stage: 1; account: bigint; part: 0 }
@@ -114,14 +86,12 @@ export type Key =
 
 export type Obligation = {
   kind: "clear" | "mark" | "sever" | "prepare" | "resolve";
-  // The account, the follow's id, the list membership (follower, target) or the report it concerns.
   subject: string;
   key: Key;
 };
 
 type Side = { dir: "out" | "in"; target?: bigint; state?: string; id?: bigint };
 
-// The durable frontier, normalized (the table of "The durable frontier").
 export type Position =
   | { job: "domain"; stage: 0; after: bigint }
   | { job: "domain"; stage: 1; after: bigint }
@@ -135,7 +105,6 @@ function fail(job: JobRow, why: string): never {
   throw new Error(`frontier of ${job.kind} job ${job.subject || "''"}: ${why} (${job.phase} ${job.cursor})`);
 }
 
-// An id cursor: '' is the start of its stage, which precedes every key of it.
 function idCursor(job: JobRow, cursor: string): bigint {
   if (cursor === "") {
     return 0n;
@@ -203,12 +172,10 @@ export function position(job: JobRow): Position {
   }
 }
 
-// (state, id) as remote-suspension's in walk orders it: state as text, then the numeric id.
 function pairBefore(a: { state: string; id: bigint }, b: { state: string; id: bigint }): boolean {
   return a.state < b.state || (a.state === b.state && a.id <= b.id);
 }
 
-// Whether `key` lies behind the cut at `pos` (the comparator's rules 1 to 6; an ended position is a finished walk).
 export function behind(pos: Position, key: Key): boolean {
   if ("ended" in pos) {
     return true;
@@ -255,7 +222,6 @@ export function behind(pos: Position, key: Key): boolean {
   throw new Error("a key of another job's walk");
 }
 
-// The order of positions within one generation (rule 3: the cut never moves back), as a tuple.
 function rank(pos: Position): (bigint | string)[] {
   const END = 1n << 80n;
   if ("ended" in pos) {
@@ -266,7 +232,6 @@ function rank(pos: Position): (bigint | string)[] {
       return [0n, pos.after];
     }
     if ("inside" in pos) {
-      // Inside s precedes s's completion, and every position after s.
       const side = pos.side.dir === "out" ? [0n, pos.side.target!, "", 0n] : [1n, 0n, pos.side.state!, pos.side.id!];
       return [1n, pos.inside, 0n, ...side];
     }
@@ -296,8 +261,6 @@ export function compare(a: Position, b: Position): number {
 
 const remoteById = (snap: Snapshot) => new Map(snap.remotes.map((r) => [r.id, r]));
 
-// The job's condition, read live before each of its rounds (visibility.md: mode `account` requires the individual
-// suspension, mode `domain` the domain mark and live coverage; the domain job always holds).
 export function holds(job: JobRow, snap: Snapshot): boolean {
   if (job.kind === "domain") {
     return true;
@@ -309,7 +272,6 @@ export function holds(job: JobRow, snap: Snapshot): boolean {
   return job.mode === "account" ? a.source === "account" : a.source === "domain" && accountCovered(snap.blocks, a);
 }
 
-// The obligations of `job` that are eligible in `snap` (documented eligibility, "The work ledger").
 export function obligations(job: JobRow, snap: Snapshot): Obligation[] {
   const out: Obligation[] = [];
   const bound = big(job.followBound);
@@ -398,10 +360,8 @@ export function complete(ob: Obligation, after: Snapshot): boolean {
   }
 }
 
-// What an action completed, from the difference of two snapshots.
 export type Completed = {
   severed: string[];
-  // Pairs (follower, target) that lost list memberships, some (a preparation spanning rounds) or all.
   unlisted: string[];
   marked: string[];
   cleared: string[];
@@ -430,8 +390,6 @@ export function completed(before: Snapshot, after: Snapshot): Completed {
   };
 }
 
-// The business state of a snapshot (all but the blocks, which no round writes), as one comparable value: accounts'
-// sources, follows, every list membership and reports.
 const business = (snap: Snapshot) =>
   JSON.stringify([
     snap.remotes,
@@ -442,16 +400,12 @@ const business = (snap: Snapshot) =>
 
 export type Caps = { rows: number; sever: number; mark: number; clear: number; reports: number; rounds: number };
 
-// The checks of one `round` (the job `ran` ran) or one `moderation` call (`ran` null: any job may have run), given
-// the jobs and snapshots before and after it, and the rows it wrote (a round only). Returns the failures, empty when
-// it passes (rules 1, 2, 3 and 5).
 export function ledgerCheck(input: {
   before: { jobs: readonly JobRow[]; snap: Snapshot };
   after: { jobs: readonly JobRow[]; snap: Snapshot };
   ran: string | null;
   rows: number | null;
   caps: Caps;
-  // The action's clock, for the call's progress rule.
   now: number;
 }): string[] {
   const { before, after, ran, caps } = input;
@@ -461,7 +415,6 @@ export function ledgerCheck(input: {
   const eligible = new Map(ranJobs.map((job) => [job.id, obligations(job, before.snap)]));
   const anyEligible = (kind: Obligation["kind"], subject: string) =>
     [...eligible.values()].some((obs) => obs.some((ob) => ob.kind === kind && ob.subject === subject));
-  // Rule 1: the envelope.
   const envelope: [Obligation["kind"], string[]][] = [
     ["sever", done.severed],
     ["prepare", done.unlisted],
@@ -476,7 +429,6 @@ export function ledgerCheck(input: {
       }
     }
   }
-  // Rule 5: upper bounds.
   const times = ran === null ? caps.rounds : 1;
   const bounds: [string, number, number][] = [
     ["follows severed", done.severed.length, caps.sever],
@@ -501,7 +453,6 @@ export function ledgerCheck(input: {
     if (changed.length > caps.rounds) {
       failures.push(`rule 5: ${changed.length} job rows changed in one call, past ${caps.rounds}`);
     }
-    // Rule 3 for an opaque call: it runs a runnable, due job, so some job's state moves or the job ends.
     if (changed.length === 0 && nothingDone && pendingAt(before.jobs, input.now)) {
       failures.push("rule 3: a call left every runnable, due job unchanged");
     }
@@ -510,7 +461,6 @@ export function ledgerCheck(input: {
     const now = after.jobs.find((j) => j.id === job.id);
     const failed = now !== undefined && now.attempts > job.attempts;
     const from = position(job);
-    // An ended job finished its walk when its condition held at the action's start, else it was cancelled.
     const to: Position =
       now === undefined ? (holds(job, before.snap) ? { job: job.kind, ended: true } : from) : position(now);
     if (failed) {
@@ -526,16 +476,13 @@ export function ledgerCheck(input: {
     if (compare(to, from) < 0) {
       failures.push(`rule 3: the cut of ${job.kind} job ${job.subject} moved back`);
     }
-    // Rule 2: crossing soundness.
     const obs = eligible.get(job.id) ?? [];
     for (const ob of obs) {
       if (behind(to, ob.key) && !behind(from, ob.key) && !complete(ob, after.snap)) {
         failures.push(`rule 2: ${job.kind} job ${job.subject} crossed ${ob.kind} ${ob.subject} without doing it`);
       }
     }
-    // Rule 3: progress of a round.
     if (ran !== null) {
-      // A preparation spanning rounds progresses by removing some of an eligible pair's list memberships.
       const prepared = obs.some((ob) => ob.kind === "prepare" && done.unlisted.includes(ob.subject));
       const progressed =
         obs.some((ob) => complete(ob, after.snap)) || prepared || compare(to, from) > 0 || now === undefined;
@@ -547,8 +494,6 @@ export function ledgerCheck(input: {
   return failures;
 }
 
-// Rule 4's settlement: under the final decisions no obligation is eligible for any job kind, and no held handshake
-// (`replayable`: those a replay would record now) is left owed.
 export function settlementFailures(
   snap: Snapshot,
   fences: ReadonlyMap<string, JobRow>,
@@ -584,13 +529,8 @@ export function settlementFailures(
   return failures;
 }
 
-// Rule 6: `pending` from runModerationJobs: some job is fresh, or backing off and due.
 export const pendingAt = (jobs: readonly JobRow[], now: number): boolean =>
   jobs.some((job) => job.attempts === 0 || (job.dueAt !== null && job.dueAt <= now));
-
-// ---------------------------------------------------------------------------------------------------------------
-// The world policy: blocks, remote accounts, and one machine-1 Policy per (local, remote) pair
-// ---------------------------------------------------------------------------------------------------------------
 
 export type Local = "L1" | "L2";
 export type Remote = "R1" | "R2" | "R3" | "R4" | "R5";
@@ -614,7 +554,6 @@ export type JobState = { kind: "account" | "domain"; subject: Remote | ""; mode:
 
 export type Document = { name: string; keys: string[]; inbox: string; sharedInbox: string | null };
 
-// docs/visibility.md: "an activity without `to` goes to its recipient's shared inbox, else its personal inbox".
 export const inboxOf = (r: { inbox: string; sharedInbox: string | null }) => r.sharedInbox ?? r.inbox;
 
 export class WorldPolicy {
@@ -625,9 +564,7 @@ export class WorldPolicy {
   readonly listed = new Set<Remote>();
   readonly reports: PolicyReport[] = [];
   readonly jobs = new Map<string, JobState>();
-  // The statuses stored by author, and L1's mention notifications by author.
   readonly statuses = new Map<Remote, number>();
-  // One mention notification per status (notifications_natural keys it by status).
   readonly mentions: Remote[] = [];
 
   constructor(
@@ -653,14 +590,12 @@ export class WorldPolicy {
   }
 
   // R1: a remote account is unavailable while the instance suspended it or a `suspend` block covers it; a domain mark
-  // is never read (visibility.md, "Availability"; threat-model.md VIS-30).
+  // is never read (VIS-30).
   available(r: Remote): boolean {
     const a = this.remotes[r];
     return a.stored && a.source !== "account" && !this.covered(r);
   }
 
-  // The send-time check for a row to `r` (visibility.md, "The send-time check"): it lists `r` alone, so the accounts
-  // rule refuses it while `r` is unavailable, and the inbox rule while a block covers its inbox host.
   refused(r: Remote): boolean {
     return !this.available(r) || hostCovered(this.blocks, new URL(inboxOf(this.remotes[r])).hostname);
   }
@@ -670,8 +605,6 @@ export class WorldPolicy {
       this.jobs.set("domain ", { kind: "domain", subject: "", mode: "domain" });
     }
   }
-
-  // ---- Admin decisions (visibility.md, "Instance domain blocks" and the remote suspension paragraphs) ----
 
   createBlock(domain: string, severity: string, flags: Omit<Block, "domain" | "severity">): number {
     if (severity !== "suspend" && severity !== "noop") {
@@ -686,7 +619,6 @@ export class WorldPolicy {
     return 200;
   }
 
-  // "An update checks no conflict"; only a move into or out of `suspend` resets the domain job.
   updateBlock(domain: string, change: Partial<Omit<Block, "domain" | "severity">> & { severity?: string }): number {
     const before = this.blocks.get(domain);
     if (before === undefined) {
@@ -711,16 +643,12 @@ export class WorldPolicy {
     return 200;
   }
 
-  // A suspension resets the account's job to mode `account`, also of an account already suspended or held by a
-  // domain mark (visibility.md: "a suspension again, also of an account already suspended ... restarts it").
   suspend(r: Remote): number {
     this.remotes[r].source = "account";
     this.jobs.set(`account ${r}`, { kind: "account", subject: r, mode: "account" });
     return 200;
   }
 
-  // 403 unless individually suspended (a domain mark alone included); `lifted` when uncovered; `converted` (a domain
-  // mark, its job reset to mode `domain`) while a block still covers it.
   unsuspend(r: Remote): { status: number; outcome: "lifted" | "converted" | null } {
     const a = this.remotes[r];
     if (a.source !== "account") {
@@ -735,15 +663,12 @@ export class WorldPolicy {
     return { status: 200, outcome: "converted" };
   }
 
-  // The admin's list of suspended accounts: 503 while the domain job exists, else the accounts with a source.
   adminList(): Remote[] | 503 {
     if (this.jobs.has("domain ")) {
       return 503;
     }
     return REMOTES.filter((r) => this.remotes[r].stored && this.remotes[r].source !== null);
   }
-
-  // ---- Local accounts' actions ----
 
   // Following an unavailable account answers 404 (R21; visibility.md, the remote suspension paragraphs).
   follow(l: Local, r: Remote, now: number, uri: () => string): number {
@@ -767,7 +692,6 @@ export class WorldPolicy {
     return this.pair(l, r).removeFromFollowers(now);
   }
 
-  // Answering an unavailable requester's request answers 404 (`answerFollowRequest`).
   answer(l: Local, r: Remote, accept: boolean, now: number): number {
     if (!this.available(r)) {
       return 404;
@@ -801,10 +725,6 @@ export class WorldPolicy {
     return 200;
   }
 
-  // ---- Inbound (visibility.md: the remote suspension paragraphs, "Writes" and "Inbound") ----
-
-  // The gate: an unavailable actor's activity applies only for Delete, DeleteActor, Undo and Reject; an actor with no
-  // stored row on a covered host is ignored.
   gate(r: Remote, type: string): "actor-suspended" | null {
     const a = this.remotes[r];
     if (!a.stored) {
@@ -816,9 +736,7 @@ export class WorldPolicy {
     return ["Delete", "DeleteActor", "Undo", "Reject"].includes(type) ? null : "actor-suspended";
   }
 
-  // A verified document under the revision its writer read (`current`): an individually suspended, uncovered account
-  // takes its routing only; an available one is stored whole, which clears a stale domain mark; a covered one, and
-  // any under a superseded revision, stores nothing (ID-1). Returns whether the stored row changed.
+  // ID-1: a verified document under the revision its writer read.
   document(r: Remote, doc: Document, current: boolean): boolean {
     const a = this.remotes[r];
     if (!current) {
@@ -846,8 +764,6 @@ export class WorldPolicy {
     return true;
   }
 
-  // A Create mentioning L1 is stored and notified only for an available author (visibility.md, the remote suspension
-  // paragraphs: `storeRemoteStatus` stores nothing of an unavailable author).
   create(r: Remote): "actor-suspended" | null {
     const refused = this.gate(r, "Create");
     if (refused === null) {
@@ -857,7 +773,6 @@ export class WorldPolicy {
     return refused;
   }
 
-  // reject_reports refuses a Flag by the rule of the reporter's stored domain (visibility.md, "The admin API").
   flag(r: Remote, label: string): "reports-rejected" | null {
     if (ruleOf(this.blocks, this.remotes[r].domain)?.rejectReports === true) {
       return "reports-rejected";
@@ -865,8 +780,6 @@ export class WorldPolicy {
     this.reports.push({ label, target: "L1", resolved: false });
     return null;
   }
-
-  // ---- What a round completed ----
 
   sever(l: Local, r: Remote, side: "out" | "in", now: number): Intent | null {
     const intent = this.pair(l, r).sever(side, now);
@@ -876,7 +789,6 @@ export class WorldPolicy {
 
   // ---- Held handshakes (visibility.md, "Held handshakes"; VIS-30) ----
 
-  // Every hold: L's Follow of R (side lr) or L's Accept of R's follow (side rl), with its time.
   holds(): Hold[] {
     const out: Hold[] = [];
     for (const l of LOCALS) {
@@ -896,10 +808,6 @@ export class WorldPolicy {
     return out;
   }
 
-  // Whether a replay of the hold records it now: R is available and its inbox's host uncovered (the send-time check's
-  // refusal, read live), and the follow API's rule for a Follow (neither blocks the other), or inbound acceptance's for
-  // an Accept (L does not block R). A held Reject has no block rule (handshake-replays.ts replayReject). Every inbox of
-  // the model is an https URL.
   replayable(hold: Hold): boolean {
     const pair = this.pair(hold.l, hold.r);
     if (hold.side === "reject") {
@@ -911,10 +819,6 @@ export class WorldPolicy {
     return hold.side === "rl" || pair.blockRL === null;
   }
 
-  // A round of the held handshakes and Rejects at `now`: the due holds in (checkAt, table, key) order, a handshake
-  // before a Reject on equal times (handshake-replays.ts dueHold), up to `cap` steps; each replayable one is recorded
-  // again, the others move to the next check. `pending`: all the steps were used and a hold is still due. `key`: the
-  // hold's follow id, or a held Reject's id.
   replayRound(
     now: number,
     key: (hold: Hold) => bigint,

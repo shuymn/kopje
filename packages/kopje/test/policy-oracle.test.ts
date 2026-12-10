@@ -57,23 +57,20 @@ import {
   writeWorld,
 } from "./policy-world";
 
-// The policy oracle (docs/visibility.md, "The oracle and the bounds harness"): each fragment of src/domain/audience.ts
-// is evaluated in the Store over every relevant pair of a generated world (test/policy-world.ts) and must accept
-// exactly what the plain model of its rule (test/policy-model.ts) accepts. A failure prints the shrunk world, the pairs
-// only one side accepts, and the seed to replay it with (FC_SEED=<seed> pnpm vitest run test/policy-oracle.test.ts).
+// docs/visibility.md, "The oracle and the bounds harness". A failure prints the shrunk world and the seed to replay
+// it with (FC_SEED).
 
-// Cases per property: each costs one Store round trip, so the file stays within a few seconds.
+// Each case costs one Store round trip, so the file stays within a few seconds.
 const CASES = 150;
 
-// Viewers: every account and the anonymous viewer (NULL). The list rules (listableSql, homeFilterSql) are checked for
-// the viewers their callers judge: a local account or the anonymous viewer.
+// The list rules (listableSql, homeFilterSql) are checked for the viewers their callers judge: a local account or the
+// anonymous viewer.
 const VIEWERS = "(SELECT id FROM accounts UNION ALL SELECT NULL)";
 const LIST_VIEWERS = "(SELECT account_id AS id FROM local_accounts UNION ALL SELECT NULL)";
 
 type Evaluate = (db: Db, world: World) => string[];
 type Expect = (model: PolicyModel) => string[];
 
-// Readable names for the keys both sides produce.
 function namer(world: World) {
   const names = new Map<string | null, string>([[null, "anonymous"]]);
   world.accounts.forEach((account, i) => names.set(accountId(i), account.name));
@@ -125,7 +122,6 @@ describe("the policy fragments agree with the model of their rules", () => {
     );
   }
 
-  // Rows of x (and y) ids a query accepts, named.
   function pairs(query: string, ...params: SqlStorageValue[]): Evaluate {
     return (db, world) => {
       const named = namer(world);
@@ -140,7 +136,6 @@ describe("the policy fragments agree with the model of their rules", () => {
       accounts(m.world).flatMap((x) => (m.available(x) ? [name(m.world, x)] : [])),
     ));
 
-  // The local form, over the local accounts it is given.
   it("availableLocalSql (R1)", () =>
     agree(
       pairs(`SELECT a.id AS x FROM accounts a JOIN local_accounts l ON l.account_id = a.id
@@ -154,7 +149,6 @@ describe("the policy fragments agree with the model of their rules", () => {
   type AccountFragment = (owner: string, x: string) => string;
   type AccountModel = (m: PolicyModel, owner: number, x: number) => boolean;
 
-  // The (owner, x) pairs of accounts a two-account predicate accepts, in the Store and in the model.
   const accountPairsSql = (fragment: AccountFragment) =>
     pairs(`SELECT o.id AS x, a.id AS y FROM accounts o CROSS JOIN accounts a WHERE ${fragment("o.id", "a.id")}`);
   const accountPairsModel = (model: AccountModel) => (m: PolicyModel) =>
@@ -162,7 +156,6 @@ describe("the policy fragments agree with the model of their rules", () => {
       accounts(m.world).flatMap((x) => (model(m, owner, x) ? [`${name(m.world, owner)} ${name(m.world, x)}`] : [])),
     );
 
-  // Every (owner, x) pair of accounts a two-account predicate accepts.
   function accountPairs(fragment: AccountFragment, model: AccountModel) {
     return agree(accountPairsSql(fragment), accountPairsModel(model));
   }
@@ -184,8 +177,7 @@ describe("the policy fragments agree with the model of their rules", () => {
 
   it("followableBySql (R21)", () => accountPairs(followable, followableModel));
 
-  // A fixed world in which a remote account some viewer could otherwise follow has moved, so the moved branch of both
-  // sides runs whatever the generator drew.
+  // So the moved branch of both sides runs whatever the generator drew.
   it("followableBySql (R21) over a world whose otherwise followable account has moved", async () => {
     const base: World = { ...fc.sample(worldArb, { seed: 1561, numRuns: 1 })[0]!, moves: [], pending: [] };
     const unmoved = new PolicyModel(base);
@@ -227,7 +219,6 @@ describe("the policy fragments agree with the model of their rules", () => {
         ),
     ));
 
-  // Every (viewer, x) pair, the anonymous viewer included, a viewer's account predicate accepts at the world's time.
   function viewerAccountPairs(
     fragment: (x: string, viewer: string, now: string) => string,
     model: (m: PolicyModel, x: number, viewer: Viewer) => boolean,
@@ -254,7 +245,6 @@ describe("the policy fragments agree with the model of their rules", () => {
   it("followListsShownSql (R13)", () =>
     viewerAccountPairs(followListsShownSql, (m, owner, viewer) => m.followListsShown(owner, viewer)));
 
-  // Every (viewer, owner, x): x is listed among the owner's followers or following to the viewer.
   it("followListedSql (R13)", () =>
     agree(
       (db, world) => {
@@ -279,7 +269,7 @@ describe("the policy fragments agree with the model of their rules", () => {
         ),
     ));
 
-  // R28 depends on no viewer: every account as an owner, and as an endorsed account.
+  // R28 depends on no viewer.
   it("endorsementsShownSql (R28)", () =>
     agree(pairs(`SELECT a.id AS x FROM accounts a WHERE ${endorsementsShownSql("a.id")}`), (m) =>
       accounts(m.world).flatMap((owner) => (m.endorsementsShown(owner) ? [name(m.world, owner)] : [])),
@@ -292,9 +282,8 @@ describe("the policy fragments agree with the model of their rules", () => {
 
   it("findableBySql (R14)", () => viewerAccountPairs(findableBySql, (m, x, viewer) => m.findableBy(x, viewer)));
 
-  // R14 for account search's own results, read as a value (so 0 and 1 only, never NULL), over every (viewer, x) and
-  // three bindings of the exact pair: x's own address (lowercased username, its domain: an exact address only for a
-  // remote x, as findAccountIds binds NULL off the local host), the next account's, and NULL.
+  // R14 for account search's own results, read as a value (0 or 1, never NULL). findAccountIds binds NULL off the local
+  // host.
   const searchListed = (world: World, db: Db) => {
     const named = namer(world);
     const pair = (column: (r: string) => string) =>
@@ -326,7 +315,6 @@ describe("the policy fragments agree with the model of their rules", () => {
 
   it("accountSearchListedSql (R14's results)", () => agree((db, world) => searchListed(world, db), searchListedModel));
 
-  // movedRowSql, read as a value, over every account.
   const movedRows = (world: World, db: Db) => {
     const named = namer(world);
     return db
@@ -337,8 +325,7 @@ describe("the policy fragments agree with the model of their rules", () => {
 
   it("movedRowSql", () => agree((db, world) => movedRows(world, db), movedRowsModel));
 
-  // A fixed world in which a remote account account search finds for some viewer has moved, so the moved branch of
-  // both fragments runs whatever the generator drew: it is left out unless its own address is the query.
+  // So the moved branch of both fragments runs whatever the generator drew.
   it("accountSearchListedSql and movedRowSql over a world whose findable account has moved", async () => {
     const base: World = { ...fc.sample(worldArb, { seed: 1561, numRuns: 1 })[0]!, moves: [], pending: [] };
     const unmoved = new PolicyModel(base);
@@ -356,14 +343,12 @@ describe("the policy fragments agree with the model of their rules", () => {
     expect(listed.toSorted()).toEqual(searchListedModel(m).toSorted());
     expect(moved.toSorted()).toEqual(movedRowsModel(m).toSorted());
     expect(moved).toContain(`${name(world, from)} 1`);
-    // The move changes the answers of the other and NULL bindings, not of its own address.
     const before = searchListedModel(unmoved);
     const changed = before.filter((key) => !listed.includes(key));
     expect(changed.length).toBeGreaterThan(0);
     expect(changed.every((key) => key.includes(` ${name(world, from)} `) && !key.includes(" own "))).toBe(true);
   });
 
-  // Every (viewer, status) pair a status predicate accepts at the world's time: of every viewer, or of the list rules'.
   function viewerStatusPairs(
     fragment: (s: string, viewer: string, now: string) => string,
     model: (m: PolicyModel, s: number, viewer: Viewer) => boolean,
@@ -392,7 +377,7 @@ describe("the policy fragments agree with the model of their rules", () => {
       statuses(m.world).flatMap((s) => (m.cardEligible(s) ? [m.status(s).name] : [])),
     ));
 
-  // Over every local owner, the statuses its report counts: the caller names the author, the fragment the rest.
+  // The caller names the author, the fragment the rest.
   it("annualReportCountedSql (R44, annual reports)", () =>
     agree(
       pairs(`SELECT l.account_id AS x, st.id AS y FROM local_accounts l CROSS JOIN statuses st
@@ -407,19 +392,13 @@ describe("the policy fragments agree with the model of their rules", () => {
           ),
     ));
 
-  // R45's rows over a world, which carries none: one collection per account (discoverable for an even owner), an item
-  // of every account in every collection in a state drawn from the pair, an unresolved pending item in each, and the
-  // accounts' discoverable and locked flags drawn from their index.
+  // R45's rows: the world carries none.
   const collectionId = (o: number) => String(300000000000000000n + BigInt(o));
   const itemState = (o: number, x: number) => (o + 2 * x) % 4;
-  // Whether a remote owner's collection lists the item (its uri set), each way for each state and member.
   const itemListed = (o: number, x: number) => (o + x) % 3 !== 0;
   const memberDiscoverable = (x: number) => x % 3 !== 2;
   const memberLocked = (x: number) => x % 2 === 1;
-  // A remote account's stored canFeature (accounts.feature_policy), one of these by its index and the world's number
-  // of follows, so that each meets the follows either way: none, public automatically, followers by hand, following
-  // automatically with an unsupported manual half, an unsupported automatic half alone, itself alone (disabled) in
-  // both, and followers automatically with following by hand. A local account's is 0.
+  // accounts.feature_policy, chosen so each meets the follows either way. A local account's is 0.
   const FEATURE_POLICIES = [0, 2 << 16, 4, (8 << 16) | 1, 1 << 16, (16 << 16) | 16, (4 << 16) | 8];
   const memberPolicy = (world: World) => (x: number) =>
     FEATURE_POLICIES[(x + world.follows.length) % FEATURE_POLICIES.length]!;
@@ -468,7 +447,6 @@ describe("the policy fragments agree with the model of their rules", () => {
     };
   }
 
-  // Every (viewer, owner, member) of an item a fragment over items accepts; the unresolved item's member is named so.
   function viewerItems(
     fragment: (i: string, c: string, viewer: string) => string,
     model: (m: PolicyModel, owner: number, member: number | null, state: number, viewer: Viewer) => boolean,
@@ -496,7 +474,6 @@ describe("the policy fragments agree with the model of their rules", () => {
     );
   }
 
-  // Every (viewer, owner) of a collection a fragment over collections accepts.
   function viewerCollections(
     fragment: (c: string, viewer: string) => string,
     model: (m: PolicyModel, owner: number, viewer: Viewer) => boolean,
@@ -576,14 +553,12 @@ describe("the policy fragments agree with the model of their rules", () => {
 
   it("homeFilterSql (R9)", () => viewerStatusPairs(homeFilterSql, (m, s, viewer) => m.homeFilter(s, viewer), true));
 
-  // Every (reported account, reporter's domain, status) the remote reporter rule admits, each account's statuses named
-  // at once, as an inbound Flag names them. The worlds stay below the follower probes' caps. Each branch of the rule
-  // (a private status by a follower on the domain, a direct one by its mention) must occur in the run.
+  // R34. The worlds stay below the follower probes' caps; each branch of the rule must occur in the run.
   it("remoteReportStatusIds (R34, a remote reporter)", async () => {
     const seen = { follower: 0, mention: 0 };
     await agree(
       (db, world) => {
-        // Remote accounts are always drawn, so shownSql's admin.report rows (R15) judge remote senders too.
+        // So shownSql's admin.report rows (R15) judge remote senders too.
         expect(world.accounts.filter((account) => !account.local).length).toBeGreaterThanOrEqual(2);
         const named = namer(world);
         return accounts(world).flatMap((t) =>
@@ -633,20 +608,13 @@ describe("the policy fragments agree with the model of their rules", () => {
         ),
     ));
 
-  // Every (recipient, type, sender, status or none, warning or none, collection key or none) a local recipient is
-  // shown, at the world's time; and, as notify writes them, without those about a status of a conversation the
-  // recipient mutes. The first local account is the OAuth admin (R37). Each local account has a warning (R42), named by
-  // its target, and a collection (withCollections), named by its owner: a collection notification names one's item
-  // (its unresolved one) or the collection itself.
+  // R37: the first local account is the OAuth admin; R42: each local account has a warning.
   const adminOf = (world: World) => {
     const index = world.accounts.findIndex((account) => account.local);
     return index < 0 ? null : index;
   };
-  // The collection keys a notification is read with: none, and for a collection type also each account's collection by
-  // its item and by itself. A collection arm decides by the key and the sender alone (R45: the sender's own collection,
-  // by the type's kind), so the keys it refuses so (none, another owner's, the other kind's) come with no status and no
-  // warning, and the one it may accept, the sender's own of the type's kind, with every status and warning: crossing
-  // every key with them as well would repeat the same refusals and multiply the property's time.
+  // R45: a collection arm decides by the key and the sender alone, so the keys it refuses come with no status and no
+  // warning.
   const COLLECTION_KINDS = { added_to_collection: "item", collection_update: "collection" } as const;
   function collectionKeys(world: World) {
     const every = [
@@ -735,8 +703,7 @@ describe("the policy fragments agree with the model of their rules", () => {
     ),
   );
 
-  // Every (viewer, status) with the quote the viewer is shown of it (R35): its state and quoted status, read as the
-  // presenter reads them, and with the source asked for (the DELETE response).
+  // R35.
   for (const source of [false, true]) {
     it(`quoteReads (R35${source ? ", with the source" : ""})`, () =>
       agree(
@@ -767,7 +734,7 @@ describe("the policy fragments agree with the model of their rules", () => {
       ));
   }
 
-  // Every (viewer, status) with what the status's quote policy answers the viewer as a quoter (R36, the policy part).
+  // R36, the policy part.
   it("quotePolicySql (R36)", () =>
     agree(
       (db, world) => {
@@ -785,7 +752,6 @@ describe("the policy fragments agree with the model of their rules", () => {
         ),
     ));
 
-  // Every (local account, status) whose conversation the account mutes.
   it("conversationMutedSql (R31)", () =>
     agree(
       pairs(
@@ -802,8 +768,7 @@ describe("the policy fragments agree with the model of their rules", () => {
           ),
     ));
 
-  // VIS-30: the public block list (instance-domain-blocks.ts publicDomainBlocks) for every setting pair and every
-  // viewer that can hold a token (the local accounts, each with a token of its own) and the anonymous viewer.
+  // VIS-30.
   it("publicDomainBlocks (VIS-30)", async () => {
     const SETTINGS = [null, "disabled", "users", "all"] as const;
     await fc.assert(
@@ -881,8 +846,7 @@ describe("the policy fragments agree with the model of their rules", () => {
     );
   });
 
-  // R1's account reads (accounts.ts): getAccount finds each account by id, getAccounts lists those it finds, and
-  // relationships, for every local viewer that can hold a token, list each account with and without with_suspended.
+  // R1's account reads (accounts.ts).
   it("the account read endpoints agree with the model", async () => {
     await fc.assert(
       fc.asyncProperty(worldArb, async (world) => {

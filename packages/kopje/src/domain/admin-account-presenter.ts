@@ -4,21 +4,9 @@ import { storedTimeSql } from "./account-columns";
 import { type Account, accountsOf, presentFor, type PresentInput } from "./accounts";
 import { EVERYONE_ROLE, OWNER_ROLE, type Role } from "./auth";
 
-// The Admin::Account entity, for admin-accounts.ts and the reports it is nested in (reports.ts).
-
-// REST::Admin::AccountSerializer (app/serializers/rest/admin/account_serializer.rb:3-87), in its order. Kopje has no
-// sign-ups, approvals, disabling, silencing, sensitizing, invites or recorded IPs:
-//   - a local account (a User in Mastodon): its email; confirmed and approved; not disabled, silenced or sensitized;
-//     locale null (Kopje stores none); its role (Owner for the OAuth admin, the default role for every other);
-//   - a remote account (no User): email, confirmed, disabled, approved, locale and role null, which is what
-//     Account's delegation to a missing user gives (app/models/account.rb:173-191, allow_nil);
-//   - both: created_at the exact stored time (the serializer's attribute, where the nested account shows its day), read
-//     only when it is one (account-columns.ts storedTimeSql), else the nested account's; ip null and ips [],
-//     invite_request null; created_by_application_id and invited_by_account_id absent (their conditions never hold);
-//     suspended when the account is unavailable (R1), as the nested account shows it;
-//     username as the nested account shows it, but '! <id>' for an invalidated handle (accounts.ts shownHandle): the
-//     username Mastodon's invalidate_username! stores and its serializer shows (Account#username), where the nested
-//     account shows the placeholder.
+// REST::Admin::AccountSerializer (app/serializers/rest/admin/account_serializer.rb:3-87), in its order. A remote
+// account has no User, so its user fields are null (app/models/account.rb:173-191); an invalidated handle shows the
+// '! <id>' Mastodon's invalidate_username! stores; suspended is unavailability (R1).
 export type AdminAccount = {
   id: string;
   username: string;
@@ -39,9 +27,6 @@ export type AdminAccount = {
   role: Role | null;
 };
 
-// The admin entities of `ids` in order (an id may repeat), for an admission (admit): read `chunk` at a time as the
-// stream reaches them, each account through accountsOf (RES-2); undefined for an id with no account. `adminId` is the
-// OAuth admin the calling admin operation has just checked (adminGuarded), whose account shows the admin role.
 export function* adminAccountStream(
   db: Db,
   ids: readonly string[],
@@ -94,5 +79,5 @@ export function* adminAccountStream(
   }
 }
 
-// Admin entities read per query while an answer is admitted: one chunk at their bound is about 2.5 MB (RES-2).
+// RES-2.
 const ADMIN_ACCOUNT_CHUNK = 20;

@@ -1,13 +1,6 @@
-// LD-signed bodies in the forms whose readings differ (docs/mastodon-deviations.md, "Reading inbound activities"), and
-// the contexts and keys ldSignedBodyReadable refuses or keeps, for forms.json (inbox-signed-forms.test.ts). Each entry
-// is { name, received }; compact.rb adds Mastodon's reading. Run from packages/kopje:
-//
-//   node test/fixtures/ld-signed/forms.mjs > forms-in.json
-//
-// compact.rb reads each with no network (compact-in.mjs carries the contexts Mastodon would fetch). The signature is a
-// placeholder: Mastodon compacts a body whose signature is an object before it verifies anything. The sender is bob on
-// mastodon.example; alice is local (kopje.test), and LOCAL_STATUS stands for a local status of hers, which the tests
-// replace with one they create.
+// LD-signed bodies whose readings differ (docs/mastodon-deviations.md, "Reading inbound activities"), for forms.json.
+// Run from packages/kopje: node test/fixtures/ld-signed/forms.mjs > forms-in.json; compact.rb adds Mastodon's reading.
+// The signature is a placeholder: Mastodon compacts a body whose signature is an object before it verifies anything.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const SEC = "https://w3id.org/security/v1";
@@ -133,8 +126,8 @@ const OUR_FOLLOW = { id: "https://kopje.test/ap/follows/1", type: "Follow", acto
 const BOBS_FOLLOW = { id: `${BOB}/follows/14`, type: "Follow", actor: BOB, object: ALICE };
 // bob's block of alice, as effects.rb seeds it for an entry named for a block, with both types as IRIs.
 const BLOCK = { id: `${BOB}/blocks/1`, type: "as:Block", actor: BOB, object: ALICE };
-// bob's Undo of that block, both typed as absolute IRIs, which rule (5) reads (#1717, form 4: a retraction's body
-// beyond the closed shape, which Mastodon compacts all the same).
+// bob's Undo of that block, both typed as absolute IRIs, which rule (5) reads: a retraction's body beyond the closed
+// shape, which Mastodon compacts all the same.
 /** @type {(extra?: Json, context?: unknown) => Json} */
 const absoluteUndo = (extra = {}, context = [AS, SEC]) =>
   signed(context, activity(`${AS}#Undo`, { object: { ...BLOCK, type: `${AS}#Block` }, ...extra }));
@@ -391,7 +384,7 @@ const forms = {
   ]),
   "an inline prefix named https": create(note(), [...STATUS_CONTEXT, { https: "https://other.example/" }]),
 
-  // An embedded actor whose inbox is [null] (#1673): not blank as received, blank as compacted.
+  // An embedded actor whose inbox is [null]: not blank as received, blank as compacted.
   "Update(Person) whose embedded inbox is [null]": signed(
     [AS, SEC],
     activity("Update", {
@@ -748,9 +741,8 @@ const forms = {
     ]),
   ),
 
-  // #1717, form 4: bob's Undo of his block typed as absolute IRIs, in a body of each shape beyond the closed one, and
-  // beside it a body of the same shape Mastodon reads as received (JSON::LD refuses it) or Kopje cannot show it
-  // compacts. An inline context of definitions real senders write.
+  // bob's Undo of his block typed as absolute IRIs, in a body of each shape beyond the closed one, beside a body of the
+  // same shape Mastodon reads as received (JSON::LD refuses it) or Kopje cannot show it compacts.
   "Undo of a block, both typed as absolute IRIs, under Mastodon's inline context": absoluteUndo({}, STATUS_CONTEXT),
   "Undo of a block, both typed as absolute IRIs, under Mastodon's inline context, its quote an IRI": absoluteUndo(
     { quote: `${BOB}/statuses/quoted` },

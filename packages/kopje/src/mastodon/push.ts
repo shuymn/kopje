@@ -18,10 +18,9 @@ import {
 import { mastodonError, recordNotFound } from "./errors";
 import { type Params, parseBoolean } from "./params";
 
-// /api/v1/push/subscription (Mastodon 4.5): the subscription of the request's own token (PUSH-1), under the push
-// scope. Without a VAPID_JWK Web Push is unavailable: the instance advertises no key, and reading, creating or
-// updating a subscription answers 404, as on a server without the endpoint; deleting still works. The endpoint is an
-// outbound sink (PUSH-2): it must pass NET-3's host rules here, and passes them again with a DNS check at every send.
+// /api/v1/push/subscription (Mastodon 4.5): the request's own token's subscription (PUSH-1). Without VAPID_JWK,
+// reading, creating or updating answers 404, as on a server without the endpoint. The endpoint is an outbound sink
+// (PUSH-2).
 
 const MISSING = () => mastodonError(400, "param is missing or the value is empty or invalid: subscription");
 const invalid = (what: string) => mastodonError(422, `Validation failed: ${what}`);
@@ -30,7 +29,6 @@ const NO_SUBSCRIPTION = () => mastodonError(404, "Not Found");
 
 const MAX_ENDPOINT_LENGTH = 2048;
 
-// The JWK when Web Push is available.
 const vapidJwk = (env: Env): JsonWebKey | null => webPushKeys(env)?.jwk ?? null;
 
 function present(subscription: StoredSubscription, env: Env) {
@@ -47,8 +45,7 @@ function decodeKey(value: string): Uint8Array | null {
   }
 }
 
-// The data parameter (Mastodon permits data[policy] and data[alerts][<type>] for its notification types). Alerts
-// left out stay out, as Mastodon stores them; a blank value is left out too.
+// Mastodon permits data[policy] and data[alerts][<type>]; alerts left out stay out, as Mastodon stores them.
 function dataParams(p: Params): PushData | Response {
   const alerts: Record<string, boolean> = {};
   for (const type of ALERT_TYPES) {
@@ -68,10 +65,7 @@ function dataParams(p: Params): PushData | Response {
 
 type Keys = { endpoint: string; p256dh: string; auth: string };
 
-// The endpoint and keys in Web::PushSubscription's order, the first error answered: the endpoint's presence and URL, each
-// key's presence, then the keys themselves. A value blank to Rails (railsBlank) fails its presence (`can't be blank`),
-// and a blank endpoint its URL too, both errors Mastodon lists; an empty or absent one answers 400 before any
-// (docs/mastodon-deviations.md, "Web Push").
+// In Web::PushSubscription's order, the first error answered (docs/mastodon-deviations.md, "Web Push").
 async function subscriptionParams(p: Params): Promise<Keys | Response> {
   const endpoint = p.get("subscription[endpoint]") ?? "";
   const p256dh = p.get("subscription[keys][p256dh]") ?? "";
@@ -116,7 +110,6 @@ export const createSubscription: ApiHandler = withParams(async (c, deps, p) => {
   if (data instanceof Response) {
     return refuseAfterAuth(c, deps, data);
   }
-  // The access middleware read this token and the route requires one.
   const token = bearerToken(c.req.header("authorization")) ?? "";
   const tokenSealed = await sealPushToken(jwk, c.get("credential")?.tokenHash ?? "", token);
   const credential = userCredential(c, deps);
@@ -138,8 +131,8 @@ export const getSubscription: ApiHandler = async (c, deps) => {
   return subscription === null ? NO_SUBSCRIPTION() : c.json(present(subscription, c.env));
 };
 
-// The data is read before the subscription is looked up, so an invalid `data[policy]` answers its 422 even for a token
-// with none, where Mastodon, which validates no policy, answers 404 (docs/mastodon-deviations.md, "Web Push").
+// The data is read first, so an invalid `data[policy]` answers 422 even for a token without a subscription, where
+// Mastodon answers 404 (docs/mastodon-deviations.md, "Web Push").
 export const updateSubscription: ApiHandler = withParams(async (c, deps, p) => {
   if (vapidJwk(c.env) === null) {
     return refuseAfterAuth(c, deps, recordNotFound());

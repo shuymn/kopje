@@ -11,12 +11,7 @@ import { BUILD } from "./helpers";
 import { mastodonActor } from "./inbox-helpers";
 import { AS, create, followed, mastodonNote, setup, type Setup } from "./inbox-status-helpers";
 
-// Store calls of a poll read (GET /api/v1/polls/:id, #1655; docs/threat-model.md RES-6): after the host check's domain
-// read that every API request makes (instanceDomain, WEB-6), getPoll; for a due poll, reservePollRefresh, whose answer
-// carries the signer and the first request's policy ticket; fetchRefused before each later send (the RFC 9421 retry of
-// a 401 alone, since no redirect is followed); ensureInstanceActorKey once per instance, when a public or unlisted
-// post's fetch finds no instance key; refreshPoll for a document taken. At most five, and no KV call: the refresh's
-// loader is the per-request memo, never the KV-cached signed loader, and no JSON-LD context is loaded.
+// RES-6, WEB-6. The refresh's loader is the per-request memo, never the KV-cached signed loader.
 
 const ODD_CONTEXT = "https://contexts.example/odd.jsonld";
 
@@ -29,7 +24,6 @@ const choices = (cats: number, dogs: number) => [
   { type: "Note", name: "dogs", replies: { type: "Collection", totalItems: dogs } },
 ];
 
-// bob's public Question, stored by its Create, its poll due; the instance key stored unless cold.
 async function world(cold: boolean) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
@@ -54,7 +48,6 @@ async function world(cold: boolean) {
   return { t, note, id: row!.id };
 }
 
-// alice's read of the poll over the counted Store; `first` answers the first fetch in place of the web.
 async function readCounted(w: { t: Setup; id: string }, options: { store?: StoreStub; first?: Response } = {}) {
   const counting = countingStore(options.store ?? w.t.store);
   let first = options.first;
@@ -76,7 +69,7 @@ async function readCounted(w: { t: Setup; id: string }, options: { store?: Store
   });
   expect(response.status).toBe(200);
   const body = await response.json<{ votes_count: number }>();
-  // The request's own calls: the day's activity stamp is a session write made after the answer (mastodon/activity.ts).
+  // The day's activity stamp is a session write made after the answer (mastodon/activity.ts).
   return { body, calls: counting.calls.filter((name) => name !== "noteActivity") };
 }
 
@@ -164,8 +157,8 @@ describe("Store calls of a poll read", () => {
     expect([body.votes_count, w.t.web.fetched]).toEqual([0, [w.note.id]]);
   });
 
-  // A document naming a context that is not preloaded: none is loaded, so the KV cache is never read or written, cold
-  // or warm (an entry for it stored as Fedify's kvCache stores one).
+  // No context is loaded, so the KV cache is never read or written, an entry stored as Fedify's kvCache stores one
+  // included.
   for (const warm of [false, true]) {
     it(`a context that is not preloaded, the KV cache ${warm ? "warm" : "cold"}: no KV call`, async () => {
       const w = await world(false);

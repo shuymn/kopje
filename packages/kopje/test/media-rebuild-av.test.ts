@@ -30,10 +30,7 @@ import { ACCESS, dumpViaRpc, memoryIO } from "./ops-helpers";
 import { type PlannedStatement, plannedSql } from "./read-helpers";
 import { encodeWebp } from "./webp-fixtures";
 
-// kopje-admin media-rebuild of video and audio rows (#1828 design 4.16, P25; MEDIA-2's rebuild steps): `full` from the
-// original through the output verifier, a video's `small` adopted or made by the media processor (a fake StillMaker
-// here; the Durable Object side is test/media-processor.test.ts), the fallback, `--stills`, the still probe, and
-// interruptions and lease loss with one call held at an explicit await while another commits.
+// MEDIA-2.
 
 const ACCOUNT = "110000000000000001";
 const ORIGIN = "https://kopje.test";
@@ -66,8 +63,6 @@ async function setup(): Promise<StoreStub> {
 
 type AvRow = { id: string; token: string; original: Uint8Array };
 
-// A restored video or audio row: its original in R2, none of its files, its meta and blurhash as the backup's dump had
-// them.
 async function addAv(
   store: StoreStub,
   kind: "video" | "audio",
@@ -76,7 +71,6 @@ async function addAv(
     preview?: boolean;
     small?: { width: number; height: number };
     blurhash?: string;
-    // The stored meta as given, in place of the one made here.
     meta?: string;
   } = {},
 ): Promise<AvRow> {
@@ -113,8 +107,6 @@ async function addAv(
   return { id, token, original };
 }
 
-// A complete local image row whose files are missing, as test/media-rebuild.test.ts addRow makes one, under `id` (the
-// caller's, so the candidates' order is the caller's).
 async function addImage(store: StoreStub, id: string): Promise<{ id: string; token: string }> {
   const token = randomToken();
   await sql(
@@ -159,7 +151,6 @@ async function bytesOf(key: string): Promise<Uint8Array | null> {
 
 const STILL = await pngOf(320, 180);
 
-// A StillMaker that answers STILL (or `answer`) and records its calls; `hold` makes a still wait for its gate.
 function maker(options: { answer?: StillOutcome; probe?: StillOutcome; onStill?: () => Promise<void> } = {}) {
   const calls: string[] = [];
   const stills: StillMaker = {
@@ -170,7 +161,6 @@ function maker(options: { answer?: StillOutcome; probe?: StillOutcome; onStill?:
     },
     async probe(key) {
       calls.push(`probe ${key}`);
-      // The copy of the probe clip is there while the probe reads it.
       expect(await bytesOf(key)).toEqual(stills.probeInput);
       return options.probe ?? { ok: true, png: STILL, image: "media@sha256:test" };
     },
@@ -180,7 +170,6 @@ function maker(options: { answer?: StillOutcome; probe?: StillOutcome; onStill?:
   return { stills, calls };
 }
 
-// The media bucket, every write recorded; `afterPut` runs once a put has landed, `onHead` before each head.
 function recordingBucket(afterPut?: (key: string) => Promise<void>, onHead?: (key: string) => void) {
   const writes: string[] = [];
   const bucket = {
@@ -235,7 +224,6 @@ function run(store: StoreStub, options: RunOptions = {}): Promise<RebuildStep> {
   );
 }
 
-// Moves the probe's recorded verdict and attempt `ms` into the past.
 async function ageProbe(store: StoreStub, ms: number): Promise<void> {
   await sql(
     store,
@@ -248,8 +236,6 @@ async function ageProbe(store: StoreStub, ms: number): Promise<void> {
 const counters = (store: StoreStub) =>
   Promise.all([stateValue(store, "images_transforms:"), stateValue(store, "media_upload_jobs:")]);
 
-// What a finished video row is: its full the original, byte for byte, and its still recorded from the small's
-// metadata, which equals the object's own geometry.
 async function expectStill(store: StoreStub, row: AvRow): Promise<{ width: string; height: string; blurhash: string }> {
   expect(await bytesOf(`files/${row.token}/full`)).toEqual(row.original);
   const small = await env.MEDIA.head(`files/${row.token}/small`);
@@ -273,14 +259,12 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
       expect.stringMatching(/^probe incoming\/probe-[0-9a-f]{32}$/),
       `still originals/${row.id}`,
     ]);
-    // The probe's copy is gone, and its record names this build.
     expect((await env.MEDIA.list({ prefix: "incoming/" })).objects).toEqual([]);
     expect((await stateValue(store, "media_probe:")).map((v) => JSON.parse(v) as unknown)).toEqual([
       { version: BUILD, imageTag: "media@sha256:test", at: expect.any(Number), ok: true, imagesVerified: true },
     ]);
     const metadata = await expectStill(store, row);
     expect(metadata).toMatchObject({ width: "320", height: "180" });
-    // Charged as an upload's preview, and one upload unit for the container.
     expect(await counters(store)).toEqual([["3"], ["1"]]);
 
     const again = maker();
@@ -310,8 +294,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     "publishes nothing the verifier refuses: a file refused at its end never reaches R2%s",
     async (_name, emptyTail) => {
       const store = await setup();
-      // The last byte of the last frame's audio changed: frame data is not parsed, so only the Xing frame's music CRC,
-      // checked once the stream has ended, refuses it.
       const tagged = (await avFixture("mp3.mp3")).slice();
       tagged[tagged.length - 1]! ^= 0xff;
       const row = await addAv(store, "audio", { original: tagged });
@@ -325,7 +307,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
           if (object === null || !emptyTail) {
             return object;
           }
-          // The same bytes, then one empty chunk before the end.
           const body = object.body.pipeThrough(
             new TransformStream<Uint8Array, Uint8Array>({
               flush(controller) {
@@ -387,17 +368,14 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     expect(await bytesOf(`files/${row.token}/full`)).toEqual(row.original);
     expect(await env.MEDIA.head(`files/${row.token}/small`)).toBeNull();
     expect(await counters(store)).toEqual([[], []]);
-    // Terminal for a plain rebuild, even with the processor now bound.
     const made = maker();
     expect(await run(store, { stills: made.stills })).toMatchObject({ counts: { "skipped-existing": 1 } });
     expect(made.calls).toEqual([]);
-    // --stills: interrupted right after the still's put, the row is not published yet.
     const interrupted = recordingBucket((key) =>
       key.endsWith("/small") ? Promise.reject(new Error("the Worker died")) : Promise.resolve(),
     );
     await expect(run(store, { publish: true, bucket: interrupted.bucket })).rejects.toThrow("the Worker died");
     expect(await rowOf(store, row.id)).toMatchObject({ preview_url: null });
-    // The next --stills adopts that still and publishes it with the object's metadata, in one Store call.
     const resumed = maker();
     expect(await run(store, { publish: true, stills: resumed.stills })).toMatchObject({ counts: { built: 1 } });
     expect(resumed.calls).toEqual([]);
@@ -431,7 +409,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     const store = await setup();
     const row = await addAv(store, "video");
     const made = maker(answers);
-    // The cursor moves past the row: the call goes on.
     expect(await run(store, { stills: made.stills, ...budgets })).toMatchObject({
       counts: { fallback: 1 },
       stopped: null,
@@ -448,19 +425,16 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     const failing = maker({ probe: { ok: false, failure: "route", image: null, evidence: "route" } });
     expect(await run(store, { stills: failing.stills })).toMatchObject({ counts: { fallback: 1 } });
     expect(JSON.parse((await stateValue(store, "media_probe:"))[0]!)).toMatchObject({ ok: false, version: BUILD });
-    // Within the cooldown a failed probe is not run again, however many calls come: the rows fall back.
     const second = await addAv(store, "video");
     const cooling = maker();
     expect(await run(store, { stills: cooling.stills, after: first.id })).toMatchObject({ counts: { fallback: 1 } });
     expect(cooling.calls).toEqual([]);
     expect(await counters(store)).toEqual([[], []]);
-    // Once it is PROBE_RETRY_MS old, the next call probes again.
     await ageProbe(store, PROBE_RETRY_MS);
     const third = await addAv(store, "video");
     const passing = maker();
     expect(await run(store, { stills: passing.stills, after: second.id })).toMatchObject({ counts: { built: 1 } });
     expect(passing.calls.filter((c) => c.startsWith("probe"))).toHaveLength(1);
-    // A pass for this build is not probed again.
     const fourth = await addAv(store, "video");
     const later = maker();
     await run(store, { stills: later.stills, after: third.id });
@@ -470,13 +444,11 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
   const failing = (answer: StillOutcome) => ({ answer });
   const probing = (probe: StillOutcome) => ({ probe });
   const failure = (code: string): StillOutcome => ({ ok: false, failure: code, image: null });
-  // A codec whose RGBA output (only) fails with `code`.
   const rgbaFailing = (code: number) => {
     const codec = new TestCodec();
     codec.failRgba = code;
     return codec;
   };
-  // A codec whose WebP encode fails with `code` (the probe's Images step comes first).
   const encodeFailing = (code: number) => {
     const codec = new TestCodec();
     codec.failEncode = code;
@@ -515,16 +487,12 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
       expect((step as { counts: Record<string, number> }).counts.fallback).toBeUndefined();
       expect(await rowOf(store, row.id)).toEqual(before);
       expect(await bytesOf(`files/${row.token}/full`)).toEqual(row.original);
-      // Only `full` and the probe's own copy were written.
       expect(recording.writes.filter((w) => !w.includes("incoming/probe-"))).toEqual([`put files/${row.token}/full`]);
-      // No verdict is recorded for the processor's state.
       if ("probe" in answers || codec !== null) {
         expect(
           (await stateValue(store, "media_probe:")).map((v) => (JSON.parse(v) as { ok: boolean }).ok),
         ).not.toContain(false);
       }
-      // The processor recovers: the next call starts at that row and makes its still (once a probe that reached no
-      // verdict is an hour old).
       await ageProbe(store, PROBE_RETRY_MS);
       const recovered = maker();
       expect(await run(store, { stills: recovered.stills })).toMatchObject({ counts: { built: 1 }, stopped: null });
@@ -540,12 +508,10 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     const codec = new TestCodec();
     codec.failEncode = 9422;
     expect(await run(store, { codec })).toMatchObject({ stopped: "quota", next: null });
-    // The probe's Images step refused for quota: a pass Images did not verify (the probe's one classifier).
     expect((await stateValue(store, "media_probe:")).map((v) => JSON.parse(v) as unknown)).toEqual([
       { version: BUILD, imageTag: "media@sha256:test", at: expect.any(Number), ok: true, imagesVerified: false },
     ]);
     expect(await rowOf(store, row.id)).toEqual(before);
-    // With the probe passed, the still's own Images step.
     await sql(
       store,
       "INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('media_probe:still@standard-1', ?)",
@@ -598,7 +564,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
   );
 
   it("records a still the meta has room for, and gives the poster when its own edges leave none", async () => {
-    // Room for two further digits: a 32×18 still fits, a 320×180 one does not.
     const meta = metaOf(MEDIA_META_BYTES - 2);
     const store = await setup();
     const fits = await addAv(store, "video", { meta });
@@ -614,7 +579,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     expect(wide.calls).toEqual([`still originals/${tight.id}`]);
     expect(recording.writes).toEqual([`put files/${tight.token}/full`]);
     expect(await rowOf(store, tight.id)).toMatchObject({ preview_url: null, blurhash: null });
-    // An existing small is held to the same room: not adopted, not put again, left as it is.
     const adopted = await addAv(store, "video", { meta });
     await env.MEDIA.put(`files/${adopted.token}/full`, adopted.original);
     const webp = await new TestCodec().real.encode(STILL, { format: "image/webp", still: true });
@@ -655,7 +619,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     expect(await run(store, { codec })).toMatchObject({ stopped: "retry", next: null });
     expect(await env.MEDIA.head(`files/${row.token}/small`)).toBeNull();
 
-    // An encode that answers once the row's time is spent: nothing more is asked of Images, nothing written.
     let clock = NOW;
     const late = new TestCodec();
     late.encodeResponder = () => {
@@ -673,7 +636,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     const row = await addAv(store, "video");
     const before = await rowOf(store, row.id);
     const codec = new TestCodec();
-    // A failure of the service: no verdict.
     codec.failEncode = 9500;
     const first = maker();
     expect(await run(store, { stills: first.stills, codec, transforms: 0, uploads: 0 })).toMatchObject({
@@ -681,7 +643,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     });
     expect(first.calls.filter((c) => c.startsWith("probe"))).toHaveLength(1);
     const encodes = codec.encodeCalls.length;
-    // The next calls within the hour start no container and ask nothing of Images.
     for (let i = 0; i < 2; i++) {
       const again = maker();
       expect(await run(store, { stills: again.stills, codec, transforms: 0, uploads: 0 })).toMatchObject({
@@ -702,7 +663,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     const store = await setup();
     const row = await addAv(store, "video");
     const before = await rowOf(store, row.id);
-    // A failure for this build, older than the cooldown.
     await sql(
       store,
       "INSERT INTO kopje_state (name, value) VALUES ('media_probe:still@standard-1', ?), ('media_probe_attempt:still@standard-1', ?)",
@@ -712,7 +672,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     const busy = maker({ probe: { ok: false, failure: "busy", image: null } });
     expect(await run(store, { stills: busy.stills })).toMatchObject({ stopped: "retry", next: null });
     expect(busy.calls.filter((c) => c.startsWith("probe"))).toHaveLength(1);
-    // Within the new attempt's hour, the old failure does not give the row the poster.
     const again = maker();
     expect(await run(store, { stills: again.stills })).toMatchObject({ stopped: "retry", next: null });
     expect(again.calls).toEqual([]);
@@ -751,7 +710,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     const { text } = await dumpViaRpc(store);
     expect(text).not.toContain("media_probe");
 
-    // A stored record past its bounds is no record: the next video row probes again, once its attempt is an hour old.
     await ageProbe(store, PROBE_RETRY_MS);
     await sql(
       store,
@@ -833,8 +791,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     await expectStill(store, second);
   });
 
-  // A video or audio row's attempt, built or a video's fallback (its file copied, its preview cleared), counts for
-  // REBUILD_CALL_BUDGET_MS: past it, the image row after it is not looked at.
   it.each([
     ["an audio row built", "audio", { built: 1 }],
     ["a video's fallback", "video", { fallback: 1 }],
@@ -886,7 +842,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
     let clock = NOW;
     const stills: StillMaker = {
       ...maker().stills,
-      // The probe takes all but 50 ms of the row's time; the still then never answers.
       probe: () => {
         clock = NOW + REBUILD_AV_MS - 50;
         return Promise.resolve({ ok: true, png: STILL, image: null });
@@ -901,7 +856,6 @@ describe("media rebuild of video and audio rows (#1828 P25)", () => {
 });
 
 describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)", () => {
-  // Takes the rebuild lease from whoever holds it, as its expiry would.
   async function takeLease(store: StoreStub, holder: string): Promise<void> {
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec(
@@ -930,7 +884,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     const writes = recordingBucket();
     const running = run(store, { stills: first.stills, bucket: writes.bucket, holder: "first" });
     await held.arrived;
-    // Interrupted after `full`: the file is there, the still is not.
     expect(await bytesOf(`files/${row.token}/full`)).toEqual(row.original);
     expect(await env.MEDIA.head(`files/${row.token}/small`)).toBeNull();
     await takeLease(store, "second");
@@ -939,14 +892,11 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     expect(await run(store, { stills: second.stills, bucket: resumed.bucket, holder: "second" })).toMatchObject({
       counts: { built: 1 },
     });
-    // It resumed at the still: `full` was not written again.
     expect(resumed.writes.filter((w) => w.endsWith("/full"))).toEqual([]);
     const settled = await expectStill(store, row);
-    // The second call released the lease when it ended; a third holds it while the first resumes.
     await takeLease(store, "third");
     held.open();
     expect(await running).toMatchObject({ ok: true, stopped: "lease-overrun" });
-    // The first call started no write after it lost the lease.
     expect(writes.writes.filter((w) => w.endsWith("/small"))).toEqual([]);
     expect(await expectStill(store, row)).toEqual(settled);
   });
@@ -963,7 +913,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     });
     const running = run(store, { bucket: writes.bucket, holder: "first" });
     await held.arrived;
-    // The row still has its restored meta.small and blurhash; the small written by the held call has its own.
     await sql(
       store,
       "UPDATE media_attachments SET blurhash = ? WHERE id = ?",
@@ -974,7 +923,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     const second = maker();
     const counted = await counters(store);
     expect(await run(store, { stills: second.stills, holder: "second" })).toMatchObject({ counts: { built: 1 } });
-    // Adopted, not made again, nothing charged: the object's metadata is recorded.
     expect(second.calls).toEqual([]);
     expect(await counters(store)).toEqual(counted);
     const adopted = await expectStill(store, row);
@@ -984,8 +932,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     expect(await expectStill(store, row)).toEqual(adopted);
   });
 
-  // A renewal sent while one write is pending may still be unanswered when the next write is confirmed: its failure
-  // must stop that write (a race present before #1828 too).
   it("starts no further write once a heartbeat that was in flight at the confirmation fails", async () => {
     const store = await setup();
     const row = await addAv(store, "video");
@@ -1011,7 +957,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
       ...recorded.bucket,
       put: async (key: string, value: Uint8Array, options?: R2PutOptions) => {
         writes.push(`put ${key}`);
-        // The first put stays pending until a heartbeat was sent (and held).
         writing = true;
         await vi.waitFor(() => expect(heldHeartbeat).toBe(true));
         writing = false;
@@ -1020,11 +965,9 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     };
     const running = run(proxied, { bucket, heartbeatMs: 5 });
     await vi.waitFor(() => expect(heldHeartbeat).toBe(true));
-    // The put has settled and the call goes on to its next write while that heartbeat is still unanswered.
     await new Promise((resolve) => setTimeout(resolve, 200));
     heartbeat.reject(new Error("renewal lost"));
     expect(await running).toMatchObject({ ok: true, stopped: "lease-overrun" });
-    // The full file's put, during which the heartbeat was held; the probe copy's put never started.
     expect(writes).toEqual([`put files/${row.token}/full`]);
   });
 
@@ -1032,13 +975,11 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     const store = await setup();
     const row = await addAv(store, "video");
     expect(await run(store)).toMatchObject({ counts: { built: 1 } });
-    // The write of a call whose lease ended while it was pending lands last, with its own still and metadata.
     const stale = await new TestCodec().real.encode(await pngOf(32, 18), { format: "image/webp", still: true });
     await env.MEDIA.put(`files/${row.token}/small`, stale, {
       httpMetadata: { contentType: "image/webp" },
       customMetadata: { width: "32", height: "18", blurhash: "" },
     });
-    // The next call sees the object's metadata differ from the row, adopts the object as it is, and records it.
     const made = maker();
     expect(await run(store, { stills: made.stills })).toMatchObject({ counts: { built: 1 } });
     expect(made.calls).toEqual([]);
@@ -1054,7 +995,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
       small: { width: 1, height: 1 },
       blurhash: "U5D]o8-;9F00_3t7IUM{00RjoM-;00Rj%MWB",
     });
-    // An earlier rebuild wrote both files, then died before the Store recorded the still; the restore kept the old meta.
     await env.MEDIA.put(`files/${row.token}/full`, row.original);
     const webp = await new TestCodec().real.encode(STILL, { format: "image/webp", still: true });
     await env.MEDIA.put(`files/${row.token}/small`, webp, {
@@ -1100,7 +1040,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
     expect(metadata.blurhash).not.toBe("");
     expect(await bytesOf(`files/${row.token}/small`)).toEqual(webp);
     expect(await counters(store)).toEqual([["3"], []]);
-    // A small that is not a clean still WebP is reported and left as it is.
     const bad = await addAv(store, "video", { small: { width: 1, height: 1 } });
     await env.MEDIA.put(`files/${bad.token}/full`, bad.original);
     await env.MEDIA.put(`files/${bad.token}/small`, STILL);
@@ -1111,8 +1050,6 @@ describe("media rebuild of video rows: interruptions and lease loss (#1828 P25)"
   });
 });
 
-// The rebuild's still probe and the generic one share one claim, cooldown and classifier (#1828 PR5 W-P, P-RBQ): each
-// case through the real entry points, the rebuild in readonly maintenance and the generic claim outside it.
 describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ)", () => {
   const STILL = "still@standard-1" as const;
   const maintenance = async (store: StoreStub, on: boolean) => {
@@ -1140,7 +1077,6 @@ describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ
     await addAv(store, "video");
     const generic = await claimGeneric(store);
     expect(generic.status).toBe("claimed");
-    // The generic claim is past PROBE_CLAIM_MS (its request ended): the rebuild claims, probes and records.
     await ageProbe(store, 5 * 60 * 1000);
     const made = maker();
     expect(await run(store, { stills: made.stills })).toMatchObject({ counts: { built: 1 } });
@@ -1171,7 +1107,6 @@ describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ
       const { attempt } = await records(store);
       expect(attempt).toMatchObject({ result: codec === null ? "fail" : "no-verdict" });
       expect(await claimGeneric(store, true)).toEqual({ status: "cooldown", retryAt: attempt!.at + PROBE_RETRY_MS });
-      // The rebuild waits the same hour: no container, no Images call.
       const again = maker();
       await run(store, { stills: again.stills, codec: c });
       expect(probes(again.calls)).toEqual([]);
@@ -1205,8 +1140,6 @@ describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ
     const skipped = maker();
     await run(store, { stills: skipped.stills });
     expect(probes(skipped.calls)).toEqual([]);
-    // An infrastructure failure for the build after the pass: the rebuild probes once the hour is over, and its pass
-    // clears the failure.
     await maintenance(store, false);
     await store.recordMediaInfrastructureFailure(BUILD, { profile: STILL, build: BUILD });
     await maintenance(store, true);
@@ -1231,9 +1164,6 @@ describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ
     expect((await claimGeneric(store)).status).toBe("claimed");
   });
 
-  // (7), the other direction (#1828 PR5-2): the generic still probe (the probe round's and the CLI's,
-  // stillActivationProbe) meets the probe object busy, its rebuild-held stop not yet confirmed: no result, the profile
-  // held PROBE_CLAIM_MS only, then the rebuild claims and probes.
   it("records no generic result for a probe object the rebuild left busy, holding the profile PROBE_CLAIM_MS (7)", async () => {
     const store = await setup();
     await addAv(store, "video");
@@ -1258,8 +1188,6 @@ describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ
     expect(probes(after.calls)).toHaveLength(1);
   });
 
-  // (7) once for an unpublished import, which has no settle period: the rebuild's probe meets the object busy and
-  // records no result.
   it("records no rebuild result for a busy probe object in an unpublished import (7)", async () => {
     const store = await setup();
     await addAv(store, "video");
@@ -1281,8 +1209,6 @@ describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ
     const store = await setup();
     await addAv(store, "video");
     await run(store, { stills: maker().stills });
-    // An infrastructure failure after the pass makes the profile due; the rebuild's probe then meets a busy probe
-    // object and records nothing, so the verified pass before it does not stand for that claim.
     await maintenance(store, false);
     await store.recordMediaInfrastructureFailure(BUILD, { profile: STILL, build: BUILD });
     await maintenance(store, true);
@@ -1330,7 +1256,6 @@ describe("the still probe's one claim, shared with the generic probe (W-P, P-RBQ
     expect(second.calls).toEqual([]);
     expect(await counters(store)).toEqual([[], []]);
     expect(await rowOf(store, row.id)).toEqual(before);
-    // Due again after PROBE_RETRY_MS: a verified pass lets the rebuild go on.
     await ageProbe(store, PROBE_RETRY_MS);
     const later = maker();
     expect(await run(store, { stills: later.stills })).toMatchObject({ counts: { built: 1 } });

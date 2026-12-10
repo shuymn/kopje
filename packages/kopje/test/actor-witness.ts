@@ -27,10 +27,7 @@ import {
 import { BUILD, migratedStore } from "./helpers";
 import type { RemoteWeb } from "./inbox-helpers";
 
-// The documents of the actor-reading witness (test/remote-actor-view.test.ts, "RES-2: reads an actor document at the
-// JSON and body bounds within a generous time"): each a complete body within DOCUMENT_BODY_LIMIT and the JSON bounds,
-// built at a bound of what Kopje reads (actorProjection), with the result fetchActor must give. Keys are the fixed ones
-// of fixtures/witness-keys.ts, so the bytes served are the same in every run.
+// Documents of the actor-reading witness (test/remote-actor-view.test.ts), each at a bound of actorProjection (RES-2).
 
 type Json = Record<string, unknown>;
 
@@ -46,11 +43,8 @@ export const bytes = (value: string | Uint8Array): number =>
   typeof value === "string" ? encoder.encode(value).byteLength : value.byteLength;
 const json = (document: unknown): string => JSON.stringify(document);
 
-// An upper bound of the bytes a projection holds beyond three times the document's (docs/threat-model.md RES-2), in two
-// terms. MEMBERS_OVERHEAD: its fixed context and the member names, quotes and separators of the most members it can
-// hold, every copied string empty (a copied code unit came from at least one byte of the body, and a byte that is not
-// UTF-8 is read as U+FFFD, three bytes). INBOX_URL_LIMIT: the normalised inbox, which the URL parser may write longer
-// than three times its bytes in the body (U+FFFD as %EF%BF%BD, nine), charged whole at its limit.
+// RES-2: the most bytes a projection holds beyond three times the document's: MEMBERS_OVERHEAD (fixed context and
+// member syntax, every string empty) plus INBOX_URL_LIMIT (normalising can write nine bytes for one).
 export const MEMBERS_OVERHEAD = bytes(
   json({
     "@context": ACTOR_VIEW_CONTEXT,
@@ -100,7 +94,6 @@ const pem = (base64: string) => `-----BEGIN PUBLIC KEY-----\n${base64}\n-----END
 export const padded = (text: string, length: number) =>
   text.replace("-----\n", `-----\n${"\n".repeat(length - text.length)}`);
 
-// The largest value of `n` (at most `high`) for which `build(n)` is within the body limit and the JSON bounds.
 function largest(build: (n: number) => string, high: number): string {
   let low = 0;
   while (low < high) {
@@ -115,21 +108,18 @@ function largest(build: (n: number) => string, high: number): string {
   return build(low);
 }
 
-// `document` with its name and summary filled with ASCII to exactly the body limit.
 function filling(document: Json): string {
   const room = DOCUMENT_BODY_LIMIT - bytes(json({ ...document, name: "", summary: "" }));
   const half = Math.floor(room / 2);
   return json({ ...document, name: "n".repeat(half), summary: "s".repeat(room - half) });
 }
 
-// A tree of objects of two members, each under a term whose definition carries a scoped context of preloaded
-// documents (schema.org, identity/v1).
+// Objects of two members, each under a term with a scoped context of preloaded documents (schema.org, identity/v1).
 export const SCOPED = {
   a: { "@id": `${ORIGIN}/ns/a`, "@context": "http://schema.org/" },
   b: { "@id": `${ORIGIN}/ns/b`, "@context": [AS, "https://w3id.org/identity/v1"] },
 };
 export const tree = (depth: number): Json => (depth === 0 ? { c: "leaf" } : { a: tree(depth - 1), b: tree(depth - 1) });
-// The whole document `build` makes around the deepest tree that keeps it within the JSON bounds.
 export function deepest<T>(build: (tree: Json) => T): T {
   let depth = 1;
   while (withinJsonBounds(build(tree(depth + 1)))) {
@@ -145,7 +135,7 @@ function corruptMultibase(multibase: string): string {
   return new TextDecoder().decode(encodeMultibase("base58btc", decoded));
 }
 
-// name and summary of raw bytes that are not UTF-8 (each read as U+FFFD), to the body limit.
+// A name and summary of bytes that are not UTF-8 (each read as U+FFFD), to the body limit.
 function invalidBytes(): Uint8Array {
   const text = json(actor(MASTODON_CONTEXT, { publicKey: legacy(0, RSA_2048_PEM), name: "NAME", summary: "SUMMARY" }));
   const [a, rest] = text.split('"NAME"') as [string, string];
@@ -168,28 +158,21 @@ function invalidBytes(): Uint8Array {
   return out;
 }
 
-// `document` with the string "X" replaced by `filler(n)`, n as large as the body limit allows.
 const spliced = (document: Json, filler: (n: number) => string) => {
   const text = json(document);
   return largest((n) => text.replace('"X"', `"${filler(n)}"`), DOCUMENT_BODY_LIMIT);
 };
 
 export type WitnessCase = {
-  // The body served at URI.
   raw: string | Uint8Array;
-  // What fetchActor answers: the keys stored, the aliases Fedify reads, the inbox.
   keys: number;
   aliases?: number;
   inbox?: string | null;
-  // The importer calls the projection makes, and every key import a warm read makes (the projection's and Fedify's).
   imports?: number;
   subtle?: number;
-  // The display name and bio stored.
   text?: [string, string];
 };
 
-// The request's loaders over `web` (createRemoteLoaders, signed with the instance key, a fresh budget each call), on a
-// Store of their own.
 export async function remoteLoaders(web: RemoteWeb) {
   const store = await migratedStore();
   await setDomain(store, "social.example");
@@ -207,8 +190,6 @@ export async function remoteLoaders(web: RemoteWeb) {
   return () => createRemoteLoaders(deps, state, null, requestBudget(Date.now()));
 }
 
-// Each answer of `path` in `seen` is, one to one, the projection of the document `web` serves at its URL (its fragment
-// aside), with no context URL; the URLs asked for, in order.
 export async function servedProjections(web: RemoteWeb, seen: HandedAnswer[], path: HandOffPath): Promise<string[]> {
   const handed = seen.filter((answer) => answer.path === path);
   for (const answer of handed) {
@@ -224,9 +205,7 @@ export async function servedProjections(web: RemoteWeb, seen: HandedAnswer[], pa
   return handed.map((answer) => answer.url);
 }
 
-// Every document handed to Fedify while observing (remote-actor.ts fedifyHandOff), until `stop`.
 export type HandedAnswer = { path: HandOffPath; url: string; document: unknown; contextUrl: string | null };
-// Sources without the hook (the peer test's run over the release before actorProjection) observe nothing.
 export function observeHandOff() {
   const seen: HandedAnswer[] = [];
   const hook = (remoteActor as Record<string, unknown>).fedifyHandOff as typeof fedifyHandOff | undefined;
@@ -342,7 +321,6 @@ export const WITNESS: Record<string, () => WitnessCase> = {
     keys: 0,
     aliases: 0,
   }),
-  // Two context URLs named alternately 1,000 times; none is served, and only the actor is fetched.
   "remote contexts in the root context": () => {
     const urls = [`${ORIGIN}/contexts/0`, `${ORIGIN}/contexts/1`];
     return { raw: json(actor([AS, ...Array.from({ length: 1000 }, (_, i) => urls[i % 2])], { name: "Bob" })), keys: 0 };

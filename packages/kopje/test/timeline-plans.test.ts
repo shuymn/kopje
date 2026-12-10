@@ -9,10 +9,7 @@ import { migratedStore } from "./helpers";
 import { singletonStatistics } from "./plan-audit-store";
 import { rowsRead } from "./read-helpers";
 
-// RES-7 witnesses of the timeline reads (timelines.ts), under the plan audit's singleton statistics and under ANALYZE
-// of the Store as read: home (its exclusive lists and mention streams included), bookmarks, favourites and the public
-// timelines read the same rows however much of what they never show grows: older statuses of accounts the viewer does
-// not follow, other owners' lists and members, other accounts' bookmarks and favourites.
+// RES-7.
 
 const VIEWER = "600000000000000001";
 const OTHER = "600000000000000002";
@@ -29,12 +26,6 @@ const READS: [string, StoreOperation<never, unknown>, Record<string, unknown>][]
   ["public remote", publicTimeline, { local: false, remote: true, onlyMedia: false }],
 ];
 
-// The viewer's world: 100 public statuses of its own, 50 followed remote accounts of 20 public statuses
-// each, five of them members of the
-// viewer's exclusive list, a direct status of each mentioning the viewer, 30 bookmarks and favourites; then `grown`
-// older public statuses of accounts nobody follows, as many bookmarks and favourites of another account, as many
-// lists of that account with members, as many newer public statuses of other accounts nobody follows, and as many
-// members of the viewer's exclusive list it does not follow (as an import may hold them).
 async function world(grown: number): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
@@ -63,7 +54,6 @@ async function world(grown: number): Promise<StoreStub> {
       VIEWER,
     );
     const at = new Date(NOW).toISOString();
-    // Followed accounts and their statuses, the newest of the Store (ids from 9…).
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 49)
 			INSERT INTO accounts (id, uri, username, domain) SELECT CAST(?1 + i AS TEXT), 'https://f.example/u' || i, 'f' || i,
@@ -81,7 +71,6 @@ async function world(grown: number): Promise<StoreStub> {
       String(FOLLOWED),
       at,
     );
-    // The viewer's own public statuses, the newest: the local timeline's.
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99)
 			INSERT INTO statuses (id, uri, account_id, visibility, published_at)
@@ -115,7 +104,6 @@ async function world(grown: number): Promise<StoreStub> {
         VIEWER,
       );
     }
-    // What the reads never show: older statuses of accounts nobody follows, another account's edges and lists.
     if (grown > 0) {
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99)
@@ -144,7 +132,6 @@ async function world(grown: number): Promise<StoreStub> {
 				WHERE l.account_id = ? AND a.id GLOB '63*'`,
         OTHER,
       );
-      // Newer public statuses of `grown` / 10 accounts nobody follows, above everything the viewer's world holds.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 / 10 - 1)
 				INSERT INTO accounts (id, uri, username, domain) SELECT CAST(650000000000000000 + i AS TEXT),
@@ -159,7 +146,6 @@ async function world(grown: number): Promise<StoreStub> {
         grown,
         at,
       );
-      // The viewer's exclusive list as an import may hold it: `grown` members the viewer does not follow.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 				INSERT INTO accounts (id, uri, username, domain) SELECT CAST(660000000000000000 + i AS TEXT),
@@ -198,9 +184,6 @@ describe("timeline reads with grown neighbours (RES-7)", () => {
     async (statistics) => {
       const few = await rowsOf(statistics, 2_000);
       const many = await rowsOf(statistics, 20_000);
-      // The local timeline keeps its join to the author (timelines.ts publicTimeline): real statistics enter it from the
-      // local accounts, but singleton ones walk the public statuses, the listed gap of #1481 (no index holds the local
-      // public statuses).
       if (statistics === "singleton") {
         expect(many["public local"]).toBeGreaterThan(few["public local"]!);
         delete many["public local"];

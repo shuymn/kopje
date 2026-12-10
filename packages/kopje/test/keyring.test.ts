@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   bytesToBase64,
@@ -63,6 +63,22 @@ describe("keyring", () => {
 
   it("fails to produce a signer with the wrong KEK", async () => {
     await expect(createKeyring("wrong").signerFor({ ...LEGACY, keyId: KEY_ID })).rejects.toThrow("Decryption failed");
+  });
+
+  it("unwraps and imports the private key on every call, never keeping it", async () => {
+    const decrypt = vi.spyOn(crypto.subtle, "decrypt");
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    try {
+      const keyring = createKeyring(LEGACY.kek);
+      await keyring.signerFor({ ...LEGACY, keyId: KEY_ID });
+      await keyring.signerFor({ ...LEGACY, keyId: KEY_ID });
+      await createKeyring(LEGACY.kek).signerFor({ ...LEGACY, keyId: KEY_ID });
+      expect(decrypt).toHaveBeenCalledTimes(3);
+      expect(importKey.mock.calls.filter(([format]) => format === "pkcs8")).toHaveLength(3);
+    } finally {
+      decrypt.mockRestore();
+      importKey.mockRestore();
+    }
   });
 });
 

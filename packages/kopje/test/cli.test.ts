@@ -116,10 +116,8 @@ describe("kopje-admin", () => {
     expect(imported.code, imported.err).toBe(0);
     expect(JSON.parse(imported.out)).toMatchObject({ ok: true });
     expect(imported.err).toContain("import verified");
-    // The dump's Access rows did not configure the target: it is still in bootstrap.
     expect((await cli(["health"], { fetch: edge(target).fetch })).code).toBe(1);
 
-    // The cutover sets them explicitly, with the import token, while the Store has no admin access.
     const configured = await cli(
       [
         "config",
@@ -167,7 +165,6 @@ describe("kopje-admin", () => {
     ).toBe(0);
     const target = await migratedStore();
 
-    // Chunk 2 is applied but its response is lost; chunk 4 never arrives because the process dies.
     let chunks = 0;
     let dead = false;
     const flaky = edge(target, async (request, forward) => {
@@ -191,7 +188,6 @@ describe("kopje-admin", () => {
     expect(first.code).toBe(1);
     expect(first.err).toContain("chunk 2 was applied despite the error");
 
-    // The chunk size of the first run is kept, so the digests line up.
     const second = await cli(["import", "c.sql", "--import-token"], { fetch: edge(target).fetch, io });
     expect(second.code, second.err).toBe(0);
     expect(second.err).toMatch(/resuming import .* after chunk 3/);
@@ -216,7 +212,6 @@ describe("kopje-admin", () => {
       expect(text).not.toContain(IMPORT_TOKEN);
     }
     expect(sql.out).toContain("***");
-    // The import token is only sent with --import-token.
     expect(seen.every((r) => !r.headers.has("Kopje-Import-Token"))).toBe(true);
   });
 
@@ -294,7 +289,6 @@ describe("kopje-admin", () => {
       skipped: 0,
       refused: 0,
     });
-    // A superseded activity (its Undo or Delete was recorded since) is refused with a reason.
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec("UPDATE deliveries SET state = 'gave_up', lease_token = NULL WHERE id = 7");
       state.storage.sql.exec("UPDATE outbound_activities SET superseded = 1 WHERE id = 1");
@@ -379,7 +373,6 @@ describe("kopje-admin", () => {
       { fetch, io },
     );
     expect(terms.code, terms.err).toBe(0);
-    // One request carried both: the first terms of service needs its date.
     expect(seen.length - before).toBe(1);
     expect(await seen.at(-1)?.json()).toEqual({
       values: { terms_of_service: "<p>Terms</p>\n", terms_of_service_effective_date: "2026-11-01" },
@@ -392,12 +385,10 @@ describe("kopje-admin", () => {
         show_domain_blocks: "users",
       },
     });
-    // An empty value removes.
     expect((await cli(["instance", "title="], { fetch })).code).toBe(0);
     expect((JSON.parse((await cli(["instance"], { fetch })).out) as { values: unknown }).values).not.toHaveProperty(
       "title",
     );
-    // A refused value exits 1; malformed arguments and the import token exit 2 before any request.
     expect((await cli(["instance", "title= "], { fetch })).code).toBe(1);
     const count = seen.length;
     for (const argv of [
@@ -428,7 +419,6 @@ describe("kopje-admin", () => {
     });
     expect((await cli(["invitation", "remove", "bob@example.com"], { fetch })).code).toBe(1);
     expect((await cli(["moderation-log"], { fetch })).out).toContain('"target_type": "AccountInvitation"');
-    // Malformed arguments exit 2 before any request.
     const count = seen.length;
     for (const argv of [
       ["invitation", "add", "bob@example.com"],
@@ -458,7 +448,6 @@ describe("kopje-admin", () => {
           actor: "access",
           action: "change_email",
           target_type: "Account",
-          // The service token's client id; the CLI masks its own credentials in what it prints.
           detail: { username: "alice", identity: "***" },
         },
       ],
@@ -521,7 +510,6 @@ describe("kopje-admin", () => {
       ["reject", "Status"],
       ["approve", "Tag"],
     ]);
-    // A refusal exits 1; malformed arguments exit 2 before any request.
     expect((await cli(["trends", "approve-tag", "not a tag"], { fetch })).code).toBe(1);
     expect((await cli(["trends", "approve", "999999999999999999"], { fetch })).code).toBe(1);
     const count = seen.length;
@@ -577,7 +565,6 @@ describe("kopje-admin", () => {
       ["reject", "PreviewCardProvider"],
       ["approve", "PreviewCard"],
     ]);
-    // A refusal exits 1; malformed arguments exit 2 before any request.
     expect((await cli(["trends", "approve-link", "http://a.news.example/"], { fetch })).code).toBe(1);
     expect((await cli(["trends", "approve-publisher", "example"], { fetch })).code).toBe(1);
     const count = seen.length;
@@ -641,7 +628,6 @@ describe("kopje-admin", () => {
     expect(JSON.parse((await cli(["announcement", "delete", id, "--yes"], { fetch })).out)).toEqual({ deleted: id });
     const log = JSON.parse((await cli(["moderation-log"], { fetch })).out) as { entries: { action: string }[] };
     expect(log.entries.map((entry) => entry.action)).toEqual(["delete", "unpublish", "publish", "update", "create"]);
-    // A refusal exits 1; malformed arguments exit 2 before any request.
     const blank = memoryIO(new Map([["blank.txt", new TextEncoder().encode(" ")]]));
     expect((await cli(["announcement", "add", "blank.txt"], { fetch, io: blank })).code).toBe(1);
     const count = seen.length;
@@ -664,14 +650,9 @@ describe("kopje-admin", () => {
   it(`stops media-rebuild after ${NO_PROGRESS_REPEATS} steps in a row that make no progress, and goes on after fewer`, async () => {
     expect(NO_PROGRESS_REPEATS).toBe(3);
     const ROW = "120000000000000001";
-    // A step that gave up its row answers the cursor it was sent; a later call may finish the row (a video whose
-    // `full` was published before its still's deadline).
     const cases: { steps: { next: string | null; done?: boolean }[]; code: number; after?: string | null }[] = [
-      // Two unmoved answers, then the row finishes: the command goes on and ends normally.
       { steps: [{ next: null }, { next: null }, { next: ROW, done: true }], code: 0 },
-      // Three in a row: no fourth post.
       { steps: [{ next: null }, { next: null }, { next: null }], code: 3, after: null },
-      // Progress resets the count.
       {
         steps: [{ next: null }, { next: null }, { next: ROW }, { next: ROW }, { next: ROW }, { next: ROW }],
         code: 3,
@@ -686,7 +667,6 @@ describe("kopje-admin", () => {
             await new Request("https://admin.kopje.test", { method: "POST", body: init?.body ?? null }).json(),
           );
           const step = steps[posted.length - 1];
-          // A post past the scripted steps ends the command with an error, so a loop shows as a failure.
           if (step === undefined) {
             throw new Error("posted again");
           }
@@ -734,7 +714,6 @@ describe("kopje-admin", () => {
     expect(io.text("d.sql")).toMatch(/-- kopje-dump-end\n$/);
   });
 
-  // Interrupted before the first verify call reached the Store; a lost verify response is the next tests' case.
   it("resumes an import that was interrupted before verification", async () => {
     const io = memoryIO();
     expect((await cli(["dump", "e.sql"], { fetch: edge(await sourceStore(0)).fetch, io })).code).toBe(0);
@@ -857,7 +836,6 @@ describe("kopje-admin", () => {
       return forward();
     });
     expect((await cli(["import", "k.sql", "--import-token"], { fetch: crash.fetch, io })).code).toBe(1);
-    // The session file is lost.
     io.files.delete("k.sql.import.json");
     expect((await cli(["import-reset", "--abandon-stale", "--yes"], { fetch: edge(target).fetch })).code).toBe(2);
     const early = await cli(["import-reset", "--abandon-stale", "--import-token", "--yes"], {
@@ -880,14 +858,12 @@ describe("kopje-admin", () => {
       return response;
     });
     expect((await cli(["import", "l.sql", "--import-token"], { fetch: lost.fetch, io })).code).toBe(1);
-    // Another dump now sits at the same path; the saved state still names the first import.
     io.files.set("l.sql", io.files.get("other.sql")!);
     const rerun = await cli(["import", "l.sql", "--import-token"], { fetch: edge(target).fetch, io });
     expect(rerun.code).toBe(1);
     expect(rerun.err).toContain("does not match this file");
   });
 
-  // The file is replaced while the Store verifies: each component is changed on its own, so each check is pinned.
   it.each<[string, (text: string) => string]>([
     ["header", (text) => text.replace(/"createdAt":"[^"]+"/, '"createdAt":"2000-01-01T00:00:00.000Z"')],
     [
@@ -978,7 +954,6 @@ describe("kopje-admin", () => {
   it("shows the saved report of a failed import instead of finishing it again", async () => {
     const io = memoryIO();
     expect((await cli(["dump", "j.sql"], { fetch: edge(await sourceStore(0)).fetch, io })).code).toBe(0);
-    // A wrong checksum for one table makes verification fail.
     const text = io
       .text("j.sql")
       .replace(/("name":"accounts","rows":\d+,"checksum":")[0-9a-f]{64}/, `$1${"0".repeat(64)}`);

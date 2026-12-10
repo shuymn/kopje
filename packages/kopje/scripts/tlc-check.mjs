@@ -36,7 +36,7 @@ const TLC_VERSION = "1.7.4";
 const TLC_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLC_VERSION}/tla2tools.jar`;
 const TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
 const CACHE = fileURLToPath(new URL(`../node_modules/.cache/kopje-tlc/tla2tools-${TLC_VERSION}.jar`, import.meta.url));
-// The heavy pack's bound: one checker process, at most 6 GB resident. The JVM's heap stays well inside it.
+// One checker process, at most 6 GB resident; the JVM's heap stays well inside it.
 const JAVA_ARGS = ["-Xmx3g", "-XX:+UseParallelGC"];
 
 /** @param {Buffer} bytes */

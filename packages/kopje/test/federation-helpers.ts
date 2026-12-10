@@ -13,7 +13,6 @@ export const LEGACY = {
   pkcs8: base64ToBytes(legacy.kek.pkcs8),
 };
 
-// Makes `accountId` sign with LEGACY's key, so a delivery round can load its signer.
 export async function signAsLegacy(store: StoreStub, accountId: string): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     state.storage.sql.exec(
@@ -34,7 +33,6 @@ export const LEGACY_EMPTY_KEK = {
   pkcs8: base64ToBytes(legacy.emptyKek.pkcs8),
 };
 
-// Keygen that returns the fixture pair instead of generating a 4096-bit key.
 export const fixtureKeyGen: KeyGen = async () => ({
   privateKey: await crypto.subtle.importKey("pkcs8", LEGACY_EMPTY_KEK.pkcs8, RSA_ALGORITHM, true, ["sign"]),
   publicKey: await importPublicKeyPem(LEGACY_EMPTY_KEK.pubkey),
@@ -56,7 +54,6 @@ export type SeedAccount = {
   createdAt?: string;
 };
 
-// A local account as /setup or the account API would create it, with the legacy fixture key by default.
 export async function seedLocalAccount(store: StoreStub, domain: string, account: SeedAccount): Promise<void> {
   const key = account.key ?? LEGACY;
   await runInDurableObject(store, (_instance, state) => {

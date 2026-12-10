@@ -63,86 +63,44 @@ import { RowBudget } from "./row-budget";
 import { journalHead, quietJournaledEdit } from "./stream-journal";
 import { notifyEdited } from "./update-fan-out";
 
-// How a received status is stored: remote-statuses.ts storeRemoteStatus, which its callers pass. Storing a status
-// records its quote here, and a quote fetches and stores its quoted status, at most QUOTE_HOPS deep; this module
-// takes the function rather than importing remote-statuses.ts, which builds on it.
+// Taken as a parameter rather than imported: remote-statuses.ts builds on this module.
 export type StoreRemoteStatus = typeof storeRemoteStatus;
 
-// Quote posts received from remote servers (Mastodon 4.5's Quote, ActivityPub::Parser::StatusParser's quote
-// properties, ActivityPub::VerifyQuoteService and the Delete of a QuoteAuthorization), stored and verified in the rows
-// of migration 0033_quotes. Clients read them only through the policy module (audience.ts quoteReads, R35) and the
-// quotes list's window (acceptedQuoteWindow).
-//
-// A quote is stored with the status that makes it (recordQuote, from storeRemoteStatus and updateRemoteStatus, so every
-// path that stores a remote status records it), in the same transaction, with its verification work: verify_after
-// says it is due. Only the Worker's job rounds verify it (federation/quotes.ts, claimQuotes): the inbox request that
-// made work due asks the Queue for a round, and cron runs one too, so a Worker that dies after the commit only delays
-// it. A round leases what it claims, so the generation, the lease and the recheck flag (the rule at the column,
-// migration 0033_quotes) are the only concurrency to reason about.
-//
-// Verification (verifyQuote's checks in completeQuote) follows FEP-044f and Mastodon: a quote is accepted only when it
-// quotes its own author's status (a self-quote), or when the quoted author's stamp (QuoteAuthorization) fetched from
-// its id names exactly this quote, was never revoked (quote_revocations) and was not retracted by its author. A local
-// quoted status is never accepted here: only Kopje's own decision accepts one (not built yet). A status stored as a
-// quoted target during verification gets one hop less of work, so one traversal stops two levels below the status
-// that arrived; a status that arrives again as a root promotes its quote back to the full budget (promoteQuote), and
-// an Update verifies a kept quote again (reverifyQuote). A decision that moves a quote's state runs the update fan-out
-// when its work stands for a verification Mastodon broadcasts (quotes.broadcast, finish).
+// Quote posts received from remote servers (Mastodon 4.5's Quote, ActivityPub::VerifyQuoteService, FEP-044f) and
+// quotes of local statuses (VIS-28). Clients read them only through audience.ts quoteReads (R35). Verification runs
+// in the Worker's job rounds (federation/quotes.ts), which lease what they claim; the work's generation, its lease and
+// the recheck flag are the only concurrency to reason about.
 
-// The work budget of a quote whose status arrived as a root: delivered, boosted, added to its author's featured
-// collection or resolved by a user. A collection sync's pin gets none (remote-collections.ts completePinFetches).
 export const QUOTE_HOPS = 2;
-// Quotes one job round verifies at most, oldest due first, within one request's fetch budget.
 export const QUOTE_ROUND = 10;
-// The delays before each retry of a verification that failed in a way that may pass (Mastodon retries five times).
-// After the last one the work is given up, and the quote stays pending until its status arrives again.
+// Mastodon retries five times.
 export const QUOTE_BACKOFF_MS = [1, 5, 30, 120, 720].map((minutes) => minutes * 60 * 1000);
-// The author documents one work applies at most (quotes.author_fetches, whose CHECK holds the same bound), the
-// figure of its attempts: every author stage that stores, refreshes or stamps the quoted status's author counts, apart
-// from the retries, so a work whose rounds die after that stage, reclaimed once the author is stale again, still brings
-// at most this many author documents (and the collection syncs they request, RES-6). An author stage with none left
-// fetches nothing and ends the work.
+// RES-6. quotes.author_fetches' CHECK holds the same bound.
 export const QUOTE_AUTHOR_FETCHES = 1 + QUOTE_BACKOFF_MS.length;
-// The stages one quote's verification runs at most in a round: the quoted status, its author, the status again, the
-// stamp, and the decision (federation/quotes.ts verifyQuote).
 export const QUOTE_STAGES = 5;
-// How long a round's claim holds a quote from other rounds: longer than a live round can run, so its lease never
-// expires under it. A stage's fetches all end by its fetch budget's deadline (REQUEST_DEADLINE_MS, 15 s: the loader
-// bounds each load, redirects, signing and body included, by what is left of it), and a round runs at most
-// QUOTE_ROUND quotes of QUOTE_STAGES stages one after another: 10 × 5 × 15 s = 12.5 minutes of fetching at worst.
-// Twice that covers the Store RPCs between stages and the JSON-LD processing; federation/quotes.ts checks it as it
-// loads.
+// Longer than a live round can run: QUOTE_ROUND × QUOTE_STAGES × REQUEST_DEADLINE_MS (15 s) is 12.5 minutes of
+// fetching at worst; twice that covers the Store RPCs and JSON-LD processing.
 export const QUOTE_LEASE_MS = 25 * 60 * 1000;
-// Unresolved quotes that one newly stored status links at most (the rest stay unresolved, by uri), as replies are.
 export const MAX_LINKED_QUOTES = 100;
 
-// Whether the status `status` (an alias) makes a quote, in any state, legacy and deleted ones included: one probe of
-// the quotes primary key. Home's exclude_quotes (timelines.ts homeRequestTerms), as Mastodon 5.0 tests for a Quote.
+// Home's exclude_quotes, as Mastodon 5.0 tests for a Quote.
 export function makesQuoteSql(status: string): string {
   return `EXISTS (SELECT 1 FROM main.quotes hq INDEXED BY ${QUOTES_STATUS_INDEX} WHERE hq.status_id = ${status}.id)`;
 }
 
 export type QuoteState = "pending" | "accepted" | "rejected" | "revoked" | "deleted";
 
-// Whether a round holds a quote's work: its claim's lease, which lasts only while verify_after still equals it.
-// Null-safe (IS), so NOT of it holds for work with no due time.
 const LEASED = "(lease_until IS NOT NULL AND verify_after IS lease_until AND lease_until > ?3)";
 
-// How a status came: hops is its work's budget (QUOTE_HOPS for a root), fetchAs the local account whose key may fetch
-// for it (the owner of the personal inbox it was delivered to, else a local follower of its author), or null. version
-// is an Update's (updateRemoteStatus): "same" for one naming the stored version or none (handle_implicit_update!),
-// "newer" for an edit; absent for any other arrival. broadcast: whether the work this arrival starts notifies at its
-// decision (quotes.broadcast, migration 0104_quote_broadcast): only a same-version Update's, as Mastodon verifies it
-// inline and broadcasts the state it moved (process_status_update_service.rb:82 in v4.7.5).
+// broadcast: only a same-version Update's, as Mastodon verifies it inline and broadcasts the state it moved
+// (process_status_update_service.rb:82 in v4.7.5).
 export type QuoteArrival = { hops: number; fetchAs: string | null; broadcast: boolean; version?: "same" | "newer" };
 
 export function quoteArrival(db: Db, authorId: string, deliveredTo: string | null, hops = QUOTE_HOPS): QuoteArrival {
   return { hops, fetchAs: deliveredTo ?? localFollower(db, authorId)?.follower ?? null, broadcast: false };
 }
 
-// The flag an arrival gives a work it starts (0 or 1), and the one an Update gives a live work whose failure that may
-// pass awaits its next verification (2): Mastodon's worker broadcasts that verification's move unless an Update
-// verifies first, a same-version one broadcasting it and a newer one not (:64, :82). Null: the arrival leaves it.
+// Mastodon's worker broadcasts the verification's move unless an Update verifies first (:64, :82).
 function startedFlag(arrival: QuoteArrival): 0 | 1 {
   return arrival.broadcast ? 1 : 0;
 }
@@ -194,19 +152,9 @@ function quoteRow(db: Db, statusId: string): QuoteRow | undefined {
   );
 }
 
-// Mastodon's ActivityPub::Activity::Create#process_quote and ProcessStatusUpdateService#update_quote!: the quote a
-// stored status's Note names, written with its work. A Note that names none removes the status's quote; a Tombstone is
-// a deleted quote, with no work; a quote whose target changed, or whose stamp changed where Mastodon resets it, starts
-// over as pending (the count trigger takes an accepted one off its target); one Mastodon keeps is promoted when its
-// status arrived as a root. A stamp of this
-// instance's origin is not a remote stamp, and is dropped (StatusParser#quote_approval_uri). A quoted Note embedded in
-// the status (Mastodon's safe_prefetched_embed) is stored first, with one hop less of work, only when it
-// is the status's author's own (its attributedTo is the author, its id on the author's origin): the author vouches for
-// it as for the status itself, so a private self-quote that its server serves nobody is still known. A withdrawn status
-// (its Delete recorded, its removal under way) is never linked as the quoted status.
-// Answers whether it reset the quote: wrote back an accepted quote, as Mastodon's reset does with a state-moving
-// save (:346, :368 in v4.7.5). A kept quote, a deleted quote named again, a new or removed quote and a promotion do
-// not.
+// Mastodon's ActivityPub::Activity::Create#process_quote and ProcessStatusUpdateService#update_quote!. A stamp of this
+// instance's origin is dropped (StatusParser#quote_approval_uri). An embedded quoted Note (safe_prefetched_embed) is
+// stored only when it is the status's author's own. Answers whether it reset an accepted quote (:346, :368 in v4.7.5).
 export function recordQuote(
   db: Db,
   status: { id: string; uri: string; author: { id: string; uri: string } },
@@ -228,8 +176,6 @@ export function recordQuote(
     }
     return false;
   }
-  // The embedded quoted Note is taken first, whether or not the quote changed: an Update may embed what an earlier
-  // version only named.
   const embedded = named.tombstone ? null : (named.embedded ?? null);
   if (
     embedded !== null &&
@@ -253,18 +199,9 @@ export function recordQuote(
       : named.approvalUri;
   const legacy = named.legacy ? 1 : 0;
   const localTarget = originOf(named.uri) === ctx.origin;
-  // A quote Mastodon never resets is kept, its stored form and state as they are, and only promoted: the same target,
-  // still a quote or still a Tombstone, and any of
-  //   - the same stamp: the legacy form alone changes nothing, as Mastodon changes `legacy` only with a reset
-  //     (process_status_update_service.rb:346, :368 in v4.7.5);
-  //   - a local target, whatever stamp or form: only Kopje's answer to its QuoteRequest decides it (VIS-28, C20 of
-  //     test/quote-model.ts), and Mastodon stores no approval for it (quote.rb:40; :341, verify_quote_service.rb:17);
-  //   - an accepted self-quote, which needs no stamp (FEP-044f): a recorded departure, v4.7.5 fetches a self-quote's
-  //     stamp (docs/mastodon-deviations.md, "Quote verification").
-  // So is a deleted quote of a local status that is gone or withdrawn, which the Note still names, whatever stamp or
-  // legacy form it now carries: the status's removal detached it (R35), and Mastodon's update_quote! and
-  // update_quote_approval! likewise keep a quote whose quoted status is gone in its state
-  // (process_status_update_service.rb:288-336; verify_quote_service.rb:16-17).
+  // Kept where Mastodon never resets it (process_status_update_service.rb:288-336, :346, :368 in v4.7.5): the same
+  // stamp; a local target (VIS-28, C20 of test/quote-model.ts); an accepted self-quote (FEP-044f;
+  // docs/mastodon-deviations.md, "Quote verification"); a deleted quote of a gone local status (R35).
   if (
     existing !== undefined &&
     existing.quoted_uri === named.uri &&
@@ -281,11 +218,9 @@ export function recordQuote(
     reverifyQuote(db, status.id, arrival, ctx.now);
     return false;
   }
-  // A quote of a local status is decided by Kopje's answer to its QuoteRequest alone (answerQuoteRequest), never by a
-  // verification round: it gets no work.
+  // VIS-28
   const work = !named.tombstone && arrival.hops > 0 && !localTarget;
-  // The write-back of an accepted quote is Mastodon's reset, a state-moving save it broadcasts at once (:346, :368);
-  // so its new work's decision notifies no more.
+  // Mastodon's reset is a state-moving save it broadcasts at once (:346, :368).
   const reset = existing?.state === "accepted";
   db.run(
     `INSERT INTO quotes (status_id, quoted_uri, quoted_status_id, quoted_account_id, state, legacy, approval_uri,
@@ -316,13 +251,7 @@ export function recordQuote(
   return reset;
 }
 
-// ProcessStatusUpdateService#handle_implicit_update!: an Update that names no newer version never changes which status
-// is quoted, but a changed stamp of the same quote is recorded where Mastodon resets it (recordQuote), and a kept
-// pending or accepted quote is verified again (promoteQuote, reverifyQuote), as fetch_and_verify_quote! is called at
-// every one (:348 in v4.7.5); anything else only promotes the quote, the status having arrived again as a root.
-// Answers whether it reset an accepted quote: Mastodon broadcasts the update when the quote's last save moved its state
-// (:82), and its reset is such a save whatever the verification does next. Kopje verifies in later rounds: the work's
-// decision notifies a move it makes when the reset did not (quotes.broadcast, finish).
+// ProcessStatusUpdateService#handle_implicit_update! and fetch_and_verify_quote! (:82, :348 in v4.7.5).
 export function refreshQuote(
   db: Db,
   status: { id: string; uri: string; author: { id: string; uri: string } },
@@ -342,14 +271,8 @@ export function refreshQuote(
   return false;
 }
 
-// A root re-arrival gives a pending quote its full budget, using its fetch identity when present. An idle work
-// (verify_after null) is renewed: due now, a new generation, its attempts and author fetches starting again, the
-// arrival's flag (startedFlag). A live one (due, leased or backing off) keeps its generation, due time, attempts and
-// author fetches, so the claim in flight applies its outcome and a backoff runs out: arrivals that keep coming cannot
-// hold a quote undecided; an Update gives it a flag only over 2 (liveFlag). Its budget and signer change nothing
-// current() checks; a fetch refused under a signer the row no longer names is retried (failed).
-// Verification arrivals (fewer hops) promote nothing, nor do quotes of local statuses (no work: recordQuote) or local
-// quoting statuses (no round decides them: test/quote-authoring.test.ts concurrency row 17).
+// A live work keeps its generation, due time, attempts and author fetches, so arrivals that keep coming cannot hold
+// a quote undecided (test/quote-authoring.test.ts concurrency row 17).
 export function promoteQuote(db: Db, statusId: string, arrival: QuoteArrival, now: number): void {
   if (arrival.hops < QUOTE_HOPS) {
     return;
@@ -374,9 +297,6 @@ export function promoteQuote(db: Db, statusId: string, arrival: QuoteArrival, no
   );
 }
 
-// The renewal of an accepted quote's idle work (its callers read verify_after null: a relayed Delete's recheck, an
-// Update's reverifyQuote): due now, its attempts and author fetches starting again, a new generation, at least one hop
-// (its stamp stage stores no status), and the flag its decision notifies by.
 function renewAccepted(db: Db, statusId: string, broadcast: 0 | 1, now: number): void {
   db.run(
     `UPDATE quotes SET verify_after = ?2, attempts = 0, author_fetches = 0, hops = max(hops, 1), updated_at = ?3,
@@ -389,14 +309,8 @@ function renewAccepted(db: Db, statusId: string, broadcast: 0 | 1, now: number):
   );
 }
 
-// ProcessStatusUpdateService#fetch_and_verify_quote!, called at every Update naming the same quote (:60, :348 in
-// v4.7.5): a root Update's arrival verifies an accepted quote of a remote status again (a self-quote's decision fetches
-// nothing), as promoteQuote does a pending one, by the same rule: an idle work is renewed (renewAccepted, the
-// arrival's flag), a live one (due, leased or backing off) is left to answer it, an Update only giving a flag over 2
-// (liveFlag). No recheck: an Update revokes nothing, so a fetch in flight answers it (a revocation comes with its own
-// Delete, recheckStamp). A rejected or revoked quote is not verified again: a Mastodon server answers 404 for its
-// stamp once it rejected or revoked it (quote_authorizations_controller.rb:23-28), and a revoked stamp never accepts
-// one here (VIS-28).
+// ProcessStatusUpdateService#fetch_and_verify_quote! (:60, :348 in v4.7.5). A Mastodon server answers 404 for a
+// stamp once it rejected or revoked it (quote_authorizations_controller.rb:23-28), so those are not verified again.
 function reverifyQuote(db: Db, statusId: string, arrival: QuoteArrival, now: number): void {
   if (arrival.hops < QUOTE_HOPS || arrival.version === undefined) {
     return;
@@ -417,9 +331,6 @@ function reverifyQuote(db: Db, statusId: string, arrival: QuoteArrival, now: num
   }
 }
 
-// A newly stored status is the target of the unresolved quotes that name its uri: at most MAX_LINKED_QUOTES are linked,
-// and those with a work budget left are due again. One a round holds is left alone: its round links it in its own stage
-// (completeQuote finds the target by its uri), and if the round dies, the next claim after the lease does.
 export function linkQuotes(db: Db, status: { id: string; uri: string }, now: number): void {
   db.run(
     `UPDATE quotes INDEXED BY ${QUOTES_STATUS_INDEX}
@@ -437,20 +348,16 @@ export function linkQuotes(db: Db, status: { id: string; uri: string }, now: num
   );
 }
 
-// Whether the quote of `statusId` has verification work due at `now`.
 export function quoteDue(db: Db, statusId: string, now: number): boolean {
   return db.first("SELECT 1 AS x FROM quotes WHERE status_id = ? AND verify_after <= ?", statusId, now) !== undefined;
 }
 
-// Whether any quote has verification work due (a seek of quotes_due).
 export function quotesDue(db: Db, now: number): boolean {
   return db.first("SELECT 1 AS x FROM quotes WHERE verify_after <= ? ORDER BY verify_after LIMIT 1", now) !== undefined;
 }
 
-// Mastodon's DistributionWorker with `update: true` after a quote's state change (Delete#revoke_quote,
-// Accept#accept_quote!, RevokeQuoteService): the update fan-out of the quoting status (update-fan-out.ts notifyEdited),
-// its author the sender, in a savepoint of its own (isolated). A failure is logged and rolls back the notifications
-// alone: the state change, a VIS-28 boundary, stays committed (docs/engineering.md, "Ordering, rounds and fences").
+// Mastodon's DistributionWorker with `update: true` after a quote's state change, in a savepoint of its own: the
+// state change, a VIS-28 boundary, stays committed (docs/engineering.md, "Ordering, rounds and fences").
 export function fanOutQuoteChange(db: Db, statusId: string, now: number): void {
   const author = db.first<{ account_id: string }>(
     `SELECT account_id FROM statuses INDEXED BY ${STATUSES_ID_INDEX} WHERE id = ?`,
@@ -469,13 +376,10 @@ export function fanOutQuoteChange(db: Db, statusId: string, now: number): void {
 // Verification: what the Worker needs to fetch (quoteWork), and what it fetched (completeQuote)
 // ---------------------------------------------------------------------------------------------------------------
 
-// What the Worker fetched: a document, or why it has none. gone: 404 or 410; unusable: refused, or not what was asked
-// for; transient: may pass later (a fetch budget or deadline that ran out included).
 export type Fetched<T> = { kind: "ok"; value: T } | { kind: "gone" } | { kind: "unusable" } | { kind: "transient" };
 
-// A stamp as the Worker read it, ids only (an inlined object counts by its id, and is never trusted beyond it).
+// Ids only: an inlined object is never trusted beyond its id.
 export type StampInput = {
-  // The document has the ActivityStreams context.
   context: boolean;
   types: string[];
   id: string | null;
@@ -484,10 +388,6 @@ export type StampInput = {
   interactionTarget: string | null;
 };
 
-// The stage a quote's verification is at, each one fetch of the Worker's within a fetch budget of its own (redirects
-// included): the quoted status (not stored yet), its author (the address a fetch of the status recorded in need_author,
-// the author unknown or stale: staleAccount; nothing to fetch once QUOTE_AUTHOR_FETCHES are spent), the stamp; decide:
-// nothing left to fetch.
 export type QuoteStage = "quoted" | "author" | "stamp" | "decide";
 
 export type QuoteWork = {
@@ -495,16 +395,9 @@ export type QuoteWork = {
   quotedUri: string;
   approvalUri: string | null;
   stage: QuoteStage;
-  // The document the stage fetches: the quoted status, its author or the stamp.
   fetch: string | null;
-  // The username of the local account whose key fetches for this work (fetch_as, rechecked), or null for the instance
-  // actor.
   signer: string | null;
-  // The work's generation: the stage's outcome applies only while it is unchanged.
   generation: number;
-  // The author stage's: the author's state read before its fetch (remote-actors.ts actorState), whose revision a
-  // refetched document is stored under (applyRefresh) and whose handle spares the confirmation of an unchanged claim;
-  // no row for the other stages.
   authorState: ActorState;
 };
 
@@ -517,9 +410,7 @@ type Linked = {
   local: number;
 };
 
-// The quote's quoted status, withdrawn or not: the one linked, by its id, or else the one stored under its uri (never
-// a boost), which a status stored after more than MAX_LINKED_QUOTES quotes named it was never linked to. One keyed
-// lookup either way (RES-7).
+// RES-7
 function targetOf(db: Db, row: QuoteRow): (Linked & { withdrawn: number }) | undefined {
   const columns =
     "t.id, t.uri, t.account_id, a.uri AS author_uri, t.visibility, a.domain IS NULL AS local, t.withdrawn";
@@ -539,7 +430,6 @@ function targetOf(db: Db, row: QuoteRow): (Linked & { withdrawn: number }) | und
       );
 }
 
-// The quote's quoted status (targetOf), never a withdrawn one (its removal has begun).
 function quotedOf(db: Db, row: QuoteRow): Linked | undefined {
   const target = targetOf(db, row);
   return target === undefined || target.withdrawn === 1 ? undefined : target;
@@ -555,8 +445,6 @@ function revoked(db: Db, approvalUri: string, authorUri: string): boolean {
   );
 }
 
-// The stage of a quote whose quoted status is known: the stamp, unless nothing a stamp says can decide it (a
-// self-quote, a local or non-public target, no stamp, a stamp its author revoked).
 function stampStage(db: Db, row: QuoteRow, quoted: Linked): boolean {
   return (
     quoted.account_id !== row.account_id &&
@@ -567,16 +455,13 @@ function stampStage(db: Db, row: QuoteRow, quoted: Linked): boolean {
   );
 }
 
-// Whether the author a quoted status names is fetched before the status is stored: one with no row, or a stored remote
-// one that is stale (staleAccount, Mastodon's account_from_uri).
+// Mastodon's account_from_uri
 function authorDue(db: Db, uri: string, now: number): boolean {
   const account = db.first<{ id: string }>("SELECT id FROM accounts WHERE uri = ?", uri);
   return account === undefined || staleAccount(db, account.id, now);
 }
 
-// The stage a quote's work is at now, and the document it fetches. Derived from the row and from what the Store has
-// (the quoted status, its author and that author's age), so it can move without the row changing: an outcome is
-// checked against it too.
+// Derived from the row and the Store, so it can move without the row changing: an outcome is checked against it too.
 function stageOf(
   db: Db,
   row: QuoteRow,
@@ -592,8 +477,6 @@ function stageOf(
   return { stage: "quoted", fetch: row.quoted_uri };
 }
 
-// Whether an outcome computed for `expected` still belongs to the work: the same generation, and the same stage and
-// fetch address (a stage another path moved on, as an author some other request stored, takes no outcome).
 function current(
   db: Db,
   row: QuoteRow,
@@ -607,7 +490,6 @@ function current(
   return at.stage === expected.stage && at.fetch === expected.fetch;
 }
 
-// An outcome for a stage the work has left: discarded, and the current stage left due (a renewal: a new generation).
 function moved(db: Db, row: QuoteRow, now: number): QuoteVerified {
   db.run(
     `UPDATE quotes SET verify_after = ?2, generation = ${NEW_GENERATION} WHERE status_id = ?1`,
@@ -617,10 +499,6 @@ function moved(db: Db, row: QuoteRow, now: number): QuoteVerified {
   return { done: false, due: true, state: row.state, next: true };
 }
 
-// The username of the local account whose key fetches for a quote's work: fetch_as, rechecked, so it signs only while
-// it is an available local account that is still a recipient of the quoting status (status_mentions, silent included)
-// or an accepted follower of its author; otherwise null, the instance actor. quoteWork reads it before a stage, and
-// failed() again after one, to tell a refusal under a signer the work has since left.
 function signerOf(db: Db, row: QuoteRow): string | null {
   if (row.fetch_as === null) {
     return null;
@@ -639,8 +517,6 @@ function signerOf(db: Db, row: QuoteRow): string | null {
   );
 }
 
-// The quote of `statusId` when it has work to do (pending, or accepted and being checked again), with the stage it is
-// at and the signer of its fetch (signerOf).
 export const quoteWork = readOperation<{ statusId: string; now: number }, QuoteWork | null>((db, { statusId, now }) => {
   const row = quoteRow(db, statusId);
   if (row === undefined || row.quoted_uri === null || (row.state !== "pending" && row.state !== "accepted")) {
@@ -663,30 +539,18 @@ export type QuoteVerification = {
   statusId: string;
   now: number;
   origin: string;
-  // The work as quoteWork read it: a row whose target or stamp changed since takes nothing from this result (the new
-  // one has its own work).
   quotedUri: string;
   approvalUri: string | null;
-  // The generation the stage read (quoteWork, or the round's claim), and the stage and fetch address it ran: an outcome
-  // for anything else is discarded.
   generation: number;
   stage: QuoteStage;
   fetch: string | null;
-  // The signer the stage fetched as (quoteWork's): a refusal under another signer than the row names now may pass.
   signer: string | null;
-  // What the stage fetched: the quoted status, its author's document or the stamp.
   quoted?: Fetched<RemoteStatusInput>;
   author?: Fetched<RemoteActorInput>;
-  // The revision of the work's authorState, with author: absent, a refetched document stores nothing over the stored
-  // row.
   authorRevision?: DocumentRevision;
   stamp?: Fetched<StampInput>;
 };
 
-// done: no work of this quote is due now (finished, or retried after a backoff); due: some quote has work due now (a
-// quoted status this stored has a quote of its own to verify); next: a stage was completed and kept, and another is
-// waiting, which the Worker may run at once; syncWaiting: the stage's store of the author left a collection sync
-// waiting (StoredActor.syncWaiting), for the job rounds.
 export type QuoteVerified = {
   done: boolean;
   due: boolean;
@@ -695,18 +559,8 @@ export type QuoteVerified = {
   syncWaiting?: boolean;
 };
 
-// The end of one verification: the state it leaves and its work: done (none left) or retry (a failure that may pass:
-// the next attempt after QUOTE_BACKOFF_MS, none after the last; an attempt is charged). A stamp found valid while a
-// relayed Delete asked for a recheck is checked once more, at once. The author address a stage recorded stays only
-// while work is left. The flag a decision reads, in this transaction, is 1 under a relayed Delete's mark (recheck:
-// recheckStamp), else the work's own (quotes.broadcast). It writes 0 once no work is left, 2 while a retry awaits the
-// next verification (Mastodon's RefetchAndVerifyQuoteWorker), and the flag it read on a signer's retry (`resigned`:
-// Mastodon has none, failed) and on a recheck's second look (the Delete's 1). A decision that moves the quote's state
-// runs the update fan-out when that flag is 1 or 2: the work's first verification is one Mastodon broadcasts (a
-// same-version Update's that reset nothing, a relayed Delete's recheck), or the worker's after a failure that may pass
-// (:82, refetch_and_verify_quote_worker.rb:10-13 in v4.7.5). An acceptance a second look follows reads the work's own
-// flag instead: it is the work's first verification (Mastodon's inline one, broadcast before the Delete arrives), and
-// the second look is the Delete's.
+// The decision runs the update fan-out when its flag is 1 or 2, as Mastodon broadcasts the first verification and
+// the worker's after a failure that may pass (:82, refetch_and_verify_quote_worker.rb:10-13 in v4.7.5).
 function finish(
   db: Db,
   row: QuoteRow,
@@ -740,12 +594,8 @@ function finish(
   return { done: !again, due: quotesDue(db, now), state, next: false };
 }
 
-// A failed fetch's outcome: gone or unusable end the work, leaving `ends` (the state it keeps, unless a gone stamp
-// rejects or revokes it); one that may pass (a fetch budget or deadline that ran out included) charges an attempt: the
-// stage had a whole budget of its own. So does gone or unusable under a signer other than the one the row names now (a
-// root arrival gave the work a recipient's key while the fetch was in flight, promoteQuote), since a server may refuse
-// one signer only, as Mastodon answers 404 to a viewer it refuses: the retry keeps the state and signs with the current
-// one, within the work's attempts. A stale stored author's refetch is not one of these (refreshQuoted).
+// A server may refuse one signer only, as Mastodon answers 404 to a viewer it refuses: a gone or unusable answer under
+// a signer the row no longer names is retried.
 function failed(
   db: Db,
   row: QuoteRow,
@@ -761,9 +611,7 @@ function failed(
     : finish(db, row, keep, "retry", input.now, held, final);
 }
 
-// The stamp's checks (VerifyQuoteService#accept_quote! and FEP-044f "Verifying a quote"): a QuoteAuthorization with
-// the ActivityStreams context, whose id is exactly the stamp the Note named, attributed to the quoted author on the
-// stamp's own origin (ID-2), and naming exactly this quote of exactly that status.
+// VerifyQuoteService#accept_quote! and FEP-044f "Verifying a quote"; ID-2.
 function stampValid(stamp: StampInput, row: QuoteRow, quoted: Linked): boolean {
   return (
     stamp.context &&
@@ -778,11 +626,6 @@ function stampValid(stamp: StampInput, row: QuoteRow, quoted: Linked): boolean {
   );
 }
 
-// The author stage of a stale stored author (applyRefresh): a document stored, or any failure other than 404 or 410
-// stamped, moves on to the quoted stage, which stores the status under that row; it counts an author fetch
-// (QUOTE_AUTHOR_FETCHES) but charges no attempt for the fallback. Gone ends the work as for an unknown author (no
-// stamp: the next fetch of a status by them tries again). A row refreshed or stamped meanwhile is a stage the work
-// left (current() sees it first).
 function refreshQuoted(
   db: Db,
   row: QuoteRow,
@@ -806,8 +649,6 @@ function refreshQuoted(
   return authorFetched(db, row, keep, refreshed.syncWaiting);
 }
 
-// An author stage that stored, refreshed or stamped the author: counted (QUOTE_AUTHOR_FETCHES), and the quoted stage
-// is next.
 function authorFetched(db: Db, row: QuoteRow, keep: QuoteState, syncWaiting: boolean): QuoteVerified {
   db.run(
     `UPDATE quotes SET generation = ${NEW_GENERATION}, author_fetches = author_fetches + 1 WHERE status_id = ?`,
@@ -816,11 +657,6 @@ function authorFetched(db: Db, row: QuoteRow, keep: QuoteState, syncWaiting: boo
   return { done: false, due: true, state: keep, next: true, syncWaiting };
 }
 
-// The quoted-status stages: a stage fetching the author it named stores that account (or refetches a stale stored one:
-// refreshQuoted) and ends; one fetching the quoted status stores it, from that fresh fetch, once its author is known
-// and not stale (staleAccount), and otherwise records only the author's address (need_author) for the next stage. An
-// author stage with no author fetch left (it fetched nothing) ends the work. Nothing fetched is kept between stages.
-// Returns the linked status, or a stage's end.
 function storeQuoted(
   db: Db,
   row: QuoteRow,
@@ -844,8 +680,7 @@ function storeQuoted(
     if (document.value.uri !== row.need_author || isDeletedActor(db, document.value.uri, now)) {
       return finish(db, row, keep, "done", now);
     }
-    // An upsert that stores nothing (an unavailable author's row is frozen, R38) ends the work: the next stage could
-    // store nothing of that author either.
+    // R38
     const stored = upsertRemoteActor(db, document.value, origin, now);
     if (stored === undefined || stored.frozen) {
       return finish(db, row, keep, "done", now);
@@ -872,14 +707,10 @@ function storeQuoted(
     return finish(db, row, keep, "done", now);
   }
   const author = remoteAccount(db, authorUri);
-  // A stale author is refetched by the author stage first, as an unknown one is fetched (the stage before refreshed or
-  // stamped it, so the same author is never stale here again).
   if (author === undefined || (row.need_author !== authorUri && staleAccount(db, author.id, now))) {
-    // A second fetch of the same unknown author ends the work: the stage before stored nobody under that address.
     if (row.need_author === authorUri) {
       return finish(db, row, keep, "done", now);
     }
-    // A status that names another author each time it is fetched pays for each change.
     if (row.need_author !== null) {
       return finish(db, row, keep, "retry", now, authorUri);
     }
@@ -891,7 +722,6 @@ function storeQuoted(
     );
     return { done: false, due: true, state: keep, next: true };
   }
-  // Only a public or unlisted status, or the quoting author's own, is ever accepted: nothing else is stored for it.
   if (authorUri !== row.author_uri && !isDistributable(visibilityOf(status, followersUri(db, author.id)))) {
     return finish(db, row, keep, "done", now);
   }
@@ -905,14 +735,7 @@ function storeQuoted(
   return quotedOf(db, { ...row, quoted_status_id: null }) ?? finish(db, row, keep, "done", now);
 }
 
-// Applies what the Worker fetched for one stage of a quote's work, in one transaction. A quoted status fetched is
-// stored once its author is known (else only the author's address is recorded); a quote whose quoted status is stored
-// (linked, or found by its uri and linked now) is decided. Only a pending quote is accepted, and only for a self-quote
-// or a valid stamp; an accepted one being checked again is revoked only when its stamp is gone or no longer valid. A
-// pending quote whose stamp is gone is rejected (Mastodon's VerifyQuoteService); one that fails a check stays pending,
-// its work done. A stamp is gone only to the signer the row names now (failed). Every failure that may pass charges an
-// attempt, a fetch budget or deadline that ran out included, except a stale stored author's refetch, which falls back
-// to the stored account with no attempt charged, counted as an author fetch (refreshQuoted).
+// Mastodon's VerifyQuoteService
 export function verifyQuote(db: Db, input: QuoteVerification, store: StoreRemoteStatus): QuoteVerified {
   const { now } = input;
   const row = quoteRow(db, input.statusId);
@@ -925,8 +748,6 @@ export function verifyQuote(db: Db, input: QuoteVerification, store: StoreRemote
   ) {
     return { done: true, due: quotesDue(db, now), state: row?.state ?? null, next: false };
   }
-  // A quoted status whose removal has begun (withdrawn: its Delete is recorded) is gone: nothing is fetched or
-  // decided for it, the work ends with the state it has, and its removal detaches the quote (inbox.ts STATUS_CHILDREN).
   const target = targetOf(db, row);
   if (target?.withdrawn === 1) {
     return finish(db, row, row.state, "done", now);
@@ -935,8 +756,6 @@ export function verifyQuote(db: Db, input: QuoteVerification, store: StoreRemote
     return moved(db, row, now);
   }
   const keep = row.state;
-  // What a stamp that is gone or invalid leaves: a pending quote rejected (gone) or still pending, an accepted one
-  // revoked.
   const lost = (gone: boolean): QuoteState => (keep === "accepted" ? "revoked" : gone ? "rejected" : "pending");
   const found = target ?? storeQuoted(db, row, input, keep, store);
   if ("done" in found) {
@@ -952,35 +771,28 @@ export function verifyQuote(db: Db, input: QuoteVerification, store: StoreRemote
       quoted.account_id,
     );
   }
-  // VerifyQuoteService: a boost is never quoted (linking takes originals only), and nothing hidden from the quote's
-  // public is accepted unless it is the quoting author's own.
+  // VerifyQuoteService
   if (quoted.account_id === row.account_id) {
     return finish(db, row, "accepted", "done", now);
   }
   if (!isDistributable(quoted.visibility) || quoted.local === 1 || row.approval_uri === null) {
     return finish(db, row, keep, "done", now);
   }
-  // Revoked by the quoted author (only theirs counts: anyone may Delete the same URI) or retracted by them.
+  // Only the quoted author's counts: anyone may Delete the same URI.
   if (revoked(db, row.approval_uri, quoted.author_uri) || isDeleted(db, quoted.author_uri, row.approval_uri, now)) {
     return finish(db, row, lost(false), "done", now);
   }
   const stamp = input.stamp;
   if (stamp === undefined) {
-    // The quoted status was stored by this stage: the stamp is the next.
     return { done: false, due: true, state: keep, next: true };
   }
-  // A stamp that is gone rejects a pending quote and revokes an accepted one only when the signer the row names now
-  // fetched it (failed): QuoteAuthorizationsController answers 404 to a viewer StatusPolicy refuses, a public status's
-  // included.
+  // QuoteAuthorizationsController answers 404 to a viewer StatusPolicy refuses, a public status's included.
   if (stamp.kind !== "ok") {
     return failed(db, row, keep, stamp, input, null, stamp.kind === "gone" ? lost(true) : keep);
   }
   return finish(db, row, stampValid(stamp.value, row, quoted) ? "accepted" : lost(false), "done", now);
 }
 
-// A job round's stage that failed in the Store itself (a document it could not store, as one past the row size
-// limit): charged as a failure that may pass, so it is given up after the last retry, and never stops the other quotes
-// of a round. Only the work of the generation the stage read is charged: a quote replaced since is a new work.
 export const chargeQuote = writeOperation<
   { statusId: string; generation: number; stage: QuoteStage; fetch: string | null; now: number },
   void
@@ -1000,8 +812,6 @@ export const chargeQuote = writeOperation<
   }
 });
 
-// A job round's claim: the quotes due first, at most `limit`, each with the new generation the claim drew, held from
-// other rounds for QUOTE_LEASE_MS (a round that dies leaves them to a later one). more: others are due too.
 export const claimQuotes = writeOperation<
   { now: number; limit: number },
   { ids: string[]; generations: number[]; more: boolean }
@@ -1016,8 +826,6 @@ export const claimQuotes = writeOperation<
   if (ids.length === 0) {
     return { ids, generations: [], more: false };
   }
-  // The claim draws a new generation: a round whose lease expired, and whose work another round claimed, has its late
-  // outcome discarded.
   const claimed = new Map(
     db
       .all<{ status_id: string; generation: number }>(
@@ -1035,19 +843,16 @@ export const claimQuotes = writeOperation<
 // Revocation: the Delete of a stamp
 // ---------------------------------------------------------------------------------------------------------------
 
-// Batches one continueRevocations call runs at most, failed ones included (RES-6): with the rows it is given, the bound
-// on a call's work however many revocations are pending, each completable or each failing before any write.
+// RES-6
 export const REVOCATION_BATCHES = 100;
 
 type Revocation = { authorization: string; actor_uri: string; attempts: number };
 
-// The revocation that may run a batch now (job-attempts.ts nextJob): its first due retry, else the oldest fresh one.
 function nextRevocation(db: Db, now: number): Revocation | undefined {
   return nextJob<Revocation>(db, QUOTE_REVOCATIONS, now);
 }
 
-// One batch of `revocation` (runJobItem, RES-5), within `left()` less its retry state's row, counted from inside its
-// savepoint. Returns whether its rows remain (false also when it failed: it does not run again in this call).
+// RES-5
 function revocationItem(db: Db, revocation: Revocation, left: () => number, now: number): boolean {
   const ran = runJobItem(
     db,
@@ -1056,7 +861,6 @@ function revocationItem(db: Db, revocation: Revocation, left: () => number, now:
     revocation.attempts,
     now,
     () => {
-      // The revocation's retry state's row is reserved from the allowance first.
       const item = new RowBudget(db, left() - JOB_BOOKKEEPING_ROWS);
       return revocationBatch(db, revocation.authorization, revocation.actor_uri, () => item.left(), now);
     },
@@ -1064,11 +868,7 @@ function revocationItem(db: Db, revocation: Revocation, left: () => number, now:
   return ran.ok && ran.value;
 }
 
-// One batch of a revocation (Mastodon's Delete#revoke_quote, Quote#reject!): the quotes still pending or accepted that
-// name the stamp and quote a status by the actor (a seek of quotes_approval, whatever other quotes name the stamp)
-// become rejected or revoked, at most `left() / 3` (each row, the count trigger it fires and its streaming journal row,
-// stream_quote_state). The predicate is the cursor: a processed row leaves it. Clears the revocation's pending mark
-// once none is left. Returns whether rows remain.
+// Mastodon's Delete#revoke_quote, Quote#reject!
 function revocationBatch(db: Db, approvalUri: string, actorUri: string, left: () => number, now: number) {
   const actorId = db.first<{ id: string }>("SELECT id FROM accounts WHERE uri = ?", actorUri)?.id;
   const room = Math.floor(left() / 3);
@@ -1103,18 +903,8 @@ function revocationBatch(db: Db, approvalUri: string, actorUri: string, left: ()
   return true;
 }
 
-// A Delete of `approvalUri` by `actor` (its retraction recorded by the caller): when a stored quote of one of the
-// actor's statuses names that stamp, the revocation is recorded once, for good and for that actor alone (another
-// actor's Delete of the same URI revokes nothing of this one's), and its first batch runs within `left()`, in its own
-// savepoint (revocationItem: a failure leaves the revocation recorded and backing off, and the Delete's own writes
-// committed); the rest is continued by the inbound job rounds (continueRevocations), which meet received quotes only.
-// A repeated Delete finds the revocation and adds nothing. The local quote holding the stamp is handled first, in this
-// transaction and outside the batch budget, whether or not the revocation was recorded before: revoked, and, for a
-// proven Delete (`forward`, the body as received), forwarded once (revokeLocalStamp). So is the received accepted
-// quote the stamp approved (stampHolder), revoked by its key and fanned out, as Delete#revoke_quote finds one quote and
-// broadcasts it (delete.rb:57-66 in v4.7.5); the batches then reject or revoke the rest, which notify no one. A Delete
-// thus runs the update fan-out at most twice: for the local quote holding the stamp, and for that received quote.
-// Returns null when no quote names the stamp, else whether a revocation may run a batch now.
+// Another actor's Delete of the same URI revokes nothing. The received accepted quote the stamp approved is fanned
+// out, as Delete#revoke_quote finds one quote and broadcasts it (delete.rb:57-66 in v4.7.5).
 export function revokeStamp(
   db: Db,
   actor: { id: string; uri: string },
@@ -1159,11 +949,6 @@ export function revokeStamp(
   return revocationItem(db, { authorization: approvalUri, actor_uri: actor.uri, attempts: 0 }, left, now);
 }
 
-// Batches of the revocations that may run now (nextRevocation), at most REVOCATION_BATCHES, all within `left()`, the
-// operation's one allowance: every batch's rows count against it, its retry state's row (an attempt, or a due retry's
-// reset) reserved before the batch is given the rest, and a failed batch's rolled-back writes included; the call
-// stops at the first batch that leaves rows, which used up the allowance. Returns whether a revocation may still run a
-// batch now.
 export function continueRevocations(db: Db, left: () => number, now: number): boolean {
   for (let batch = 0; batch < REVOCATION_BATCHES && left() > JOB_BOOKKEEPING_ROWS; batch++) {
     const revocation = nextRevocation(db, now);
@@ -1177,20 +962,12 @@ export function continueRevocations(db: Db, left: () => number, now: number): bo
   return nextRevocation(db, now) !== undefined;
 }
 
-// Leased pending quotes one relayed Delete marks at most: a bound on its writes, as only quotes whose fetch is in
-// flight match (at most a round's claim each).
 const MAX_RECHECKED = 100;
 
-// The accepted quotes naming a stamp of an actor that stampHolder reads at most.
 export const STAMP_HOLDER_CANDIDATES = 16;
 
-// The received accepted quote that a stamp of `actor` accepted: a valid stamp names one quoting status (stampValid), by
-// another author. An inner seek of quotes_approval on (stamp, actor, accepted) reads at most STAMP_HOLDER_CANDIDATES
-// raw candidates in the index's order, and the author and local filters apply outside that LIMIT, the first that passes
-// taken (RES-6). Past the cap only quotes accepted without a stamp's verification can stand ahead of the holder: the
-// actor's own self-quotes naming the stamp, or imported rows. Then nothing is found, and only the actor that flooded
-// its own stamp loses what finding the holder would do; every revocation batch still meets every quote naming the
-// stamp.
+// RES-6. Past the cap only quotes accepted without a stamp's verification (the actor's own self-quotes, imported
+// rows) can stand ahead of the holder: only the actor that flooded its own stamp loses.
 export function stampHolder(
   db: Db,
   actor: { id: string },
@@ -1210,22 +987,8 @@ export function stampHolder(
   );
 }
 
-// A Delete of a stamp relayed by another server without the author's proof (federation/inbound.ts): nothing is revoked
-// on its word, but the quotes of the actor's statuses that name the stamp and could still be accepted by it are checked
-// again, their state unchanged until then, so a stamp that is gone revokes or rejects them. Replays coalesce:
-//   - the accepted quote that a stamp accepted (stampHolder: a self-quote, accepted without one, may name the stamp too
-//     and is passed over, and so is a local quote, which only its quoted author's answers decide: VIS-28,
-//     quote-authoring concurrency row 17) is renewed when idle (renewAccepted), flagged when due or backing off (its
-//     next fetch is fresh anyway: its generation, due time and attempts are kept), and marked when a round has leased
-//     it;
-//   - a pending quote is marked only when a round has leased it (its first stamp fetch is in flight), matched by the
-//     stamp alone, since a round may not have linked its target yet (the target found by its uri); marking one of
-//     another author's costs at most one more check. Otherwise its next fetch is fresh anyway.
-// A marked quote keeps its generation, so the fetch in flight still applies, and is checked once more if that fetch
-// finds the stamp valid. A round's 404 thus always applies, and a Delete that races a fetch is never lost. The recheck
-// stands for Delete#revoke_quote's broadcast: a renewed or flagged work's flag is 1 (quotes.broadcast), and a marked
-// work's decision reads its mark as 1 (finish), which keeps the work's own flag for an acceptance the fetch in flight
-// decides before the second look. Returns whether such a quote exists.
+// A relayed Delete without the author's proof revokes nothing on its word; it rechecks the stamp (VIS-28,
+// quote-authoring concurrency row 17), standing for Delete#revoke_quote's broadcast.
 export function recheckStamp(db: Db, actor: { id: string }, approvalUri: string, now: number): boolean {
   const accepted = stampHolder(db, actor, approvalUri, now);
   if (accepted?.leased === 1) {
@@ -1251,12 +1014,7 @@ export function recheckStamp(db: Db, actor: { id: string }, approvalUri: string,
 // The quotes list (statuses.ts statusQuotes, R35)
 // ---------------------------------------------------------------------------------------------------------------
 
-// The window of the quotes list of `quotedId`: the quoting statuses of at most `limit` of its accepted quotes strictly
-// between `max` and `min` (null: no bound), newest first, or oldest first when `ascending`. One seek of quotes_accepted
-// (migration 0036_quotes_list) from the cursor; the caller applies the read rule to these ids only. With `audience`
-// (the viewer's account id, null for anonymous), only quoting statuses whose visibility and audience let that viewer
-// see them are candidates (audienceSql, docs/visibility.md "Read bounds"), so none supplies a cursor; the walk passes
-// the others. Without it (the quoted author, who sees every quote, R35), it reads at most `limit` entries.
+// docs/visibility.md "Read bounds"
 export function acceptedQuoteWindow(
   db: Db,
   quotedId: string,
@@ -1284,20 +1042,16 @@ export function acceptedQuoteWindow(
 // Being quoted: QuoteRequests for local statuses, Kopje's stamps and their revocation (VIS-28)
 // ---------------------------------------------------------------------------------------------------------------
 
-// Answered QuoteRequests one actor may have recorded at once (quote_requests, kept RETRACTION_TTL_MS). A request past
-// it is refused with a retry (503), never by evicting a live row, as canRetract caps retractions; it also bounds the
-// Rejects one revoke sends (every request answered for the quote is the actor's).
+// A request past it is refused with a retry (503), never by evicting a live row.
 export const MAX_QUOTE_REQUESTS_PER_ACTOR = 100;
 
-// A fresh authorization id: 128 random bits, hex. Never reused: the unique index refuses a repeat, and a retired id
-// stays in quote_revocations for good.
+// Never reused: the unique index refuses a repeat, and a retired id stays in quote_revocations for good.
 function freshAuthorization(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Quote#ensure_quoted_access: the quoted author `quotedAuthorId` becomes a silent recipient of the quoting status, so
-// they may always see the quote of their status; an existing mention of them stays as it is.
+// Quote#ensure_quoted_access
 export function ensureQuotedAccess(db: Db, quotingId: string, quotedAuthorId: string): void {
   db.run(
     `INSERT INTO status_mentions (status_id, account_id, silent, ${MENTION_STATUS_COLUMNS})
@@ -1309,15 +1063,13 @@ export function ensureQuotedAccess(db: Db, quotingId: string, quotedAuthorId: st
 
 export type QuoteRequestInput = {
   id: string;
-  // The quoted status, and the quoting status (the instrument) by id, with the Note when the request inlined it.
   object: string;
   instrument: string;
   embedded: RemoteStatusInput | null;
 };
 
 export type QuoteRequestOutcome =
-  // as: the username of the quoted author, whose key signs the instrument's fetch (Mastodon fetches it on_behalf_of
-  // them), so a Note addressed to them alone is served.
+  // Mastodon fetches the instrument on_behalf_of the quoted author.
   | { kind: "need"; uri: string; as: string }
   | { kind: "ignored"; reason: string }
   | { kind: "answered"; reason: string };
@@ -1331,14 +1083,9 @@ type QuotedTarget = {
   allowed: number;
 };
 
-// Mastodon's ActivityPub::Activity::QuoteRequest for a local status. Invariant: the answer is decided and written in
-// this one transaction, the inbox's final Store round, and an earlier round returns `need` (the instrument, the only
-// fetch) before any write. R36 (mayQuoteSql) decides, read in that round; the stored
-// quote row, never the fetched document, says what the instrument quotes; only a transition into accepted draws an
-// authorization (VIS-28). Bounds: one answer per request id (ID-7), at most MAX_QUOTE_REQUESTS_PER_ACTOR live ones per
-// actor (RetryLater past it), one fetch. What is answered and what is ignored: docs/visibility.md (R36) and
-// docs/threat-model.md (VIS-28); a withdrawn status (its Delete recorded) is an unknown object. An acceptance notifies
-// the quoted author's `quote` only: Mastodon's broadcast skips the notifications (quote_request.rb:41 in v4.7.5).
+// Mastodon's ActivityPub::Activity::QuoteRequest. R36, VIS-28, ID-7 (docs/visibility.md R36). The answer is decided
+// and written in this one transaction, the inbox's final Store round; an earlier round returns `need` before any write.
+// Mastodon's broadcast skips the notifications (quote_request.rb:41 in v4.7.5).
 export function answerQuoteRequest(
   db: Db,
   actor: { id: string; uri: string },
@@ -1414,8 +1161,6 @@ export function answerQuoteRequest(
       fetched: true,
       readReplies: { storeNow: ctx.storeNow },
     });
-    // The status stored, or the one it matched by its atomUri (its own id may name no row); a document of another id
-    // than the instrument's is not it.
     quotingId = document.uri === request.instrument ? stored.statusId : undefined;
     if (quotingId === undefined) {
       return { kind: "ignored", reason: stored.reason };
@@ -1440,8 +1185,7 @@ export function answerQuoteRequest(
     return { kind: "answered", reason: "quote-accepted-again" };
   }
   const authorization = freshAuthorization();
-  // The move's `status.update` (stream_quote_state) is quiet: Mastodon broadcasts it with skip_notifications
-  // (activity/quote_request.rb:41 in v4.7.5), so no account only a mention shows the quoting status to is sent it.
+  // Mastodon broadcasts it with skip_notifications (activity/quote_request.rb:41 in v4.7.5).
   const head = journalHead(db);
   db.run(
     `UPDATE quotes SET state = 'accepted', authorization_id = ?3, activity_uri = ?4, verify_after = NULL,
@@ -1477,7 +1221,6 @@ function recordAnswer(db: Db, request: QuoteRequestRef, quotedId: string, now: n
   );
 }
 
-// The sweep's part (inbox.ts sweep): answered requests older than RETRACTION_TTL_MS, at most SWEEP_BATCH, oldest first.
 export function sweepQuoteRequests(db: Db, now: number): void {
   db.run(
     `DELETE FROM quote_requests WHERE activity_uri IN
@@ -1487,14 +1230,6 @@ export function sweepQuoteRequests(db: Db, now: number): void {
   );
 }
 
-// The first transaction of a Delete of a remote quoting status (inbox.ts deleteObject), before any batch: its quote, if
-// accepted, is retired at once, whether or not it holds an authorization of Kopje's (an imported one may hold none), so
-// it leaves its target's quotes list and count (quotes_accepted, the trigger quotes_count_changed) and its stamp is
-// never served (the trigger quotes_authorization_retired records it) while the status's removal runs in batches. At
-// most four rows, a status having one quote: the quote, its target's count, the authorization's revocation and the
-// streaming journal's row (stream_quote_state; sent to no one for a hidden status). With `pending` (a local status's
-// hide, statuses.ts deleteStatus), a pending quote ends too, revoked: no Accept of its QuoteRequest applies once its
-// status is withdrawn (acceptOurQuote).
 export function retireQuoteOf(db: Db, statusId: string, now: number, pending = false): void {
   db.run(
     `UPDATE quotes SET state = 'revoked', authorization_id = NULL, verify_after = NULL, lease_until = NULL,
@@ -1513,13 +1248,7 @@ export type QuoteAuthorization = {
   interactionTarget: string;
 };
 
-// GET /ap/users/:username/quote_authorizations/:authorization_id (federation/routes.ts, through federation-reads.ts
-// apQuoteAuthorization): the stamp only while it is the current authorization of an accepted quote, never retired, of
-// a local original of the available account `username` (the quoted author: the path binds it) that is public or
-// unlisted, and while the quoting status is there: a Delete of it retires the authorization in its first transaction
-// (retireQuoteOf), and a purge of its author (whose batches delete the quote last) hides it here at once. Ids only
-// (FEP-044f: the quote post is never embedded). The id is 128 random bits, never sequential, so stamps cannot be
-// enumerated.
+// FEP-044f: ids only, the quote post never embedded. 128 random bits, so stamps cannot be enumerated.
 export function quoteAuthorizationOf(
   db: Db,
   { username, authorizationId }: { username: string; authorizationId: string },
@@ -1586,10 +1315,7 @@ export function revocableQuote(db: Db, quotedId: string, quotingId: string): Rev
       };
 }
 
-// The revoke itself (Quote#reject!): accepted becomes revoked and pending rejected, only while the quote still holds
-// the authorization the caller prepared its signed Delete for (`expected`, null for none), so of two concurrent
-// revokes exactly one changes it. Clearing the authorization retires it (the trigger). Returns the new state, or null
-// when it changed nothing.
+// Quote#reject!
 export function revokeQuoteRow(
   db: Db,
   quotingId: string,
@@ -1613,12 +1339,6 @@ export function revokeQuoteRow(
   );
 }
 
-// The requests the quoting author `authorUri` had answered for its quote `quotingUri` of `quotedId` (quote_requests),
-// oldest first: the Rejects a revoke sends. A request may name anyone's status as its instrument (a refused one is
-// recorded before the instrument is read), so only the quoting author's own count: another actor's never draws a
-// Reject about this quote, nor counts against its bound, MAX_QUOTE_REQUESTS_PER_ACTOR. Only live rows count, as for
-// the cap (answered within RETRACTION_TTL_MS), so expired rows the sweep has yet to remove never crowd out the current
-// request (one seek of quote_requests_instrument).
 export function answeredRequests(
   db: Db,
   quotingUri: string,
@@ -1643,16 +1363,7 @@ export function answeredRequests(
 // ---------------------------------------------------------------------------------------------------------------
 // Authoring: quotes by local users (VIS-28; rows: test/quote-authoring.test.ts concurrency table)
 // ---------------------------------------------------------------------------------------------------------------
-//
-// A local quoting row (local = 1) is decided only by the post that writes it, the quoted author's answer (an Accept or
-// Reject of our QuoteRequest, each one compare-and-set), the quoted author's stamp Delete (in its first transaction),
-// and the removal paths (a detach, the quoting status's delete). It never has verification work (hops 0, no due time),
-// so no job round claims it (row 17), and every write here draws a new generation and clears the work. Its stamp
-// (approval_uri) is kept after it leaves accepted, until the quoted author's proven Delete of it is forwarded
-// (quotes_local_stamp, migration 0039_quotes_local): one local quote per stamp and quoted author, so that forward is
-// one envelope, recorded once.
 
-// The quoted status of a post, as preparePost (statuses.ts) found it through R36.
 export type QuotedForPost = {
   id: string;
   uri: string;
@@ -1660,9 +1371,7 @@ export type QuotedForPost = {
   local: number;
 };
 
-// PostStatusService#attach_quote! in the post's transaction: a quote of a local status is accepted at once (R36 was
-// its decision), with a fresh authorization when its author is not the poster's; a quote of a remote status is pending
-// until its author answers the QuoteRequest named activity_uri (activities.ts quoteRequestUri). Returns the state.
+// PostStatusService#attach_quote!
 export function recordLocalQuote(
   db: Db,
   quoting: { id: string; uri: string; authorId: string },
@@ -1686,9 +1395,7 @@ export function recordLocalQuote(
   return state;
 }
 
-// Note quote fields (activities.ts noteOf): quotedUri is null for a deleted or withdrawn target (Tombstone); only
-// accepted quotes of a target still there carry a stamp, Kopje's for another local author's status or approval_uri for
-// a remote status. The quote is sought by its status, the target by its id (RES-7).
+// RES-7
 export type NoteQuote = { quotedUri: string | null; stamp: string | null };
 
 export function noteQuote(db: Db, statusId: string): NoteQuote | null {
@@ -1711,7 +1418,6 @@ export function noteQuote(db: Db, statusId: string): NoteQuote | null {
   if (row === undefined) {
     return null;
   }
-  // A withdrawn quoted status (its removal under way) is gone already: a Tombstone, with no stamp.
   const stamp =
     row.state !== "accepted" || row.present !== 1
       ? null
@@ -1721,8 +1427,6 @@ export function noteQuote(db: Db, statusId: string): NoteQuote | null {
   return { quotedUri: row.present === 1 ? row.quoted_uri : null, stamp };
 }
 
-// A local status's quote, for an edit of it (statuses.ts): the status it quotes while it is there (its RE: line), or
-// null once it is gone; undefined when it quotes nothing.
 export function localQuoteOf(db: Db, statusId: string): { quotedStatusId: string | null } | undefined {
   const row = db.first<{ quoted_status_id: string | null }>(
     "SELECT quoted_status_id FROM quotes WHERE status_id = ? AND local = 1",
@@ -1731,11 +1435,7 @@ export function localQuoteOf(db: Db, statusId: string): { quotedStatusId: string
   return row === undefined ? undefined : { quotedStatusId: row.quoted_status_id };
 }
 
-// The answer an Accept or Reject names: our request by its id (the quoting status's uri with #quote-request,
-// activities.ts quoteRequestUri), given as a string or as an inlined QuoteRequest's id. Mastodon 4.7 matches by id only
-// (quote_request_from_object, activity.rb:152-154): an inlined QuoteRequest under another id names nothing. Only a
-// local quoting row of a quote of the actor's status matches, of a quoting status not withdrawn: once its Delete is
-// recorded, no answer applies (statuses.ts deleteStatus ends its quote as well).
+// Mastodon 4.7 matches by id only (quote_request_from_object, activity.rb:152-154).
 type AnsweredQuote = { status_id: string; author_id: string };
 
 function answeredQuote(db: Db, actor: { id: string }, requestId: string | null): AnsweredQuote | undefined {
@@ -1753,9 +1453,8 @@ function answeredQuote(db: Db, actor: { id: string }, requestId: string | null):
   );
 }
 
-// Mastodon's StatusUpdateDistributionWorker after Accept: snapshot the Note without history or an edited_at change,
-// so receivers treat it as implicit and recheck the stamp or its absence. Use a random id, never a clock; supersede
-// waiting Updates (deliveries.ts).
+// Mastodon's StatusUpdateDistributionWorker after Accept: no history or edited_at change, so receivers treat it as
+// implicit and recheck the stamp.
 function recordStampUpdate(db: Db, statusId: string, authorId: string, now: number): void {
   const facts = statusFacts(db, statusId, noteQuote);
   if (facts !== null) {
@@ -1763,13 +1462,8 @@ function recordStampUpdate(db: Db, statusId: string, authorId: string, now: numb
   }
 }
 
-// Mastodon's Accept#accept_quote! for our QuoteRequest, one compare-and-set (row 7): only from the quoted author (the
-// row's quoted_account_id, cleared by a detach, row 15), with a result on the actor's origin that the actor never
-// revoked nor retracted (rows 8, the same checks as verification), on a pending quote, and only when no other local
-// quote holds that stamp of the actor (quotes_local_stamp, row 9: the update is ignored on the unique index). A result
-// past ACTIVITY_ID_LIMIT is ignored as well, since every later Note of the quoting status carries it (RES-3,
-// DELIVERY_BYTES). Then the quoting status's Update carries the stamp, and its update fan-out runs (fanOutQuoteChange;
-// accept.rb:47-58 in v4.7.5). Returns whether it applied.
+// Mastodon's Accept#accept_quote! (accept.rb:47-58 in v4.7.5); rows 7 to 9 and 15. RES-3: a result past
+// ACTIVITY_ID_LIMIT is ignored, since every later Note carries it.
 export function acceptOurQuote(
   db: Db,
   actor: { id: string; uri: string },
@@ -1805,11 +1499,7 @@ export function acceptOurQuote(
   return true;
 }
 
-// Mastodon's Quote#reject!: compare-and-set pending to rejected or accepted to revoked; the latter sends an Update
-// without the stamp, superseding waiting Updates that carry it. No update fan-out runs (reject.rb:37 in v4.7.5, "TODO:
-// broadcast an update?"). Only the author's stamp Delete writes quote_revocations, so it still runs revocation batches
-// for received quotes. Keep the stamp until that Delete is forwarded: uniqueness prevents reuse before forwarding (row
-// 9), and the Delete's record afterwards (row 8). Returns whether it applied.
+// Mastodon's Quote#reject! runs no update fan-out (reject.rb:37 in v4.7.5). Rows 8 and 9.
 export function rejectOurQuote(db: Db, actor: { id: string }, requestId: string | null, now: number): boolean {
   const quote = answeredQuote(db, actor, requestId);
   if (quote === undefined) {
@@ -1833,8 +1523,6 @@ export function rejectOurQuote(db: Db, actor: { id: string }, requestId: string 
   return true;
 }
 
-// Whether a local quote holds the actor's stamp `approvalUri` (one seek of quotes_local_stamp): a Delete of it is then
-// forwarded when proven, so the inbox asks the Worker to verify a proof the Delete carries (inbox.ts deleteObject).
 export function holdsLocalStamp(db: Db, actor: { id: string }, approvalUri: string): boolean {
   return (
     db.first(
@@ -1846,13 +1534,7 @@ export function holdsLocalStamp(db: Db, actor: { id: string }, approvalUri: stri
   );
 }
 
-// The first transaction of the actor's Delete of the stamp `approvalUri` (row 10), for the one local quote that holds
-// it (a seek of quotes_local_stamp, whatever the received quotes naming it): an accepted quote becomes revoked, its
-// status's Update without the stamp is recorded and its update fan-out runs (fanOutQuoteChange); and when the Delete is
-// proven (its author's proof verified: `forward` is the body as received), that body is recorded unchanged as one
-// immutable envelope signed by the quoting author, reaching every inbox that received the quoting status or would
-// receive it now (reachOf, its owner's receipts and audience), and the row lets go of the stamp, so a replay forwards
-// nothing more. A retraction: no suspension or admission refuses it. Returns whether a local quote held the stamp.
+// Row 10. A retraction: no suspension or admission refuses it.
 function revokeLocalStamp(
   db: Db,
   actor: { id: string },

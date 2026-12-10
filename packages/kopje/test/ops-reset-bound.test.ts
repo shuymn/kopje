@@ -65,8 +65,7 @@ describe("reset steps are bounded", () => {
           replyTo,
           now,
         );
-      // Wide: one status boosted 300 times. Deep: a chain of 1,100 boosts of boosts (a cascade deeper than
-      // SQLite's trigger depth), and 300 replies to one status.
+      // The boost chain is a cascade deeper than SQLite's trigger depth.
       status(1, null, null);
       for (let n = 2; n <= 301; n++) status(n, id(1), null, n - 1);
       status(1000, null, null);
@@ -92,7 +91,6 @@ describe("reset steps are bounded", () => {
         calls++;
       }
       expect(calls).toBeGreaterThan((301 + 1101 + 301 + 301) / BATCH);
-      // Exactly empty: no row of any dumped table is left (only the configuration rows of instance_settings).
       expect(footprint(sql)).toBe(sql.exec<{ n: number }>("SELECT count(*) AS n FROM instance_settings").one().n);
       expect(sql.exec("SELECT count(*) AS n FROM sqlite_sequence").one().n).toBe(0);
       expect(sql.exec("SELECT count(*) AS n FROM kopje_state WHERE name = 'last_local_id'").one().n).toBe(0);
@@ -100,10 +98,8 @@ describe("reset steps are bounded", () => {
   });
 });
 
-// threat-model.md ID-9: migration 0118_feature_grant_guard refuses the delete of a local member's accepted row in a
-// remote collection without evidence, and the reset of an unpublished import is that evidence for the rows it staged.
-// Fails if a reset step deletes such a row without its mark (each call would then fail at the same row), or if the
-// mark outlives its step.
+// ID-9: migration 0118_feature_grant_guard refuses deleting a local member's accepted row without evidence; an
+// unpublished import's reset is that evidence for the rows it staged.
 describe("a reset of an imported grant", () => {
   it("deletes a local member's accepted row in a remote collection across repeated calls, leaving no mark", async () => {
     const { store, id: importId } = await importing();
@@ -138,7 +134,6 @@ describe("a reset of an imported grant", () => {
         log: () => {},
         resetBatchRows: 1,
       });
-      // One step a call, as calls that each ran out of time would leave it.
       let calls = 0;
       for (let done = false; !done; calls++) {
         const step = await admin.importReset(BUILD, ACCESS, importId, false, 1);
@@ -153,8 +148,7 @@ describe("a reset of an imported grant", () => {
   });
 });
 
-// RES-6: unlinking rewrites each row whole, so a reset call that unlinks stops after the row that brings its rewritten
-// bytes to the step budget (1 MiB), however few rows that is.
+// RES-6: a reset call that unlinks stops after the row that brings its rewritten bytes to the step budget.
 describe("a reset call that unlinks large rows", () => {
   it("rewrites a bounded number of bytes", async () => {
     const ROW = 300_000;
@@ -213,7 +207,6 @@ describe("a lost upgrade wake-up", () => {
         },
       });
       const ctx = { storage } as unknown as DurableObjectState;
-      // A deploy brought a migration while the import ran: the upgrade waits for the reset.
       const kernel = testKernel(ctx, [...MIGRATIONS, { name: "9999_probe", sql: "CREATE TABLE probe (a)" }]);
       const admin = new StoreAdmin(ctx, kernel, { source: { build: BUILD, version: "t" }, log: () => {} });
       await kernel.state();
@@ -275,12 +268,9 @@ describe("the Access binding of a write", () => {
     expect(await store.setConfig(BUILD, ACCESS, { domain: "kopje.test" })).toMatchObject({ ok: true });
   });
 
-  // Reset steps carry no authority of their own: they run in the RPC that was authorized, without yielding, and the
-  // configuration they would be checked against cannot change while the import exists. Each new call checks again.
   it("keeps the configuration frozen during a reset and checks each continuing call", async () => {
     const { store, id: importId } = await importing();
     await runInDurableObject(store, async (_instance, state) => {
-      // Some imported rows, so one step of one row leaves the reset unfinished.
       for (let a = 0; a < 5; a++) {
         state.storage.sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES (?, ?, ?, 'r.test')",

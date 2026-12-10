@@ -16,12 +16,8 @@ import { BUILD, migratedStore } from "./helpers";
 import { LOCAL, mastodonActor, RemoteWeb } from "./inbox-helpers";
 import { like, setup } from "./inbox-status-helpers";
 
-// #1718: a fetched document, a WebFinger answer or a JSON-LD context whose text holds a string token, a key or a value,
-// with an unpaired surrogate is a body that does not parse (loader.ts readDocument, json-bounds.ts jsonTextMalformed;
-// a cached context, federation.ts withinBounds): UnusableDocumentError, never transient, which search resolution reads
-// as Mastodon's nil answer. Mastodon's body_to_json (json_ld_helper.rb:366-374) is nil for a lone high surrogate and
-// keeps a lone low one, failing only where it stores the value; Kopje refuses both (docs/mastodon-deviations.md,
-// "Reading inbound activities"). A document past the JSON bounds stays a refusal (RES-2).
+// A body with an unpaired surrogate in a string token does not parse: UnusableDocumentError, never transient.
+// Mastodon's body_to_json keeps a lone low one (docs/mastodon-deviations.md, "Reading inbound activities").
 
 const DOMAIN = "social.example";
 const REMOTE = "https://remote.example";
@@ -65,8 +61,7 @@ const MALFORMED: [string, Record<string, unknown>][] = [
   ["an array element holding a lone low surrogate", { tag: [{ name: "a\udc00" }] }],
 ];
 
-// RES-2: a JSON-LD context past the JSON bounds is refused before it is cached and again on every cache hit
-// (federation.ts boundedContexts), as the request's context loader reads it.
+// RES-2: refused before it is cached and again on every cache hit (federation.ts boundedContexts).
 describe("a JSON-LD context past the JSON bounds (RES-2)", () => {
   const big = {
     "@context": Object.fromEntries(Array.from({ length: 12_000 }, (_, i) => [`t${i}`, `https://ex.example/${i}`])),
@@ -93,7 +88,6 @@ describe("a JSON-LD context past the JSON bounds (RES-2)", () => {
     expect(
       await sql(store, "SELECT key FROM fedify_kv WHERE key = ?", JSON.stringify(["_fedify", "remoteDocument", fresh])),
     ).toEqual([]);
-    // A context within the bounds is cached.
     const small = "https://ctx.example/small";
     web.serve(small, { "@context": { name: "https://ex.example/name" } }, "application/ld+json");
     await l.context(small);
@@ -112,7 +106,6 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     expect(error).toBeInstanceOf(UnusableDocumentError);
     expect((error as Error).message).toBe(`${url}: Document is not valid JSON`);
     expect(isTransientLoadError(error)).toBe(false);
-    // As a body JSON.parse refuses.
     web.serveRaw(`${REMOTE}/notes/2`, "{");
     expect(await failure(l.document(`${REMOTE}/notes/2`))).toBeInstanceOf(UnusableDocumentError);
   });
@@ -129,7 +122,6 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     const context = `${REMOTE}/contexts/hidden`;
     web.serveRaw(context, hidden({ "@context": { name: "https://remote.example/ns#name" } }), "application/ld+json");
     expect(await failure(l.context(context))).toBeInstanceOf(UnusableDocumentError);
-    // The same texts with the duplicate holding a valid pair load.
     const pair = `${REMOTE}/notes/pair`;
     web.serveRaw(
       pair,
@@ -138,15 +130,11 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     expect((await l.document(pair)).document).toMatchObject({ id: pair, junk: "ok" });
   });
 
-  // The refusal runs before the document's key entries are read (remote-actor.ts actorProjection), which leaves out an
-  // entry whose key does not import and every entry past MAX_PUBLIC_KEYS: the document is refused with them, not
-  // stored without.
   it.each([
     ["beside a good key", 1],
     ["past MAX_PUBLIC_KEYS", MAX_PUBLIC_KEYS],
   ])("refuses an actor with an unpaired surrogate in a key entry %s", async (_, good) => {
     const { web, l } = await loaders();
-    // `good` copies of the actor's key, then an entry whose key material is `pem`.
     const actor = async (username: string, pem: string) => {
       const served = await mastodonActor(web, username);
       const key = served.document.publicKey as Record<string, unknown>;
@@ -157,8 +145,6 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     const error = await failure(l.document(await actor("bob", "\ud800")));
     expect(error).toBeInstanceOf(UnusableDocumentError);
     expect(isTransientLoadError(error)).toBe(false);
-    // The same entry with a valid pair loads as served, every entry kept (accounts.raw holds it so), and the projection
-    // Fedify is handed leaves it out with its good keys kept.
     const carol = await actor("carol", "😀");
     const loaded = await l.document(carol);
     expect((loaded.document as { publicKey: unknown[] }).publicKey).toHaveLength(good + 1);
@@ -211,7 +197,6 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     const error = await failure(l.context(broken));
     expect(error).toBeInstanceOf(UnusableDocumentError);
     expect(isTransientLoadError(error)).toBe(false);
-    // Not cached: the next load fetches it again.
     await failure(l.context(broken));
     expect(web.fetched.filter((url) => url === broken)).toHaveLength(2);
     const pair = `${REMOTE}/contexts/pair`;
@@ -219,7 +204,6 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     expect((await l.context(pair)).document).toEqual({ "@context": { name: "https://remote.example/ns#😀" } });
   });
 
-  // A context an earlier release cached is checked on every hit (boundedContexts).
   it("refuses a cached JSON-LD context holding one without fetching it", async () => {
     const { store, web, l } = await loaders();
     const cached = `${REMOTE}/contexts/cached`;

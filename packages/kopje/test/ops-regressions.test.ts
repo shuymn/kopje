@@ -116,7 +116,6 @@ describe("dump freeze and upgrade", () => {
       const kernel = testKernel(state, undefined, {
         inject: (phase) => {
           if (phase === "bookmark") {
-            // A dump takes the lease while the upgrade awaits its bookmark.
             writeFlag(state.storage.sql, "dump", {
               id: "concurrent",
               startedAt: Date.now(),
@@ -152,7 +151,6 @@ describe("dump completion", () => {
     expect(first).toMatchObject({ ok: true, aborted: false });
     expect(await store.health(BUILD)).toMatchObject({ dump: null, readonly: false });
     expect(await store.dumpFinish(BUILD, cursor)).toEqual(first);
-    // A new dump can start; the receipt does not freeze anything.
     expect(await store.dumpStart(BUILD)).toMatchObject({ ok: true });
   });
 });

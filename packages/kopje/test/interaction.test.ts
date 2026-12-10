@@ -33,9 +33,7 @@ import {
   startSignInAt,
 } from "./web-helpers";
 
-// /authorize_interaction (WEB-1, WEB-2, WEB-4, VIS-4, AUTH-8): the look-up form, the sign-in round trip that keeps
-// its target, the look-up that fetches and stores what it finds and shows only what an anonymous viewer may see, the
-// follow and its outcomes, and the wakeups after each.
+// WEB-1, WEB-2, WEB-4, VIS-4, AUTH-8.
 
 const PRIVATE_HEADERS = {
   "cache-control": "no-store",
@@ -55,14 +53,12 @@ async function world(options: { wrapStore?: (store: StoreStub) => StoreStub } = 
 
 type World = Awaited<ReturnType<typeof world>>;
 
-// bob's public Note, served at `id` (a path with an encoded slash, by default).
 function servedNote(t: World, extra: Record<string, unknown> = {}) {
   const note = mastodonNote(t.bob, { id: `${t.bob.uri}/statuses/a%2Fb`, content: "<p>the note</p>", ...extra });
   t.web.serve(note.id, { "@context": AS, ...note });
   return note;
 }
 
-// Every row of every table, to show that a request wrote nothing.
 function everyRow(store: StoreStub): Promise<string> {
   return runInDurableObject(store, (_instance, state) =>
     state.storage.sql
@@ -75,7 +71,6 @@ function everyRow(store: StoreStub): Promise<string> {
   );
 }
 
-// The fields of the page's form posting to `action`, as a browser submits them.
 function formOf(html: string, action: string): URLSearchParams {
   const form = query(parseHtml(html), "form").find((f) => attr(f, "action") === action);
   if (form === undefined) {
@@ -100,7 +95,6 @@ async function lookUpForm(t: World, browser: Browser | null, uri: string) {
   return formOf(await page.text(), "/authorize_interaction");
 }
 
-// A look-up posted from the form the page emits, and the follow form of what it found.
 async function lookUp(t: World, browser: Browser, uri: string) {
   const response = await postForm(t, browser, "/authorize_interaction", await lookUpForm(t, browser, uri));
   const html = await response.text();
@@ -128,7 +122,6 @@ describe("GET /authorize_interaction (WEB-4)", () => {
     const inForm = formOf(html, "/authorize_interaction");
     expect(inForm.get("uri")).toBe(note.id);
     expect(inForm.get("csrf")).toMatch(/^[\w-]{43}$/);
-    // The field: a URL keyboard, no spellcheck, no autocomplete="off".
     const field = query(parseHtml(html), "input").find((input) => attr(input, "name") === "uri")!;
     expect([attr(field, "inputmode"), attr(field, "spellcheck"), attr(field, "autocomplete")]).toEqual([
       "url",
@@ -148,8 +141,7 @@ describe("GET /authorize_interaction (WEB-4)", () => {
     expect(t.jobs).not.toHaveBeenCalled();
   });
 
-  // Its query is read as Rack and Rails read it (readQuery): the last of a repeated name, and a name nested as two
-  // kinds is 400.
+  // As Rack and Rails read a query (readQuery).
   it("reads the last of a repeated uri, and refuses one nested as two kinds", async () => {
     const t = await world();
     const last = await t.request("/authorize_interaction?uri=x&uri=%40bob%40mastodon.example");
@@ -173,10 +165,7 @@ describe("GET /authorize_interaction (WEB-4)", () => {
     }
   });
 
-  // The username pattern is linear (platform/domain-name.ts USERNAME): an address at INTERACTION_TARGET_BYTES whose
-  // username is a run of underscores ending in a character a username cannot hold is read within a generous time by
-  // the page (uri and acct) and the form, without a session. The same run ending in a letter is kept by each, so each
-  // read the address.
+  // platform/domain-name.ts USERNAME is linear: a run of underscores ending in a character a username cannot hold.
   it("reads an address at INTERACTION_TARGET_BYTES within a generous time, without a session", async () => {
     const t = await world();
     const address = (last: string) =>
@@ -213,10 +202,7 @@ describe("GET /authorize_interaction (WEB-4)", () => {
   });
 });
 
-// Mastodon 4.7.5's remote interaction helper, which reads another server's WebFinger answer from the browser, ported
-// literally (app/javascript/entrypoints/remote_interaction_helper.ts:13-88 at v4.7.5, with Array.isArray for its
-// `instanceof Array`, the same within one realm): the template of the action's FEP-3b86 intent, else the Object
-// intent's, else the subscribe template.
+// Mastodon 4.7.5's remote_interaction_helper.ts:13-88, ported literally (Array.isArray for its `instanceof Array`).
 interface JRDLink {
   rel: string;
   template?: string;
@@ -272,17 +258,15 @@ const findTemplateLink = (data: unknown, intent: string): [string, string] | [nu
   return [null, null];
 };
 
-// The interaction modal's fill of the chosen template, where it then sends the browser
-// (app/javascript/mastodon/features/interaction_modal/index.tsx:169-176 at v4.7.5).
+// Mastodon 4.7.5's interaction_modal/index.tsx:169-176.
 const filledTemplate = (template: string, param: string, resourceUrl: string) =>
   new URL(template.replace(`{${param}}`, encodeURIComponent(resourceUrl))).toString();
 
-// FEP-3b86's Object intent, which every WebFinger answer carries (federation/federation.ts), opens the look-up form at
-// the GET above, which fetches, stores and follows nothing (WEB-4, FEP-3b86 §6.1).
+// WEB-4, FEP-3b86 §6.1.
 describe("the FEP-3b86 Object intent (WEB-4)", () => {
   const OBJECT_TEMPLATE = `${ORIGIN}/authorize_interaction?uri={object}`;
 
-  // alice with a key her actor document can publish (seedAccount stores none that parses), so WebFinger answers her.
+  // seedAccount stores no key that parses, and WebFinger needs one.
   async function withKey(t: World) {
     const { privkey, salt, pubkey } = LEGACY_EMPTY_KEK;
     await sql(
@@ -295,14 +279,12 @@ describe("the FEP-3b86 Object intent (WEB-4)", () => {
     );
   }
 
-  // A WebFinger answer of this instance, as another server's browser reads it.
   async function webFinger(t: World, resource: string): Promise<unknown> {
     const response = await t.request(`/.well-known/webfinger?resource=${encodeURIComponent(resource)}`);
     expect(response.status).toBe(200);
     return response.json();
   }
 
-  // The `uri` field of the look-up form at an absolute URL of this instance.
   async function prefilled(t: World, url: string, cookie: string | null) {
     const { origin, pathname, search } = new URL(url);
     expect(origin).toBe(ORIGIN);
@@ -345,7 +327,7 @@ describe("the FEP-3b86 Object intent (WEB-4)", () => {
     const t = await world();
     await withKey(t);
     const status = "https://mastodon.example/users/bob/statuses/115123456789012345";
-    // What the modal names (resourceUrl): a status's uri, and the account's url for a follow.
+    // Mastodon's modal names a status's uri, and the account's url for a follow.
     const actions = [
       ["follow", "https://mastodon.example/@bob"],
       ["reblog", status],
@@ -353,7 +335,7 @@ describe("the FEP-3b86 Object intent (WEB-4)", () => {
       ["vote", status],
       ["reply", status],
     ];
-    // The helper asks by the address a person types (fromAcct) or by the URL they paste (fromURL).
+    // Mastodon's helper asks by fromAcct or fromURL.
     for (const resource of ["acct:alice@kopje.test", `${ORIGIN}/ap/users/alice`]) {
       const answer = await webFinger(t, resource);
       for (const [intent, resourceUrl] of actions) {
@@ -389,7 +371,6 @@ describe("the sign-in round trip (WEB-4)", () => {
     const t = await world();
     const note = servedNote(t);
     expect(note.id).toContain("%2F");
-    // The form a signed-out browser gets, posted from this origin: to sign in, with the target.
     const form = await lookUpForm(t, null, note.id);
     const posted = await t.request("/authorize_interaction", {
       method: "POST",
@@ -402,7 +383,6 @@ describe("the sign-in round trip (WEB-4)", () => {
       `/login?${new URLSearchParams({ return: "/authorize_interaction", interaction: note.id }).toString()}`,
     );
     expect(t.web.fetched).toEqual([]);
-    // The attempt keeps the target; the return path stays the fixed path.
     const started = await startSignInAt(t, login);
     const attempts = await sql<{ value: string }>(
       t.store,
@@ -417,7 +397,6 @@ describe("the sign-in round trip (WEB-4)", () => {
     const sessionCookie = setCookies(back).values.get(SESSION)!;
     const browser = { session: sessionCookie, cookie: cookieHeader({ [SESSION]: sessionCookie }) };
 
-    // The page it returns to, prefilled with a fresh token; the look-up posted from it finds the note.
     const page = await t.request(back.headers.get("location")!, { headers: { cookie: browser.cookie } });
     const fields = formOf(await page.text(), "/authorize_interaction");
     expect(fields.get("uri")).toBe(note.id);
@@ -430,7 +409,6 @@ describe("the sign-in round trip (WEB-4)", () => {
     expect(await sql(t.store, "SELECT visibility FROM statuses WHERE uri = ?", note.id)).toEqual([
       { visibility: "public" },
     ]);
-    // The follow form names the author and returns to the same target.
     const follow = formOf(html, "/authorize_interaction/follow");
     expect(follow.get("uri")).toBe(note.id);
     const bobId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", t.bob.uri))[0]?.id;
@@ -439,7 +417,6 @@ describe("the sign-in round trip (WEB-4)", () => {
 
   it("stores no target that is not a bounded URL or address, nor one for another return path", async () => {
     const t = await world();
-    // Where the callback goes, and the target the attempt kept until then.
     const attempt = async (path: string) => {
       const started = await startSignInAt(t, path);
       const kept = await sql<{ value: string }>(t.store, "SELECT value FROM kopje_state WHERE name LIKE 'web_login:%'");
@@ -455,7 +432,6 @@ describe("the sign-in round trip (WEB-4)", () => {
     }
     const elsewhere = `/login?${new URLSearchParams({ return: "/settings", interaction: `${base}x` }).toString()}`;
     expect(await attempt(elsewhere)).toEqual(["/settings", null]);
-    // The guard ran: the same attempt with a bounded target comes back to it.
     const kept = `/login?${new URLSearchParams({ return: "/authorize_interaction", interaction: `${base}x` }).toString()}`;
     expect(await attempt(kept)).toEqual([`/authorize_interaction?uri=${encodeURIComponent(`${base}x`)}`, `${base}x`]);
   });
@@ -506,7 +482,7 @@ describe("the sign-in round trip (WEB-4)", () => {
     ]);
   });
 
-  // R21: the follow service refuses a moved account (followAccount's forbidden), which the page shows as refused.
+  // R21.
   it("refuses an account that has moved, and requests it once its move is cleared", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -528,7 +504,6 @@ describe("the sign-in round trip (WEB-4)", () => {
     const credential = { tokenHash: await sha256Hex(browser.session), scope: "write:follows" as const, now: NOW };
     const carol = await seedAccount(t.store, { username: "carol", email: "carol@example.com" });
     await sql(t.store, "ANALYZE");
-    // Grown past the statistics: alice follows 500 more accounts.
     for (let i = 0; i < 500; i++) {
       await seedAccount(t.store, { username: `f${i}` }).then((id) =>
         sql(
@@ -576,7 +551,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(t.web.fetched).toEqual([]);
     expect(await everyRow(t.store)).toBe(before);
     expect(t.jobs).not.toHaveBeenCalled();
-    // The guard ran: the form as emitted, from this origin, looks the note up.
     const accepted = await postForm(t, browser, "/authorize_interaction", form);
     expect(accepted.status).toBe(200);
     expect(t.web.fetched).toContain(note.id);
@@ -587,7 +561,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     const note = servedNote(t);
     const old = await signIn(t);
     const form = await lookUpForm(t, old, note.id);
-    // A session issued before the web client had write:follows.
     await sql(
       t.store,
       "UPDATE oauth_tokens SET scopes = 'read:accounts write:accounts write:media' WHERE token_hash = ?",
@@ -600,7 +573,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(login).toBe(
       `/login?${new URLSearchParams({ return: "/authorize_interaction", interaction: note.id }).toString()}`,
     );
-    // The live session is kept for the sign-in, which replaces it.
     expect(setCookies(response).lines).toEqual([]);
     expect(t.web.fetched).toEqual([]);
     expect(await everyRow(t.store)).toBe(before);
@@ -610,7 +582,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(back.headers.get("location")).toBe(`/authorize_interaction?uri=${encodeURIComponent(note.id)}`);
     const fresh = setCookies(back).values.get(SESSION)!;
     const renewed = { session: fresh, cookie: cookieHeader({ [SESSION]: fresh }) };
-    // The old session is retired, as a cookie and as a bearer token; the new one has the scope and looks up.
     expect((await t.request("/settings", { headers: { cookie: old.cookie } })).status).toBe(302);
     expect(
       (await t.request("/api/v1/accounts/verify_credentials", { headers: { authorization: `Bearer ${old.session}` } }))
@@ -634,7 +605,6 @@ describe("POST /authorize_interaction (look-up)", () => {
       await sha256Hex(alice.session),
     );
     const login = (await postForm(t, alice, "/authorize_interaction", form)).headers.get("location")!;
-    // Alice's browser signs in again, and Access authenticates Bob.
     const started = await startSignInAt(t, login, "bob@example.com", alice);
     const back = await callback(t, started.callback, { [LOGIN]: started.loginCookie, [SESSION]: alice.session });
     expect(back.status).toBe(303);
@@ -645,15 +615,12 @@ describe("POST /authorize_interaction (look-up)", () => {
     const me = await whoami(bob.session);
     expect(me.status).toBe(200);
     expect((await me.json<{ username: string }>()).username).toBe("bob");
-    // Alice's session is retired, as a cookie and as a bearer token.
     expect((await t.request("/settings", { headers: { cookie: alice.cookie } })).status).toBe(302);
     expect((await whoami(alice.session)).status).toBe(401);
-    // Her retired cookie and its form token, replayed to sign-out, end nothing of Bob's.
     const replay = await postForm(t, alice, "/logout", { csrf: await csrfToken(alice.session) });
     expect(replay.status).toBe(200);
     expect((await t.request("/settings", { headers: { cookie: bob.cookie } })).status).toBe(200);
     expect((await whoami(bob.session)).status).toBe(200);
-    // The guard ran: Bob's own sign-out ends his session.
     await postForm(t, bob, "/logout", { csrf: await csrfOf(t, bob) });
     expect((await whoami(bob.session)).status).toBe(401);
   });
@@ -669,8 +636,7 @@ describe("POST /authorize_interaction (look-up)", () => {
         (await sql<{ value: string }>(t.store, "SELECT value FROM kopje_state WHERE name = ?", name))[0]?.value ??
           "null",
       ) as { family: string; expiresAt: number } | null;
-    // An older record: one family, written before owners were recorded, holding Alice's retired session and Bob's
-    // live one (what a browser that signed in as Alice, then as Bob, was left with).
+    // An older record: one family, written before owners were recorded.
     const shared = (await state(`web_session:${aliceHash}`))!;
     await sql(
       t.store,
@@ -686,7 +652,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     );
     await sql(t.store, "DELETE FROM oauth_tokens WHERE token_hash = ?", aliceHash);
 
-    // Bob's browser signs in again: the new session starts a family of its own.
     const started = await startSignInAt(t, "/login", "bob@example.com", bob);
     const back = await callback(t, started.callback, { [LOGIN]: started.loginCookie, [SESSION]: bob.session });
     const fresh = setCookies(back).values.get(SESSION)!;
@@ -696,11 +661,9 @@ describe("POST /authorize_interaction (look-up)", () => {
     const whoami = (token: string) =>
       t.request("/api/v1/accounts/verify_credentials", { headers: { authorization: `Bearer ${token}` } });
     expect((await whoami(bob.session)).status).toBe(401);
-    // Alice's retired cookie and its form token, replayed to sign-out, end nothing of Bob's.
     expect((await postForm(t, alice, "/logout", { csrf: await csrfToken(alice.session) })).status).toBe(200);
     expect((await t.request("/settings", { headers: { cookie: renewed.cookie } })).status).toBe(200);
     expect((await whoami(renewed.session)).status).toBe(200);
-    // The guard ran: Bob's own sign-out ends it.
     await postForm(t, renewed, "/logout", { csrf: await csrfOf(t, renewed) });
     expect((await whoami(renewed.session)).status).toBe(401);
   });
@@ -769,7 +732,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(t.web.fetched).toEqual([]);
     expect(await everyRow(t.store)).toBe(before);
     expect([t.doorbell.mock.calls.length, t.jobs.mock.calls.length]).toEqual([0, 0]);
-    // The guard ran: once writes are admitted, the same look-up fetches the note.
     await t.store.setMaintenance(BUILD, false);
     expect((await postForm(t, browser, "/authorize_interaction", lookUpFields)).status).toBe(200);
     expect(t.web.fetched).toContain(note.id);
@@ -778,7 +740,7 @@ describe("POST /authorize_interaction (look-up)", () => {
   it("answers the Origin before reading the body, oversized or malformed, on both POSTs", async () => {
     const t = await world();
     const browser = await signIn(t);
-    // A body that records whether anything read it (no read ahead: high-water mark 0).
+    // No read ahead: high-water mark 0.
     const body = (bytes: Uint8Array) => {
       const read = { pulled: false };
       const stream = new ReadableStream<Uint8Array>(
@@ -807,7 +769,6 @@ describe("POST /authorize_interaction (look-up)", () => {
             headers: { cookie: browser.cookie, origin, "content-type": type },
             body: stream,
           });
-          // A foreign Origin is refused unread; from this origin the body is read and refused (the witness).
           const expected = origin === ORIGIN ? [400, true] : [403, false];
           expect([path, name, origin, response.status, read.pulled]).toEqual([path, name, origin, ...expected]);
         }
@@ -817,7 +778,6 @@ describe("POST /authorize_interaction (look-up)", () => {
 
   it("refuses a session revoked while the target was fetched, and stores nothing of it", async () => {
     const calls: string[] = [];
-    // Each Store call the requests make, by name, once it has answered.
     const t = await world({ wrapStore: (store) => countingStore(store, (name) => calls.push(name)).stub });
     const note = servedNote(t);
     const browser = await signIn(t);
@@ -831,7 +791,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     const response = await pending;
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toMatch(/^\/login\?return=%2Fauthorize_interaction&interaction=/);
-    // The fetch completed and the Store call was made, and refused in its transaction.
     expect(calls).toContain("resolveInteraction");
     expect(await sql(t.store, "SELECT id FROM statuses")).toEqual([]);
     expect(await sql(t.store, "SELECT id FROM accounts WHERE uri = ?", t.bob.uri)).toEqual([]);
@@ -847,7 +806,6 @@ describe("POST /authorize_interaction (look-up)", () => {
       content: "<p>for followers only</p>",
     });
     t.web.serve(followers.id, { "@context": AS, ...followers });
-    // alice follows bob: she may see it through the API, and the page still shows it to nobody.
     const { html } = await lookUp(t, browser, followers.id);
     const bobId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", t.bob.uri))[0]!.id;
     await sql(
@@ -864,12 +822,10 @@ describe("POST /authorize_interaction (look-up)", () => {
         "/authorize_interaction/follow",
       );
     }
-    // Fetched and stored with its audience: the branch that judges it ran.
     expect(t.web.fetched).toContain(followers.id);
     expect(await sql(t.store, "SELECT visibility FROM statuses WHERE uri = ?", followers.id)).toEqual([
       { visibility: "private" },
     ]);
-    // A public one by the same author is shown.
     const shown = await lookUp(t, browser, servedNote(t).id);
     expect(shown.html).toContain("the note");
   });
@@ -887,7 +843,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(response.status).toBe(200);
     expect(headersOf(response)).toEqual(PRIVATE_HEADERS);
     const doc = parseHtml(html);
-    // Stored as video and audio: the branch that turns players into links ran.
     expect(await sql(t.store, "SELECT type FROM media_attachments ORDER BY position")).toEqual([
       { type: "video" },
       { type: "audio" },
@@ -944,7 +899,6 @@ describe("POST /authorize_interaction (look-up)", () => {
       expect([uri, found.account]).toEqual([uri, carolId]);
       expect(found.html).toContain("carol here");
     }
-    // Not shown: a private post, another author's path, an unknown account and a suspended one.
     const daveId = await seedAccount(t.store, { username: "dave", email: "dave@example.com" });
     await sql(
       t.store,
@@ -968,7 +922,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(t.web.fetched).toEqual([]);
   });
 
-  // bob's document names no collection here, so the look-up of the account asks for no round (the next tests).
   it("finds an account by its address, and asks for the quote round of a stored quote at once", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -990,13 +943,9 @@ describe("POST /authorize_interaction (look-up)", () => {
     t.web.serve(quote.id, { "@context": AS, ...quote });
     const found = await lookUp(t, browser, quote.id);
     expect(found.response.status).toBe(200);
-    // Asked during the request, with no cron run.
     expect(t.jobs).toHaveBeenCalledTimes(1);
   });
 
-  // An account whose document names its collections asks for their sync, and one whose document names, as its movedTo,
-  // an account Kopje does not know is left with a pending move, which the account's collection sync resolves: the
-  // look-up asks for that round at once. The look-up of the same account naming neither, above, asks for none.
   it("asks for a jobs round at once for an account whose collections it asks to read", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1015,8 +964,6 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(t.jobs).toHaveBeenCalledTimes(1);
   });
 
-  // A collection of a stored owner is stored as search stores it, its remote members' items queued for their checks,
-  // due now, which the job rounds run: the look-up asks for one at once. One that queues none asks for none.
   it("asks for a jobs round at once for a collection whose items it queues for their checks", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1071,8 +1018,7 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(t.jobs).toHaveBeenCalledTimes(1);
   });
 
-  // ID-7: the look-up's fetch of a status Kopje stores is applied as its author's Update, as search resolution's
-  // (storeResolved; test/search-refetch.test.ts), Mastodon's ResolveURLService serving both.
+  // ID-7: Mastodon's ResolveURLService serves both (test/search-refetch.test.ts).
   it("applies a newer version of a stored status it finds again", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1085,8 +1031,7 @@ describe("POST /authorize_interaction (look-up)", () => {
     ]);
   });
 
-  // ID-2, ID-7: as search's (federation/resolve.ts ownDocument), a document another URL of the status's origin serves is
-  // taken only as its id answers.
+  // ID-2, ID-7 (federation/resolve.ts ownDocument).
   it("updates nothing from another URL naming a stored status's id", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1100,7 +1045,7 @@ describe("POST /authorize_interaction (look-up)", () => {
     ]);
   });
 
-  // As search's: a 410 finds nothing (resolve_url_service.rb:44), and the stored status stays.
+  // Mastodon's resolve_url_service.rb:44.
   it("finds nothing for a stored status whose fetch answers 410, and keeps it", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1113,9 +1058,8 @@ describe("POST /authorize_interaction (look-up)", () => {
     ]);
   });
 
-  // Mastodon's ResolveURLService without on_behalf_of (authorize_interactions_controller.rb:33) answers no stored
-  // status after a failed fetch (resolve_url_service.rb:44), where search answers one after a 401, 403 or 404
-  // (test/search-fallback.test.ts).
+  // Mastodon's ResolveURLService without on_behalf_of (authorize_interactions_controller.rb:33,
+  // resolve_url_service.rb:44); search differs (test/search-fallback.test.ts).
   it("shows no stored status after a failed fetch", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1132,7 +1076,7 @@ describe("POST /authorize_interaction (look-up)", () => {
     ]);
   });
 
-  // The stored account whose uri is the URL, after a server error or no answer only (resolve_url_service.rb:39-42).
+  // Mastodon's resolve_url_service.rb:39-42.
   it("shows a stored account after 503", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1161,7 +1105,6 @@ describe("POST /authorize_interaction/follow", () => {
     return { form, follow: () => postForm(t, browser, "/authorize_interaction/follow", form) };
   }
 
-  // The page's heading and its whole text, parsed once.
   async function outcome(response: Response): Promise<{ heading: string; page: string }> {
     expect(response.status).toBe(200);
     expect(headersOf(response)).toEqual(PRIVATE_HEADERS);
@@ -1188,12 +1131,11 @@ describe("POST /authorize_interaction/follow", () => {
   it("tells apart followed, already requested, refused and not found", async () => {
     const t = await world();
     const browser = await signIn(t);
-    // A local unlocked account, found by its actor URI in stored data (nothing is fetched for a local URL).
+    // Nothing is fetched for a local URL.
     const carolId = await seedAccount(t.store, { username: "carol", email: "carol@example.com" });
     const local = await followed(t, browser, `${ORIGIN}/ap/users/carol`);
     expect(t.web.fetched).toEqual([]);
     const page = await local.follow();
-    // Each outcome names the account the Store followed, never the form's text.
     const following = await outcome(page);
     expect(following.page).toContain("You are following carol (@carol@kopje.test).");
     expect(following.heading).toBe("Following");
@@ -1205,7 +1147,6 @@ describe("POST /authorize_interaction/follow", () => {
     expect(again.page).toMatch(/A follow request to .+ \(@bob@mastodon\.example\) is already waiting for approval\./);
     expect(t.doorbell).toHaveBeenCalledTimes(2);
 
-    // carol blocks alice: refused, and nothing is woken.
     await sql(t.store, "DELETE FROM follows WHERE target_account_id = ?", carolId);
     await sql(t.store, "INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", carolId, t.aliceId);
     const refused = await outcome(await local.follow());
@@ -1219,8 +1160,7 @@ describe("POST /authorize_interaction/follow", () => {
     expect(await sql(t.store, "SELECT 1 FROM follows WHERE target_account_id = ?", carolId)).toEqual([]);
   });
 
-  // An account whose move is being resolved (accounts.move_pending) is held, as the follow API answers 503: nothing is
-  // written and the jobs round that resolves the move is asked for. Once it settles with nothing, the follow goes on.
+  // As the follow API answers 503.
   it("tells a pending move apart and asks for the round that resolves it", async () => {
     const t = await world();
     const browser = await signIn(t);
@@ -1268,7 +1208,6 @@ describe("POST /authorize_interaction/follow", () => {
     }
     expect(await everyRow(t.store)).toBe(before);
     expect(t.doorbell).not.toHaveBeenCalled();
-    // The guard ran: the form as emitted follows.
     expect((await postForm(t, browser, "/authorize_interaction/follow", form)).status).toBe(200);
     expect(t.doorbell).toHaveBeenCalledTimes(1);
   });

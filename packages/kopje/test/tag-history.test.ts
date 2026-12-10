@@ -12,10 +12,8 @@ import { DAY_MS, tagHistoryOf } from "./read-helpers";
 import { act, block, community, getJson, mute, seedStatus, type User } from "./status-helpers";
 import { setTrendSetting } from "./trend-helpers";
 
-// A Tag's history on every endpoint that presents one (VIS-12, MD-5): GET /api/v1/tags/:id counts the hashtag's whole
-// public range of the seven days; the lists (v2 search hashtags, followed_tags, featured_tags/suggestions) its newest
-// LISTED_HISTORY_ROWS public uses, the trends lists its newest TREND_HISTORY_ROWS, each before the rule. Expected
-// arrays are written out and checked against the model (test/policy-model.ts historyModel).
+// A Tag's history on every endpoint that presents one (VIS-12, MD-5); expected arrays are checked against the model
+// (test/policy-model.ts historyModel).
 
 type Tag = {
   id: string;
@@ -28,10 +26,6 @@ type Tag = {
 
 const HOUR = 3_600_000;
 
-// The history as [uses, accounts] per day, today first.
-
-// The hashtag `name` as each endpoint presents it to `user`: the single Tag, and the list entries of followed_tags,
-// v2 search and featured_tags/suggestions (undefined where the list does not hold it).
 async function everywhere(h: ApiHarness, user: User, name: string) {
   const tag = (await getJson<Tag>(h, `/api/v1/tags/${encodeURIComponent(name)}`, user.token)).body;
   const followed = (await getJson<Tag[]>(h, "/api/v1/followed_tags?limit=200", user.token)).body;
@@ -47,8 +41,6 @@ async function everywhere(h: ApiHarness, user: User, name: string) {
   return { tag, followed: named(followed), searched: named(searched), suggested: named(suggested) };
 }
 
-// `count` public statuses of `accountId` tagged `name`, published (and received) a second apart from `at`, in one
-// statement; `boost` makes each a boost of that status carrying the hashtag row, as a legacy import may.
 async function uses(
   h: Pick<ApiHarness, "store">,
   options: { name: string; accountId: string; count: number; at: number; boost?: string },
@@ -82,7 +74,6 @@ describe("tag history on every endpoint (VIS-12, MD-5)", () => {
     const carol = await seedAccount(h.store, { username: "carol", domain: "remote.example" });
     const erin = await seedAccount(h.store, { username: "erin", domain: "far.example" });
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", "2026-01-01", dave.id);
-    // alice blocks erin and mutes bob: an anonymous aggregate still counts them.
     await block(h.store, alice.id, erin);
     await mute(h.store, alice.id, bob.id);
     const at = (daysAgo: number, hours = 1) => NOW - daysAgo * DAY_MS + hours * HOUR;
@@ -146,12 +137,10 @@ describe("tag history on every endpoint (VIS-12, MD-5)", () => {
     for (const entry of [shown.followed, shown.searched, shown.suggested]) {
       expect(entry?.history).toEqual(shown.tag.history);
     }
-    // The relationship fields stay; anonymous, bob and alice see the same counts.
     expect([shown.followed?.following, shown.followed?.featuring]).toEqual([true, false]);
     expect([shown.suggested?.following, shown.searched?.following]).toEqual([true, true]);
     expect((await getJson<Tag>(h, "/api/v1/tags/cats")).body.history).toEqual(shown.tag.history);
     expect((await everywhere(h, bob, "cats")).searched?.history).toEqual(shown.tag.history);
-    // An unused hashtag has seven empty days; the followed list keeps its order, newest follow first.
     const followed = (await getJson<Tag[]>(h, "/api/v1/followed_tags", alice.token)).body;
     expect(followed.map((tag) => [tag.name, tag.history])).toEqual([
       ["cats", shown.tag.history],
@@ -219,7 +208,6 @@ describe("tag history on every endpoint (VIS-12, MD-5)", () => {
     };
     expect(await at(NOW + DAY_MS - 1)).toEqual(tagHistoryOf(NOW, { 0: [2, 1] }));
     expect(await at(NOW + DAY_MS)).toEqual(tagHistoryOf(NOW + DAY_MS, { 1: [2, 1] }));
-    // Six days on the uses are the oldest day; seven days on they are out.
     expect(await at(NOW + 7 * DAY_MS - 1)).toEqual(tagHistoryOf(NOW + 6 * DAY_MS, { 6: [2, 1] }));
     expect(await at(NOW + 7 * DAY_MS)).toEqual(tagHistoryOf(NOW + 7 * DAY_MS));
   });

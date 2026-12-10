@@ -19,98 +19,24 @@ import { logAction } from "./moderation-log";
 import { actionBound, reportBound, resolveSuspensionReports } from "./reports";
 import { RowBudget } from "./row-budget";
 
-// The instance suspension of remote accounts (R38, VIS-30), migration 0045_remote_suspension: of one account
-// (Mastodon's Admin::AccountAction with type suspend and SuspendAccountService#reject_remote_follows!,
-// UnsuspendAccountService for the unsuspension), and of the accounts an instance domain block covers
-// (BlockDomainService with DeleteAccountService's severing; the blocks are instance-domain-blocks.ts's). The OAuth
-// admin suspends and unsuspends an account through the Mastodon admin API (admin-accounts.ts).
-//
-// Each decision commits in one bounded transaction that resets its job's row: the reset is the job's generation, and
-// each round first requires the condition the job's kind and mode name, read live, so a later decision ends or
-// redirects the job at its next round. Rounds are Store-only and stage nothing.
-//
-// The account job (kind 'account', one row per account):
-//   - mode 'account', set by a suspension: the account's suspended_at with suspension_source 'account' make it
-//     unavailable (R1, availableSql) from the commit on; each round requires that it is still individually suspended.
-//       - reports: resolves the account's reports the suspension froze (reports.ts resolveSuspensionReports, VIS-29).
-//       - follows: ends the account's accepted follows of local accounts up to the follow bound (severing, below).
-//         Its requests are kept, as SuspendAccountService#reject_remote_follows! keeps FollowRequests: unanswerable
-//         and unlisted while it is unavailable (answerPendingFollow, listFollowRequests), answerable again after an
-//         unsuspension. Local accounts' follows of it are kept (a Follow the send-time check drops meanwhile is held,
-//         handshake-replays.ts), and an unsuspension restores nothing that was severed.
-//   - mode 'domain', set by the conversion: an unsuspension of an account a suspend block still covers keeps it
-//     suspended, as a domain mark (suspension_source 'domain'), and redirects the job with a fresh follow bound; each
-//     round requires the mark and live coverage. It severs both ways (out, then in), as the domain job severs a covered
-//     account. Suspending the account again sets mode 'account' back, which keeps local follows of it.
-//
-// The domain job (kind 'domain', one row in all, subject ''): every transition of a block into or out of suspend for
-// some host resets it, with a fresh follow bound (instance-domain-blocks.ts resetDomainJob). It reconciles the domain
-// marks (suspension_source 'domain', which only the admin's lists read: availability reads coverage live) with the
-// blocks as they stand, in two walks:
-//   - clear: the suspended accounts by id (accounts_suspended, which holds every mark, whatever the account's domain is
-//     now), CLEAR_ROUND a round; a mark no block covers any more is cleared.
-//   - mark (only while a suspend block exists): every account by id, MARK_WINDOW a round (the predicate per remote
-// account, MARK_ACCOUNTS covered ones at most); a covered account not individually suspended is marked if it is not
-// yet, and severed both ways up to the follow bound, marked or not, so a follow made while an earlier block was lifted
-// is severed too. An individually suspended account is skipped: its local follows are kept. No account is stored or
-// moves into a covered domain (remote-actors.ts upsertRemoteActor), so the walk after the last reset finds every
-// covered account; marks and severing then agree with the blocks whatever the order of transitions and rounds. A
-// permitted refresh of a marked account clears its stale mark (upsertRemoteActor).
-//
-// Severing an account (sever): out, its follows of local accounts (follows_pair, by target), then in, local
-// accounts' follows of it (follows_target, by state and id), each up to the follow bound; mode 'account' severs out
-// only and passes over requests, which it reads all the same. A remote follower's accepted follow ends with a
-// withdrawing Reject to its current personal inbox alone, as Mastodon's reject_remote_follows! and
-// DeleteAccountService send it to inbox_url; a request a domain mode severs is deleted without one, as
-// DeleteAccountService purges FollowRequests; a local follower's follow or request ends with its Undo (blocks.ts
-// severFollow). Row existence decides, so an Undo, a purge, a user's domain block cleanup or another
-// job that removed the follow first sends nothing more. Every round reads at most SEVER_ROUND follows and writes at
-// most MODERATION_ROUND_ROWS rows (moderation-bounds.ts, counted with total_changes). Ending a follow has two parts:
-//   - preparatory steps (prepared), each bounded by the round's room above SEVER_ROWS: every write of variable size
-//     that ending the follow would cascade to. These are its follow notification's push deliveries (the notification's
-//     delete cascades to them) and, for an activity that names the follow by id (the Reject of an accepted follow, the
-//     Undo of a local one), the earlier activities about that follow it supersedes (an update, and a delete when
-//     settled, each; a Misskey pair id names every generation of a follow, so they grow with its history). They are
-//     worked down across rounds, so no Accept left waiting is sent after the Reject.
-//   - the final step (blocks.ts severFollow), taken only once both are done, which then writes at most SEVER_ROWS rows:
-//     a constant.
-// The arithmetic: room() keeps SEVER_ROWS and the round's retry state's row (job-attempts.ts JOB_BOOKKEEPING_ROWS); a
-// preparatory step or a mark writes at most room() rows, and the final step is taken only while room() >= 0, so a
-// round writes at most MODERATION_ROUND_ROWS - SEVER_ROWS - JOB_BOOKKEEPING_ROWS + SEVER_ROWS rows, and its retry
-// state's row one more. Progress: a round starts with room() = MODERATION_ROUND_ROWS - SEVER_ROWS - 1 (257) > 0, so its
-// first covered account is marked, or its first follow has a preparatory row written or is ended; otherwise the cursor
-// moves past what it read.
+// The instance suspension of remote accounts (R1, R38, VIS-30); jobs, rounds and bounds: docs/visibility.md, "Instance
+// domain blocks". A severed follow's Reject goes to the follower's own inbox, as Mastodon sends it to inbox_url.
 
-// Follows a severing round reads at most.
 export const SEVER_ROUND = 100;
-// Rows the final step of ending a follow writes at most, its preparatory steps done, with the job's own update: 40
-// for the follow and its bookkeeping, which write 9 at most: the follow, its follow and follow_request notifications
-// (one each at most, notifications_natural; no push delivery left), the two counts, the retraction, the activity's
-// intent and its one chunk (one target: the remote account's current personal inbox; no earlier receivers), the earlier
-// activities left to supersede (none), and the job's update; 1 for the follow delete's triggers, which for a local
-// follower remove its pin of the account (account_pins_follow_ended) and, its list memberships of the account already
-// deleted in preparatory steps, no list row (list_members_follow_ended); 1 for the follow's held handshake, which its
-// delete cascades to (migration 0088_handshake_replays, one at most); and 3 × EXPANSION_STEP for the expansion
-// that recording the activity runs (deliveries.ts enqueueActivity), which may expand any activity's pending targets:
-// up to EXPANSION_STEP deliveries, each from a chunk of its own at worst, whose cursor update and delete are two more
-// rows.
 export const SEVER_ROWS = 40 + 1 + 1 + 3 * EXPANSION_STEP;
-// Suspended accounts a clearing round reads at most: each clear is one row, so a round writes CLEAR_ROUND + 1.
 export const CLEAR_ROUND = 500;
-// Accounts a marking round walks at most, by id (the predicate is evaluated for each remote one among them), and
-// covered accounts it reconciles at most. MARK_WINDOW is set by measurement on the benchmark store (docs/visibility.md,
-// "Instance domain blocks").
+// MARK_WINDOW is set by measurement on the benchmark store (docs/visibility.md, "Instance domain blocks").
 export const MARK_WINDOW = 2_000;
 export const MARK_ACCOUNTS = 100;
 
 type RemoteJob = {
-  // Read as TEXT (DATA-6).
+  // DATA-6.
   id: string;
   kind: "account" | "domain";
   subject: string;
   mode: "account" | "domain";
   actor_account_id: string | null;
-  // The newest follow at the job's reset, read as TEXT (DATA-6).
+  // DATA-6.
   follow_bound: string;
   report_bound: string | null;
   // The report fence (VIS-29), read as TEXT (DATA-6).
@@ -121,9 +47,7 @@ type RemoteJob = {
 
 const NEWEST_FOLLOW = "(SELECT coalesce(max(id), 0) FROM follows)";
 
-// Resets the account job of `accountId` in the caller's transaction (its generation): the mode, the phase it starts in
-// and its metadata, a fresh follow bound (the newest follow, read in the same statement), the cursor at the start, and
-// the retry state fresh, so a job that failed or parked under the earlier decision runs the new one (RES-5).
+// The job's generation: a job that failed or parked under the earlier decision runs the new one (RES-5).
 function resetAccountJob(
   db: Db,
   accountId: string,
@@ -151,11 +75,8 @@ function resetAccountJob(
   );
 }
 
-// Suspends the remote account `accountId` in one bounded transaction (above), also when it is suspended already
-// (Mastodon's suspend! runs again) or held by a domain mark, which resets its job to mode 'account'. `by` is the admin
-// who suspends: its suspend row in the moderation log is the job's action bound (VIS-29), and the resolved reports name
-// it; without one (null), nothing is logged and the bound is the newest log row. Returns the suspension's time, or null
-// for an account that is not remote.
+// Also when suspended already, as Mastodon's suspend! runs again. `by`'s suspend log row is the job's action bound
+// (VIS-29).
 export function suspendRemote(db: Db, accountId: string, by: Admin | null, now: number): string | null {
   const at = iso(now);
   const found = db.first(
@@ -180,11 +101,7 @@ export function suspendRemote(db: Db, accountId: string, by: Admin | null, now: 
   return at;
 }
 
-// Lifts the individual suspension of a remote account. When no suspend block covers it, clears suspended_at and its
-// source ('lifted'), which ends its job at the next round; what was severed stays severed. When one still does, the
-// account stays suspended as a domain mark ('converted'), and its job is reset to mode 'domain' with a
-// fresh follow bound, so it severs both ways. Null for an account that is not individually suspended (a domain mark
-// alone is lifted by lowering the block).
+// What was severed stays severed; while a suspend block still covers it, the account stays suspended as a domain mark.
 export function unsuspendRemote(db: Db, accountId: string): "lifted" | "converted" | null {
   const found = db.first<{ covered: number }>(
     `SELECT ${domainCoveredSql("a")} AS covered FROM accounts a
@@ -203,20 +120,15 @@ export function unsuspendRemote(db: Db, accountId: string): "lifted" | "converte
   return "converted";
 }
 
-// Whether the domain job runs: the domain marks may lag the blocks (R38), so the admin's lists that read them answer
-// 503 meanwhile (admin-accounts.ts).
+// The domain marks may lag the blocks (R38), so the admin's lists that read them answer 503 meanwhile.
 export function domainJobRunning(db: Db): boolean {
   return db.first("SELECT 1 AS x FROM remote_moderation_jobs WHERE kind = 'domain' AND subject = ''") !== undefined;
 }
 
-// ---- Rounds
-
-// The remote account `a` the domain job severs: covered by a suspend block, and not individually suspended.
 function severableSql(a: string): string {
   return `(${a}.domain IS NOT NULL AND NOT ${individuallySuspendedSql(a)} AND ${domainCoveredSql(a)})`;
 }
 
-// Whether the job's condition (above, by kind and mode) still holds, read live before each round.
 function holds(db: Db, job: RemoteJob): boolean {
   if (job.kind === "domain") {
     return true;
@@ -239,27 +151,16 @@ function finish(db: Db, job: RemoteJob): void {
   db.run("DELETE FROM remote_moderation_jobs WHERE id = CAST(? AS INTEGER)", job.id);
 }
 
-// A round's budgets: rows written (room, above) and follows read.
 type Budget = { room: () => number; reads: number };
 
 function budget(db: Db): Budget {
   const rows = new RowBudget(db, MODERATION_ROUND_ROWS);
-  // Unclamped: a step past the room reads it as negative.
   return { room: () => MODERATION_ROUND_ROWS - SEVER_ROWS - JOB_BOOKKEEPING_ROWS - rows.spent(), reads: SEVER_ROUND };
 }
 
-// A follow to sever: its id read as TEXT (DATA-6), and whether it is at most the job's follow bound (compared in SQL).
 type Severed = { follower: string; target: string; id: string; bounded: number; state: string; uri: string | null };
 
-// The preparatory steps of ending `follow` (above), within `room()` rows: its follow notification's push deliveries,
-// the followed account's memberships in the follower's lists (which the follow delete's trigger would remove at once:
-// a converted instance keeps legacy lists, of any number, so they are not bounded by lists.ts MAX_LISTS; read as the
-// trigger reads them, through the follower's lists), then the earlier activities that the activity ending it would
-// supersede (deliveries.ts supersedeEarlier, three rows each at most: its update, its delete and the end of its
-// staging, which only an imported retraction still staging has, outbound_activities_staging_ended): for a remote
-// follower's accepted follow with an id, its Reject's, signed by the local target; for a local follower, its Undo's,
-// signed by the follower. Returns whether all are done, so that its end costs at most SEVER_ROWS; false when room ran
-// out first, after writing at least one row whenever room() was positive.
+// A converted instance keeps legacy lists of any number, so list memberships are not bounded by lists.ts MAX_LISTS.
 function prepared(db: Db, follow: Severed, room: () => number): boolean {
   let left = room();
   if (left <= 0) {
@@ -310,11 +211,8 @@ function prepared(db: Db, follow: Severed, room: () => number): boolean {
   return left > 0 && !supersedeEarlier(db, signer, object, left);
 }
 
-// Where severing an account stands: the direction ('out', its follows of local accounts; 'in', local accounts' follows
-// of it) and the cursor in it (the last target id out; the last state and id in, as 'state id').
 type Side = { dir: "out" | "in"; cursor: string };
 
-// The columns of a follow to sever, its bound the parameter ?4 (out) or ?5 (in), decimal TEXT.
 const SEVERED_OUT = `f.account_id AS follower, f.target_account_id AS target, CAST(f.id AS TEXT) AS id,
 	f.id <= CAST(?4 AS INTEGER) AS bounded, f.state, f.uri`;
 const SEVERED_IN = `f.account_id AS follower, f.target_account_id AS target, CAST(f.id AS TEXT) AS id,
@@ -340,7 +238,6 @@ function readSide(
       next: (f) => f.target,
     };
   }
-  // The cursor's id is decimal TEXT, bound back with CAST.
   const [state = "", id = "0"] = side.cursor.split(" ");
   return {
     rows: db.all<Severed>(
@@ -356,9 +253,6 @@ function readSide(
   };
 }
 
-// Severs `account`'s follows from `side` up to `bound` (above), within the round's budget: in mode 'account'
-// (`domain` false) out only, passing over its requests, which stay; in mode 'domain' both ways, its requests included.
-// Returns the side where it stopped, or null when done, and whether an activity was recorded.
 function sever(
   db: Db,
   account: string,
@@ -386,7 +280,6 @@ function sever(
       at = { dir: at.dir, cursor: next(follow) };
     }
     if (spent.reads <= 0 && rows.length > 0) {
-      // Read up to the budget: there may be more on this side.
       return { side: at, recorded };
     }
     if (at.dir === "in" || !domain) {
@@ -396,7 +289,6 @@ function sever(
   }
 }
 
-// One round of an account job's severing (mode 'account': out only; mode 'domain': both ways).
 function accountSeverRound(db: Db, job: RemoteJob, now: number): boolean {
   const dir = job.phase === "in" ? "in" : "out";
   const done = sever(
@@ -442,11 +334,8 @@ function clearRound(db: Db, job: RemoteJob): void {
   }
 }
 
-// The domain job's position in its marking walk: every account up to `after` is reconciled; `severing` is the
-// account after it whose severing stopped at `side`.
 type MarkCursor = { after: string; severing?: string; side?: Side };
 
-// Returns whether this round recorded an activity.
 function markRound(db: Db, job: RemoteJob, now: number): boolean {
   const at = JSON.parse(job.cursor) as MarkCursor;
   const spent = budget(db);
@@ -455,7 +344,6 @@ function markRound(db: Db, job: RemoteJob, now: number): boolean {
     save(db, job, "mark", JSON.stringify(cursor));
     return recorded;
   };
-  // Covered accounts this round may still reconcile: MARK_ACCOUNTS, the one it resumes included.
   let accounts = MARK_ACCOUNTS;
   if (at.severing !== undefined) {
     accounts--;
@@ -469,7 +357,6 @@ function markRound(db: Db, job: RemoteJob, now: number): boolean {
     }
     at.after = at.severing;
   }
-  // The window's last account, or none when fewer than MARK_WINDOW accounts are left (the walk's last window).
   const end = db.first<{ id: string }>(
     "SELECT id FROM accounts WHERE id > ? ORDER BY id LIMIT 1 OFFSET ?",
     at.after,
@@ -515,9 +402,7 @@ const JOB_COLUMNS = `CAST(id AS TEXT) AS id, kind, subject, mode, actor_account_
 	CAST(follow_bound AS TEXT) AS follow_bound, CAST(report_bound AS TEXT) AS report_bound,
 	CAST(action_bound AS TEXT) AS action_bound, phase, cursor`;
 
-// One round of the next remote job (nextJob: the first due retry, else the first fresh job after id `after`, else the
-// oldest), of both kinds, in its own savepoint (runJobItem, as suspension.ts moderationRound). Null when no job may
-// run; else the job's id (as TEXT), whether it was a fresh one and whether the round recorded an activity to deliver.
+// RES-5.
 export function remoteModerationRound(
   db: Db,
   now: number,
@@ -531,7 +416,6 @@ export function remoteModerationRound(
   return { id: job.id, fresh: job.attempts === 0, delivers: ran.ok && ran.value };
 }
 
-// One round of `job`. Returns whether it recorded an activity to deliver.
 function remoteRound(db: Db, job: RemoteJob, now: number): boolean {
   if (!holds(db, job)) {
     finish(db, job);

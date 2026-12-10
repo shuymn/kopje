@@ -51,7 +51,6 @@ describe("schema 0000", () => {
           media_attachments: `(id, account_id, type, url) VALUES (?, '${LOCAL}', 'image', 'https://x.test/m')`,
           lists: `(id, account_id, title) VALUES (?, '${LOCAL}', 'l')`,
         };
-        // 18 ASCII digits stored as a BLOB pass a length and GLOB check.
         const blob = new TextEncoder().encode("123456789012345678");
         expect(() => sql.exec(`INSERT INTO ${table} ${values[table]}`, blob)).toThrow(/CHECK constraint failed/);
         expect(() => sql.exec(`INSERT INTO ${table} ${values[table]}`, "123456789012345678")).not.toThrow();
@@ -59,8 +58,6 @@ describe("schema 0000", () => {
     },
   );
 
-  // Edge ids are pagination cursors (max_id, since_id, min_id) that clients hold: deleting the newest edge must not
-  // hand its id to the next one.
   it.each([
     ["follows", `(account_id, target_account_id, state) VALUES ('${LOCAL}', ?, 'accepted')`],
     ["blocks", `(account_id, target_account_id) VALUES ('${LOCAL}', ?)`],
@@ -129,7 +126,6 @@ describe("schema 0000", () => {
       ).toThrow(refused);
       expect(() => sql.exec("UPDATE statuses SET raw = '{}' WHERE id = ?", STATUS)).toThrow(refused);
       expect(() => sql.exec("UPDATE statuses SET account_id = ? WHERE id = ?", LOCAL, REPLY)).toThrow(refused);
-      // A remote account cannot turn local while its statuses still hold raw.
       expect(() => sql.exec("UPDATE accounts SET domain = NULL WHERE id = ?", REMOTE)).toThrow(refused);
     });
   });

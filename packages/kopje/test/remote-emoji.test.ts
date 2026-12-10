@@ -26,9 +26,8 @@ import {
   snapshot,
 } from "./remote-media-helpers";
 
-// Remote custom emoji in the cache of remote media (domain/remote-media.ts noteEmojiSnapshot, the (domain, url) slots,
-// the backfill's emoji phases, the round): what is enqueued from the three writers of a remote snapshot, what a domain
-// block and time retire, and what the round stores. Their presentation: test/remote-emoji-presenter.test.ts.
+// Remote custom emoji in the cache of remote media (domain/remote-media.ts noteEmojiSnapshot); presentation is
+// test/remote-emoji-presenter.test.ts's.
 
 const CAP = 4 * 1024 * 1024 * 1024;
 const MASTODON_HOST = new URL(MASTODON).host;
@@ -50,10 +49,8 @@ describe("the writers of a remote snapshot", () => {
     const first = mastodonNote(bob, { content: "<p>:one:</p>", tag: [emojiTag("one")] });
     expect(await w.t.post(bob, create(bob, first))).toBe(202);
     expect((await emojiSlots(w)).map((s) => [s.domain, s.url])).toEqual([[MASTODON_HOST, `${MASTODON}/emoji/one.png`]]);
-    // An Update introducing an unseen URL enqueues it.
     const edited = { ...first, content: "<p>:one: :two:</p>", tag: [emojiTag("one"), emojiTag("two")] };
     expect(await w.t.post(bob, update(bob, edited, "2026-10-11T12:10:00Z"))).toBe(202);
-    // So does the actor's document, stored on Update(Person).
     const document = { ...bob.document, name: "bob :three:", tag: [emojiTag("three")] };
     w.t.web.serve(bob.uri, document);
     const person = {
@@ -89,7 +86,6 @@ describe("emoji slots (noteEmojiSnapshot)", () => {
       await blockDomain(world.t.store, "b.example", "suspend");
       expect((await maintain(world)).counts.retired).toBe(1);
       expect((await emojiSlots(world)).map((s) => s.domain)).toEqual(["a.example"]);
-      // Nothing more is enqueued for the blocked domain.
       await noteEmoji(world, snapshot("https://files.example/other.png"), "b.example");
       expect((await emojiSlots(world)).map((s) => s.domain)).toEqual(["a.example"]);
       await world.exact();
@@ -115,11 +111,9 @@ describe("emoji slots (noteEmojiSnapshot)", () => {
     await noteEmoji(w, snapshot(url), "a.example");
     await sql(w.t.store, "UPDATE remote_media SET due_at = NULL, failed_at = ? WHERE kind = 'emoji'", w.clock.now);
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = pending - 1");
-    // Within the day: it stays failed.
     w.clock.now += FAILED_RESET_MS - 1;
     await noteEmoji(w, snapshot(url), "a.example");
     expect((await emojiSlots(w))[0]).toMatchObject({ due_at: null });
-    // At the pending limit: it stays failed, until a sighting below it.
     w.clock.now += 2;
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = ?", REMOTE_MEDIA_PENDING_LIMIT);
     await noteEmoji(w, snapshot(url), "a.example");
@@ -168,20 +162,17 @@ describe("the backfill of emoji", () => {
 
   it("starts again after the profile pass, covers emoji-only accounts and remote statuses arrived within retention", async () => {
     const w = await mediaWorld();
-    // The profile images' pass of the earlier release, finished.
     await sql(
       w.t.store,
       `INSERT OR REPLACE INTO kopje_state (name, value)
 			VALUES ('remote_media_backfill', '{"v":1,"cursor":"000000000000000001","done":true}')`,
     );
-    // An account with emoji and no profile image, rows as an import or a conversion leaves them.
     await sql(
       w.t.store,
       "INSERT INTO accounts (id, uri, username, domain, emojis) VALUES ('699999999999999990', 'https://a.example/u', 'u', 'a.example', ?)",
       snapshot("https://a.example/e/account.png"),
     );
-    // Retention is judged by arrival (created_at), not by the id `published` gave: an old post that arrived a minute
-    // ago is taken, a recent one that arrived a month ago is not.
+    // Retention is judged by arrival (created_at), not by the id `published` gave.
     const idAt = (ms: number) => (BigInt(ms) << 16n).toString();
     const minuteAgo = w.clock.now - 60_000;
     const monthAgo = w.clock.now - 30 * 24 * 60 * 60 * 1000;
@@ -238,15 +229,12 @@ describe("the backfill of emoji", () => {
         new Date(w.clock.now).toISOString(),
         snapshot(...before),
       );
-      // The accounts and attachments phases done first.
       await maintain(w);
       await maintain(w);
     }
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = ?", REMOTE_MEDIA_PENDING_LIMIT - 3);
     await maintain(w);
     expect((await backfill(w)).partial).toMatchObject({ at: 3 });
-    // While the backfill waits (the writer's own enqueue stopped at the limit): an Update replaces the snapshot, or
-    // a verified change of address moves the account to another domain with the same snapshot.
     if (change === "snapshot") {
       await sql(
         w.t.store,
@@ -261,7 +249,6 @@ describe("the backfill of emoji", () => {
     }
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = 3");
     await maintain(w);
-    // Every entry of what the row now names is enqueued, its first three included.
     const slots = await emojiSlots(w);
     if (change === "snapshot") {
       expect(slots.map((s) => s.url).filter((url) => url.includes("/after-"))).toEqual(after);
@@ -280,7 +267,6 @@ describe("the backfill of emoji", () => {
         w.t.store,
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('699999999999999990', 'https://a.example/u', 'u', 'a.example')",
       );
-      // More matching statuses than a window holds, each naming its own emoji.
       const count = STATUS_BACKFILL_WINDOW + 50;
       await sql(
         w.t.store,
@@ -342,15 +328,12 @@ describe("the backfill of emoji", () => {
       };
       const { before, after } = await staleStatistics(w.t, {
         capture,
-        // 20,000 more statuses that arrived long ago, newer by id.
         grow: () => statuses(1000, 20_000, "2020-01-01T00:00:00.000Z"),
       });
       for (const plans of [before, after]) {
         expect(plans.length).toBeGreaterThanOrEqual(2);
         for (const { plan, rows } of plans) {
-          // The window (w) is materialized, at most STATUS_BACKFILL_WINDOW ids, and sorted within that bound.
           expect(scansOf(plan, ["statuses", "s", "au"]), plan.join("\n")).toEqual([]);
-          // A window id, its status and its author each at most, whatever the Store holds besides.
           expect(rows).toBeLessThanOrEqual(3 * STATUS_BACKFILL_WINDOW + 1);
         }
       }
@@ -365,13 +348,11 @@ describe("the backfill of emoji", () => {
       "INSERT INTO accounts (id, uri, username, domain, emojis) VALUES ('699999999999999990', 'https://a.example/u', 'u', 'a.example', ?)",
       snapshot(...urls),
     );
-    // Room for three slots below the limit.
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = ?", REMOTE_MEDIA_PENDING_LIMIT - 3);
     await maintain(w);
     expect(await backfill(w)).toMatchObject({ phase: "accounts", partial: { id: "699999999999999990", at: 3 } });
     expect((await emojiSlots(w)).map((s) => s.url)).toEqual(urls.slice(0, 3));
-    // Room again a day later: the next round resumes at the fourth entry, not the first (the first three are not
-    // sighted again).
+    // The next round resumes at the fourth entry, not the first (the first three are not sighted again).
     const first = (await emojiSlots(w)).map((s) => s.seen_at);
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = 3");
     w.clock.now += EMOJI_SEEN_STEP_MS + 1;

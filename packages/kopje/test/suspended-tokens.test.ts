@@ -14,10 +14,8 @@ import { BUILD, runStoreJobs } from "./helpers";
 import { appToken } from "./read-helpers";
 import { community, post } from "./status-helpers";
 
-// AUTH-1's order (domain/auth.ts authorize, as Mastodon's Api::BaseController#require_not_suspended! before
-// Doorkeeper's checks): a held token of a suspended owner answers 403 on every API route, expired or of an earlier
-// epoch alike; a deleted row is no credential (docs/mastodon-deviations.md, "Expired and revoked tokens on routes that
-// need none").
+// AUTH-1's order, as Mastodon's Api::BaseController#require_not_suspended! runs before Doorkeeper's checks; a deleted
+// row is no credential (docs/mastodon-deviations.md, "Expired and revoked tokens on routes that need none").
 
 const DISABLED = { status: 403, body: { error: "Your login is currently disabled" } };
 const INVALID = { status: 401, body: { error: "The access token is invalid" } };
@@ -37,9 +35,7 @@ const expire = async (h: ApiHarness, token: string) =>
     await tokenHash(token),
   );
 
-// alice holds an unexpired token and an expired one; bob, who stays available, holds an expired one too. `suspend`
-// suspends alice as the admin API does (a new credential epoch, so both her tokens are also stale), leaving the
-// suspension's tokens job unrun so the rows are still held.
+// The suspension's tokens job is left unrun so the rows are still held.
 async function world() {
   const h = await community(["alice", "bob"]);
   const second = async (name: string) =>
@@ -58,9 +54,7 @@ async function world() {
 
 const FORBIDDEN = { status: 403, body: { error: "Forbidden" } };
 
-// One route per way a token reaches authorize() or the admin gate (docs: the design's paths of D10), each with a
-// request it answers after the token check, and its answer to an available owner's expired token: invalid, or, on an
-// admin route, Forbidden, as the gate judges the owner before the expiry (adminGate, VIS-29).
+// VIS-29: the admin gate judges the owner before the expiry.
 const BY_CALLER: [string, string, string, () => RequestInit, typeof INVALID | typeof FORBIDDEN][] = [
   ["a user read (userReadOperation)", "GET", "/api/v1/timelines/home", () => ({}), INVALID],
   ["a user write (userWriteOperation)", "POST", "/api/v1/lists", () => json({ title: "l" }), INVALID],
@@ -79,7 +73,6 @@ const BY_CALLER: [string, string, string, () => RequestInit, typeof INVALID | ty
 describe("a suspended owner's held token", () => {
   it("answers 403 on every kind of token check, expired or not, where its expiry answered 401", async () => {
     const { h, tokens, suspend } = await world();
-    // Before the suspension the expired token reaches each check and is refused as invalid, or as not the admin.
     for (const [caller, method, path, init, before] of BY_CALLER) {
       expect(await answer(h, method, path, tokens.expired, init()), caller).toEqual(before);
     }
@@ -107,7 +100,6 @@ describe("a suspended owner's held token", () => {
     for (const token of ["unknown-token", tokens.bobExpired]) {
       expect(await answer(h, "GET", "/api/v1/timelines/home", token)).toEqual(INVALID);
     }
-    // bob's unexpired token passes until his epoch moves on, then it is stale.
     expect((await answer(h, "GET", "/api/v1/timelines/home", h.users.bob.token)).status).toBe(200);
     await sql(
       h.store,
@@ -121,21 +113,18 @@ describe("a suspended owner's held token", () => {
     const { h, tokens, suspend } = await world();
     await suspend();
     expect(await answer(h, "GET", "/api/v1/timelines/home", tokens.expired)).toEqual(DISABLED);
-    // The sweep deletes the expired row first.
     expect(await h.store.sweepOAuth(BUILD, { now: NOW })).toMatchObject({ tokens: 2 });
     expect(await answer(h, "GET", "/api/v1/timelines/home", tokens.expired)).toEqual(INVALID);
     expect(await answer(h, "GET", "/api/v1/timelines/home", tokens.fresh)).toEqual(DISABLED);
-    // The tokens job deletes the rest of the account's tokens.
     await runStoreJobs(h.store, BUILD, { now: NOW });
     expect(await sql(h.store, "SELECT 1 FROM oauth_tokens WHERE account_id = ?", h.users.alice.id)).toEqual([]);
     expect(await answer(h, "GET", "/api/v1/timelines/home", tokens.fresh)).toEqual(INVALID);
   });
 });
 
-// AUTH-2's anonymous routes (mastodon/access.ts): a token sent is read only for its owner's suspension.
+// AUTH-2.
 
-// The Store as the app calls it, counted; while `failing` is set, every call but the host check's and the
-// after-check's throws, as a Store failure would.
+// While `failing` is set, every call but the host check's and the after-check's throws.
 function observedStore() {
   const state: { failing: boolean; counting?: ReturnType<typeof countingStore> } = { failing: false };
   const spared = new Set(["instanceDomain", "checkNotSuspended"]);
@@ -150,7 +139,7 @@ function observedStore() {
       },
     });
   };
-  // The calls `run` makes, but the host check's (app.ts, WEB-6).
+  // WEB-6: the host check's call is left out.
   const callsOf = async <T>(run: () => Promise<T>): Promise<{ result: T; calls: string[] }> => {
     const before = state.counting?.calls.length ?? 0;
     const result = await run();
@@ -159,8 +148,6 @@ function observedStore() {
   return { state, wrapStore, callsOf };
 }
 
-// alice is suspended with a held unexpired token and a held expired one; bob is available, with a valid token and an
-// expired one; carol's token is used on anonymous routes only.
 async function anonymousWorld(overrides: Record<string, unknown> = {}) {
   const store = observedStore();
   const h = await community(["alice", "bob", "carol"], "read write follow", { wrapStore: store.wrapStore }, overrides);
@@ -181,8 +168,6 @@ async function anonymousWorld(overrides: Record<string, unknown> = {}) {
 
 type World = Awaited<ReturnType<typeof anonymousWorld>>;
 
-// One request a route answers, the route's template, and the operation that judges the owner (its RPC name), or
-// "after" for the access middleware's after-check.
 type AnonymousRequest = { label: string; route: string; path: string; init?: () => RequestInit; judgedBy: string };
 
 function anonymousRequests(w: World): AnonymousRequest[] {
@@ -355,7 +340,7 @@ async function send(h: ApiHarness, request: AnonymousRequest, token: string | nu
   };
 }
 
-// What an answer is compared by: an app registration's new credentials differ on every request.
+// An app registration's new credentials differ on every request.
 function comparable(answer: Awaited<ReturnType<typeof send>>) {
   const { body } = answer;
   if (typeof body === "object" && body !== null && "client_id" in body) {
@@ -364,7 +349,7 @@ function comparable(answer: Awaited<ReturnType<typeof send>>) {
   return answer;
 }
 
-// Private, varying by Authorization as every anonymous route's answer does (WEB-7): never a public header.
+// WEB-7.
 const REFUSED = { ...DISABLED, cacheControl: "private, no-store", vary: "Authorization" };
 
 const register = (h: ApiHarness, token: string | null) =>
@@ -406,9 +391,8 @@ describe("an anonymous route with a token", () => {
       expect(anonymous.status, request.label).not.toBe(403);
       for (const token of ["unknown-token", w.tokens.bobExpired, w.tokens.app, w.bob.token]) {
         const { result, calls } = await w.store.callsOf(() => send(w.h, request, token));
-        // The same answer, but private: a request with Authorization is never cached (WEB-7).
+        // WEB-7: a request with Authorization is never cached.
         expect(comparable(result), request.label).toEqual({ ...anonymous, cacheControl: "private, no-store" });
-        // The judgment ran: in the route's one operation, or once after the handler.
         if (request.judgedBy === "after") {
           expect(calls.at(-1), request.label).toBe("checkNotSuspended");
           expect(
@@ -424,7 +408,6 @@ describe("an anonymous route with a token", () => {
 
   it("drops the replaced answer's headers", async () => {
     const w = await anonymousWorld();
-    // The real route table, with the languages answered under a public Cache-Control of the handler's own.
     const cached =
       (handler: ApiHandler): ApiHandler =>
       async (c, deps) => {
@@ -458,8 +441,7 @@ describe("an anonymous route with a token", () => {
       null,
       DISABLED.body,
     ]);
-    // Under the API's caching middleware the route's declaration decides, never a handler's header: the anonymous
-    // answer is public with Vary, and the suspended owner's 403 private (WEB-7).
+    // WEB-7: the route's declaration decides, never a handler's header.
     const app = new Hono<{ Bindings: Env }>();
     app.use("/api/*", apiHeaders);
     app.route("/", api);
@@ -489,7 +471,6 @@ describe("an anonymous route with a token", () => {
     expect(await sql(w.h.store, "SELECT active_on FROM local_accounts WHERE account_id = ?", carol.id)).toEqual([
       { active_on: null },
     ]);
-    // The same token on a token route is recorded.
     const { calls } = await w.store.callsOf(() => answer(w.h, "GET", "/api/v1/timelines/home", carol.token));
     expect(calls).toContain("noteActivity");
   });
@@ -505,8 +486,7 @@ describe("an anonymous route with a token", () => {
     expect(await apps()).toEqual([{ n: Number(before!.n) + 1 }]);
   });
 
-  // The limiter's 429 is an answer of the route too: a suspended owner's token turns it into the 403, where Mastodon's
-  // Rack::Attack answers 429 first (docs/mastodon-deviations.md).
+  // Mastodon's Rack::Attack answers 429 first (docs/mastodon-deviations.md).
   it("answers a suspended owner's token 403 where the registration limiter refuses", async () => {
     let denying = false;
     const w = await anonymousWorld({ APP_REGISTRATION_LIMIT: { limit: () => Promise.resolve({ success: !denying }) } });
@@ -535,7 +515,6 @@ describe("an anonymous route with a token", () => {
       expect(await w.h.store.dumpFinish(BUILD, started.cursor, true)).toMatchObject({ ok: true });
     }
     expect(await kept()).toEqual([]);
-    // Without the suspended token the first request of the day keeps the answer.
     expect((await activity(null)).status).toBe(200);
     expect(await kept()).toEqual([{ name: "activity_answer" }]);
   });
@@ -552,8 +531,7 @@ describe("an anonymous route with a token", () => {
   });
 });
 
-// Mastodon's instance controllers read a user only in limited federation mode (their current_user override), which
-// Kopje does not have: these routes read no token, and a suspended owner's gets what no token gets (AUTH-2).
+// AUTH-2: Mastodon's instance controllers read a user only in limited federation mode, which Kopje does not have.
 describe("an instance read Mastodon answers without a user", () => {
   it("answers a suspended owner's token, expired or not, as no token, with the Store calls of no token", async () => {
     const w = await anonymousWorld();

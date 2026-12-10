@@ -23,12 +23,8 @@ import {
 import { quoteAccept, quoteReject, quoteRequest, quoting, serveStamp } from "../quote-helpers";
 import { drained, type Inbox, settled, subscribed } from "./stream-helpers";
 
-// A quote's state change streams its quoting status (the trigger stream_quote_state, migration
-// 0102_quote_state_stream; docs/threat-model.md VIS-26, RES-6): whatever writes the state, one `edit` row is journaled
-// for the quoting status, and a `user` socket that home shows it to is sent one `status.update` with the new
-// `quote.state`; a hidden quoting status costs the row and is sent to no one (R33). One case per writer of the state.
+// VIS-26, RES-6, R33.
 
-// Job rounds as the Queue and cron run them, until no quote's work is due.
 async function rounds(t: Setup): Promise<void> {
   const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW };
   for (let n = 0; await verifyQuotes(t.env, deps); n++) {
@@ -36,11 +32,8 @@ async function rounds(t: Setup): Promise<void> {
   }
 }
 
-// What a writer does, on its world: the quoting status's uri, and the quote's state it leaves (null: the status is
-// hidden).
 type Case = { world: () => Promise<{ t: Setup; act: () => Promise<void>; uri: string }>; state: string | null };
 
-// bob (followed by alice) quotes carol's served Note with a valid stamp; settled = the rounds ran (accepted).
 async function received(settled: boolean) {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -59,7 +52,6 @@ async function received(settled: boolean) {
   return { t, bob, carol, target, stamp, quote, uri: quote.id };
 }
 
-// alice's pending quote of bob's quotable Note (bob followed by alice); accepted: bob's Accept with a stamp applied.
 async function ours(accepted: boolean) {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -79,7 +71,6 @@ async function ours(accepted: boolean) {
   return { t, bob, mine, stamp, uri: mine.uri };
 }
 
-// bob (followed by alice) quotes alice's status by a QuoteRequest; accepted: the request answered.
 async function asked(accepted: boolean) {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -199,7 +190,6 @@ const CASES: Record<string, Case> = {
   },
 };
 
-// Every row the journal takes from here on, whatever the fan-out prunes after sending it.
 async function capture(t: Setup): Promise<() => Promise<{ kind: string; subject: string }[]>> {
   await sql(t.store, "CREATE TABLE test_journal (kind TEXT, subject TEXT)");
   await sql(
@@ -210,7 +200,6 @@ async function capture(t: Setup): Promise<() => Promise<{ kind: string; subject:
   return () => sql<{ kind: string; subject: string }>(t.store, "SELECT kind, subject FROM test_journal");
 }
 
-// The `status.update` messages of `id` on the socket, as the quote state each carries.
 function updates(inbox: Inbox, id: string): (string | undefined)[] {
   return inbox
     .rest()
@@ -225,7 +214,6 @@ describe("a quote's state change on the user stream", () => {
     const w = await world();
     const listener = await subscribed(w.t, w.t.tokens.alice, "user");
     const journal = await capture(w.t);
-    // The quoting status's id: before the act when it is stored (a Delete removes it), else once the act stored it.
     const id = async () => (await statusRow(w.t.store, w.uri))?.id;
     const before = await id();
     await w.act();
@@ -237,7 +225,6 @@ describe("a quote's state change on the user stream", () => {
   });
 });
 
-// The messages left on a socket, as [stream, event, the status id of a status event, or the type of a notification].
 function events(inbox: Inbox): [string | undefined, string | undefined, string][] {
   return inbox.rest().map((m) => {
     const payload = JSON.parse(m.payload ?? "null") as { id?: string; type?: string } | null;
@@ -255,14 +242,9 @@ async function call(t: Setup, path: string, body: Record<string, unknown> = {}) 
   return await response.json<{ id: string }>();
 }
 
-// Mastodon broadcasts an accepted QuoteRequest with skip_notifications (activity/quote_request.rb:41 in v4.7.5): its
-// `status.update` reaches home, the lists and the feeds, and no account only a mention shows the quoting status to
-// (answerQuoteRequest makes the row stream_quote_state wrote a quiet edit). The revoke API broadcasts in full.
+// Mastodon broadcasts an accepted QuoteRequest with skip_notifications (activity/quote_request.rb:41 in v4.7.5).
 describe("an accepted QuoteRequest and a held mention", () => {
   it("sends nothing through the quoting status's held mention, and home, the list and the feeds are sent it", async () => {
-    // bob (followed and listed by alice) quotes alice's status in a public Note with #cats mentioning dave, who follows
-    // no one and keeps his mention. alice listens on `user` and her list, and on `public` and `hashtag` #cats on a
-    // second socket; dave on `user` and `user:notification`.
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
@@ -306,7 +288,6 @@ describe("an accepted QuoteRequest and a held mention", () => {
     ]);
     expect(events(mentioned)).toEqual([]);
 
-    // The revoke API's move is sent through the mention.
     await call(t, `/api/v1/statuses/${mine.id}/quotes/${quoting_}/revoke`);
     expect(await stateOf(t, note.id)).toBe("revoked");
     await drained(t, mentioned);

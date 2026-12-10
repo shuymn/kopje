@@ -1,9 +1,6 @@
-// An in-memory S3 for the backup tests: path-style requests to https://s3.test/<bucket>/<key>, the calls the backup
-// makes (multipart uploads, put, get, delete, ListObjectsV2, ListMultipartUploads), S3's part rule (every part but
-// the last at least 5 MiB), and a check that each request carries a valid SigV4 signature (test/sigv4.ts) for the
-// configured key and region, and the SHA-256 of its body. Upload ids and ETags contain characters that need XML and
-// URL escaping, and listings are paginated. `fail` injects an error status for a request; `completeError` answers a
-// completion with HTTP 200 and an error body, as S3 may.
+// An in-memory S3 for the backup tests: S3's part rule (every part but the last at least 5 MiB), SigV4 checks
+// (test/sigv4.ts), ids and ETags that need XML and URL escaping, paginated listings, and `completeError`, a completion
+// answered 200 with an error body, as S3 may.
 
 export type S3Op =
   | "create-upload"
@@ -44,7 +41,6 @@ export class S3Mock {
   readonly objects = new Map<string, Uint8Array>();
   readonly uploads = new Map<string, { key: string; parts: Map<number, { body: Uint8Array; etag: string }> }>();
   readonly requests: S3Request[] = [];
-  // Every body the bucket received (parts and objects), to check that none is plaintext.
   readonly received: Uint8Array[] = [];
   fail: ((op: S3Op, key: string | null) => number | undefined) | undefined;
   completeError = false;
@@ -54,7 +50,6 @@ export class S3Mock {
   readonly aborted: S3Op[] = [];
   // Keys a listing leaves out, as an eventually consistent store might.
   hidden = new Set<string>();
-  // Called before a request is handled; a test can hold a request here.
   before: ((op: S3Op, key: string | null) => void | Promise<void>) | undefined;
   #next = 1;
 

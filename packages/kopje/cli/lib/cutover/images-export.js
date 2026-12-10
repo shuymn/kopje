@@ -1,20 +1,5 @@
-// `kopje-admin images-export`: downloads the images a legacy instance kept in Cloudflare Images, so the cutover can
-// move them into Kopje's own media (docs/cutover.md, "Media"). It runs on the operator's machine, before the cutover
-// and again on the final export; a rerun downloads only what is not there yet.
-//
-// Legacy stored local images in Cloudflare Images and wrote their delivery URLs into the data:
-// https://imagedelivery.net/<account hash>/<image id>/<variant>. This command reads the export, collects every image
-// id under the operator's account hash from the columns the converter carries over (actor and object properties, and
-// earlier versions of edited statuses), and downloads each image once: the original through the Images API when a token
-// is given, else a delivery URL as found in the data (a variant, so possibly resized). Each file is checked against
-// the limits Kopje applies to uploads, by its signature, never by a header, and written under <out>/originals/<image
-// id> with mode 0600. <out>/images.json records, per image id, its digest, type and size, or that it is missing, and a
-// secret made once for the image and kept through every later run: the converter derives each media row's file token
-// from it (mediaToken), so the converted URLs stay the same for the same images.json. `convert --images <out>` then
-// maps the references, and `verify-conversion --images <out>` checks them.
-//
-// What it prints holds counts only (DATA-13). The API token comes from the environment only (CF_IMAGES_TOKEN), is sent
-// only to the Images API, and is redacted from anything printed.
+// `kopje-admin images-export` (docs/cutover.md, "Media"): downloads the images a legacy instance kept in Cloudflare
+// Images. What it prints holds counts only (DATA-13); the API token (CF_IMAGES_TOKEN) goes only to the Images API.
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
@@ -70,7 +55,6 @@ const TIMEOUT_MS = 120_000;
  */
 
 /**
- * The parts of a delivery URL, or null for any other URL.
  * @param {unknown} url
  * @returns {{ hash: string, id: string | null, variant: string | null } | null}
  */
@@ -85,7 +69,6 @@ export function parseDeliveryUrl(url) {
 }
 
 /**
- * Every string in a JSON value.
  * @param {unknown} value
  * @param {(text: string) => void} visit
  * @param {number} [depth]
@@ -101,8 +84,6 @@ function strings(value, visit, depth = 0) {
 }
 
 /**
- * The image ids under one account hash in the columns the converter carries over, each with the first variant seen.
- * Malformed URLs under the hash are counted; the converter refuses them.
  * @param {import('node:sqlite').DatabaseSync} db the bridged legacy database
  * @param {string} accountHash
  */
@@ -240,11 +221,7 @@ export function imageSecret() {
 }
 
 /**
- * The file token of one media row showing an image: HMAC-SHA256 under the image's secret of the row's key, as base64url
- * (43 characters, the shape of Kopje's own tokens). Keys name the reference, never an assigned id, so the token depends
- * only on images.json and the legacy data: `profile\n<actor URI>\n<avatar|header>`, `attachment\n<status URI>\n<position>`,
- * `image\n<Image object id>` for an unattached image, `edit\n<status URI>\n<image id>` for one only earlier versions show.
- * Without the secret a token cannot be derived from what is public (the URIs and the image id).
+ * docs/cutover.md, "Media": HMAC-SHA256 of the row's key under the image's secret, as base64url.
  * @param {string} secret
  * @param {string} key
  */
@@ -293,8 +270,7 @@ function writeTemporary(dir, name, data) {
 }
 
 /**
- * Publishes an original under its image id with link(2). A file already there is one an interrupted run left without
- * recording it, or one that no longer matches its digest: it is a regular file of this directory and is replaced.
+ * A file already there was left by an interrupted run or no longer matches its digest, and is replaced.
  * @param {string} dir
  * @param {string} id
  * @param {Uint8Array} bytes
@@ -321,7 +297,6 @@ function writeOriginal(dir, id, bytes) {
 }
 
 /**
- * Whether the original of an entry is on disk with its recorded digest.
  * @param {string} dir
  * @param {string} id
  * @param {ImageEntry | undefined} entry
@@ -378,8 +353,6 @@ async function readCapped(response, limit) {
 }
 
 /**
- * Checks downloaded bytes as Kopje checks an upload: an accepted type by signature, within the size and pixel limits,
- * with readable dimensions.
  * @param {Uint8Array} bytes
  * @returns {{ ok: true, type: string, width: number, height: number } | { ok: false, reason: MissingReason }}
  */

@@ -14,10 +14,8 @@ import { NOW } from "./app-helpers";
 import { rowsRead } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
 
-// The Mastodon admin API's domain blocks and domain allows (Api::V1::Admin::DomainBlocksController and
-// DomainAllowsController of Mastodon 4.5.11; domain/admin-domain-blocks.ts): the entity
-// (REST::Admin::DomainBlockSerializer), parameters, paging, errors (ExistingDomainBlockErrorSerializer and validation
-// failures), the moderation log, and Kopje's refusals (silence, depth, comment length).
+// The Mastodon admin API's domain blocks and allows (Mastodon 4.5.11 Api::V1::Admin::DomainBlocksController and
+// DomainAllowsController), and Kopje's refusals (silence, depth, comment length).
 
 const ADMIN_SCOPES = "read write admin:read admin:write";
 const BLOCKS = "/api/v1/admin/domain_blocks";
@@ -258,7 +256,6 @@ describe("admin domain blocks", () => {
     expect(last.ids).toEqual(ids.slice(4));
     expect(last.link).toBe(`<https://kopje.test${BLOCKS}?limit=2&min_id=${ids[4]}>; rel="prev"`);
     expect(await page(`?limit=2&max_id=${ids[4]}`)).toEqual({ ids: [], link: null });
-    // min_id gives the oldest above it, newest first; since_id the newest above it.
     expect((await page(`?limit=2&min_id=${ids[4]}`)).ids).toEqual(ids.slice(2, 4));
     expect((await page(`?limit=2&since_id=${ids[4]}`)).ids).toEqual(ids.slice(0, 2));
     expect((await page(`?limit=2&min_id=${ids[4]}&since_id=${ids[1]}`)).ids).toEqual(ids.slice(2, 4));
@@ -287,7 +284,6 @@ describe("admin domain blocks, bounds", () => {
     ] as const) {
       const page = { maxId, limit: MAX_DOMAIN_BLOCKS_LIMIT };
       const read = await rowsRead(w.h, listAdminDomainBlocks, { credential, page });
-      // The page itself, plus the authorization's few keyed reads.
       expect(read, String(maxId)).toBeGreaterThanOrEqual(want);
       expect(read, String(maxId)).toBeLessThan(want + 20);
     }
@@ -329,7 +325,6 @@ describe("admin domain blocks, bounds", () => {
       asJson ? create(w, { domain, severity: "noop" }) : call(w, BLOCKS, form({ domain, severity: "noop" }));
     for (const asJson of [true, false]) {
       const prefix = asJson ? "j" : "f";
-      // 256 characters, a label of 64, and a raw input past MAX_DOMAIN_INPUT (refused before normalizing).
       for (const domain of [
         `${prefix}${longest}`,
         `${label(64)}.${prefix}.example`,
@@ -346,10 +341,8 @@ describe("admin domain blocks, bounds", () => {
     expect(created.status).toBe(200);
     const text = await created.text();
     expect((JSON.parse(text) as Entity).domain).toBe(longest);
-    // The entity of the longest domain: the domain, its digest and the other fields.
     expect(new TextEncoder().encode(text).byteLength).toBeLessThan(MAX_DOMAIN_LENGTH + 512);
     expect((await call(w, BLOCKS, form({ domain: `${label(63)}.f.example`, severity: "noop" }))).status).toBe(200);
-    // Depth is refused before any ruling block is looked up: a deep child of a blocked parent is not a conflict.
     await suspendBlock(w, "parent.example");
     expect(
       await create(w, { domain: `${"a.".repeat(MAX_BLOCK_LABELS)}parent.example`, severity: "noop" }),

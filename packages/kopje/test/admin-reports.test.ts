@@ -38,9 +38,8 @@ import { ACCESS, ADMIN_EMAIL } from "./ops-helpers";
 import { observedSql, plannedRun } from "./read-helpers";
 import { community, interactWith, remoteAccount, remoteFollows, seedStatus, type User } from "./status-helpers";
 
-// The Mastodon admin API's reports (R37, VIS-29; Api::V1::Admin::ReportsController, ReportFilter,
-// REST::Admin::ReportSerializer and REST::Admin::AccountSerializer of Mastodon 4.5.11), the moderation log, and the
-// Access admin's set-email.
+// The Mastodon admin API's reports (R37, VIS-29; Mastodon 4.5.11 Api::V1::Admin::ReportsController), the moderation
+// log, and the Access admin's set-email.
 
 const OWNER = "owner@example.com";
 const ADMIN_SCOPES = "read write admin:read admin:write";
@@ -75,8 +74,6 @@ async function appToken(h: ApiHarness): Promise<string> {
   return (await response.json<{ access_token: string }>()).access_token;
 }
 
-// The owner (the OAuth admin), alice and bob (local reporters, who also hold admin scopes) and carol on
-// remote.example with public statuses.
 async function world() {
   const h = await community(["owner", "alice", "bob"]);
   await setSetting(h.store, "admin_email", OWNER);
@@ -118,7 +115,6 @@ const logRows = (store: StoreStub) =>
     "SELECT actor, account_id, action, target_type, target_id FROM admin_actions ORDER BY id",
   );
 
-// `count` reports by `reporter` of `target` written straight into the Store, each naming `statuses`, resolved or not.
 async function seedReports(
   store: StoreStub,
   reporter: string,
@@ -273,7 +269,6 @@ describe("GET /api/v1/admin/reports/:id", () => {
       "account",
       "role",
     ]);
-    // A local reporter: its email, confirmed and approved, the default role.
     expect(body.account).toMatchObject({
       id: alice.id,
       username: "alice",
@@ -292,7 +287,6 @@ describe("GET /api/v1/admin/reports/:id", () => {
       account: { id: alice.id, acct: "alice" },
       role: { id: "-99", name: "", permissions: "0", color: "", highlighted: false, collection_limit: 10 },
     });
-    // A remote account: what a missing User gives.
     expect(body.target_account).toMatchObject({
       id: carol,
       username: "carol",
@@ -308,7 +302,6 @@ describe("GET /api/v1/admin/reports/:id", () => {
       account: { id: carol, acct: "carol@remote.example", created_at: CREATED_DAY },
       role: null,
     });
-    // Assigned to the admin: the admin's account shows the Owner role with the permissions served.
     const assigned = (await call(h, `/api/v1/admin/reports/${id}/assign_to_self`, admin, { method: "POST" }))
       .body as AdminReportBody;
     expect(assigned.assigned_account).toMatchObject({
@@ -356,8 +349,6 @@ describe("GET /api/v1/admin/reports/:id", () => {
 });
 
 describe("a remote report (an inbound Flag) through the admin API", () => {
-  // A report of alice by a remote moderator on other.example (fileRemoteReports, the Store's handler of a Flag), naming
-  // a public and a private status of alice's; another account on that domain follows alice.
   async function remoteWorld() {
     const w = await world();
     const reporter = await remoteAccount(w.h.store, "moderator", "other.example");
@@ -420,7 +411,7 @@ describe("a remote report (an inbound Flag) through the admin API", () => {
     const { h, admin, owner, follower, alice, id, open, secret } = await remoteWorld();
     await sql(h.store, "DELETE FROM follows WHERE account_id = ? AND target_account_id = ?", follower, alice.id);
     expect((await reportOf(h, id, admin)).statuses.map((status) => status.id)).toEqual([open]);
-    // The report's status_ids (metadata, the admin's alone, R15/R37) keep both, in v1, v2 and on the stream.
+    // status_ids (the admin's alone, R15, R37) keep both, in v1, v2 and on the stream.
     const v1 = (await call(h, "/api/v1/notifications", owner.token)).body as {
       id: string;
       type: string;
@@ -500,7 +491,6 @@ describe("GET /api/v1/admin/reports: ReportFilter", () => {
 
   it("lists every report newest first across the states, by each cursor and filter, and links on with both", async () => {
     const { h, admin, alice, carol, ids, list } = await filtered();
-    // A second resolved report between the unresolved ones.
     await call(h, `/api/v1/admin/reports/${ids.bobCarol}/resolve`, admin, { method: "POST" });
     const all = "?resolved=true&unresolved=true";
     expect(await list(all)).toEqual([ids.resolvedAliceCarol, ids.bobDave, ids.aliceDave, ids.bobCarol, ids.aliceCarol]);
@@ -526,7 +516,6 @@ describe("GET /api/v1/admin/reports: ReportFilter", () => {
     expect(
       await list(`${all}&target_account_id=${carol}&account_id=${alice.id}&max_id=${ids.resolvedAliceCarol}`),
     ).toEqual([ids.aliceCarol]);
-    // Of repeated flags, the values read: the last of each.
     const repeated = "?resolved=false&resolved=true&unresolved=0&unresolved=true&limit=2";
     expect((await call(h, `/api/v1/admin/reports${repeated}`, admin)).link).toBe(page.link);
   });
@@ -542,7 +531,6 @@ describe("GET /api/v1/admin/reports: ReportFilter", () => {
       ids.resolvedAliceCarol,
     ]);
     expect(await list(`?account_id=${alice.id}&resolved=true`)).toEqual([ids.resolvedAliceCarol]);
-    // Unknown and unpermitted filters (by_target_domain, target_origin) are ignored.
     expect(await list("?account_id=1&by_target_domain=remote.example")).toEqual([]);
     expect(await list("?by_target_domain=nowhere.example&target_origin=local")).toEqual([
       ids.bobDave,
@@ -555,7 +543,6 @@ describe("GET /api/v1/admin/reports: ReportFilter", () => {
   it("reads one index range per filter, in id order (no sort)", async () => {
     const { h, alice, carol, admin } = await filtered();
     const credential = { tokenHash: await sha256Hex(admin), scope: "admin:read:reports", now: NOW } as const;
-    // The plan of the statement each filter reads the reports with, as the operation runs it.
     const planOf = (filter: AdminReportFilter, page: PageQuery) =>
       runInDurableObject(h.store, (_instance, state) => {
         const real = state.storage.sql;
@@ -579,7 +566,6 @@ describe("GET /api/v1/admin/reports: ReportFilter", () => {
         ).toMatchObject({ status: "ok" });
         return plans;
       });
-    // Each with the reporter's domain read by key (REPORT_COLUMNS).
     const none = { state: "unresolved" as const, accountId: null, targetAccountId: null };
     expect(await planOf(none, { limit: 5 })).toEqual([
       expect.stringMatching(
@@ -631,15 +617,12 @@ describe("GET /api/v1/admin/reports: ReportFilter", () => {
       }
     }
     expect(seen).toEqual(all);
-    // The last page is short: no next. A page past the end is empty, with no Link at all.
     const end = await call(h, `/api/v1/admin/reports?max_id=${all.at(-1)}`, admin);
     expect(end).toMatchObject({ status: 200, body: [], link: null });
-    // min_id: the reports just above it, newest first; since_id: the newest above it.
     const above = (await call(h, `/api/v1/admin/reports?min_id=${all[5]}&limit=2`, admin)).body as { id: string }[];
     expect(above.map((report) => report.id)).toEqual([all[3], all[4]]);
     const since = (await call(h, `/api/v1/admin/reports?since_id=${all[5]}&limit=2`, admin)).body as { id: string }[];
     expect(since.map((report) => report.id)).toEqual([all[0], all[1]]);
-    // limit: 100 by default, at most 200, its absolute value.
     expect(((await call(h, "/api/v1/admin/reports?limit=-2", admin)).body as unknown[]).length).toBe(2);
     // Rails' last value, read by Ruby's to_i, and carried as sent (pagination_params).
     const repeated = await call(h, `/api/v1/admin/reports?limit=1&limit=0d2&account_id=${alice.id}`, admin);
@@ -688,7 +671,6 @@ describe("admin report actions", () => {
       updated_at: new Date(later).toISOString(),
       action_taken_by_account: { id: owner.id },
     });
-    // The reporter's own Report entity shows it resolved.
     expect(await reporterReport(h.store, id)).toMatchObject({
       action_taken: true,
       action_taken_at: new Date(later).toISOString(),
@@ -730,16 +712,13 @@ describe("admin report actions", () => {
     expect(await sql(h.store, "SELECT category, rule_ids FROM reports")).toEqual([
       { category: "violation", rule_ids: '["1","2"]' },
     ]);
-    // A violation names rules that all exist, each once.
     expect(await update({ rule_ids: ["3"] })).toMatchObject(invalid("Rule ids does not reference valid rules"));
     expect(await update({ rule_ids: ["1", "1"] })).toMatchObject(invalid("Rule ids does not reference valid rules"));
-    // Another category names none: leaving the rules is refused, clearing them passes.
     expect(await update({ category: "other" })).toMatchObject(invalid("Rule ids must be blank"));
     expect(await update({ category: "other", rule_ids: [] })).toMatchObject({
       status: 200,
       body: { category: "other", rules: [] },
     });
-    // A category outside the enum, or blank.
     expect(await update({ category: "nonsense" })).toMatchObject(invalid("Category is not included in the list"));
     expect(await update({ category: "" })).toMatchObject(invalid("Category is not included in the list"));
     // Form parameters, as Fedilab and Rails clients send them.
@@ -752,7 +731,6 @@ describe("admin report actions", () => {
       }),
     );
     expect(await formed.json()).toMatchObject({ category: "violation", rules: [{ id: "2" }] });
-    // Refused updates write nothing and log nothing; the four accepted ones are logged.
     expect(await sql(h.store, "SELECT category, rule_ids FROM reports")).toEqual([
       { category: "violation", rule_ids: '["2"]' },
     ]);
@@ -760,7 +738,6 @@ describe("admin report actions", () => {
   });
 });
 
-// The reporter's Report entity (REST::ReportSerializer) of a stored report.
 async function reporterReport(store: StoreStub, id: string) {
   return runInDurableObject(store, (_instance, state) => {
     const row = new Db(state.storage.sql).first<ReportRow>(`SELECT ${REPORT_COLUMNS} FROM reports WHERE id = ?`, id)!;
@@ -829,7 +806,6 @@ describe("the moderation log", () => {
       next: string | null;
     }>();
     expect(second).toMatchObject({ entries: [{ action: "resolve" }], next: null });
-    // The import token reads only health, version, catalog and config; nothing else reaches the log.
     const refused = await request("/admin/moderation-log", {
       headers: { "Kopje-Import-Token": "import-token-0123456789abcdef0123456789" },
     });
@@ -901,7 +877,6 @@ describe("POST /admin/accounts/email (set-email)", () => {
       body: { code: "account-not-found" },
     });
     expect(await setEmail({ username: "admin" })).toMatchObject({ status: 400 });
-    // Its own email again, in another case, is not a collision.
     expect(await setEmail({ username: "alice", email: "alice@example.com" })).toMatchObject({ status: 200 });
     expect(await sql(store, "SELECT action FROM admin_actions")).toEqual([{ action: "change_email" }]);
     expect(await sql(store, "SELECT email FROM local_accounts ORDER BY email")).toEqual([
@@ -910,7 +885,7 @@ describe("POST /admin/accounts/email (set-email)", () => {
     ]);
   });
 
-  // AUTH-9's rule (login-email.ts loginEmailMatchSql), as the OAuth admin's match and the sign-in read the emails.
+  // AUTH-9: the OAuth admin's match and the sign-in read emails alike.
   it("refuses an email another local account has by the sign-in’s rule: ASCII case only, with no trim", async () => {
     const { store, setEmail } = await setup();
     await seedAccount(store, { username: "kim", email: "kim@example.com" });
@@ -922,8 +897,6 @@ describe("POST /admin/accounts/email (set-email)", () => {
       status: 409,
       body: { code: "email-taken" },
     });
-    // The Kelvin sign U+212A, the capital sharp s U+1E9E and the dotted capital I U+0130 are other emails, and so is
-    // one without the stored whitespace; the input itself is trimmed.
     for (const email of [
       "\u212Aim@example.com",
       "STRA\u1E9EE@example.com",
@@ -975,14 +948,12 @@ describe("report answers within STATUS_ANSWER_BYTES (RES-3)", () => {
     const reports = (
       await sql<{ id: string }>(w.h.store, "SELECT CAST(id AS TEXT) AS id FROM reports ORDER BY id DESC")
     ).map((row) => row.id);
-    // Newest first: each page is cut at a report, `more` linking the next; every report once.
     const walked: string[] = [];
     for (let at: string | null = "/api/v1/admin/reports?limit=10"; at !== null;) {
       const page: Answer<AdminReportBody[]> = await answer<AdminReportBody[]>(w.h, at, w.admin);
       expect(page.bytes).toBeLessThanOrEqual(STATUS_ANSWER_BYTES);
       expect(page.body.length).toBeLessThan(5);
       for (const report of page.body) {
-        // The first status, past REPORT_STATUS_BYTES alone, is the one shown.
         expect(report.statuses.map((status) => status.id)).toEqual([huge]);
       }
       walked.push(...page.body.map((report) => report.id));
@@ -1002,12 +973,10 @@ describe("report answers within STATUS_ANSWER_BYTES (RES-3)", () => {
     expect(one.bytes).toBeGreaterThan(REPORT_STATUS_BYTES);
     const acted = await call(w.h, `/api/v1/admin/reports/${reports[0]!}/assign_to_self`, w.admin, { method: "POST" });
     expect((acted.body as AdminReportBody).statuses.map((status) => status.id)).toEqual([huge]);
-    // A small first status leaves room: the statuses within the allowance follow it.
     await seedReports(w.h.store, w.alice.id, w.carol, 1, { statuses: [small, ...w.statuses] });
     const [last] = await sql<{ id: string }>(w.h.store, "SELECT CAST(max(id) AS TEXT) AS id FROM reports");
     const smallOnes = await reportOf(w.h, last!.id, w.admin);
     expect(smallOnes.statuses.map((status) => status.id).toSorted()).toEqual([small, ...w.statuses].toSorted());
-    // A first status that uses up the allowance stops the report's statuses: the next one is not read.
     const credential = { tokenHash: await sha256Hex(w.admin), scope: "admin:read:reports", now: NOW };
     const read = await runInDurableObject(w.h.store, (_instance, state) => {
       const ids: unknown[] = [];
@@ -1043,9 +1012,7 @@ describe("report answers within STATUS_ANSWER_BYTES (RES-3)", () => {
 
   it("find the first status a report presents one at a time, and stop when it uses up the allowance", async () => {
     const w = await world();
-    // Carol's boost of her own private status, which alice (who follows her) may see and the admin may not, then a
-    // status past the allowance, then a small one: the boost presents nothing to the admin, so the large status is
-    // the report's first, and the small one is never read.
+    // The boost presents nothing to the admin, so the large status comes first and the small one is never read.
     await sql(
       w.h.store,
       "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')",
@@ -1104,9 +1071,8 @@ describe("report answers within STATUS_ANSWER_BYTES (RES-3)", () => {
 
   it("keep a list page's filter text within MAX_FILTER_REQUEST_TEXT, shared by its reports", async () => {
     const w = await world();
-    // The admin filters "needle", which each status holds at its 9,000th character. Fifty statuses of 10,000
-    // characters share the page's allowance, so each is matched up to the level it gives, before the needle; one
-    // report read alone is matched whole.
+    // Each status holds the needle at its 9,000th character; fifty of 10,000 characters share the page's allowance, so
+    // each is matched up to its level, before the needle; one report read alone is matched whole.
     const filter = await w.h.request("/api/v2/filters", {
       method: "POST",
       headers: { authorization: `Bearer ${w.admin}`, "content-type": "application/json" },
@@ -1131,19 +1097,13 @@ describe("report answers within STATUS_ANSWER_BYTES (RES-3)", () => {
   }, 300_000);
 });
 
-// RES-7 for every report (resolved and unresolved both true): each filter's index read twice, once per state, each
-// range cut at the page's limit, then merged by id. Each index shape and each cursor, in a world whose reports under
-// the filter's key (both states) and under the keys on either side grow a hundredfold, older than the newest block
-// both worlds share: the statement reads the same rows, and the page mixes the two states. Its ceiling is 5 × limit +
-// 1: each state's range at most `limit` index entries (the step past a range that ends first included) and the
-// reporter's account of each by key, then the merge's `limit` + 1 of the two sorted ranges.
+// RES-7: each filter's index is read twice, once per state, then merged by id; the ceiling is 5 × limit + 1.
 describe("every report reads two ranges of its filter's index, however many reports lie around them (RES-7)", () => {
   const ADMIN_ID = "680000000000000000";
   const [A0, A, A2] = ["680000000000000001", "680000000000000002", "680000000000000003"];
   const [T0, T, T2] = ["681000000000000001", "681000000000000002", "681000000000000003"];
   const ADMIN_TOKEN = "admin-all-reports-token";
   const LIMIT = 10;
-  // The newest block both worlds share, per (reporter, target) pair: alternately resolved and not.
   const SHARED = 40;
 
   type Shape = { name: string; accountId: string | null; targetAccountId: string | null };
@@ -1155,7 +1115,6 @@ describe("every report reads two ranges of its filter's index, however many repo
   ];
   const PAIRS = [A0, A, A2].flatMap((reporter) => [T0, T, T2].map((target) => [reporter, target] as const));
 
-  // `older` reports of each pair, then SHARED of each, interleaved across the pairs in id order.
   async function world(older: number): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -1216,7 +1175,6 @@ describe("every report reads two ranges of its filter's index, however many repo
     return store;
   }
 
-  // The id of the `n`-th newest report under the shape's key, both states.
   async function nth(store: StoreStub, shape: Shape, n: number): Promise<string> {
     const rows = await sql<{ id: string; account_id: string; target_account_id: string }>(
       store,

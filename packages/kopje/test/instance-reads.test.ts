@@ -13,8 +13,7 @@ import { NOW } from "./app-helpers";
 import { appToken, remoteAccounts, rowsRead } from "./read-helpers";
 import { community, getJson } from "./status-helpers";
 
-// /api/v1/instance/*: public reads clients make at startup and on an about page (AUTH-2), with the peers and the
-// public block list bounded (RES-3, RES-7).
+// /api/v1/instance/* reads (AUTH-2, RES-3, RES-7).
 
 describe("instance details", () => {
   it("lists the rules as every instance endpoint shows them, with a hint and translations as Mastodon", async () => {
@@ -93,7 +92,6 @@ describe("instance details", () => {
     }
     const search = (q: string) => getJson(h, `/api/v1/peers/search?q=${encodeURIComponent(q)}`);
     expect(await search("masto")).toEqual({ status: 200, body: ["masto.example", "mastodon.example"] });
-    // Normalized as a host: trimmed, a trailing slash dropped, lowercased, IDNA-encoded.
     expect(await search("  MASTODON.example/ ")).toEqual({ status: 200, body: ["mastodon.example"] });
     expect(await search("例え")).toEqual({ status: 200, body: ["xn--r8jz45g.example"] });
     expect(await search("pleroma")).toEqual({ status: 200, body: [] });
@@ -102,7 +100,6 @@ describe("instance details", () => {
     expect(await search("123")).toEqual({ status: 200, body: ["123.example"] });
     // Not a host: Mastodon rescues Addressable's InvalidURIError with [].
     expect(await search("masto/don")).toEqual({ status: 200, body: [] });
-    // Rails' params[:q]: the last value the query gives.
     expect(await getJson(h, "/api/v1/peers/search?q=pleroma&q=masto")).toEqual({
       status: 200,
       body: ["masto.example", "mastodon.example"],
@@ -173,8 +170,7 @@ describe("instance details", () => {
   });
 });
 
-// The instance's documents (domain/instance.ts): available exactly when their rows exist, sanitized once per sink
-// (HTML-1): in the Store for the API, at the page for the web.
+// HTML-1: the instance's documents are sanitized once per sink.
 describe("instance documents", () => {
   const SANITIZED_CASE =
     '<p>Hi<script>alert(1)</script> <a href="https://example.com/x">link</a> <a href="javascript:x">js</a></p>';
@@ -211,9 +207,7 @@ describe("instance documents", () => {
     expect(await terms()).toEqual({ status: 404, body: { error: "Not Found" } });
     expect(await terms("/2026-01-01")).toEqual({ status: 404, body: { error: "Record not found" } });
     await setSetting(h.store, "terms_of_service", SANITIZED_CASE);
-    // Without its date the document is not available.
     expect(await terms()).toEqual({ status: 404, body: { error: "Not Found" } });
-    // The clock is NOW, 2026-10-12 (UTC).
     for (const [date, effective] of [
       ["2026-10-11", true],
       ["2026-10-12", false],
@@ -254,8 +248,7 @@ describe("instance documents", () => {
     });
   });
 
-  // HTML-1, RES-2: a document at its bound whose links lengthen it past REMOTE_HTML_RAW_LIMIT once sanitized keeps its
-  // end in the API and on the pages: each sink sanitizes the stored text once.
+  // HTML-1, RES-2: each sink sanitizes the stored text once.
   it("keeps the end of a document that sanitizing lengthens past the raw cap", async () => {
     const h = await apiHarness();
     const link = '<a href="https://e.example/">x</a>';
@@ -300,7 +293,6 @@ describe("instance documents", () => {
   });
 });
 
-// GET /api/v1/instance/domain_blocks (instance-domain-blocks.ts publicDomainBlocks), as Mastodon 4.5.11's controller.
 describe("public domain blocks", () => {
   const block = (
     domain: string,
@@ -321,8 +313,6 @@ describe("public domain blocks", () => {
   };
   const sha = (text: string) => sha256Hex(text);
 
-  // Tokens of every kind: a user, a suspended user, an app, an unknown one, an expired one and one of an earlier
-  // credential epoch.
   async function world() {
     const h = await community(["alice", "bob", "carol", "dave"]);
     await seed(h, [block("spam.example", "suspend", { comment: "spam" }), block("quiet.example", "noop")]);
@@ -448,15 +438,12 @@ describe("public domain blocks", () => {
     for (const noops of [1_000, 10_000]) {
       expect(await measure(noops), String(noops)).toBe(base);
     }
-    // The two setting rows, and one chunk that finds no suspend.
     const empty = await measure(0, 0);
     expect(empty).toBeLessThanOrEqual(4);
     expect(await measure(10_000, 0)).toBe(empty);
   }, 120_000);
 
-  // RES-2, RES-3: one block at every bound, then 2,000 of nearly that size, which cross the chunks at 500 and 1,000
-  // and the budget past 1,300: the answer is a strict prefix in domain order within ANSWER_BYTES, and the rows read are
-  // at most the admitted blocks and one chunk.
+  // RES-2, RES-3.
   it("admits whole blocks in domain order within ANSWER_BYTES, reading at most one chunk past them", async () => {
     const deepest = [63, 63, 63, 63].map((n, i) => String.fromCharCode(97 + i).repeat(n)).join(".");
     expect(deepest).toHaveLength(MAX_DOMAIN_LENGTH);
@@ -485,7 +472,6 @@ describe("public domain blocks", () => {
     );
     expect(body.every((b) => b.comment === comment)).toBe(true);
     const read = await rowsRead(h, publicDomainBlocks, { credential: null });
-    // The two setting rows, the admitted blocks and at most the rest of their last chunk.
     expect(read).toBeLessThanOrEqual(2 + body.length + 500);
   }, 120_000);
 });

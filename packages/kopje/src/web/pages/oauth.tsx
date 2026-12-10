@@ -8,10 +8,9 @@ import { CopyField } from "../components/remote";
 import { useUi } from "../ui";
 import { scopeGroups } from "../view/scopes";
 
-// The pages of /oauth/authorize (app/authorize.tsx): the consent form and the out-of-band code. Script-free (WEB-2),
-// and without the site's chrome: the flow reads only what it checks from the Store. Its refusals are MessagePage.
+// The pages of /oauth/authorize: script-free (WEB-2), and without the site's chrome.
 
-// The fields the consent form posts back to /oauth/authorize, where every one of them is validated again.
+// Each validated again by /oauth/authorize.
 export type ConsentFields = {
   client_id: string;
   redirect_uri: string;
@@ -21,19 +20,13 @@ export type ConsentFields = {
   code_challenge_method?: string | undefined;
 };
 
-// The consent form: the app, its website as its host only (the whole URL in hidden text, so a long one never runs on),
-// the account by its full address, and the permissions it asks for in plain language by group, with the scopes' own
-// names behind a disclosure; admin scopes stand apart in a danger alert. The page's heading is above its card, as
-// every page's.
 export const ConsentPage: FC<{
   appName: string;
   website: string | null;
   username: string;
-  // The instance's domain, which names the account in full.
   domain: string;
   scopes: string[];
   fields: ConsentFields;
-  // The instance's own web UI (domain/web-session.ts): the same decision, worded as signing in.
   firstParty?: boolean;
 }> = ({ appName, website, username, domain, scopes, fields, firstParty = false }) => {
   const { m } = useUi();
@@ -88,7 +81,6 @@ export const ConsentPage: FC<{
                 </dd>
               </div>
             </dl>
-            {/* The scopes' own names, for whoever wants them, out of the plain-language list. */}
             <details class="tech">
               <summary>
                 <span>{m.oauth.technicalScopes}</span>
@@ -118,8 +110,7 @@ export const ConsentPage: FC<{
   );
 };
 
-// For urn:ietf:wg:oauth:2.0:oob: the code, whole and wrapping, to select and copy by hand (CopyField without the L1
-// bundle: the page runs no script).
+// For urn:ietf:wg:oauth:2.0:oob: the code, to copy by hand, since the page runs no script.
 export const CodePage: FC<{ code: string }> = ({ code }) => {
   const { m } = useUi();
   return (

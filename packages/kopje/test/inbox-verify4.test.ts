@@ -14,9 +14,7 @@ import { BUILD, runStoreJobs } from "./helpers";
 import { mastodonActor, RemoteWeb, signedInit, type TestActor } from "./inbox-helpers";
 import { community, seedReceipts, seedStatus } from "./status-helpers";
 
-// Regressions in inbound actor and relationship handling: delivery targets stored in bounded chunks and capped inbox
-// URLs (RES-6), a Block undone by a pair-shaped id (ID-7), the deferred Undo resumed by the delivery rounds, and the
-// Block id change at the retraction cap.
+// Regressions in inbound actor and relationship handling.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const DAY = 24 * 60 * 60 * 1000;
@@ -61,14 +59,12 @@ async function together() {
   return { h, alice, aliceUri, web, post, follow, block, undo };
 }
 
-// The deliveries rows of every intent, by inbox, and how many there are.
 const deliveryRows = (store: StoreStub) => count(store, "SELECT 1 FROM deliveries");
 
 describe("RES-6: delivery targets are stored in bounded chunks", () => {
   it("enqueues and fully expands an audience whose targets exceed what one row can hold", async () => {
     const t = await together();
     const followers = 1200;
-    // Personal inboxes just under the cap, no shared inbox, one server each (no lane cap applies).
     const pad = "x".repeat(1900);
     await sql(
       t.h.store,
@@ -183,7 +179,6 @@ describe("ID-7: an Undo records a Block whatever the shape of its id", () => {
     expect(await count(t.h.store, "SELECT 1 FROM blocks")).toBe(0);
   });
 
-  // Coverage: the old code already refused this change; nothing pinned it.
   it("changes nothing when a Block takes a new id at the retraction cap", async () => {
     const t = await together();
     const bob = await mastodonActor(t.web, "bob");
@@ -212,8 +207,6 @@ describe("ID-7: an Undo records a Block whatever the shape of its id", () => {
   });
 });
 
-// Coverage: the old code already resumed the deferred Undo in the delivery rounds; nothing pinned it.
-// A local boost by alice of a status of bob, with `receipts` receipts at distinct servers, and bob's purge job.
 async function boostWithReceipts(receipts: number) {
   const t = await together();
   const bob = await mastodonActor(t.web, "bob");
@@ -257,7 +250,6 @@ describe("RES-6: a purge stages a large Undo over several batches", () => {
         t.h.store,
         "SELECT 1 FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Undo' AND staged IS NOT NULL",
       );
-    // A batch gathers at most STAGING_READ receipts and writes about as many out (RES-6).
     let batches = 0;
     do {
       expect(await batch()).toBeLessThanOrEqual(PURGE_BATCH);
@@ -291,7 +283,6 @@ describe("RES-6: a purge’s deferred Undo is expanded by the delivery rounds", 
     let rows = 0;
     let rang = false;
     let claims = 0;
-    // One round of inbound jobs: the purge never expands the deferred Undo itself.
     const jobs = async () => {
       const result = await runStoreJobs(t.h.store, BUILD, { now: NOW });
       rang ||= result.delivers;
@@ -299,7 +290,6 @@ describe("RES-6: a purge’s deferred Undo is expanded by the delivery rounds", 
       expect(next).toBe(rows);
       return result.pending;
     };
-    // One delivery round: it expands at most EXPANSION_STEP targets, and asks for another while any remain.
     const claim = async () => {
       const result = await t.h.store.claimDeliveries(BUILD, { now: NOW, leaseToken: `c${++claims}` });
       const next = await deliveryRows(t.h.store);

@@ -19,14 +19,12 @@ import { community, post, remoteAccount, seedStatus, type SeedStatus } from "./s
 import { attr, one, parseHtml, query, text } from "./web-dom";
 import { render } from "./web-fixtures";
 
-// The hashtag page: /tags/:name lists the hashtag's local public posts to an anonymous viewer (VIS-4), newest first,
-// paged both ways by status id.
+// The hashtag page (VIS-4).
 
 type Harness = Awaited<ReturnType<typeof community>>;
 
 const SITE: Site = { domain: "kopje.test", documents: { privacyPolicy: false, termsOfService: false } };
 
-// A walk of the read within `answerBytes`, rendered as the route renders it; each answer within its budget.
 function within(h: Harness, answerBytes: number) {
   return async (path: string) => {
     const url = new URL(path, "https://kopje.test");
@@ -43,9 +41,6 @@ function within(h: Harness, answerBytes: number) {
   };
 }
 
-// Seeds statuses in time order, one second apart. A visible one is recorded with its card's link; a hidden one by its
-// reason: by its visibility or its server (never a candidate, so no page names it) or by its author's availability (a
-// candidate, whose id a pager may name, never a card).
 function seeder(h: Harness) {
   let published = NOW - 86_400_000;
   const visible: { id: string; href: string }[] = [];
@@ -70,8 +65,6 @@ function seeder(h: Harness) {
   return { add, visible, hidden, unavailable, expected };
 }
 
-// Visible #cats posts among every kind the page leaves out. The 200 posts of a suspended account in a row are
-// candidates the rule hides, longer than a candidate window (streamWindow(20) = 40), so consecutive pages pass empty.
 async function world() {
   const h = await community(["alice", "bob", "dave"]);
   const { alice, bob, dave } = h.users;
@@ -136,7 +129,6 @@ async function world() {
     }
     previous = id;
   }
-  // The partners of the replies, as a writer records them.
   await sql(
     h.store,
     `UPDATE statuses SET in_reply_to_account_id = (SELECT p.account_id FROM statuses p WHERE p.id = statuses.in_reply_to_id)
@@ -153,14 +145,10 @@ describe("the hashtag page", () => {
     const walked = await walk(viaRoute(w.h), "/tags/cats");
     expect(walked.down).toEqual(expected);
     expect(walked.up).toEqual(expected);
-    // The 200 posts of the suspended account pass more than one window with nothing shown, and each such page
-    // still links on.
     expect(walked.sizes.join(" ")).toMatch(/\b0 0\b/);
     const replyTo = walked.pages.flatMap((html) => shownFeed(html).replyTo);
-    // A reply's visible parent is linked; a hidden one is not.
     expect(replyTo.length).toBeGreaterThan(0);
     for (const html of walked.pages) {
-      // The whole HTML (meta tags, pager URLs, alt text) names nothing hidden by visibility or server.
       for (const id of w.hidden) {
         expect(html.includes(id) ? id : null).toBeNull();
       }
@@ -172,7 +160,6 @@ describe("the hashtag page", () => {
         expect(cards.some((card) => card.includes(id)) ? id : null).toBeNull();
       }
     }
-    // The guarded branches ran: the hidden posts are rows of the hashtag, public ones among them.
     const [rows] = (await sql<{ n: number }>(
       w.h.store,
       `SELECT count(*) AS n FROM status_tags WHERE name = 'cats' AND public = 1 AND status_id IN (SELECT value FROM json_each(?))`,
@@ -245,17 +232,12 @@ describe("the hashtag page", () => {
         },
       ]);
     }
-    // An invalid cursor serves the first page.
     expect((await head("/tags/cafe?max_id=x1")).robots).toEqual(["noindex"]);
-    // A name at the bound of the hashtags Kopje lists (256 code points) is a page; past it, the same 404 as any
-    // other miss (test/web-read-seam.test.ts).
     expect((await head(`/tags/${"a".repeat(256)}`)).h1).toBe(`#${"a".repeat(256)}`);
     expect((await h.request(`/tags/${"a".repeat(257)}`)).status).toBe(404);
   });
 
-  // What the page shows of a hashtag whose posts are all hidden: none of them, as for a hashtag never used. With no
-  // more hidden candidates than a window, the pages are the same bytes; past a window, its pager may still move on by
-  // the id of a public post whose author is unavailable (a candidate, RES-7), and shows nothing else of it.
+  // RES-7.
   it("shows nothing of a hashtag whose posts are all hidden", async () => {
     const h = await community(["alice", "dave"]);
     const carol = await remoteAccount(h.store, "carol", "carol.example");
@@ -282,8 +264,6 @@ describe("the hashtag page", () => {
     const html = await secret.text();
     expect(html.replaceAll("secret", "nothing")).toBe(await nothing.text());
     expect(query(one(parseHtml(html), "main"), "p", "muted").map(text)).toEqual([STRINGS.tag.noPosts]);
-    // 41 public posts of the suspended account fill a window (streamWindow(20) = 40) and pass it: every page shows
-    // no post, no text and no name of theirs, and the walk ends.
     for (let i = 0; i < 41; i++) {
       await seedStatus(h.store, {
         accountId: h.users.dave.id,
@@ -305,8 +285,6 @@ describe("the hashtag page", () => {
   });
 
   it("reads the key posting stores for a name whose single pass is no fixed point", async () => {
-    // U+1100 U+0301 U+1161: one pass leaves U+1100 U+1161, the second U+AC00, the key posting stores (#1257). The page
-    // of either spelling reads that key, and names it as canonical.
     const h = await community(["alice"]);
     const name = "\u1100\u0301\u1161";
     const key = "\uAC00";
@@ -324,7 +302,6 @@ describe("the hashtag page", () => {
   });
 });
 
-// A post of `chars` characters of content.
 const sized = (chars: number, label: string) => `<p>${label} ${"x".repeat(chars)}</p>`;
 
 describe("the hashtag page at its ends", () => {
@@ -339,9 +316,6 @@ describe("the hashtag page at its ends", () => {
 });
 
 describe("the hashtag page within a page budget", () => {
-  // A budget that holds about 25 kB beside the frame: small posts (about 2 kB of JSON) fill a page before 20, so pages
-  // are cut by bytes, underfilled; large ones (about 30 kB) are stubbed when they come first and end a page when they
-  // come later.
   it("walks to both ends through byte cuts and stubs", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -364,9 +338,7 @@ describe("the hashtag page within a page budget", () => {
     const walked = await walk(within(h, tagFrameBytes("cats", SITE) + 25_000), "/tags/cats");
     expect(walked.down).toEqual(s.expected());
     expect(walked.up).toEqual(s.expected());
-    // Cut by bytes: pages that link on with fewer than 20.
     expect(walked.sizes.slice(0, -1).some((size) => size > 0 && size < TAG_PAGE_SIZE)).toBe(true);
-    // Stubbed first posts: rows without an author block.
     const stubs = walked.pages.flatMap((html) =>
       query(one(parseHtml(html), "main"), "article").filter((article) => query(article, "div", "who").length === 0),
     );
@@ -375,12 +347,6 @@ describe("the hashtag page within a page budget", () => {
 });
 
 describe('the hashtag page’s reads (RES-7, docs/visibility.md "Read bounds")', () => {
-  // The page's statements on status_tags and statuses, and those over the candidates by key (the conditions' and the
-  // rule's), with statistics taken before the Store grew: the hashtag's stream seeks status_tags_public from the
-  // cursor, no statement scans statuses, accounts, status_tags or media_attachments, and a page below a fixed cursor
-  // reads the same rows with 20 or 2,000 newer posts (local and remote, public and private, all with the hashtag)
-  // above it, and the growth of growConditionWorld (remote posts the local timeline rejects, unrelated accounts, media
-  // and other hashtags).
   it("seeks from the cursor through the public hashtags’ index, with stale statistics", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -443,11 +409,8 @@ describe('the hashtag page’s reads (RES-7, docs/visibility.md "Read bounds")',
   }, 120_000);
 });
 
-// The page a /tags/:name segment names (tag-page-name.ts tagPageName): served by its normalized name, a hashtag name or
-// the key of a public post's hashtag, and naming that name as canonical, which answers in turn (#1888).
 describe("the hashtag page's name", () => {
   const enc = encodeURIComponent;
-  // What `path` answers: its status, heading, the posts' links and the canonical path.
   const opened = async (h: Harness, path: string) => {
     const response = await h.request(path);
     const html = await response.text();
@@ -466,7 +429,6 @@ describe("the hashtag page's name", () => {
   const keysOf = (h: Harness, id: string) =>
     sql(h.store, "SELECT name, public FROM status_tags WHERE status_id = ?", id);
 
-  // C1, C3b. A spelling whose normalized name is a hashtag name, a name a public post carries, and `<name>.html`.
   it("names a canonical page that answers with the same heading and posts", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -498,7 +460,6 @@ describe("the hashtag page's name", () => {
     }
   });
 
-  // C2. Step 5: a normalized name that is no hashtag name, served only while a public post carries it.
   it("serves a name that is no hashtag name only while a public post carries it", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -506,7 +467,6 @@ describe("the hashtag page's name", () => {
     expect(await both()).toEqual([404, 404]);
     const hidden = await post(h, alice, { status: "#_́_ private", visibility: "private" });
     const unlisted = await post(h, alice, { status: "#_́_ unlisted", visibility: "unlisted" });
-    // The guarded rows exist: the hashtag is stored, but on no public post.
     expect([await keysOf(h, hidden.id), await keysOf(h, unlisted.id)]).toEqual([
       [{ name: "__", public: 0 }],
       [{ name: "__", public: 0 }],
@@ -519,8 +479,6 @@ describe("the hashtag page's name", () => {
     await settle(h.store);
     expect(await keysOf(h, shown.id)).toEqual([]);
     expect(await both()).toEqual([404, 404]);
-    // Other names that are no hashtag name: 404 with no public post, 200 while a public post, even a remote one,
-    // carries the key.
     const carol = await remoteAccount(h.store, "carol", "carol.example");
     for (const [path, key] of [
       ["/tags/123", "123"],
@@ -533,7 +491,7 @@ describe("the hashtag page's name", () => {
     }
   });
 
-  // C3. Mastodon's route reads a `.` as the start of the format: only `.html` after a dotless name serves.
+  // Mastodon's route reads a `.` as the start of the format: only `.html` after a dotless name serves.
   it("answers 404 for a segment with a dot other than one trailing .html", async () => {
     const h = await community(["alice"]);
     await post(h, h.users.alice, { status: "#cats #ab" });
@@ -550,8 +508,6 @@ describe("the hashtag page's name", () => {
     }
   });
 
-  // C4. The segment bound the tagged route shares (taggedSegmentServes), in UTF-16 code units of the segment as
-  // requested, before a stripped .html.
   it("answers 404 for a segment past 1,000 UTF-16 code units, and serves one at it", async () => {
     const h = await community(["alice"]);
     await post(h, h.users.alice, { status: "#a" });
@@ -574,8 +530,7 @@ describe("the hashtag page's name", () => {
     }
   });
 
-  // C5. A normalized name past the bound every hashtag Kopje lists is read by; normalizing the longest segment the
-  // page takes stays quick (RES-2).
+  // RES-2.
   it("answers 404 for a name that normalizes past the bound, quickly", async () => {
     const h = await community(["alice"]);
     expect((await opened(h, `/tags/${"a".repeat(256)}`)).status).toBe(200);

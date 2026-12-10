@@ -11,7 +11,7 @@ import {
 } from "../bench/held-output/run.mjs";
 import { HEAP_PEAKS } from "../test/presented-maxima.js";
 
-// The held-output bench's outcome rules (bench/held-output/classify.mjs, #1610) over recorded observations, and the
+// The held-output bench's outcome rules (bench/held-output/classify.mjs) over recorded observations, and the
 // driver's schedule for its paced clients (run.mjs framesToHand).
 
 const KIB = 1024;

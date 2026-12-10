@@ -9,8 +9,7 @@ import { ANIMATED_GIF, ANIMATED_WEBP, AVIF, JPEG_ORIENTATION_6, PNG_PLAIN, WEBP_
 import { bytes, framesKeepingCodec, mediaForm, pngWithChunk, TestCodec, upload, uploaded } from "./media-helpers";
 import { community, getJson, post } from "./status-helpers";
 
-// Failure and boundary cases of media: R2 writes that settle late, a lost completion response, the
-// writer deadline, budget months across UTC rollover, field bounds, focus edits, and container strictness.
+// Failure and boundary cases of media.
 
 const MINUTE = 60 * 1000;
 
@@ -46,7 +45,6 @@ async function rowKeys(store: StoreStub): Promise<string[]> {
   return rows.flatMap((r) => [`originals/${r.id}`, `files/${r.file_token}/`]);
 }
 
-// A bucket whose put of the original fails at once while the served files land late.
 function lateBucket(): R2Bucket {
   const real = env.MEDIA;
   return {
@@ -215,9 +213,7 @@ describe("focus through a status edit", () => {
       `/api/v1/statuses/${status.id}/history`,
       alice.token,
     );
-    // The upload sent no focus, so the first version shows none.
     expect(history.body.map((v) => v.media_attachments[0]?.meta.focus)).toEqual([undefined, { x: 0.25, y: -0.5 }]);
-    // Not another account's status, and an unchanged focus records no edit.
     expect((await edit(bob.token, [{ id: media.id, focus: "1,1" }])).status).toBe(404);
     await edit(alice.token, [{ id: media.id, focus: "0.25,-0.5" }]);
     expect((await getJson<unknown[]>(h, `/api/v1/statuses/${status.id}/history`, alice.token)).body).toHaveLength(2);

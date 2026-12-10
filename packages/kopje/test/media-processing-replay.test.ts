@@ -28,9 +28,7 @@ import {
   queue,
 } from "./media-processing-helpers";
 
-// Table 1.4 of the PR4 plan, the Store's rows: each RPC's first call committed and its reply was lost (the test drops
-// it), and the caller repeats it at a later phase. Each case holds the repeat's answer and what it grants, as the row
-// states it.
+// Each RPC's first call committed and its reply was lost, and the caller repeats it at a later phase.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -88,7 +86,6 @@ const REPLAYS: Replay[] = [
       expect(await w.store.releaseStaging(BUILD, { id: c.id, token: c.token, stagedAt: c.stagedAt })).toEqual({
         status: "not_staging",
       });
-      // The reservation stays to its gc_at, when the sweep deletes its keys, incoming/<id> among them.
       const [row] = await sql<{ gc_at: string }>(w.store, "SELECT gc_at FROM media_attachments WHERE id = ?", c.id);
       expect(sweptKeys(c.id, c.token)).toContain(`incoming/${c.id}`);
       await sweep(w, Date.parse(row!.gc_at));

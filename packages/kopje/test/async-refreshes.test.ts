@@ -30,10 +30,8 @@ import {
 } from "./inbox-status-helpers";
 import { appTokenWith, measuredStatements, scopedToken } from "./read-helpers";
 
-// A context read's refresh of a remote status's replies (Mastodon 4.7.5's ContextsController#show with
-// AsyncRefreshesConcern, FetchRepliesConcern and AsyncRefresh): which reads start one, the Mastodon-Async-Refresh
-// header that names it while it runs, and GET /api/v1_alpha/async_refreshes/:id. The walk itself is
-// reply-walk-rounds.test.ts's. The Store's clock is the faked Date; the requests' is `clock`.
+// A context read's refresh of a remote status's replies (Mastodon 4.7.5 ContextsController#show, AsyncRefresh).
+// The Store's clock is the faked Date; the requests' is `clock`.
 
 const clock = { now: NOW };
 
@@ -50,13 +48,11 @@ afterEach(() => {
 const HEADER = "mastodon-async-refresh";
 const REFRESH = /^id="([0-9a-f]{32})", retry=3, result_count=(\d+)$/;
 
-// Moves both clocks.
 function at(ms: number): void {
   clock.now = ms;
   vi.setSystemTime(ms);
 }
 
-// The root author on mastodon.example, followed by alice.
 async function world() {
   const t = await setup(clock);
   const root = await mastodonActor(t.web, "root");
@@ -64,14 +60,11 @@ async function world() {
   return { t, root };
 }
 
-// `note` delivered by its author; returns its id.
 async function delivered(t: Setup, author: TestActor, note: Note): Promise<string> {
   expect(await t.post(author, create(author, note))).toBe(202);
   return (await statusRow(t.store, note.id))!.id;
 }
 
-// GET /api/v1/statuses/:id/context as `as` (null: anonymous): its refresh header, the start calls it made and the
-// queue messages it sent.
 async function context(t: Setup, id: string, as: "alice" | "dave" | null = "alice") {
   const counting = countingStore(t.store);
   const h = harness(counting.stub, {}, BUILD, { keygen: fixtureKeyGen, loader: t.web.loader }, () => clock.now);
@@ -87,7 +80,6 @@ async function context(t: Setup, id: string, as: "alice" | "dave" | null = "alic
   };
 }
 
-// An app over t's Store whose first start call waits for `release` (`arrived` once it waits).
 function heldStart(t: Setup) {
   let reached!: () => void;
   let release!: () => void;
@@ -113,7 +105,6 @@ function heldStart(t: Setup) {
   return { h, arrived, release };
 }
 
-// startRepliesRefresh called directly for alice, past what the context read advises.
 async function start(t: Setup, id: string) {
   const credential = { tokenHash: await sha256Hex(t.tokens.alice), scope: "read:statuses" as const, now: clock.now };
   return t.store.startRepliesRefresh(BUILD, { credential, id });
@@ -135,7 +126,6 @@ describe("a context read's refresh", () => {
     const { t, root } = await world();
     const id = await delivered(t, root, mastodonNote(root));
     const other = await delivered(t, root, mastodonNote(root));
-    // An anonymous read starts none.
     expect(await context(t, other, null)).toMatchObject({ status: 200, header: null, starts: 0 });
     expect(await walkOf(t, other)).toBeUndefined();
     const read = await context(t, id);
@@ -143,16 +133,13 @@ describe("a context read's refresh", () => {
     expect(read.match?.[2]).toBe("0");
     const walk = await walkOf(t, id);
     expect(walk).toEqual({ refresh_id: read.match![1], queued_at: NOW, finished_at: null, result_count: 0 });
-    // Running: every reader's answer names it, and none starts another.
     expect(await context(t, id, null)).toMatchObject({ header: read.header, starts: 0 });
     expect(await context(t, id, "dave")).toMatchObject({ header: read.header, starts: 0 });
     expect(await walkOf(t, id)).toEqual(walk);
-    // result_count is the walk's for every reader: the statuses it created, counted whoever may see them.
     await sql(t.store, "UPDATE reply_walks SET result_count = 2 WHERE status_id = ?", id);
     for (const as of [null, "alice", "dave"] as const) {
       expect((await context(t, id, as)).match?.[2], String(as)).toBe("2");
     }
-    // Finished: no header.
     await sql(t.store, "UPDATE reply_walks SET due_at = NULL, finished_at = ?1 WHERE status_id = ?2", NOW, id);
     expect((await context(t, id)).header).toBeNull();
   });
@@ -227,7 +214,6 @@ describe("a context read's refresh", () => {
       finished_at: null,
       result_count: 0,
     });
-    // Its counters start again, its hand-outs' numbers included.
     expect(await sql(t.store, "SELECT pages, handouts, handout FROM reply_walks WHERE status_id = ?", id)).toEqual([
       { pages: 0, handouts: 0, handout: null },
     ]);
@@ -272,7 +258,6 @@ describe("a context read's refresh", () => {
       value: { id: expect.stringMatching(/^[0-9a-f]{32}$/), status: "running", resultCount: 0 },
     });
     const refreshId = (await walkOf(t, running))!.refresh_id;
-    // Running: answered as it is, and not restarted.
     await sql(t.store, "UPDATE reply_walks SET result_count = 2 WHERE status_id = ?", running);
     expect(await start(t, running)).toEqual({
       status: "ok",
@@ -321,7 +306,6 @@ describe("a context read's refresh", () => {
     // The start itself refuses it too (R3), whoever calls it.
     expect(await start(t, hidden)).toEqual({ status: "ok", value: null });
     expect(await walkOf(t, hidden)).toBeUndefined();
-    // dave, who follows the author, starts one.
     expect((await context(t, hidden, "dave")).match).not.toBeNull();
   });
 
@@ -370,7 +354,6 @@ describe("a context read's refresh", () => {
     const read = await context(t, id);
     expect(read.match).not.toBeNull();
     expect(read.sent).toContainEqual({ kind: "inbound-jobs" });
-    // A read that starts none asks for none.
     expect(await context(t, id)).toMatchObject({ starts: 0, sent: [] });
   });
 
@@ -382,7 +365,6 @@ describe("a context read's refresh", () => {
       headers: { authorization: `Bearer ${t.tokens.alice}` },
     });
     await arrived;
-    // A refresh started and finished between the read and its start: within REPLIES_COOLDOWN_MS.
     await sql(
       t.store,
       `INSERT INTO reply_walks (status_id, kind, refresh_id, queued_at, finished_at) VALUES (?1, 0, ?2, ?3, ?3)`,
@@ -470,7 +452,6 @@ describe("GET /api/v1_alpha/async_refreshes/:id", () => {
     const { t, root } = await world();
     const statusId = await delivered(t, root, mastodonNote(root));
     const id = (await context(t, statusId)).match![1]!;
-    // An id no refresh holds, while one runs.
     expect(await poll(t, "0".repeat(32))).toEqual(NOT_FOUND);
     at(NOW + REFRESH_RUNNING_MS - 1);
     expect((await poll(t, id)).status).toBe(200);
@@ -493,7 +474,6 @@ describe("GET /api/v1_alpha/async_refreshes/:id", () => {
         malformed,
       ).toEqual([]);
     }
-    // A well-formed id is one key read.
     const { output, statements } = await read(id);
     expect(output).toEqual({ status: "ok", value: { id, status: "running", resultCount: 0 } });
     expect(statements.filter((statement) => statement.query.includes("reply_walks"))).toHaveLength(1);

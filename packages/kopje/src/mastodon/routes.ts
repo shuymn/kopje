@@ -44,10 +44,8 @@ import * as tags from "./tags";
 import * as timelines from "./timelines";
 import * as trends from "./trends";
 
-// The explicit API route table: every route names the access it requires, one middleware (requireAccess)
-// declares it, and the Store enforces it in each operation. Each route also names its caching (mastodon/caching.ts,
-// WEB-7; PRIVATE unless given), and DEPRECATED_ROUTES its Deprecation. Routes are matched in order, so fixed paths
-// come before their :id siblings.
+// The explicit API route table: each route names its access (requireAccess; the Store enforces it in each operation)
+// and its caching (WEB-7; PRIVATE unless given). Routes match in order, so fixed paths come before their :id siblings.
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
@@ -74,7 +72,6 @@ const patch = route("PATCH");
 const put = route("PUT");
 const del = route("DELETE");
 
-// The collections routes' access (mastodon/collections.ts).
 const COLLECTIONS_READ = { scope: "read:collections", optional: true } as const;
 const COLLECTIONS_WRITE = { scope: "write:collections" } as const;
 
@@ -90,18 +87,15 @@ export const ROUTES: readonly Route[] = [
   post("/oauth/userinfo", { scope: "profile" }, oauth.userinfo),
   get("/.well-known/oauth-authorization-server", "public", oauth.authorizationServerMetadata),
 
-  // Mastodon's instance controllers read a user only in limited federation mode (their current_user override), which
-  // Kopje does not have: the instance details here and the rules, peers and extended description below read no token
-  // (AUTH-2).
+  // Mastodon's instance controllers read a user only in limited federation mode, which Kopje lacks, so these read no
+  // token (AUTH-2).
   get("/api/v1/instance", "public", instance.instanceV1, EVERYONE),
   get("/api/v2/instance", "public", instance.instanceV2, EVERYONE),
   get("/api/v1/custom_emojis", "anonymous", instance.customEmojis, ANONYMOUS_LONG),
   // Api::OEmbedController: no token is required.
   get("/api/oembed", "anonymous", oembed.oembed),
 
-  // Reads clients make at startup (instance details, preferences, tags, familiar followers), and the empty answers of
-  // features Kopje has no data for yet (mastodon/placeholders.ts). Kept before the accounts routes, so
-  // familiar_followers comes before its :id sibling.
+  // Before the accounts routes, so familiar_followers comes before its :id sibling.
   get("/api/v1/instance/rules", "public", instance.rules, EVERYONE),
   get("/api/v1/instance/peers", "public", instance.peers, EVERYONE),
   get("/api/v1/instance/extended_description", "public", instance.extendedDescription, EVERYONE),
@@ -116,7 +110,6 @@ export const ROUTES: readonly Route[] = [
   get("/api/v1/instance/domain_blocks", { optional: true }, instance.domainBlocks, ANONYMOUS_LONG),
   get("/api/v1/preferences", { scope: "read:accounts" }, accounts.preferences),
   get("/api/v1/accounts/familiar_followers", { scope: "read:follows" }, accounts.familiarFollowers),
-  // Hashtags, followed and featured (mastodon/tags.ts).
   get("/api/v1/tags/:id", { optional: true }, tags.getTag, ANONYMOUS),
   post("/api/v1/tags/:id/follow", { scope: "write:follows" }, tags.followTag),
   post("/api/v1/tags/:id/unfollow", { scope: "write:follows" }, tags.unfollowTag),
@@ -149,12 +142,10 @@ export const ROUTES: readonly Route[] = [
     { scope: "write:favourites" },
     announcements.unreactToAnnouncement,
   ),
-  // Trends (mastodon/trends.ts).
   get("/api/v1/trends", { optional: true }, trends.trendTags, ANONYMOUS),
   get("/api/v1/trends/tags", { optional: true }, trends.trendTags, ANONYMOUS),
   get("/api/v1/trends/statuses", { optional: true }, trends.trendStatuses, ANONYMOUS_BY_LANGUAGE),
   get("/api/v1/trends/links", { optional: true }, trends.trendLinks, ANONYMOUS_BY_LANGUAGE),
-  // Follow suggestions (mastodon/suggestions.ts).
   get("/api/v1/suggestions", { scope: "read:accounts" }, suggestions.suggestionsV1),
   del("/api/v1/suggestions/:id", { scope: "write:accounts" }, suggestions.dismissSuggestion),
   get("/api/v2/suggestions", { scope: "read:accounts" }, suggestions.suggestionsV2),
@@ -169,7 +160,6 @@ export const ROUTES: readonly Route[] = [
   // takes app tokens there).
   post("/api/v1/emails/confirmations", "token", placeholders.resendConfirmation),
   get("/api/v1/emails/check_confirmation", { scope: "read:accounts" }, placeholders.checkConfirmation),
-  // A context's refresh of a status's replies (mastodon/async-refreshes.ts).
   get("/api/v1_alpha/async_refreshes/:id", { scope: "read" }, asyncRefreshes.show),
   // Feature-off answers that read a sent token without requiring one (AUTH-2's exception).
   get("/api/v1/donation_campaigns", { optional: true }, placeholders.donationCampaigns),
@@ -179,8 +169,7 @@ export const ROUTES: readonly Route[] = [
   get("/api/v1/accounts/relationships", { scope: "read:follows" }, accounts.relationships),
   get("/api/v1/accounts/search", { scope: "read:accounts" }, accounts.searchAccounts),
   get("/api/v1/accounts/lookup", "anonymous", accounts.lookupAccount, ANONYMOUS),
-  // Accounts by id, as /api/v1/accounts/:id shows them; registration answers as Mastodon's with registrations closed
-  // (any token here: the handler checks write:accounts, then that the token has no user).
+  // Registration takes any token here: the handler checks write:accounts, then that the token has no user.
   get("/api/v1/accounts", "anonymous", accounts.getAccounts),
   post("/api/v1/accounts", "token", accounts.register),
   get("/api/v1/accounts/:id", "anonymous", accounts.getAccount, ANONYMOUS),
@@ -198,7 +187,6 @@ export const ROUTES: readonly Route[] = [
     ANONYMOUS,
   ),
 
-  // Removing a follower, private notes and endorsements.
   post("/api/v1/accounts/:id/remove_from_followers", { scope: "write:follows" }, accounts.removeFromFollowers),
   post("/api/v1/accounts/:id/note", { scope: "write:accounts" }, accounts.note),
   post("/api/v1/accounts/:id/endorse", { scope: "write:accounts" }, accounts.endorse),
@@ -217,9 +205,8 @@ export const ROUTES: readonly Route[] = [
 
   get("/api/v1/accounts/:id/lists", { scope: "read:lists" }, lists.accountLists),
 
-  // Collections (mastodon/collections.ts) under /api/v1; Mastodon 5.0 removed their /api/v1_alpha copies. The reads
-  // are cached as Mastodon's index and show (cache_if_unauthenticated!): in_collections needs a user, so it is never
-  // public in practice.
+  // Mastodon 5.0 removed their /api/v1_alpha copies. Reads are cached as Mastodon's index and show
+  // (cache_if_unauthenticated!).
   get("/api/v1/accounts/:id/collections", COLLECTIONS_READ, collections.accountCollections, ANONYMOUS),
   get("/api/v1/accounts/:id/in_collections", COLLECTIONS_READ, collections.inCollections, ANONYMOUS),
   post("/api/v1/collections", COLLECTIONS_WRITE, collections.createCollection),
@@ -231,7 +218,6 @@ export const ROUTES: readonly Route[] = [
   del("/api/v1/collections/:id/items/:item_id", COLLECTIONS_WRITE, collections.removeCollectionItem),
   post("/api/v1/collections/:id/items/:item_id/revoke", COLLECTIONS_WRITE, collections.revokeCollectionItem),
 
-  // Blocks, mutes and domain blocks (mastodon/blocks.ts).
   post("/api/v1/accounts/:id/block", { scope: "write:blocks" }, blocks.block),
   post("/api/v1/accounts/:id/unblock", { scope: "write:blocks" }, blocks.unblock),
   post("/api/v1/accounts/:id/mute", { scope: "write:mutes" }, blocks.mute),
@@ -270,7 +256,6 @@ export const ROUTES: readonly Route[] = [
   post("/api/v1/statuses/:id/unreblog", { scope: "write:statuses" }, statuses.unreblog),
   post("/api/v1/statuses/:id/bookmark", { scope: "write:bookmarks" }, statuses.bookmark),
   post("/api/v1/statuses/:id/unbookmark", { scope: "write:bookmarks" }, statuses.unbookmark),
-  // Pins and conversation mutes.
   post("/api/v1/statuses/:id/pin", { scope: "write:accounts" }, statuses.pin),
   post("/api/v1/statuses/:id/unpin", { scope: "write:accounts" }, statuses.unpin),
   post("/api/v1/statuses/:id/mute", { scope: "write:mutes" }, statuses.muteConversation),
@@ -285,7 +270,6 @@ export const ROUTES: readonly Route[] = [
   get("/api/v1/bookmarks", { scope: "read:bookmarks" }, timelines.bookmarks),
   get("/api/v1/favourites", { scope: "read:favourites" }, timelines.favourites),
 
-  // Lists (mastodon/lists.ts).
   get("/api/v1/lists", { scope: "read:lists" }, lists.lists),
   post("/api/v1/lists", { scope: "write:lists" }, lists.createList),
   get("/api/v1/lists/:id", { scope: "read:lists" }, lists.getList),
@@ -296,7 +280,7 @@ export const ROUTES: readonly Route[] = [
   post("/api/v1/lists/:id/accounts", { scope: "write:lists" }, lists.addListAccounts),
   del("/api/v1/lists/:id/accounts", { scope: "write:lists" }, lists.removeListAccounts),
 
-  // Filters (mastodon/filters.ts): v2, and v1 over the same filters. Fixed paths before their :id siblings.
+  // v2, and v1 over the same filters.
   get("/api/v1/filters", { scope: "read:filters" }, filters.listFiltersV1),
   post("/api/v1/filters", { scope: "write:filters" }, filters.createFilterV1),
   get("/api/v1/filters/:id", { scope: "read:filters" }, filters.getFilterV1),
@@ -319,18 +303,14 @@ export const ROUTES: readonly Route[] = [
   put("/api/v2/filters/:id", { scope: "write:filters" }, filters.updateFilter),
   patch("/api/v2/filters/:id", { scope: "write:filters" }, filters.updateFilter),
   del("/api/v2/filters/:id", { scope: "write:filters" }, filters.deleteFilter),
-  // Conversations (mastodon/conversations.ts).
   get("/api/v1/conversations", { scope: "read:statuses" }, conversations.conversations),
   del("/api/v1/conversations/:id", { scope: "write:conversations" }, conversations.deleteConversation),
   post("/api/v1/conversations/:id/read", { scope: "write:conversations" }, conversations.readConversation),
   post("/api/v1/conversations/:id/unread", { scope: "write:conversations" }, conversations.unreadConversation),
-  // Timeline markers (mastodon/markers.ts).
   get("/api/v1/markers", { scope: "read:statuses" }, markers.markers),
   post("/api/v1/markers", { scope: "write:statuses" }, markers.saveMarkers),
-  // Reports (mastodon/reports.ts).
   post("/api/v1/reports", { scope: "write:reports" }, reports.createReport),
-  // The Mastodon admin API (mastodon/admin.ts): all 63 routes, each with its admin scope behind the admin gate
-  // (Mastodon's Admin::PermissionsConcern, then authorize_if_got_token!).
+  // Each admin route takes its admin scope behind the admin gate (VIS-29).
   get("/api/v1/admin/accounts", { scope: "admin:read:accounts", admin: true }, admin.adminAccounts(1)),
   get("/api/v2/admin/accounts", { scope: "admin:read:accounts", admin: true }, admin.adminAccounts(2)),
   get("/api/v1/admin/accounts/:id", { scope: "admin:read:accounts", admin: true }, admin.adminAccount),
@@ -466,10 +446,9 @@ export const ROUTES: readonly Route[] = [
   get("/api/v1/admin/tags/:id", { scope: "admin:read", admin: true }, admin.notAllowed),
   put("/api/v1/admin/tags/:id", { scope: "admin:write", admin: true }, admin.notAllowed),
   patch("/api/v1/admin/tags/:id", { scope: "admin:write", admin: true }, admin.notAllowed),
-  // Polls (mastodon/polls.ts); a poll is posted with its status.
   get("/api/v1/polls/:id", { scope: "read:statuses", optional: true }, polls.showPoll, ANONYMOUS),
   post("/api/v1/polls/:id/votes", { scope: "write:statuses" }, polls.votePoll),
-  // Scheduled statuses (mastodon/scheduled-statuses.ts); scheduling is POST /api/v1/statuses with scheduled_at.
+  // Scheduling is POST /api/v1/statuses with scheduled_at.
   get("/api/v1/scheduled_statuses", { scope: "read:statuses" }, scheduled.list),
   get("/api/v1/scheduled_statuses/:id", { scope: "read:statuses" }, scheduled.show),
   put("/api/v1/scheduled_statuses/:id", { scope: "write:statuses" }, scheduled.update),
@@ -482,7 +461,6 @@ export const ROUTES: readonly Route[] = [
   put("/api/v1/media/:id", { scope: "write:media" }, media.updateMedia),
   patch("/api/v1/media/:id", { scope: "write:media" }, media.updateMedia),
   del("/api/v1/media/:id", { scope: "write:media" }, media.deleteMedia),
-  // The profile (mastodon/accounts.ts): Mastodon 4.6's profile API, and the removal of its images.
   get("/api/v1/profile", { scope: ["profile", "read:accounts"] }, accounts.getProfile),
   patch("/api/v1/profile", { scope: "write:accounts" }, accounts.updateProfile),
   put("/api/v1/profile", { scope: "write:accounts" }, accounts.updateProfile),
@@ -495,7 +473,7 @@ export const ROUTES: readonly Route[] = [
   get("/api/v1/notifications", { scope: "read:notifications" }, notifications.listNotifications),
   post("/api/v1/notifications/clear", { scope: "write:notifications" }, notifications.clearNotifications),
   get("/api/v1/notifications/unread_count", { scope: "read:notifications" }, notificationGroups.unreadCount),
-  // The notification policy and requests (mastodon/notification-requests.ts), before the :id routes.
+  // Before the :id routes.
   get("/api/v1/notifications/policy", { scope: "read:notifications" }, notificationRequests.getPolicyV1),
   patch("/api/v1/notifications/policy", { scope: "write:notifications" }, notificationRequests.updatePolicyV1),
   put("/api/v1/notifications/policy", { scope: "write:notifications" }, notificationRequests.updatePolicyV1),
@@ -523,7 +501,6 @@ export const ROUTES: readonly Route[] = [
   ),
   get("/api/v1/notifications/:id", { scope: "read:notifications" }, notifications.getNotification),
   post("/api/v1/notifications/:id/dismiss", { scope: "write:notifications" }, notifications.dismissNotification),
-  // Grouped notifications (mastodon/notification-groups.ts).
   get("/api/v2/notifications", { scope: "read:notifications" }, notificationGroups.listGroupedNotifications),
   get("/api/v2/notifications/unread_count", { scope: "read:notifications" }, notificationGroups.unreadGroupCount),
   post("/api/v2/notifications/clear", { scope: "write:notifications" }, notifications.clearNotifications),
@@ -546,11 +523,9 @@ export const ROUTES: readonly Route[] = [
   del("/api/v1/push/subscription", { scope: "push" }, push.deleteSubscription),
 ];
 
-// The routes Mastodon (v5.0.0) deprecates with deprecate_api, by method and path, with its date: every answer of each
-// carries `Deprecation` (mastodon/caching.ts), apart from the 403 to a suspended user, which Mastodon answers first. /api/v1/trends is deprecated by that path only (Api::V1::Trends::
-// TagsController's `if: -> { request.path == '/api/v1/trends' }`), an alias of /api/v1/trends/tags, and
+// Mastodon v5.0.0's deprecate_api routes and dates. /api/v1/trends is deprecated by that path only, and
 // /api/v1/suggestions on its index only. POST /api/v1/accounts is not listed: Mastodon checks registrations before it
-// marks the answer, and Kopje's registrations are closed (test/mastodon-access.test.ts).
+// marks the answer, and Kopje's are closed.
 export const DEPRECATED_ROUTES: ReadonlyMap<string, string> = new Map([
   ["GET /api/v1/instance", "2022-11-14"],
   ["GET /api/v1/filters", "2022-11-14"],

@@ -15,7 +15,6 @@ describe("format", () => {
   it("formats a calendar date as the same day, never as an instant", () => {
     expect(calendarDate("2026-11-01")).toBe("Nov 1, 2026");
     expect(calendarDate("2026-12-31")).toBe("Dec 31, 2026");
-    // An instant is not a calendar date.
     expect(calendarDate("2026-11-01T00:00:00Z")).toBe("2026-11-01T00:00:00Z");
   });
 

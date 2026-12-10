@@ -3,16 +3,14 @@ import { sql } from "./api-helpers";
 import { type AvWorld, fileToken } from "./media-processing-helpers";
 import { posting } from "./status-helpers";
 
-// The posting rules for video and audio (#1828 P10, decision C9), shared by the post, edit and schedule tests: the
-// messages of Mastodon's media_attachments.validations, and rows the tests attach beside uploads the Store's own
-// operations made (media-processing-helpers.ts).
+// The video and audio posting rules shared by the post, edit and schedule tests, with Mastodon's
+// media_attachments.validations messages.
 
 export const IMAGES_AND_VIDEO = { error: "Cannot attach a video to a post that already contains images" };
 export const NOT_READY = { error: "Cannot attach files that have not finished processing. Try again in a moment!" };
 
 let images = 0;
 
-// A completed, unattached image upload of alice's, attachable for DETACHED_GRACE_MS from the Store's time `at`.
 export async function imageUpload(w: AvWorld, at = Date.now()): Promise<string> {
   const id = `9000000000000${String(++images).padStart(5, "0")}`;
   await sql(
@@ -27,7 +25,6 @@ export async function imageUpload(w: AvWorld, at = Date.now()): Promise<string> 
   return id;
 }
 
-// An old image reservation that never completed (processed = 0, no URL) and has no processing row.
 export async function imageReservation(w: AvWorld, at = Date.now()): Promise<string> {
   const id = `9100000000000${String(++images).padStart(5, "0")}`;
   await sql(
@@ -43,8 +40,6 @@ export async function imageReservation(w: AvWorld, at = Date.now()): Promise<str
   return id;
 }
 
-// The row `id` made a video as the cutover converts one (cli/lib/cutover/convert.js): a converted status may hold it
-// beside images.
 export async function convertToVideo(w: AvWorld, id: string): Promise<void> {
   await sql(
     w.store,

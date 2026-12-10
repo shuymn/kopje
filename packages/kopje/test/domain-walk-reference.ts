@@ -1,11 +1,7 @@
 import fc from "fast-check";
 
-// The domain-block rule over a key's bytes (R-exact, docs/visibility.md "The label bound"), for the properties that
-// hold audience.ts ruledSql to it on Node's SQLite and on both workerd runtimes. Let K be the key's bytes, P its bytes
-// before the first NUL, D the dot bytes of P and t_j the bytes of P after its (D - j)-th dot. The walk's rows are K
-// with dots D when D < MAX_BLOCK_LABELS, else t_(MAX_BLOCK_LABELS - 1) with that many dots, then one label fewer a row
-// down to one dot; a key past DNS_NAME_UTF8_BYTES is the one row (NULL, -1). Rows of 1 to MAX_BLOCK_LABELS - 1 dots
-// are sought, and the walk stops at the first one a block equals byte for byte, whose rule is the key's.
+// The domain-block rule over a key's bytes (docs/visibility.md "The label bound"): the reference audience.ts ruledSql
+// is held to on Node's SQLite and both workerd runtimes.
 
 export type Bound = { labels: number; bytes: number };
 export type WalkRow = { hex: string | null; dots: number };
@@ -19,13 +15,11 @@ export const toHex = (bytes: Uint8Array): string =>
 export const fromHex = (hex: string): Uint8Array =>
   Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 
-// The bytes of `key` before its first NUL.
 export function prefixOf(key: Uint8Array): Uint8Array {
   const nul = key.indexOf(0);
   return nul < 0 ? key : key.subarray(0, nul);
 }
 
-// The walk's rows of `key` with no block, nearest first.
 export function literalRows(key: Uint8Array, bound: Bound): WalkRow[] {
   if (key.length > bound.bytes) {
     return [{ hex: null, dots: -1 }];
@@ -42,7 +36,6 @@ export function literalRows(key: Uint8Array, bound: Bound): WalkRow[] {
   return rows;
 }
 
-// The rule of `key` under `blocks`: the block its walk stops at, if any, and whether the key is past the bound.
 export function ruleOf(
   key: Uint8Array,
   blocks: readonly Block[],
@@ -57,9 +50,6 @@ export function ruleOf(
   return { past: false, block: sought === undefined ? undefined : byHex.get(sought.hex!) };
 }
 
-// The three answers of the rule for `key`: coverage (hostCoveredSql), cached media (hostMediaRejectedSql), and the
-// presenters' verdict on an account whose stored domain is `key` (presentedMediaRejectedSql, keyed by rtrim(domain,
-// '.')).
 export function answersOf(key: Uint8Array, blocks: readonly Block[], bound: Bound): [number, number, number] {
   const rule = ruleOf(key, blocks, bound);
   let end = key.length;
@@ -74,9 +64,8 @@ export function answersOf(key: Uint8Array, blocks: readonly Block[], bound: Boun
   ];
 }
 
-// Whether some maximal run of continuation bytes (0x80-0xBF) of `bytes` follows no lead byte (0xC0-0xFF), a stray run:
-// without one, SQLite's character functions count the same characters on both runtimes and no dot is inside a
-// character (which holds for valid UTF-8 and for some malformed bytes too).
+// Without a stray continuation run, SQLite's character functions count the same characters on both runtimes and no dot
+// is inside a character.
 export function hasStrayRun(bytes: Uint8Array): boolean {
   return !bytes.every((byte, at) => {
     if ((byte & 0xc0) !== 0x80) {
@@ -90,8 +79,6 @@ export function hasStrayRun(bytes: Uint8Array): boolean {
   });
 }
 
-// The walk of the production statement `walk` (a ruledSql EXISTS over one key) as its rows, its final SELECT replaced:
-// hex(d) cannot tell NULL from '', so `n` says which.
 export function walkRowsSql(walk: string): string {
   const start = "EXISTS (WITH RECURSIVE ";
   const final = "SELECT 1 FROM ps ";
@@ -101,7 +88,6 @@ export function walkRowsSql(walk: string): string {
   return `${walk.slice("EXISTS (".length, walk.indexOf(final))}SELECT hex(d) AS h, d IS NULL AS n, dots FROM ps`;
 }
 
-// The walk as main had it, before it was anchored (one row a dot), as rows of the key `key`.
 export function mainWalkRowsSql(key: string, bound: Bound): string {
   const named = `length(CAST(d AS BLOB)) <= ${bound.bytes}`;
   return `WITH RECURSIVE pk(d) AS (SELECT ${key}),
@@ -111,7 +97,6 @@ export function mainWalkRowsSql(key: string, bound: Bound): string {
 		SELECT hex(d) AS h, d IS NULL AS n, dots FROM ps`;
 }
 
-// Rows as SQLite returns them from walkRowsSql or mainWalkRowsSql.
 export function rowsOf(rows: readonly { h: string; n: number; dots: number }[]): WalkRow[] {
   return rows.map((row) => ({ hex: row.n === 1 ? null : row.h, dots: row.dots }));
 }
@@ -140,11 +125,8 @@ const labelsKey = (label: fc.Arbitrary<number[]>, most: number) =>
     )
     .map((labels) => labels.flatMap((bytes, at) => (at === 0 ? bytes : [DOT, ...bytes])));
 
-// A label of valid UTF-8: up to four tokens.
 const textLabel = fc.array(fc.constantFrom(...TEXT_TOKENS), { maxLength: 4 }).map((tokens) => tokens.flat());
 
-// A label of any bytes: lead bytes with 0 to 4 continuation bytes, stray continuation runs, NUL, controls, ASCII and
-// random bytes.
 const byteLabel = fc
   .array(
     fc.oneof(
@@ -157,7 +139,6 @@ const byteLabel = fc
   )
   .map((parts) => parts.flat());
 
-// Random bytes, most of them dots.
 const dotHeavy = fc
   .array(fc.oneof({ weight: 3, arbitrary: fc.constant(DOT) }, { weight: 2, arbitrary: byte(0, 0xff) }), {
     minLength: 1,
@@ -165,9 +146,6 @@ const dotHeavy = fc
   })
   .map((bytes) => bytes);
 
-// The generator of keys, as bytes: valid UTF-8 keys of 1 to 40 labels, byte keys of 1 to 45 labels, dot-heavy bytes,
-// and keys near `bound.bytes`: about a thousand dots with stray bytes, and short keys padded with dots to one byte
-// below, at and past the bound.
 export function keyArbitrary(bound: Bound): fc.Arbitrary<Uint8Array> {
   const short = fc.oneof(labelsKey(textLabel, 40), labelsKey(byteLabel, 45), dotHeavy);
   const dotted = fc
@@ -193,7 +171,6 @@ export function keyArbitrary(bound: Bound): fc.Arbitrary<Uint8Array> {
     .map((bytes) => Uint8Array.from(bytes));
 }
 
-// Candidate block domains for `key`: its reference rows, the rows of main's walk, P, the key, and tails of those.
 export function blockSetsArbitrary(
   key: Uint8Array,
   mainRows: readonly WalkRow[],
@@ -217,18 +194,14 @@ export function blockSetsArbitrary(
   return fc.array(fc.array(block, { minLength: 1, maxLength: 3 }), { minLength: 4, maxLength: 4 });
 }
 
-// A database the property runs its statements on: Node's SQLite or a Durable Object's.
 export type WalkDb = { all: (sql: string, ...params: (string | number)[]) => Record<string, unknown>[] };
 
-// What one key's check saw, for the property's counts.
 export type KeySeen = { strayRun: boolean; past: boolean; nul: boolean; dots: number; matched: number };
 
-// The production statements a property compares with the reference, over the key bound as hex (?1).
 export type WalkStatements = { rows: string; covered: string; cached: string; presented: string };
 
 const KEY = "CAST(unhex(?1) AS TEXT)";
 
-// The statements from the production builders, each over the key KEY.
 export function walkStatements(builders: {
   hostCoveredSql: (host: string) => string;
   hostMediaRejectedSql: (host: string) => string;
@@ -243,8 +216,6 @@ export function walkStatements(builders: {
   };
 }
 
-// Checks `key`'s walk rows with no block, then each of its block sets' answers, against the reference: the first
-// difference, or the key's counts.
 export function checkKey(
   db: WalkDb,
   statements: WalkStatements,
@@ -302,7 +273,6 @@ export function checkKey(
   };
 }
 
-// The counts a property reports over its keys.
 export function tally(seen: readonly KeySeen[], bound: Bound): Record<string, number> {
   return {
     keys: seen.length,
@@ -317,9 +287,6 @@ export function tally(seen: readonly KeySeen[], bound: Bound): Record<string, nu
   };
 }
 
-// The actor host as main cut it from an actor id, by character positions, kept here apart from production (audience.ts
-// uriTextHostSql still cuts inDomainSql's host this way): the byte cut uriHostSql makes of the walk's key equals it when
-// no stray continuation run is involved.
 export const MAIN_URI_HOST = (uri: string) => {
   const rest = `substr(${uri}, instr(${uri}, '://') + 3)`;
   const hostPort = `substr(${rest}, 1, instr(${rest} || '/', '/') - 1)`;
@@ -335,9 +302,7 @@ const indexOfBytes = (haystack: Uint8Array, needle: readonly number[]): number =
   return -1;
 };
 
-// The actor host of the id `uri` over its bytes: the bytes after its first `://` up to the first NUL, `/` or `:`,
-// ASCII lowercased (SQLite's lower), without trailing dots; none when a NUL comes before that `://`. An id without
-// `://` starts at its third character, `thirdOn` (SQLite's substr(uri, 3), which counts characters by its runtime).
+// SQLite's substr(uri, 3) counts characters by its runtime.
 export function uriHostOf(uri: Uint8Array, thirdOn: Uint8Array): Uint8Array {
   const scheme = indexOfBytes(uri, [0x3a, 0x2f, 0x2f]);
   const nul = uri.indexOf(0);
@@ -353,8 +318,7 @@ export function uriHostOf(uri: Uint8Array, thirdOn: Uint8Array): Uint8Array {
   return host.subarray(0, trimmed);
 }
 
-// Actor ids whose host is empty: none at all, too short for a third character, `://` alone, a NUL right after it, and
-// a NUL before it. The host is '' there, never NULL, as main's cut gives (SQLite's substr of an empty BLOB is NULL).
+// The host is '' there, never NULL, as main's cut gives (SQLite's substr of an empty BLOB is NULL).
 export const EMPTY_HOST_URIS: readonly Uint8Array[] = [
   [],
   bytesOf("ab"),
@@ -363,8 +327,6 @@ export const EMPTY_HOST_URIS: readonly Uint8Array[] = [
   [...bytesOf("ab.cd"), 0x00, ...bytesOf("://evil.example/u")],
 ].map((bytes) => Uint8Array.from(bytes));
 
-// The statement checkUriHost reads an actor id `?1` (hex) with: the host and main's, each as hex and whether it is
-// NULL (hex() reads NULL as ''), and the id's third character on (uriHostOf).
 export const uriHostStatement = (uriHost: (uri: string) => string): string => {
   const uri = "CAST(unhex(?1) AS TEXT)";
   return `SELECT hex(${uriHost(uri)}) AS host, (${uriHost(uri)}) IS NULL AS hostNull, hex(${MAIN_URI_HOST(uri)}) AS main,
@@ -373,8 +335,6 @@ export const uriHostStatement = (uriHost: (uri: string) => string): string => {
 
 export type UriHostRow = { host: string; hostNull: number; main: string; mainNull: number; third: string };
 
-// A row of uriHostStatement against the reference: a host that is never NULL, uriHostOf's bytes, and main's character
-// cut where the id has no stray run. Whether it was compared with main's cut.
 export function checkUriHost(bytes: Uint8Array, row: UriHostRow): boolean {
   const at = toHex(bytes);
   if (row.hostNull !== 0 || row.mainNull !== 0) {
@@ -392,8 +352,6 @@ export function checkUriHost(bytes: Uint8Array, row: UriHostRow): boolean {
   return true;
 }
 
-// Actor ids of any bytes: a scheme (sometimes with NUL or stray bytes), mostly `://`, a host from keyArbitrary, an
-// optional port and path; and random bytes.
 export function uriArbitrary(bound: Bound): fc.Arbitrary<Uint8Array> {
   const scheme = fc.oneof(
     fc.constantFrom(bytesOf("https"), bytesOf("http"), bytesOf("HTTPS")),

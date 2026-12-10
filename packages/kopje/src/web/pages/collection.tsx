@@ -14,34 +14,27 @@ import { tagPath } from "./tag";
 export type CollectionView = {
   collection: Collection;
   owner: Account;
-  // The normalized name of the hashtag page its tag links, or null when none does.
   tag: string | null;
-  // The accounts of its members, in their order.
   accounts: Account[];
   site: Site;
 };
 
-// The path of a local collection's page: its url (Mastodon's collection_url).
 function collectionPath(id: string): string {
   return `/collections/${id}`;
 }
 
-// /collections/:id: a local collection as Mastodon's page and web client show it: its name, its owner, its
-// description and hashtag, then its members as rows in one card. A sensitive collection keeps its description and
-// members behind the post's disclosure, and its head names no description. Every collection page asks not to be
-// indexed or archived, and links its FeaturedCollection, as Mastodon's (collections/show.html.haml).
+// As Mastodon's page and web client show it; every collection page asks not to be indexed or archived and links its
+// FeaturedCollection, as Mastodon's (collections/show.html.haml).
 export const CollectionPage: FC<CollectionView> = ({ collection, owner, tag, accounts, site }) => {
   const { lang, m } = useUi();
   const { domain } = site;
   const canonical = `https://${domain}${collectionPath(collection.id)}`;
-  // The collection's language, else an unknown one: its name and description are written in it.
   const written = collection.language ?? "";
-  // The page's emoji allowance, spent in document order: the owner's row, then the members.
   const allowance = emojiAllowance();
   const ownerView = authorView(owner, domain, allowance);
   const members = accounts.map((account) => authorView(account, domain, allowance));
   const description = collection.description ?? "";
-  // The description in the head unless the collection is sensitive, as Mastodon's page.
+  // Unless the collection is sensitive, as Mastodon's page.
   const summary = collection.sensitive || description === "" ? null : description;
   const body = (
     <>

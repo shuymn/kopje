@@ -1,12 +1,7 @@
 import { expect, it, vi } from "vitest";
 
-// Bounds computed at module load from another module's export are numbers in the order the Worker loads its modules.
-// The module registry is reset first, since the suites share it (isolate: false) and an earlier one may have loaded
-// these modules in another order; they are then imported dynamically, after the entry, so a sorted import list in this
-// file cannot choose the order either. A module read before its cycle partner has initialized would make the bound NaN
-// (remote-suspension.ts SEVER_ROWS reads delivery-bounds.ts; announcements.ts reads custom-emojis.ts
-// MAX_LOCAL_EMOJI_NAMES); import/no-cycle (.oxlintrc.json) refuses every value import cycle, and this checks the
-// order at run time.
+// Bounds computed at module load from another module's export, in the order the Worker loads its modules; the module
+// registry is reset first since the suites share it (isolate: false). import/no-cycle refuses value import cycles.
 it("loads the moderation and announcement bounds as numbers after the Worker entry", async () => {
   vi.resetModules();
   await import("../src/worker");
@@ -16,9 +11,7 @@ it("loads the moderation and announcement bounds as numbers after the Worker ent
   expect(Number.isInteger(ANNOUNCEMENT_ROW_CAPS.presentation), `${ANNOUNCEMENT_ROW_CAPS.presentation}`).toBe(true);
 });
 
-// status-presenter.ts (STATUS_LINK_COLUMNS) and trends.ts (TREND_CARD_COLUMNS, COPY_CHOICE_COLUMNS) build SQL at load
-// from status-rows.ts's maps. Entered first, status-rows.ts loads its imports before itself; were one of them to lead
-// back to status-presenter.ts, that module would read the maps before they exist and fail to load.
+// status-presenter.ts and trends.ts build SQL at load from status-rows.ts's maps, so must not load before them.
 it("loads the status presenter and trends when status-rows.ts is loaded first", async () => {
   vi.resetModules();
   const { STATUS_COLUMN_MAP } = await import("../src/domain/status-rows");

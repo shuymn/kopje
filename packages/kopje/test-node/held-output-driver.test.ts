@@ -14,7 +14,7 @@ import {
   Run,
 } from "../bench/held-output/run.mjs";
 
-// The held-output bench's driver (bench/held-output/run.mjs, #1610) against a fake of its object (worker.ts): the
+// The held-output bench's driver (bench/held-output/run.mjs) against a fake of its object (worker.ts): the
 // same routes and frames, served from Node, with the faults the real runtime can produce injected on demand.
 
 const KIB = 1024;

@@ -7,20 +7,16 @@ import { NOW } from "./app-helpers";
 import { tagHistoryOf } from "./read-helpers";
 import { act, community, getJson, seedStatus, type User } from "./status-helpers";
 
-// The list bound of a hashtag name (tag-bounds.ts, docs/mastodon-deviations.md "Hashtags"): follows and features past
-// it are refused, stored names past it or not round-tripping through strict UTF-8 are left out of every list, and a
-// page of followed hashtags still pages by the rows it read.
+// The list bound of a hashtag name (tag-bounds.ts, docs/mastodon-deviations.md "Hashtags").
 
 type Tag = { id: string; name: string; history: unknown[]; following?: boolean; featuring?: boolean };
 type FeaturedTag = { id: string; name: string; url: string };
 
 const TOO_LONG = { error: `Validation failed: ${TAG_NAME_TOO_LONG}` };
-// A CJK letter of four UTF-8 bytes: MAX_TAG_LENGTH of them are TAG_NAME_BYTES.
 const ASTRAL = "\u{20001}";
 
 const path = (name: string) => encodeURIComponent(name);
 
-// Rows written as an import may hold them: the name's bytes as given (text or a blob cast to text).
 async function importFollow(h: ApiHarness, user: User, name: string | ArrayBuffer) {
   await sql(h.store, "INSERT INTO tag_follows (account_id, name) VALUES (?, CAST(? AS TEXT))", user.id, name);
 }
@@ -64,7 +60,6 @@ describe("refusing a follow or a feature past the list bound", () => {
     ]) {
       expect([response.status, await response.json()]).toEqual([422, TOO_LONG]);
     }
-    // Nothing was written and nothing sent.
     expect(await counts(h)).toEqual(before);
     // Exactly at the bound: 256 code points, and 256 four-byte ones (1,024 bytes).
     const wide = ASTRAL.repeat(MAX_TAG_LENGTH);
@@ -84,7 +79,6 @@ describe("refusing a follow or a feature past the list bound", () => {
   it("judges the normalized name and, for a featured hashtag, its spelling too", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // U+FDFA is one letter that NFKC expands to 15 (its spaces dropped): 20 of them normalize to 300.
     const expanding = "ﷺ".repeat(20);
     for (const response of [
       await act(h, alice, `/api/v1/tags/${path(expanding)}/follow`),
@@ -93,11 +87,9 @@ describe("refusing a follow or a feature past the list bound", () => {
     ]) {
       expect([response.status, await response.json()]).toEqual([422, TOO_LONG]);
     }
-    // A spelling of 400 code points (a and a combining acute) whose normalized name is 200: refused as featured.
     const spelled = "á".repeat(200);
     const featured = await act(h, alice, "/api/v1/featured_tags", { name: spelled });
     expect([featured.status, await featured.json()]).toEqual([422, TOO_LONG]);
-    // Followed and featured by tag, it is its normalized name, within the bound.
     expect((await act(h, alice, `/api/v1/tags/${path(spelled)}/follow`)).status).toBe(200);
     expect((await act(h, alice, `/api/v1/tags/${path(spelled)}/feature`)).status).toBe(200);
   });
@@ -117,7 +109,6 @@ describe("refusing a follow or a feature past the list bound", () => {
       expect([response.status, await response.json()]).toEqual([422, TOO_LONG]);
     }
     expect(await counts(h)).toEqual(before);
-    // Lists hide them; unfollow, unfeature and deletion remove them.
     expect((await getJson<Tag[]>(h, "/api/v1/followed_tags", alice.token)).body).toEqual([]);
     expect((await getJson<FeaturedTag[]>(h, "/api/v1/featured_tags", alice.token)).body).toEqual([]);
     expect((await getJson(h, `/api/v1/accounts/${alice.id}/featured_tags`)).body).toEqual([]);
@@ -139,15 +130,12 @@ describe("stored names in the lists", () => {
   it("leaves names that do not round-trip through strict UTF-8 out of lists, shows them in search by their bytes", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // "cat" and a stray continuation byte, which decodes as "cat�"; and a real "cat�" (its bytes EF BF BD),
-    // which an import may hold.
     const malformed = new Uint8Array([0x63, 0x61, 0x74, 0x80]).buffer;
     const real = "cat�";
     await importFollow(h, alice, malformed);
     await importFollow(h, alice, real);
     await importFollow(h, alice, "cat");
     await importFeatured(h, alice, real, real, "990000000000000002");
-    // Public uses today: two of the real name, one of the malformed one, all by alice.
     const tagged = async (tag: string | ArrayBuffer) => {
       const id = await seedStatus(h.store, { accountId: alice.id, visibility: "public", published: NOW + 3_600_000 });
       await sql(h.store, "INSERT INTO status_tags (status_id, name, public) VALUES (?, CAST(? AS TEXT), 1)", id, tag);
@@ -161,12 +149,8 @@ describe("stored names in the lists", () => {
       ["cat", true, false],
       [real, true, true],
     ]);
-    // The real name's history counts its own two uses, never the malformed one's.
     expect(followed[1]?.history).toEqual(tagHistoryOf(NOW, { 0: [2, 1] }));
     expect(new Set(followed.map((tag) => tag.id)).size).toBe(2);
-    // v2 search shows both, decoded alike (it pages by offset, so it leaves no row out), each by its own bytes: the
-    // malformed one (the shorter to SQLite) with its one use and its follow, the real one with its two, its follow and
-    // its feature, and two ids apart from each other and from "cat".
     const searched = (await getJson<{ hashtags: Tag[] }>(h, "/api/v2/search?q=cat&type=hashtags", alice.token)).body;
     expect(searched.hashtags.map((tag) => [tag.name, tag.history, tag.following, tag.featuring])).toEqual([
       [real, tagHistoryOf(NOW, { 0: [1, 1] }), true, false],
@@ -177,7 +161,6 @@ describe("stored names in the lists", () => {
     const featured = (await getJson<FeaturedTag[]>(h, "/api/v1/featured_tags", alice.token)).body;
     expect(featured.map((tag) => tag.name)).toEqual([real]);
     expect((await getJson<FeaturedTag[]>(h, `/api/v1/accounts/${alice.id}/featured_tags`)).body).toEqual(featured);
-    // Suggestions: the hashtags of alice's statuses she does not feature; the malformed one is left out too.
     await sql(h.store, "DELETE FROM featured_tags");
     const suggested = (await getJson<Tag[]>(h, "/api/v1/featured_tags/suggestions", alice.token)).body;
     expect(suggested.map((tag) => [tag.name, tag.history])).toEqual([[real, followed[1]?.history]]);
@@ -203,7 +186,6 @@ describe("stored names in the lists", () => {
 });
 
 describe("paging followed hashtags past names a list leaves out", () => {
-  // The names of every page, following the Link header's next from the newest; newest follow first.
   async function walk(h: ApiHarness, user: User, limit: number) {
     const pages: string[][] = [];
     let url: string | undefined = `/api/v1/followed_tags?limit=${limit}`;
@@ -227,7 +209,6 @@ describe("paging followed hashtags past names a list leaves out", () => {
     }
     const pages = await walk(h, alice, 2);
     expect(pages).toEqual([["v4"], [], ["v3"], ["v2", "v1"], []]);
-    // Newer pages by min_id from the oldest follow reach every valid name too.
     const back: string[] = [];
     let cursor = "0";
     for (let i = 0; i < 10; i++) {
@@ -248,8 +229,6 @@ describe("paging v2 search hashtags past malformed names", () => {
   it("advances by the count received with no repeat and no gap", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // cat000 … cat005 and two malformed names among them ("cat0" and "cat00" with a stray byte), each on a public
-    // status of alice's.
     const names: (string | ArrayBuffer)[] = ["cat000", "cat001", "cat002", "cat003", "cat004", "cat005"];
     names.push(
       new Uint8Array([0x63, 0x61, 0x74, 0x30, 0x80]).buffer,

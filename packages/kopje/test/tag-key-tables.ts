@@ -1,28 +1,15 @@
 // The Unicode tables a hashtag key's fixed point rests on (src/domain/tag-name.ts normalizeTag), derived from the
-// runtime's own normalization: test-node/tag-key-fixed-points.test.ts proves from them that two passes are a fixed
-// point, and it and test/tag-key-tables.test.ts compare them with the literals of 0087_tag_key_fixed_points on Node and
-// in workerd, so the proof holds for the Store's runtime and for the migration's SQL. It imports nothing, so that
-// scripts/tag-key-literals.mjs runs it on Node from the sources; normalizeOnce (src/domain/tag-name.ts) is passed in.
-//
-// A character is eligible when normalizeOnce keeps it as it is: NFKC leaves it, it is lowercase, and it is no letter of
-// the folding table and no character a hashtag cannot hold. Combining classes are not exposed by JavaScript, so they
-// are read from canonical reordering: a nonstarter is a character that reorders against U+0334 (class 1) or U+0345
-// (class 240, the highest), and the class order is the order NFD sorts two of them in. A primary composite Y (NFC
-// leaves it, its NFD has two or more code points) composes from NFC of its NFD without the last code point, followed by
-// that last one: in canonical order the pair NFC meets is that one, and no other (a pair whose mark has a lower class
-// than its first character's last piece is never reached, as NFC sorts the marks of a run first).
+// runtime's normalization; test-node/tag-key-fixed-points.test.ts proves the fixed point from them. It imports nothing,
+// so scripts/tag-key-literals.mjs runs it on Node. JavaScript exposes no combining classes, so they are read from
+// canonical reordering against U+0334 (class 1) and U+0345 (class 240).
 
 const HANGUL_FIRST = 0xac00;
 const HANGUL_LAST = 0xd7a3;
 
 export type TagKeyTables = {
-  // 1 at each eligible code point.
   eligible: Uint8Array;
-  // Each nonstarter that does not decompose, with the rank of its combining class (1 for the lowest).
   rank: Map<number, number>;
-  // The canonical decomposition of each eligible character that has one, Hangul syllables left out.
   pieces: Map<number, number[]>;
-  // Primary composites by first * 0x110000 + second, Hangul left out (composite()).
   pairs: Map<number, number>;
 };
 
@@ -103,8 +90,6 @@ export function hex(cp: number): string {
   return cp.toString(16).toUpperCase().padStart(4, "0");
 }
 
-// The composite NFC makes of the starter `x` and the next code point `m` it is not blocked from, if any: the pairs, and
-// Hangul's L + V and LV + T.
 export function composite(tables: TagKeyTables, x: number, m: number): number | undefined {
   if (x >= 0x1100 && x <= 0x1112 && m >= 0x1161 && m <= 0x1175) {
     return HANGUL_FIRST + ((x - 0x1100) * 21 + (m - 0x1161)) * 28;
@@ -115,7 +100,6 @@ export function composite(tables: TagKeyTables, x: number, m: number): number | 
   return tables.pairs.get(x * 0x110000 + m);
 }
 
-// Every code point that is the second of a composite, Hangul's V and T included.
 export function seconds(tables: TagKeyTables): Set<number> {
   const out = new Set<number>();
   for (const key of tables.pairs.keys()) {
@@ -130,8 +114,6 @@ export function seconds(tables: TagKeyTables): Set<number> {
   return out;
 }
 
-// NFC as the migration computes it, from the tables: each character's pieces (a Hangul syllable is one), each run of
-// nonstarters sorted stably by class, then composed left to right onto the last starter.
 export function tableNfc(tables: TagKeyTables, text: string): string {
   const rankOf = (cp: number) => tables.rank.get(cp) ?? 0;
   const expanded = codePoints(text).flatMap((cp) => tables.pieces.get(cp) ?? [cp]);
@@ -179,7 +161,6 @@ export function tableNfc(tables: TagKeyTables, text: string): string {
   return String.fromCodePoint(...out);
 }
 
-// The rows of the migration's lookup tables, as the runtime gives them.
 export type TagKeyRows = {
   chars: [number, number][];
   triggers: [number, number][];
@@ -204,9 +185,6 @@ function ranges(flags: (cp: number) => boolean): [number, number][] {
   return out;
 }
 
-// A trigger is an eligible character NFC can change a name at: a nonstarter, or one whose first piece is the second of
-// a composite. A name of eligible characters with none is NFC already: each character's pieces recompose to it, and
-// nothing before can take its first piece.
 export function tagKeyRows(tables: TagKeyTables): TagKeyRows {
   const second = seconds(tables);
   const first = (cp: number) => tables.pieces.get(cp)?.[0] ?? cp;
@@ -225,8 +203,6 @@ export function tagKeyRows(tables: TagKeyTables): TagKeyRows {
   };
 }
 
-// The literal sections of 0087_tag_key_fixed_points: an INSERT ... VALUES of each lookup table, its rows in decimal,
-// packed into lines of at most 120 columns, the statements a blank line apart (scripts/tag-key-literals.mjs prints it).
 export function tagKeyLiterals(rows: TagKeyRows): string {
   const values = (table: string, columns: string, list: number[][]) => {
     const lines: string[] = [];

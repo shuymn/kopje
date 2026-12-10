@@ -41,7 +41,6 @@ describe("the lint config", () => {
     expect(flagged).toEqual(["packages/kopje/src/probe-a.ts", "packages/kopje/src/probe-b.ts"]);
   });
 
-  // lint/plugin.js: the source rules apply to packages/kopje/src, web-strings to its pages but the setup wizard.
   it("turns the kopje rules on where they apply", () => {
     const source = "import '../app/app'\nawait ctx.sendActivity(a, b, c)\nconsole.info({ event: 'kopje.store.x' })\n";
     const page = "export const A = () => <p>Hello</p>;\n";

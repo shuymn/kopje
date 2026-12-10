@@ -51,17 +51,11 @@ import {
 import { dumpViaRpc } from "./ops-helpers";
 import { type PlannedStatement, plannedRun, scansOf, staleStatistics } from "./read-helpers";
 
-// The media processor's Store operations beyond the precedence table (domain/media-processing.ts): the allocation
-// (P8), the completion's own facts and the text kept (P7, P9), the incoming/ orphan pass across a restore (W4), a
-// restore between the sweep's selection and its deletion (W13), the dispatch round's paging, and the plans of the new
-// statements at saturation.
-
 afterEach(() => {
   vi.useRealTimers();
 });
 
 const MiB = 1024 * 1024;
-// T_FIXED of a v2 input of at most 16 MiB: dispatch, start, input, probe, still, preview and commit.
 const FIXED = 24 * SECOND;
 const at = (s: number) => T0 + s * SECOND;
 
@@ -93,10 +87,8 @@ describe("the allocation (P8)", () => {
   it("soft cuts: a stage that begins late takes from the encode, never from a later stage's cut", () => {
     const a = allocate("v2", T0, T0 + V2_PROCESS_MS, 2 * MiB);
     const cuts = { ...a.cuts };
-    // The start begins 30 s late: the encode left shrinks by 30 s, the cuts after it stay.
     expect(encodeLeft(a, T0 + 2 * SECOND, "start")).toBe(a.encodeMs);
     expect(encodeLeft(a, T0 + 32 * SECOND, "start")).toBe(a.encodeMs - 30 * SECOND);
-    // Recomputed after the probe: the probe that took 10 s more than T_PROBE costs the encode those 10 s.
     expect(encodeLeft(a, T0 + 2 * SECOND + 3 * SECOND + SECOND + 11 * SECOND, "encode")).toBe(a.encodeMs - 10 * SECOND);
     expect(a.cuts).toEqual(cuts);
   });
@@ -130,7 +122,6 @@ describe("the allocation (P8)", () => {
       }
       return { ...up, stagedAt: taken.stagedAt, stagingMs: taken.stagingMs };
     };
-    // Most of the v1 time went on the body before the sniff: 40 s left.
     const slow = await take(40 * SECOND);
     expect(slow.stagingMs).toBe(40 * SECOND - T_REPLY);
     clock(at(5));
@@ -138,7 +129,6 @@ describe("the allocation (P8)", () => {
       await w.store.queueNormalize(BUILD, { ...slow, bytes: 2 * MiB, text: TEXT, activation: ACTIVE }),
     ).toMatchObject({ status: "queued" });
     expect((await held(w.store, slow.id)).row!.deadline_at).toBe(at(1) + 40 * SECOND - T_REPLY);
-    // 34 s left: at the queue 4 s later the encode would have T_MIN_ENCODE less 1 s.
     const slower = await take(34 * SECOND);
     clock(at(1) + 34 * SECOND - T_REPLY - FIXED - T_MIN_ENCODE + 1);
     expect(await w.store.queueNormalize(BUILD, { ...slower, bytes: 2 * MiB, text: TEXT, activation: ACTIVE })).toEqual({
@@ -178,8 +168,6 @@ describe("the allocation (P8)", () => {
     const deadline = (await held(w.store, c.id)).row!.deadline_at!;
     expect(deadline).toBe(T0 + AV_WRITE_WINDOW_MS);
     expect(allocate("v2", queuedAt, deadline, 90 * MiB).encodeMs).toBe(273_375);
-    // No write grant is valid past the AV write deadline: the last is answered a millisecond before it, for that
-    // millisecond, and none at it.
     clock(T0 + 25 * MINUTE);
     const start = await w.store.startNormalize(BUILD, { id: c.id, token: c.token, invocation: "inv" });
     if (start.status !== "started") {
@@ -234,7 +222,6 @@ describe("the completion's own facts and the text (P7, P9)", () => {
   it("a description written between the queue and the completion survives S6", async () => {
     const w = await avWorld();
     const c = await started(w);
-    // As the owner's PUT of an unfinished upload writes it (PR4-3): the attachment's own columns.
     await sql(w.store, "UPDATE media_attachments SET description = 'changed', focus_given = 0 WHERE id = ?", c.id);
     clock(at(4));
     await w.store.completeAvUpload(BUILD, { id: c.id, token: c.token, startId: c.startId, facts: VIDEO });
@@ -267,7 +254,6 @@ describe("the completion's own facts and the text (P7, P9)", () => {
     expect(JSON.parse(row.meta)).toEqual({ original: { duration: 10, bitrate: 256_000 } });
   });
 
-  // What the processor passes S6 of a file the output verifier accepted (verifyStream's facts).
   const factsOf = (facts: VideoFacts): AvFacts => ({ ...facts, contentType: "video/mp4", preview: null });
 
   it.each([
@@ -389,8 +375,6 @@ describe("the incoming/ orphan pass (W4)", () => {
     expect(await w.store.incomingClassify(BUILD, { claim: first.claim, keys })).toMatchObject({
       orphans: [keys[0]!.key],
     });
-    // The first round dies between its delete and its checkpoint; the next round lists the same page from the same
-    // cursor and classifies the same keys.
     const second = await claim(w, at(5) + HOUR);
     expect(second.cursor).toBe(first.cursor);
     expect(await w.store.incomingClassify(BUILD, { claim: second.claim, keys })).toMatchObject({
@@ -416,13 +400,11 @@ describe("the incoming/ orphan pass (W4)", () => {
     const w = await avWorld();
     const c = await queued(w);
     const taken = await bookmark(w.store);
-    // The row is gone (as the sweep left it), so its input is classified unheld.
     await sql(w.store, "DELETE FROM media_attachments WHERE id = ?", c.id);
     const claimed = await claim(w, at(5));
     expect(
       await w.store.incomingClassify(BUILD, { claim: claimed.claim, keys: [old(`incoming/${c.id}`)] }),
     ).toMatchObject({ orphans: [`incoming/${c.id}`] });
-    // A restore brings the row back before the delete: the row is fenced (K3) and never starts.
     await restore(w.store, taken, at(6));
     clock(at(7));
     expect(await w.store.startNormalize(BUILD, { id: c.id, token: c.token, invocation: "after" })).toEqual({
@@ -446,7 +428,6 @@ describe("W13: a restore between the sweep's selection and its deletion", () => 
     );
     expect(selected).toEqual([c.id]);
     await restore(w.store, taken, at(12));
-    // The Worker deletes the selected row's keys (not modelled here: the row names them) and then purges.
     const purged = await runInDurableObject(w.store, (_instance, state) =>
       purgeMedia.run(state.storage.sql, { ids: selected, now: at(13) }),
     );
@@ -467,7 +448,6 @@ describe("the AV write window (MEDIA-2)", () => {
     await runInDurableObject(w.store, (_instance, state) => {
       purgeMedia.run(state.storage.sql, { ids: [c.id], now: T0 + 6 * SECOND });
     });
-    // The reservation was made at T0: an image's tombstone would be due at T0 + WRITE_WINDOW_MS + ORPHAN_GRACE_MS.
     expect(await sql(w.store, "SELECT media_id, delete_after FROM media_orphans")).toEqual([
       { media_id: c.id, delete_after: new Date(T0 + AV_WRITE_WINDOW_MS + ORPHAN_GRACE_MS).toISOString() },
     ]);
@@ -475,8 +455,6 @@ describe("the AV write window (MEDIA-2)", () => {
 });
 
 describe("the dispatch round", () => {
-  // Pending rows past their deadline_at, written as the queue leaves them, dispatched before `dispatchedAt`. Each
-  // keeps a processing slot that has not expired, so only the deadline keeps the round from dispatching it again.
   async function overdue(w: AvWorld, count: number, dispatchedAt: number): Promise<void> {
     await runInDurableObject(w.store, (_instance, state) => {
       const alice = state.storage.sql
@@ -518,7 +496,6 @@ describe("the dispatch round", () => {
     const c = await queued(w);
     await overdue(w, 3 * DISPATCH_BATCH, T0);
     clock(T0 + 5 * MINUTE);
-    // The K4 seek fails a batch, and the redispatch seek's batch, overdue too, is failed by K4 before any dispatch.
     const first = await w.store.mediaDispatchRound(BUILD);
     expect(first).toMatchObject({ runs: [], counts: { deadline: 2 * DISPATCH_BATCH }, more: true });
     const second = await w.store.mediaDispatchRound(BUILD);
@@ -545,7 +522,6 @@ describe("the dispatch round", () => {
           new Date(T0 + HOUR).toISOString(),
           new Date(T0).toISOString(),
         );
-      // DISPATCH_BATCH staging rows reserved before the marker, staged before the pending row: the K3 seek's batch.
       for (let i = 0; i < DISPATCH_BATCH; i++) {
         const id = String(300_000_000_000_000_000n + BigInt(i));
         attachment(id, i);
@@ -556,7 +532,6 @@ describe("the dispatch round", () => {
           T0 + HOUR,
         );
       }
-      // A pending row reserved before the marker, due for redispatch, before its deadline, with its live slot.
       const id = "300000000000001000";
       attachment(id, DISPATCH_BATCH);
       state.storage.sql.exec(
@@ -665,7 +640,6 @@ describe("the plans of the new statements at saturation", () => {
           grantedAt,
         );
       for (let i = 0; i < GROWN; i++) {
-        // K3's range (reserved and staged before the marker) and the redispatch's (dispatched DISPATCH_MS ago).
         processing(upload(T0), {
           state: "pending",
           staged_at: T0,
@@ -675,7 +649,6 @@ describe("the plans of the new statements at saturation", () => {
           deadline_at: T0 + 10 * HOUR,
           input_bytes: 1,
         });
-        // K4's range: running past its deadline, staged after the marker.
         processing(upload(T0 + 90 * MINUTE), {
           state: "running",
           staged_at: T0 + 90 * MINUTE,
@@ -686,13 +659,11 @@ describe("the plans of the new statements at saturation", () => {
           started_by: "i",
           input_bytes: 1,
         });
-        // The abandoned staging's range.
         processing(upload(T0 + 90 * MINUTE), {
           state: "staging",
           staged_at: T0 + 90 * MINUTE,
           staged_until: NOW_AT - i - 1,
         });
-        // The slots: expired, ungranted and granted, and counting, ungranted and granted.
         slot(NOW_AT - i - 1, null);
         slot(NOW_AT, NOW_AT - HARD_HOLD_MS - i - 1);
         slot(NOW_AT + HOUR, null);
@@ -703,9 +674,7 @@ describe("the plans of the new statements at saturation", () => {
 
   it("each statement reads within its LIMIT under stale statistics, every searched range grown past it", async () => {
     const w = await avWorld();
-    // A completed upload per capture, so each capture's S8 reaches its DELETE.
     const done = { before: await completed(w), after: await completed(w) };
-    // A reservation S1 takes to the slot count: after the marker, within its write window, the probe passed.
     const fresh = { before: await reserve(w, NOW_AT - MINUTE), after: await reserve(w, NOW_AT - MINUTE) };
     const PATTERN = /media_processing|media_av_slots/;
     const answers: unknown[] = [];
@@ -731,7 +700,6 @@ describe("the plans of the new statements at saturation", () => {
       return found;
     };
     const bounded: [RegExp, number][] = [
-      // The slot count, from S1 (answering busy) and avActivation: MAX_AV_INFLIGHT + 1 a part.
       [/count\(\*\)[\s\S]*media_av_slots_held[\s\S]*media_av_slots_granted/, 2 * (MAX_AV_INFLIGHT + 1)],
       [/media_processing_restore/, DISPATCH_BATCH],
       [/media_processing_deadline/, DISPATCH_BATCH],
@@ -739,7 +707,6 @@ describe("the plans of the new statements at saturation", () => {
       [/media_av_slots_held\s+WHERE granted_at IS NULL AND held_until <=/, DISPATCH_BATCH],
       [/media_av_slots_granted\s+WHERE granted_at IS NOT NULL AND granted_at <=/, DISPATCH_BATCH],
       [/media_processing_dispatch/, DISPATCH_BATCH],
-      // S8's release and the round's expiry: one slot by its key.
       [/DELETE FROM media_av_slots WHERE media_id = \?/, 1],
     ];
     for (const [marker, limit] of bounded) {
@@ -748,8 +715,6 @@ describe("the plans of the new statements at saturation", () => {
         expect(planned.rows, planned.query).toBeLessThanOrEqual(limit);
       }
     }
-    // The answers show each statement met its grown range: S1 reached the count (busy), each part of it full, and each
-    // of the round's batches full (the redispatch's met K3's rows past its batch, failed before any dispatch).
     expect(answers).toMatchObject([
       { status: "busy" },
       { slots: 2 * (MAX_AV_INFLIGHT + 1) },
@@ -781,7 +746,6 @@ describe("the dump (DATA-3)", () => {
     vi.useRealTimers();
     const { text } = await dumpViaRpc(w.store);
     expect(text).toMatch(/INSERT INTO "media_attachments"/);
-    // The header names the applied migrations, 0121 among them; no table and no kopje_state row of these is dumped.
     expect(text).not.toMatch(/"media_processing"|"media_av_slots"|media_probe|media_upload_jobs/);
     expect(text).toMatch(/"name":"0121_media_processing"/);
   });

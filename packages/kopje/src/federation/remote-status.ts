@@ -56,11 +56,7 @@ import { isTransientLoadError } from "./loader";
 import { emojiCandidates } from "./remote-emoji";
 
 // Remote statuses as Mastodon 4.7.5 reads them (ActivityPub::Parser::StatusParser and MediaAttachmentParser), from the
-// JSON as received: values as strings, objects with an id, or arrays of either. Note and Question are statuses;
-// Article, Page, Image, Audio, Video and Event are converted as Mastodon converts them (the name as a heading, the
-// summary, and a link to the url, with no content warning). Everything is bounded (RES-2, RES-4) and sanitized
-// (HTML-1); URLs are http(s) only (HTML-3). Quotes are read from quote, _misskey_quote, quoteUrl and quoteUri
-// (quoteOf); Misskey's other extensions (_misskey_content, _misskey_summary) and everything else not read here stay in
+// JSON as received. RES-2, RES-4, HTML-1, HTML-3. Misskey's other extensions and everything else not read here stay in
 // raw.
 
 type Json = Record<string, unknown>;
@@ -80,8 +76,7 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-// A natural-language value: the plain property when present by Rails' `present?` (railsBlank; StatusParser#text,
-// #spoiler_text, #title), else the first entry of its language map.
+// Rails' `present?` (StatusParser#text, #spoiler_text, #title), else the first entry of its language map.
 function languageString(object: Json, key: string): string | null {
   const plain = object[key];
   if (typeof plain === "string" && !railsBlank(plain)) {
@@ -95,7 +90,7 @@ function httpString(value: string | null): string | null {
   return value === null || value.length > MAX_URL_LENGTH ? null : (httpUrl(value)?.href ?? null);
 }
 
-// JsonLdHelper#url_to_href: a string, a Link (its href), or an array of them, preferring the given media type.
+// JsonLdHelper#url_to_href.
 function urlOf(value: unknown, mediaType?: string): string | null {
   const links = asArray(value);
   const preferred =
@@ -115,8 +110,7 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-// Mastodon's addressing (StatusParser#audience_to/cc): the object's, else the activity's. Public is always kept, so
-// cutting a long list never changes the visibility.
+// StatusParser#audience_to/cc. Public is always kept, so cutting a long list never changes the visibility.
 function audience(object: Json, key: "to" | "cc", activity: Json | null): string[] {
   const listed = asArray(object[key] ?? activity?.[key]).flatMap((value) => idOf(value) ?? []);
   const unique = [...new Set(listed)];
@@ -126,8 +120,7 @@ function audience(object: Json, key: "to" | "cc", activity: Json | null): string
   );
 }
 
-// Tag names Mastodon would accept (Tag::HASHTAG_NAME_RE): letters, marks, digits, _ and the separators it allows,
-// with at least one non-digit.
+// Mastodon's Tag::HASHTAG_NAME_RE, with at least one non-digit.
 const TAG_NAME = /^[\p{L}\p{M}\p{Nd}_\u00B7\u30FB\u200C]+$/u;
 
 function hashtag(name: unknown): string | null {
@@ -170,12 +163,8 @@ function dimension(value: unknown): number | null {
   return isDocumentDimension(value) ? value : null;
 }
 
-// A remote attachment's focalPoint as MediaAttachment#focus= casts it (MediaAttachmentParser#focus passes it as given),
-// each coordinate kept as focusCoordinate keeps it; null: none, which an Update reads as keeping the stored focus. A
-// string is read as an upload's focus (parseFocus). An array that is not empty is read by its first two entries, a
-// number as given, null as 0 and a string by parseFloat, a missing second as 0; a boolean, object or array among them,
-// on which Ruby's to_f raises and Mastodon fails the activity, gives none, and later entries are not read. Anything
-// else (null, a boolean, a number, an object, an empty array) gives none (docs/mastodon-deviations.md, "Media").
+// MediaAttachment#focus= as MediaAttachmentParser#focus passes it; a value on which Ruby's to_f raises gives none
+// (docs/mastodon-deviations.md, "Media"). null: none, which an Update reads as keeping the stored focus.
 function focusOf(value: unknown): Focus | null {
   if (typeof value === "string") {
     return parseFocus(value) ?? null;
@@ -197,8 +186,7 @@ function focusOf(value: unknown): Focus | null {
   return { x, y };
 }
 
-// Whether an attachment's href is a link's (Create#process_attachments, create.rb:306: Rails' present?): a string that
-// is not blank, or any value but null, false, [] and {}.
+// Create#process_attachments, create.rb:306: Rails' present?.
 function hrefPresent(href: unknown): boolean {
   if (typeof href === "string") {
     return !railsBlank(href);
@@ -212,14 +200,9 @@ function hrefPresent(href: unknown): boolean {
   return href !== undefined && href !== null && href !== false;
 }
 
-// A FEP-8967 Link's href as Mastodon 4.7 collects it (PreviewCardParser#url, preview_card_parser.rb:15-20, and
-// unsupported_uri_scheme?, json_ld_helper.rb:95-97, over Addressable 2.9.2's parse and normalize), judged on the raw
-// text before WHATWG parsing, which would invent an authority Addressable keeps absent: "skip" for one Mastodon does
-// not collect, else the card's link ({ href: null }: no card). In order: http(s) in any case at the very start and
-// followed at once by `//`, else skipped (another scheme, no authority, leading whitespace, a blank href); an empty
-// authority ending the href or before `?` or `#` (Addressable raises), skipped; past CARD_RAW_HREF_LIMIT, no card; an
-// empty authority before a path (kept by Addressable, so Mastodon's fetch fails), no card; unparsable by WHATWG
-// (which parses no http(s) URL without a host), skipped; else its WHATWG href, no card past CARD_URL_LIMIT.
+// PreviewCardParser#url (preview_card_parser.rb:15-20) and unsupported_uri_scheme? (json_ld_helper.rb:95-97) over
+// Addressable 2.9.2, judged on the raw text: WHATWG parsing would invent an authority Addressable keeps absent.
+// "skip": Mastodon does not collect it; { href: null }: no card.
 function cardLinkHref(href: string): CardLink | "skip" {
   const prefix = /^https?:\/\/([^/?#]*)/i.exec(href);
   if (prefix === null) {
@@ -241,11 +224,8 @@ function cardLinkHref(href: string): CardLink | "skip" {
   return { href: url.href.length > CARD_URL_LIMIT ? null : url.href };
 }
 
-// The card's link a status's FEP-8967 Link attachments give (Create#process_attachments, create.rb:306-310, and
-// LinkCrawlWorker of @links.first, :89): the first attachment, in order and past the media's cap, whose href is a
-// string that cardLinkHref does not skip (a blank one, media for mediaOf, fails its prefix); null: none, and the
-// anchors decide (domain/link-cards.ts remoteCardLink). A present href that is not a string is skipped, where
-// Addressable raises a TypeError that fails the whole activity (docs/mastodon-deviations.md, "Link previews").
+// Create#process_attachments (create.rb:306-310) and LinkCrawlWorker of @links.first (:89). A present href that is not
+// a string is skipped, where Addressable fails the whole activity (docs/mastodon-deviations.md, "Link previews").
 function cardLinkOf(object: Json): CardLink | null {
   for (const attachment of asArray(object.attachment)) {
     if (!isObject(attachment) || typeof attachment.href !== "string") {
@@ -259,10 +239,8 @@ function cardLinkOf(object: Json): CardLink | null {
   return null;
 }
 
-// Create#process_attachments: links (a present href) are preview cards, not media; at most MAX_STATUS_MEDIA with a
-// usable url. Each declared width, height and duration is read and stored on its own, whatever the type (#1896):
-// Mastodon reads none of them and measures the file it downloads, which Kopje does not (NET-3), so these are what a
-// client sees, the edges only as a pair (status-presenter.ts presentedOriginal).
+// Create#process_attachments. Mastodon reads no declared width, height or duration and measures the file, which Kopje
+// does not (NET-3), so the declared values are what a client sees.
 function mediaOf(object: Json): RemoteMediaInput[] {
   const media: RemoteMediaInput[] = [];
   for (const attachment of asArray(object.attachment)) {
@@ -283,13 +261,12 @@ function mediaOf(object: Json): RemoteMediaInput[] {
       previewUrl: storedMediaLink(
         httpString(typeof icon === "string" ? icon : isObject(icon) ? (text(icon.url) ?? null) : null),
       ),
-      // MediaAttachmentParser#description (`mastodon#39590`).
       description: storedMediaDescription(remoteDescription(attachment)),
       focus: focusOf(attachment.focalPoint),
       width: dimension(attachment.width),
       height: dimension(attachment.height),
       duration: documentDuration(attachment.duration),
-      // MediaAttachmentParser#blurhash: the value sent when supported_blurhash? holds, else none.
+      // MediaAttachmentParser#blurhash: only when supported_blurhash? holds.
       blurhash: storedBlurhash(attachment.blurhash),
     });
   }
@@ -318,13 +295,8 @@ function tagsOf(object: Json): { mentions: string[]; tags: string[] } {
   return { mentions: [...mentions], tags: [...tags] };
 }
 
-// The ids of the Note's FeaturedCollection tags (create.rb's process_tags: a tag whose type is or includes
-// FeaturedCollection, as typeIs reads Hashtag; Mastodon reads only its id), each a URL without its fragment, which no
-// lookup compares, of at most COLLECTION_URI_BYTES UTF-8 bytes (a remote collection's stored id: the cap reads what a
-// lookup compares, so a fragment pads nothing out), distinct, the first MAX_TAG_LINK_CANDIDATES in tag order (#1589's
-// D26). Each goes to the Store's one resolver (domain/collections.ts namedCollection), which names a local collection
-// by any address its routes serve, http included, and applies a remote collection's stored form (https) only to what
-// names a remote one. Nothing of an embedded collection is read: a tag only references a collection Kopje stores.
+// create.rb's process_tags (Mastodon reads only a FeaturedCollection tag's id). The fragment is dropped because no
+// lookup compares it. Nothing of an embedded collection is read: a tag only references a collection Kopje stores.
 function collectionTags(object: Json): string[] {
   const ids = new Set<string>();
   for (const tag of asArray(object.tag)) {
@@ -346,11 +318,7 @@ function isoOf(value: unknown): string | null {
   return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
 }
 
-// ActivityPub::Parser::PollParser: the poll of a Question, from its anyOf (multiple) or oneOf items, each a choice by
-// its name (or content) with its votes in replies.totalItems; it ends when closed says (a time, or now for any other
-// true value), else at endTime. Choices without a name are left out with their votes. At most MAX_REMOTE_OPTIONS
-// choices, each well-formed (a lone surrogate becomes U+FFFD) and cut to MAX_REMOTE_OPTION_LENGTH code units without
-// splitting a surrogate pair (RES-4); a choice so changed is marked cut, as a vote could not name it. null: not a poll.
+// ActivityPub::Parser::PollParser. RES-4: a choice changed by cutting is marked cut, as a vote could not name it.
 function pollOf(object: Json): RemotePollInput | null {
   const items = Array.isArray(object.anyOf) ? object.anyOf : Array.isArray(object.oneOf) ? object.oneOf : null;
   if (!typeIs(object.type, ["Question"]) || items === null) {
@@ -390,20 +358,15 @@ function pollOf(object: Json): RemotePollInput | null {
   };
 }
 
-// The properties that name a quoted status, in the order Mastodon reads them (StatusParser#quote_uri).
+// StatusParser#quote_uri's order.
 const QUOTE_PROPERTIES = ["quote", "_misskey_quote", "quoteUrl", "quoteUri"] as const;
 
 function firstOf(object: Json, key: string): unknown {
   return asArray(object[key])[0];
 }
 
-// StatusParser#quote_uri, #legacy_quote?, #deleted_quote? and #quote_approval_uri: the first http(s) URI the quote
-// properties name, in Mastodon's order; legacy when the Note has no `quote` (Misskey's and Fedibird's properties
-// only); a `quote` that is a Tombstone is a deleted quote whether or not it has an id (Mastodon's has none), its uri
-// its id or the first the other properties name. The stamp is the first quoteAuthorization, http(s) only (the Store
-// drops one of its own origin). An object in `quote` is also kept as the embedded quoted Note, parsed one level deep
-// (its own quote is never embedded further), for the Store to take only when it is the quoting author's own. null: the
-// Note quotes nothing.
+// StatusParser#quote_uri, #legacy_quote?, #deleted_quote? and #quote_approval_uri. An embedded quoted Note is parsed
+// one level deep, for the Store to take only when it is the quoting author's own.
 function quoteOf(object: Json, embed: boolean): RemoteQuoteInput | null {
   const quote = firstOf(object, "quote");
   const uriOf = (value: unknown) => httpString(idOf(value));
@@ -427,14 +390,8 @@ function quoteOf(object: Json, embed: boolean): RemoteQuoteInput | null {
   };
 }
 
-// One half of an interaction policy as the Store reads it (remote-actors.ts subpolicyReader), from every entry it
-// lists: each string once, as listed, whatever its length, as Mastodon compares it, and one null when it lists anything
-// that is not a string. Mastodon's reading depends only on which distinct values a half lists (uniq!, then deletes of
-// strings, which leave every value that is not a string), so this reads the whole list as Mastodon does. A received
-// object holds at most MAX_JSON_NODES values (json-bounds.ts, RES-2) and its strings are within its body's bound
-// (INBOX_BODY_LIMIT or DOCUMENT_BODY_LIMIT, 1 MiB), as the raw object the input carries is, and each half is read in
-// one pass here and one in the Store; the stored collections they are compared with have no fixed bound
-// (collection-requests.ts collectionSql). Also canFeature's (remote-actor.ts featurePolicyOf).
+// Mastodon's reading depends only on which distinct values a half lists (uniq!, then deletes of strings), so each
+// string is kept once and anything else as one null. RES-2 bounds the input.
 export function policyHalf(entries: readonly unknown[]): (string | null)[] {
   const strings = new Set<string>();
   let other = false;
@@ -448,10 +405,7 @@ export function policyHalf(entries: readonly unknown[]): (string | null)[] {
   return other ? [...strings, null] : [...strings];
 }
 
-// StatusParser#quote_policy's input: interactionPolicy.canQuote's automaticApproval and manualApproval, each as
-// as_array reads it (policyHalf; a "" matches a collection the author names none of, as Mastodon stores it). The Store
-// turns them into Mastodon's flags with the author's collections (remote-statuses.ts remoteQuotePolicy). null: the
-// Note states no policy.
+// StatusParser#quote_policy's input; a "" matches a collection the author names none of, as Mastodon stores it.
 function quotePolicyOf(object: Json): RemoteQuotePolicyInput | null {
   const policy = isObject(object.interactionPolicy) ? object.interactionPolicy.canQuote : undefined;
   if (!isObject(policy)) {
@@ -461,18 +415,15 @@ function quotePolicyOf(object: Json): RemoteQuotePolicyInput | null {
   return { automatic: half(policy.automaticApproval), manual: half(policy.manualApproval) };
 }
 
-// A link card's candidate of a raw anchor (Mastodon's parse_urls and skip_link?, fetch_link_card_service.rb:79-106),
-// or null when it is skipped: no href (Addressable parses none), a rel that holds "tag" or a class that holds "u-url"
-// or "h-card" (substrings, case-sensitive). The mention test needs the stored mentions: the Store applies it
-// (domain/link-cards.ts remoteCardLink).
+// Mastodon's parse_urls and skip_link? (fetch_link_card_service.rb:79-106): rel and class tests are case-sensitive
+// substrings. The mention test needs the stored mentions, so the Store applies it.
 function cardCandidate(anchor: RawAnchor): CardCandidate | null {
   const href = anchor.href;
   if (href === undefined || (anchor.rel ?? "").includes("tag") || /u-url|h-card/.test(anchor.class ?? "")) {
     return null;
   }
   const raw = href.length > CARD_RAW_HREF_LIMIT ? null : href;
-  // A relative reference or another scheme has no host or is not http(s) for bad_url?, so it is skipped; only an
-  // http(s) URL the parser refuses is invalid.
+  // A relative reference or another scheme fails bad_url?'s host or scheme test, so it is skipped.
   const scheme = /^[\t\n\f\r ]*([A-Za-z][A-Za-z0-9+.-]*):/.exec(href)?.[1]?.toLowerCase();
   if (scheme !== "http" && scheme !== "https") {
     return { raw, url: "skip" };
@@ -489,17 +440,15 @@ function cardCandidate(anchor: RawAnchor): CardCandidate | null {
   return { raw, url: { href: url.href.length > CARD_URL_LIMIT ? null : url.href, host: url.host } };
 }
 
-// A status identity as Kopje reads one, an object's id or its atomUri: an http(s) URI within STATUS_URI_LIMIT, measured
-// as the projection measures a stored one (identity-bounds.ts), kept as written; else null. An OStatus-era `tag:`
-// atomUri (OStatus::TagManager, app/lib/ostatus/tag_manager.rb:22) is not read (docs/mastodon-deviations.md,
-// "Retractions and edits of remote statuses").
+// Measured as identity-bounds.ts measures a stored one. An OStatus-era `tag:` atomUri, which no Mastodon makes now and
+// only converted data keeps, is not read (docs/mastodon-deviations.md, "Retractions and edits of remote statuses").
 export function statusIdentity(value: unknown): string | null {
   return typeof value === "string" && withinIdentityBound(value, STATUS_URI_LIMIT) && httpString(value) !== null
     ? value
     : null;
 }
 
-// Object#blank? of a JSON value (ActiveSupport): null, false, a blank string, an empty array or object.
+// ActiveSupport's Object#blank?.
 function blank(value: unknown): boolean {
   return (
     value === undefined ||
@@ -511,14 +460,13 @@ function blank(value: unknown): boolean {
   );
 }
 
-// A status identity on `origin` (non_matching_uri_hosts? against the status's), else null.
+// non_matching_uri_hosts?.
 function identityOn(value: unknown, origin: string): string | null {
   const uri = statusIdentity(value);
   return uri !== null && new URL(uri).origin === origin ? uri : null;
 }
 
-// A first page's items as Create#fetch_replies takes them (FetchRepliesService#filter_replies): the ids
-// (value_or_id) on `origin`, the first CREATE_WALK_ITEMS of them.
+// FetchRepliesService#filter_replies.
 export function createPageItems(page: Json, origin: string): string[] {
   return (itemsOf(page) ?? [])
     .map((item) => identityOn(idOf(item), origin))
@@ -526,13 +474,8 @@ export function createPageItems(page: Json, origin: string): string[] {
     .slice(0, CREATE_WALK_ITEMS);
 }
 
-// A status's replies as Mastodon 4.7.5's Create#fetch_replies reads them (create.rb:400-410; FetchRepliesService#call,
-// JsonLdHelper#collection_items with max_pages 1), the status being on `origin`: none when blank; an embedded
-// collection's first page, embedded (its `first`, or the collection itself when that is blank), gives its
-// createPageItems; a URI for the collection, or for its first page, is fetched later (FetchRepliesWorker, and
-// fetch_collection_page in 4.7.5 even for an embedded collection), only on `origin`. null for none, or for nothing that
-// would be read (another origin, a first page with no such item). A walk reads a fetched collection the same way
-// (federation/replies.ts).
+// Mastodon 4.7.5's Create#fetch_replies (create.rb:400-410; FetchRepliesService#call, collection_items with
+// max_pages 1). A URI is fetched later, only on `origin`.
 export function createRepliesOf(value: unknown, origin: string): RemoteRepliesInput | null {
   if (blank(value)) {
     return null;
@@ -550,9 +493,7 @@ export function createRepliesOf(value: unknown, origin: string): RemoteRepliesIn
   return items.length === 0 ? null : { items };
 }
 
-// The status an object describes, or null if it is not one Kopje stores. `activity` supplies to and cc when the
-// object has none (StatusParser falls back to the activity's addressing). embedQuote: keep a Note embedded as the
-// quoted status (false for an embedded one itself).
+// StatusParser falls back to the activity's addressing.
 export function parseRemoteStatus(
   object: unknown,
   activity: Json | null = null,
@@ -574,7 +515,7 @@ export function parseRemoteStatus(
   const summary = languageString(object, "summary");
   let html: string;
   if (converted) {
-    // StatusParser#processed_text: the title as a heading, the summary, and a link to the object.
+    // StatusParser#processed_text.
     const title = languageString(object, "name");
     const link = escapeHtml(url ?? uri);
     html = [title === null ? null : `<h2>${title}</h2>`, summary, `<a href="${link}">${link}</a>`]
@@ -592,8 +533,7 @@ export function parseRemoteStatus(
   });
   const { mentions, tags } = tagsOf(object);
   const inReplyTo = idOf(object.inReplyTo);
-  // Mastodon's `conversation` (ActivityPub::Activity::Create reads it, and not `context`): any identifier, a tag: URI
-  // included, of a bounded length (isConversationId, which the backfill of migration 0009 applies to stored objects).
+  // ActivityPub::Activity::Create reads `conversation`, not `context`.
   const conversation = isConversationId(object.conversation) ? object.conversation : null;
   return {
     uri,
@@ -605,8 +545,7 @@ export function parseRemoteStatus(
     spoilerText: converted
       ? ""
       : cutJsonString(cutCodeUnits(storedText(summary ?? ""), MAX_SPOILER_LENGTH), SPOILER_BYTES),
-    // `@status_parser.sensitive || false` as Mastodon's boolean column casts it (create.rb:115,
-    // process_status_update_service.rb:184): absent, null and false are false, and "" is nil (RemoteStatusInput).
+    // As Mastodon's boolean column casts it (create.rb:115, process_status_update_service.rb:184): "" is nil.
     sensitive: railsBoolean(object.sensitive ?? false),
     language: languageOf(object),
     published: timeOf(object.published),
@@ -620,7 +559,7 @@ export function parseRemoteStatus(
     collectionTags: collectionTags(object),
     emojiTags: emojiCandidates(object.tag),
     media: mediaOf(object),
-    // A Note's name: in reply to a local poll, a vote (ActivityPub::Activity::Create#poll_vote?).
+    // A reply to a local poll names its vote (ActivityPub::Activity::Create#poll_vote?).
     name: converted ? null : text(object.name),
     poll: converted ? null : pollOf(object),
     quote: quoteOf(object, embedQuote),
@@ -637,14 +576,12 @@ export function parseRemoteStatus(
 export type FetchedStatus =
   | { kind: "ok"; status: RemoteStatusInput }
   | { kind: "transient" }
-  // The document answers 404 or 410. url: the URL that answered, after the same-origin redirects the safe loader
-  // follows (its FetchError's); only a 404 at the status's URI itself removes the status, and only where the caller
-  // says so (actor-gone.ts goneAt, domain/remote-collections.ts completePinFetches).
+  // url: the URL that answered, after same-origin redirects; only a 404 at the status's URI itself removes it.
   | { kind: "gone"; status: 404 | 410; url: string }
   | { kind: "unusable" };
 
-// A status fetched by its id through `loader` (the request's signed, budgeted loader: NET-1, NET-4). The loader has
-// checked the document's id against its origin (ID-2); the parsed id must be that same id.
+// `loader` is the request's signed, budgeted loader (NET-1, NET-4). It has checked the document's id against its origin
+// (ID-2); the parsed id must be that same id.
 export async function fetchRemoteStatus(
   uri: string,
   loader: DocumentLoader,

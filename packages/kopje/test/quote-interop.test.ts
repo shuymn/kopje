@@ -20,17 +20,15 @@ import {
   serveStamp as sharedServeStamp,
 } from "./quote-helpers";
 
-// Interoperability of a Kopje user's quote of a Mastodon post: the activities Kopje delivers, as
-// received by another Kopje instance through its real inbox and its real verification rounds, and by a model of
-// Mastodon 4.5.11's handlers. The second Kopje instance (kopje-b.test) runs in the same test: a router sends each
-// fetch and POST to the app of its host, and everything of mastodon.example to an in-memory web.
+// A second Kopje instance (kopje-b.test) runs in the same test: a router sends each fetch and POST to the app of its
+// host, and everything of mastodon.example to an in-memory web.
 
 const B = "https://kopje-b.test";
 const CAROL_B = "333333333333333333";
 
 type App = ReturnType<typeof harness>;
 
-// Delivery rounds until nothing is due (a claim that only drops a refused row leaves the next one due).
+// A claim that only drops a refused row leaves the next one due.
 async function rounds(env: Env, deps: RoundDeps): Promise<void> {
   for (let round = 0; round < 40; round++) {
     const result = await deliveryRound(env, deps);
@@ -40,7 +38,6 @@ async function rounds(env: Env, deps: RoundDeps): Promise<void> {
   }
 }
 
-// An instance actor key generated for one server, the same on every call (its keygen runs at most once anyway).
 function instanceKeyGen(): KeyGen {
   let pair: Promise<CryptoKeyPair> | undefined;
   return () =>
@@ -58,8 +55,6 @@ async function through(app: App, request: Request): Promise<Response> {
   return response;
 }
 
-// Kopje A (alice, kopje.test), Kopje B (carol, kopje-b.test, following alice), and bob on mastodon.example, whose
-// public status anyone may quote and whom alice follows.
 async function world() {
   const web = new RemoteWeb();
   const apps: { a?: App; b?: App } = {};
@@ -86,10 +81,9 @@ async function world() {
   await runInDurableObject(storeB, (_instance, state) => {
     state.storage.sql.exec("INSERT INTO instance_settings (name, value) VALUES ('domain', 'kopje-b.test')");
   });
-  // Each server has keys of its own: A's users the empty-KEK fixture, B's the other fixture under B's own KEK, and
-  // each instance actor a key generated for it.
+  // A's users hold the empty-KEK fixture, B's the other fixture under B's own KEK.
   await seedLocalAccount(storeB, "kopje-b.test", { id: CAROL_B, username: "carol", key: LEGACY });
-  // Both clocks are the real one: deliveries are signed at the real time (security/keyring.ts), as in production.
+  // Deliveries are signed at the real time (security/keyring.ts), as in production.
   apps.a = harness(storeA, { USER_KEK: "" }, undefined, { keygen: instanceKeyGen(), loader }, () => Date.now());
   apps.b = harness(storeB, { USER_KEK: LEGACY.kek }, undefined, { keygen: instanceKeyGen(), loader }, () => Date.now());
   const a = apps.a;
@@ -99,7 +93,6 @@ async function world() {
   const bob = await mastodonActor(web, "bob");
   const postToA = async (actor: TestActor, activity: unknown) =>
     (await a.request("/inbox", await signedInit(actor, "/inbox", activity, { at: Date.now() }))).status;
-  // bob is known to A (his Follow of nobody: a Create is stored once alice follows him).
   expect(
     await postToA(bob, {
       "@context": AS,
@@ -118,7 +111,6 @@ async function world() {
   const note = mastodonNote(bob, { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } });
   web.serve(note.id, { "@context": AS, ...note });
   expect(await postToA(bob, create(bob, note))).toBe(202);
-  // carol (B) resolves alice and follows her; A records carol as a follower.
   const resolved = await through(
     b,
     new Request(`${B}/api/v2/search?q=${encodeURIComponent(ALICE_URI)}&resolve=true&type=accounts`, {
@@ -146,12 +138,11 @@ async function world() {
     ALICE,
   );
   const sent: { inbox: string; json: Record<string, unknown> }[] = [];
-  // A's delivery rounds until nothing is due, through the router (B's inbox answers for real).
   const deliver = async () => {
     const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       sent.push({ inbox: request.url, json: JSON.parse(await request.clone().text()) as Record<string, unknown> });
-      // mastodon.example takes every POST (its answers are modelled below); B's inbox answers for real.
+      // mastodon.example's answers are modelled below.
       return new URL(request.url).host === "kopje-b.test" ? route(request) : new Response(null, { status: 202 });
     }) as typeof globalThis.fetch;
     await rounds(
@@ -163,7 +154,6 @@ async function world() {
       ),
     );
   };
-  // B's delivery rounds, every POST through the router to the app of its host (A's inbox answers for real).
   const deliverB = async () => {
     const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -180,7 +170,6 @@ async function world() {
       ),
     );
   };
-  // A's delivery rounds keeping, rather than sending, what goes to B: signed requests to replay in any order.
   const captureForB = async () => {
     const held: Request[] = [];
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -202,7 +191,6 @@ async function world() {
     return held;
   };
   const sentByB: { inbox: string; json: Record<string, unknown> }[] = [];
-  // B's verification rounds (its real VerifyQuoteService), until none is due.
   const verifyB = async () => {
     const deps = { ...inboxDeps(() => storeB, loader), now: () => Date.now() + 60 * 60 * 1000 };
     for (let n = 0; n < 20 && (await verifyQuotes(b.env, deps)); n++) {
@@ -276,7 +264,6 @@ describe("a second Kopje instance receiving our quote (its real inbox and verifi
     await w.deliver();
     await w.verifyB();
     expect(await w.quoteAtB(mine.uri)).toMatchObject({ state: "accepted", approval_uri: stamp });
-    // The Reject's stamp-free Update: B no longer holds it accepted.
     expect(await w.postToA(w.bob, reject(w.bob, mine.uri))).toBe(202);
     await w.deliver();
     await w.verifyB();
@@ -304,16 +291,8 @@ describe("a second Kopje instance receiving our quote (its real inbox and verifi
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Mastodon 4.5.11 as a receiver, modelled on the pinned handlers it runs for what Kopje sends:
-//   - ActivityPub::Activity::QuoteRequest (app/lib/activitypub/activity/quote_request.rb): the request's id on the
-//     actor's host; the quoted status its own; the instrument the stored status first, else the inlined one when it is
-//     on the actor's host (else fetched); it must quote that status and be the actor's; then Accept.
-//   - Create and Update of a quoting Note (create.rb, process_status_update_service.rb update_quote_approval!) with
-//     ActivityPub::VerifyQuoteService: a stamp is fetched and must be a QuoteAuthorization on its attributedTo's host,
-//     attributed to the quoted author, naming this status as interactingObject and the quoted status as
-//     interactionTarget; one that cannot be fetched rejects the quote. A Note with no quoteAuthorization leaves an
-//     accepted quote's approval cleared (Quote#reject! on a changed stamp).
-//   - Delete of a stamp (delete.rb revoke_quote): the quote holding that approval is revoked.
+// Mastodon 4.5.11 as a receiver: quote_request.rb, create.rb, process_status_update_service.rb update_quote_approval!,
+// VerifyQuoteService, and delete.rb revoke_quote.
 // ---------------------------------------------------------------------------------------------------------------
 
 type MastodonQuote = { state: "pending" | "accepted" | "rejected" | "revoked"; approval: string | null };
@@ -322,7 +301,6 @@ function hostOf(uri: string): string {
   return new URL(uri).host;
 }
 
-// Mastodon as the quoted server: whether it answers the QuoteRequest with an Accept, after `activities` in order.
 function mastodonAnswers(activities: Record<string, unknown>[], quotedUri: string): boolean {
   const stored = new Map<string, Record<string, unknown>>();
   let accepted = false;
@@ -348,8 +326,7 @@ function mastodonAnswers(activities: Record<string, unknown>[], quotedUri: strin
   return accepted;
 }
 
-// Mastodon as a third party holding our quoting status `uri`, after `activities` in order; `fetchStamp` answers a stamp
-// fetch as the web does (null for 404).
+// `fetchStamp` answers null for 404.
 async function mastodonHolds(
   activities: Record<string, unknown>[],
   uri: string,
@@ -418,7 +395,6 @@ describe("Mastodon 4.5.11 receiving our quote (a model of its handlers)", () => 
     const creation = toBob.find((a) => a.type === "Create")!;
     expect(mastodonAnswers([creation, request], w.note.id)).toBe(true);
     expect(mastodonAnswers([request, creation], w.note.id)).toBe(true);
-    // A request whose instrument does not quote the status is not answered.
     const instrument = { ...(request.instrument as Record<string, unknown>), quote: `${w.note.id}0` };
     expect(mastodonAnswers([{ ...request, instrument }], w.note.id)).toBe(false);
     expect(mine.uri).toBe((request.instrument as { id: string }).id);
@@ -440,11 +416,9 @@ describe("Mastodon 4.5.11 receiving our quote (a model of its handlers)", () => 
     expect(await w.postToA(w.bob, reject(w.bob, mine.uri))).toBe(202);
     await w.deliver();
     expect((await mastodonHolds(toCarol(), mine.uri, fetchStamp))?.state).toBe("revoked");
-    // The forwarded Delete alone revokes too.
     const deletion = { type: "Delete", object: stamp };
     const creations = toCarol().filter((a) => a.type !== "Update" || "quoteAuthorization" in (a.object as object));
     expect((await mastodonHolds([...creations, deletion], mine.uri, fetchStamp))?.state).toBe("revoked");
-    // Invalid stamps: for another status, or gone.
     for (const kind of ["other", "gone"]) {
       const v = await world();
       const theirs = await v.quote("again");
@@ -470,7 +444,6 @@ describe("Mastodon 4.5.11 receiving our quote (a model of its handlers)", () => 
   });
 });
 
-// A request to `url`, signed at the real time with `privateKey` under `keyId`.
 async function signedPost(url: string, activity: unknown, privateKey: CryptoKey, keyId: string): Promise<Request> {
   const request = new Request(url, { method: "POST", headers: { "content-type": AP }, body: JSON.stringify(activity) });
   return signRequest(request, privateKey, new URL(keyId), {
@@ -501,7 +474,7 @@ describe("the two servers’ keys", () => {
     };
     const statusesAt = async (store: typeof w.storeA, uri: string) =>
       sql(store, "SELECT id FROM statuses WHERE uri = ?", uri);
-    // To B: alice's key id, signed with B's (carol's) key; then, as a control, with alice's own.
+    // Then, as a control, with alice's own key.
     const toB = noteOf(ALICE_URI, "https://kopje.test");
     const forgedB = await through(w.b, await signedPost(`${B}/inbox`, toB, bKey, `${ALICE_URI}#main-key`));
     expect(forgedB.status).toBe(401);
@@ -509,7 +482,6 @@ describe("the two servers’ keys", () => {
     const realB = await through(w.b, await signedPost(`${B}/inbox`, toB, aKey, `${ALICE_URI}#main-key`));
     expect(realB.status).toBe(202);
     expect(await statusesAt(w.storeB, toB.object.id)).toHaveLength(1);
-    // To A: carol's key id, signed with A's (alice's) key; then with carol's own.
     const toA = noteOf(carolUri, B);
     const forgedA = await through(w.a, await signedPost("https://kopje.test/inbox", toA, aKey, `${carolUri}#main-key`));
     expect(forgedA.status).toBe(401);
@@ -532,7 +504,6 @@ describe("Kopje as the quoted server (B owns the status; its real inbox, stamps 
     );
     expect(carolPost.status).toBe(200);
     const theirs = await carolPost.json<{ id: string; uri: string }>();
-    // alice finds carol's status (A fetches it from B), and quotes it.
     const found = await w.a.request(`/api/v2/search?q=${encodeURIComponent(theirs.uri)}&resolve=true&type=statuses`, {
       headers: { authorization: `Bearer ${w.aliceToken}` },
     });
@@ -565,11 +536,10 @@ describe("Kopje as the quoted server (B owns the status; its real inbox, stamps 
       expect((await through(w.b, request.clone())).status).toBe(202);
     }
     if (order === "request alone") {
-      // B took the inlined instrument: it fetched nothing of alice's status.
+      // B took the inlined instrument.
       expect(w.gets.slice(getsBefore)).not.toContain(mine.uri);
       expect(await sql(w.storeB, "SELECT id FROM statuses WHERE uri = ?", mine.uri)).toHaveLength(1);
     }
-    // B's Accept, and the stamp it serves.
     const accepts = (await sql<{ body: string }>(w.storeB, "SELECT body FROM outbound_activities"))
       .map((row) => (JSON.parse(row.body) as { activity: Record<string, unknown> }).activity)
       .filter((activity) => activity.type === "Accept");
@@ -586,10 +556,8 @@ describe("Kopje as the quoted server (B owns the status; its real inbox, stamps 
       interactingObject: mine.uri,
       interactionTarget: theirs.uri,
     });
-    // B delivers its Accept: A ends accepted with B's stamp.
     await w.deliverB();
     expect(await w.quoteAtA(mine.uri)).toEqual({ state: "accepted", approval_uri: stamp });
-    // carol revokes on B: A ends not accepted, and B's stamp is gone.
     const quotingAtB = (await sql<{ id: string }>(w.storeB, "SELECT id FROM statuses WHERE uri = ?", mine.uri))[0]!.id;
     const revoked = await through(
       w.b,

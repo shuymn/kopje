@@ -7,10 +7,6 @@ import { completeSetup, migratedStore } from "./helpers";
 import { seedEmojiRow } from "./local-emoji-helpers";
 import { copyConfig, dumpViaRpc, importViaRpc, setAccess } from "./ops-helpers";
 
-// Announcements in dumps (docs/dump-format.md "Stored bounds"): the three tables round-trip at their caps, an import
-// is held to the CHECKs and triggers of 0056_announcements (refused with their names), and a reaction whose custom
-// emoji was disabled since still imports.
-
 const FUTURE = "2099-01-01T00:00:00.000Z";
 const TABLES = ["announcements", "announcement_reactions", "announcement_dismissals"];
 

@@ -6,14 +6,9 @@ import { getNotification, listNotifications, mentionedStatus, notify } from "../
 import { claimPushes } from "../../src/domain/push";
 import { homeStatus, homeTimeline, listTimeline, tagTimeline } from "../../src/domain/timelines";
 
-// The worlds and flows of the main-runtime witnesses (test/main-runtime/policy.witness.test.ts): every flow that runs
-// a statement the cursor rule changed (the notification rule's statements, home's positioned read and the candidate
-// windows of home, a list and a hashtag timeline; docs/engineering.md "Queries"), each in the worlds of the design:
-// no suspend block, 100 that cover none of the accounts, and blocks that cover the original authors (the walks the
-// rule reaches last), each with every candidate passing ("pass"), the viewer blocking or muting every sender first
-// ("reject"), and the candidates at the caps the flows read ("max"). This module runs on main's code as on the
-// rewrite's (test-node/witness-recording.test.ts records both): it names nothing only one of them has, but for an input
-// main's code passes over (notify's `limited`, main-allowances.ts).
+// The worlds and flows of the main-runtime witnesses (test/main-runtime/policy.witness.test.ts; docs/engineering.md
+// "Queries"). It runs on main's code as on the rewrite's (test-node/witness-recording.test.ts), so it names nothing
+// only one of them has.
 
 export const BLOCKS = ["none", "noncovering", "covering"] as const;
 export const SHAPES = ["pass", "reject", "max"] as const;
@@ -21,13 +16,11 @@ export type World = { blocks: (typeof BLOCKS)[number]; shape: (typeof SHAPES)[nu
 export const WORLDS: World[] = BLOCKS.flatMap((blocks) => SHAPES.map((shape) => ({ blocks, shape })));
 export const worldName = (world: World) => `${world.blocks}/${world.shape}`;
 
-// The instant the worlds are built at and the flows run at. This module imports nothing of the Workers pool, so that
-// the Node suites (test-node/witness-store.ts) build the same worlds on Node's SQLite.
+// Nothing of the Workers pool is imported, so the Node suites (test-node/witness-store.ts) build the same worlds.
 const NOW = Date.parse("2026-10-12T00:00:00.000Z");
 
 const id = (prefix: string, n: number) => `${prefix}${String(n).padStart(18 - prefix.length, "0")}`;
 
-// The accounts: the viewer and another local account, and one remote account in each role, each on its own domain.
 export const VIEWER = id("60", 1);
 const BOB = id("60", 2);
 const SENDER = id("70", 1);
@@ -49,7 +42,6 @@ const REMOTES: [string, string][] = [
   [STRANGER, "stranger.example"],
 ];
 
-// The statuses, by role.
 const S = {
   own: id("80", 1),
   ownFresh: id("80", 2),
@@ -71,9 +63,8 @@ const S = {
   requested: id("80", 18),
 } as const;
 
-// The caps the "max" worlds fill: a v1 page of 80 reads readWindow(80) = 240 candidates; a grouped page walks up to
-// GROUP_WALK (2,000) rows; an accept job's batch reads REQUEST_JOB_WINDOW (500) of the sender's notifications; a fan-out
-// notifies each local follower; a timeline stream reads streamWindow(20) = 40 of each followed account's or name's.
+// The caps the "max" worlds fill: readWindow(80) = 240 candidates, GROUP_WALK rows, REQUEST_JOB_WINDOW, a fan-out to
+// each local follower, and streamWindow(20) = 40 a feed.
 const MAX = { mentions: 300, favourites: 2_100, requested: 520, locals: 50, feed: 60 };
 const TAGS = ["a", "b", "c", "d", "e"];
 
@@ -123,7 +114,6 @@ function local(sql: SqlStorage, account: string, name: string) {
   );
 }
 
-// `n` remote accounts from `base` on `domain`, each with a public status of its own (ids from `statusBase`).
 function remotes(sql: SqlStorage, base: string, n: number, domain: string, statusBase: string, visibility = "public") {
   sql.exec(
     `WITH RECURSIVE i(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM i WHERE k < ?1 - 1)
@@ -146,7 +136,6 @@ function remotes(sql: SqlStorage, base: string, n: number, domain: string, statu
   );
 }
 
-// Builds `world` in an empty migrated Store, and returns the keys its read flows name.
 export function buildWorld(sql: SqlStorage, world: World): Context {
   const db = new Db(sql);
   sql.exec("INSERT INTO instance_settings (name, value) VALUES ('domain', 'kopje.test')");
@@ -229,7 +218,6 @@ export function buildWorld(sql: SqlStorage, world: World): Context {
   }
 
   if (world.shape === "max") {
-    // Mentions of the viewer, each from an account of its own (followed: not filtered).
     remotes(sql, "71", MAX.mentions, "many.example", "81");
     sql.exec(
       `INSERT INTO follows (account_id, target_account_id, state) SELECT ?, id, 'accepted' FROM accounts WHERE id GLOB '71*'`,
@@ -245,7 +233,6 @@ export function buildWorld(sql: SqlStorage, world: World): Context {
     )) {
       notify(db, { recipientId: VIEWER, type: "mention", fromId: row.a, statusId: row.id, now: NOW });
     }
-    // Favourites of the viewer's status, one group.
     remotes(sql, "72", MAX.favourites, "fans.example", "82");
     sql.exec(
       `INSERT INTO follows (account_id, target_account_id, state) SELECT ?, id, 'accepted' FROM accounts WHERE id GLOB '72*'`,
@@ -254,7 +241,6 @@ export function buildWorld(sql: SqlStorage, world: World): Context {
     for (const row of sql.exec<{ id: string }>("SELECT id FROM accounts WHERE id GLOB '72*'")) {
       notify(db, { recipientId: VIEWER, type: "favourite", fromId: row.id, statusId: S.own, now: NOW });
     }
-    // The requester's filtered mentions, past an accept job's batch.
     sql.exec(
       `WITH RECURSIVE i(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM i WHERE k < ?1 - 1)
 			INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -271,11 +257,9 @@ export function buildWorld(sql: SqlStorage, world: World): Context {
     for (const row of sql.exec<{ id: string }>("SELECT id FROM statuses WHERE id GLOB '83*'")) {
       notify(db, { recipientId: VIEWER, type: "mention", fromId: REQUESTER, statusId: row.id, now: NOW });
     }
-    // Local followers of the author, for a fan-out.
     for (let n = 0; n < MAX.locals; n++) {
       local(sql, id("61", n), `l${n}`);
     }
-    // Feeds: each followed account's and each name's statuses past a stream's window.
     for (const [base, author] of [
       ["84", AUTHOR],
       ["85", SENDER],
@@ -301,7 +285,6 @@ export function buildWorld(sql: SqlStorage, world: World): Context {
   }
 
   if (world.shape === "reject") {
-    // Every sender blocked by the viewer after it notified, the author muted with its notifications.
     for (const target of [SENDER, QUOTED, REQUESTER, STRANGER]) {
       sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", VIEWER, target);
     }
@@ -336,7 +319,6 @@ export function buildWorld(sql: SqlStorage, world: World): Context {
   };
 }
 
-// The populations a world holds, each by its own predicate.
 export const POPULATIONS = {
   notifications: `SELECT count(*) AS n FROM notifications WHERE account_id = '${VIEWER}'`,
   filtered: `SELECT count(*) AS n FROM notifications WHERE account_id = '${VIEWER}' AND filtered = 1`,
@@ -352,8 +334,6 @@ const viewer = () => contextOf(VIEWER, NOW);
 type Run = (sql: SqlStorage, transact: <T>(fn: () => T) => T, context: Context) => unknown;
 const page = (limit: number, extra: Record<string, string> = {}) => ({ limit, ...extra });
 
-// Each flow: what it runs, and the rows its writes change (`writes`, a query read before and after the rewrite and
-// main's statement on both sides).
 export const FLOWS: Record<string, { run: Run; writes?: string }> = {
   ...Object.fromEntries(
     (
@@ -373,9 +353,7 @@ export const FLOWS: Record<string, { run: Run; writes?: string }> = {
       },
     ]),
   ),
-  // A mention its writer marks limited (#1582 D5; remote-statuses.ts notifyCreated), from an account the viewer does
-  // not follow, so the policy reaches the limited term: main's code has no such input and passes over it, and the
-  // viewer's policy filters that sender on either side, so the two compare with the term read.
+  // main's code has no limited input and passes over it; the viewer's policy filters that sender on either side.
   "notify mention limited": {
     run: (sql: SqlStorage) =>
       notify(new Db(sql), {
@@ -388,7 +366,6 @@ export const FLOWS: Record<string, { run: Run; writes?: string }> = {
       }),
     writes: "SELECT CAST(id AS TEXT) AS id, type, filtered, group_key FROM notifications ORDER BY id",
   },
-  // A status notified to each local account (the author's local followers in a "max" world).
   "notify status fan-out": {
     run: (sql) => {
       const db = new Db(sql);

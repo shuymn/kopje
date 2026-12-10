@@ -18,12 +18,10 @@ import {
 } from "./inbox-status-helpers";
 
 // Fixtures of the walks of replies collections (domain/reply-walks.ts, federation/replies.ts): Mastodon-shaped threads
-// on the remote web (ActivityPub::NoteSerializer#replies and ActivityPub::RepliesController of v4.7.5), a walk started
-// as the context's refresh starts one, and the job rounds run until none is due.
+// (v4.7.5's ActivityPub::NoteSerializer#replies and RepliesController).
 
-// A Note's replies as Mastodon serves them: the Note embeds the collection and its first page, which lists the
-// author's own replies (self) and, given others, names the next page, the other accounts' replies, which the server
-// serves at that address (an item the server holds as its own is embedded whole there, any other is its URI).
+// A Note's replies as Mastodon serves them: the collection and its first page embedded, listing the author's own
+// replies, then a next page of the others'.
 export function withReplies(web: RemoteWeb, note: Note, self: string[], others?: unknown[]): Note {
   const collection = `${note.id}/replies`;
   const first: Record<string, unknown> = { type: "CollectionPage", partOf: collection, items: self };
@@ -36,20 +34,17 @@ export function withReplies(web: RemoteWeb, note: Note, self: string[], others?:
   return note;
 }
 
-// A Note served at its id.
 export function serveNote(web: RemoteWeb, note: Note): Note {
   web.serve(note.id, { "@context": AS, ...note });
   return note;
 }
 
-// A public reply by `actor` to `parent`, served (with an empty replies collection unless the caller sets one).
 export function reply(web: RemoteWeb, actor: TestActor, parent: string, extra: Record<string, unknown> = {}): Note {
   const note = mastodonNote(actor, { inReplyTo: parent, ...extra });
   withReplies(web, note, []);
   return serveNote(web, note);
 }
 
-// The root `note` of `actor` stored, as a delivered Create stores it (alice follows the actor); returns its id.
 export async function storedRoot(t: Setup, actor: TestActor, note: Note): Promise<string> {
   const known = await accountId(t.store, actor.uri);
   const follows =
@@ -65,9 +60,6 @@ export async function storedRoot(t: Setup, actor: TestActor, note: Note): Promis
 
 let refreshes = 0;
 
-// A context walk of the status, started as startRepliesRefresh starts one: a running row with a refresh id, queued and
-// due at `now`, its debt epoch above its root's debts, and its root node, valid, at the status stage, in place of a
-// create walk its Create recorded.
 export async function startWalk(store: StoreStub, statusId: string, now: number): Promise<string> {
   const uri = (await sql<{ uri: string }>(store, "SELECT uri FROM statuses WHERE id = ?", statusId))[0]!.uri;
   const id = (++refreshes).toString(16).padStart(32, "0");
@@ -133,7 +125,6 @@ export function walkNodes(store: StoreStub, statusId: string): Promise<NodeRow[]
   );
 }
 
-// The replies family's rounds (federation/replies.ts) until none reports a walk due, at most `limit`.
 export async function walkRounds(t: Setup, limit = 100, loader = t.web.loader): Promise<number> {
   const deps = inboxDeps(() => t.store, loader);
   for (let round = 1; round <= limit; round++) {
@@ -144,7 +135,6 @@ export async function walkRounds(t: Setup, limit = 100, loader = t.web.loader): 
   throw new Error(`walks still due after ${limit} rounds`);
 }
 
-// The URIs of the statuses a store holds, of those given.
 export async function storedOf(store: StoreStub, uris: readonly string[]): Promise<string[]> {
   const rows = await sql<{ uri: string }>(
     store,

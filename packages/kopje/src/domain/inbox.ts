@@ -4077,7 +4077,8 @@ export const receiveActivity = writeOperation.atStoreTime("storeNow")<StoreRecei
 
 // What an unavailable actor's activity may still do (R38): its Deletes, a DeleteActor, an Undo and a Reject, which only
 // remove state. A Reject ending our follow of it must apply, since local follows of a suspended account are kept (R38).
-// Mastodon also admits Update (process_collection_service.rb:59-61); Kopje does not.
+// Mastodon also admits Update (process_collection_service.rb:59-61); Kopje does not, as nothing of an unavailable
+// account's profile is refreshed (R38).
 const SUSPENDED_ADMITS: ReadonlySet<InboundActivity["type"]> = new Set([
   "Delete",
   "RelayedDelete",

@@ -11,19 +11,8 @@ import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 import { expectBeside, expectGrowth, PlanWitness, STATISTICS, type Statistics } from "./plan-witness";
 
-// RES-7 witnesses of the request reads group 9 of #1468 pinned (conversations.ts, filters.ts, scheduled-statuses.ts,
-// lists.ts, instance.ts), each run beside main's statement by test/plan-witness.ts (WITNESS: main's audited SQL and the
-// pins its rewrite adds), under the plan audit's singleton statistics and after ANALYZE, taken once every population
-// exists: each flow names main's statements it runs, every one in order, and each pinned statement returns main's rows,
-// writes as many and deletes the same ids, and reads no more than main after ANALYZE. The neighbours (other owners'
-// conversations, filters and their statuses, scheduled statuses, lists, the remote accounts) grow on both sides of the
-// viewer's rows (inserted before and after them), each counted by its own predicate: a statement reads the same rows
-// but for a walk it states. The viewer's own key grows too (its conversations, filters, schedules of the day and of
-// other days, lists past MAX_LISTS, which an import does not enforce; the local accounts), each population counted by
-// its own predicate, and the flow reads at most its stated rows per row they gain together, and at least one when it
-// walks them. The import-shaped rows: a participant named twice and one with a NUL after it, lists and filters of one
-// title, schedules at one time. The day's count reads no more as the other days grow, and reads to DAILY_LIMIT on a day
-// already past it.
+// RES-7: the request reads pinned in conversations.ts, filters.ts, scheduled-statuses.ts, lists.ts and instance.ts,
+// each beside main's statement (test/plan-witness.ts), return main's rows and read no more as the Store grows.
 
 const VIEWER = "600000000000000001";
 const LOW = "500000000000000001";
@@ -40,8 +29,6 @@ const OWN_MANY = 120;
 const id18 = (prefix: string, i: number) => `${prefix}${String(i).padStart(18 - prefix.length, "0")}`;
 const credential = (scope: "read" | "write") => ({ tokenHash: "viewer", scope, now: NOW });
 
-// Every other statement the flows make, literally: PlanWitness's allowed list, so a statement the witness does not
-// measure fails the case.
 const OTHER_STATEMENTS = [
   "SELECT 1 AS found FROM accounts a WHERE a.id = ? AND a.deleted_at IS NULL",
   "SELECT count(*) AS n FROM (SELECT 1 FROM scheduled_statuses ss WHERE ss.account_id = ?1 AND ss.id IS NOT ?2 LIMIT ?3)",
@@ -52,8 +39,6 @@ const OTHER_STATEMENTS = [
   "UPDATE scheduled_statuses SET scheduled_at = ?, attempts = 0, next_attempt_at = NULL WHERE id = ?",
 ];
 
-// main's audited statements, as main's code wrote them, the pins each rewrite adds, and the rows the conversations'
-// DELETE removes, read on both sides as the ids there before it and not after it.
 const WITNESS = new PlanWitness(
   {
     "483bcfadf028a776": {
@@ -86,10 +71,7 @@ const WITNESS = new PlanWitness(
   OTHER_STATEMENTS,
 );
 
-// The instance counts (#1502) beside main's statement, which counts the peer domains over every remote account on
-// every request; the rewrite reads the count the cron kept, once a primary-key lookup (allowed) has found it fresh.
-// While none is fresh, instanceInfo runs main's statement itself, unchanged (test/instance-counts.test.ts).
-// instanceInfo makes no other statement than the allowed ones.
+// The instance counts: the rewrite reads the count the cron kept; while none is fresh, main's statement runs unchanged.
 const COUNTS_ID = "87ac6fd3852e69b1";
 const COUNTS_WITNESS = new PlanWitness(
   {
@@ -124,9 +106,6 @@ function local(sql: SqlStorage, id: string, name: string) {
   );
 }
 
-// `n` rows of each kind an owner holds, ids from `base` (two digits): conversations (every other one with TARGET,
-// one naming it twice), filters each with a status of its own, schedules on DAY and the day after, lists (every
-// other one holding TARGET); and, with a `domain`, `n` remote accounts on it.
 function holdings(sql: SqlStorage, owner: string, base: string, n: number, domain: string | null, distinct = false) {
   const each = (query: string, ...params: SqlStorageValue[]) =>
     sql.exec(`WITH RECURSIVE i(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM i WHERE k < ?1 - 1) ${query}`, n, ...params);
@@ -177,7 +156,6 @@ function holdings(sql: SqlStorage, owner: string, base: string, n: number, domai
   if (domain === null) {
     return;
   }
-  // One domain for all of them, or (distinct) one each.
   each(
     `INSERT INTO accounts (id, uri, username, domain)
 		SELECT ?2 || printf('%016d', k), 'https://' || ?3 || '/u/' || k, 'u' || k, CASE ?4 WHEN 1 THEN ?3 || k ELSE ?3 END FROM i`,
@@ -187,9 +165,6 @@ function holdings(sql: SqlStorage, owner: string, base: string, n: number, domai
   );
 }
 
-// The viewer's own rows, `own` of each kind: conversations (as an owner's, and one naming TARGET with a NUL after
-// it), filters, schedules of the day after and `day` of DAY, the one SCHEDULE moved, lists, and own / 10 local
-// accounts.
 function subject(sql: SqlStorage, own: number, day: number) {
   holdings(sql, VIEWER, "30", own, null);
   sql.exec(
@@ -246,21 +221,14 @@ function base(sql: SqlStorage) {
 
 type Flow = {
   main: readonly string[];
-  // The witness whose baselines `main` names (WITNESS by default).
   witness?: PlanWitness;
-  // The remote accounts each have a domain of their own (else the neighbours' accounts share one each).
   distinct?: boolean;
-  // The cron's refresh of the kept domain count has run, once the world is built.
   refreshed?: boolean;
   run: (sql: SqlStorage, transact: <T>(fn: () => T) => T) => unknown;
-  // The neighbour populations the flow's statements could read, each by its own predicate.
   neighbours: Record<string, string>;
-  // A statement whose reads walk a neighbour population, and the rows it reads per row of it.
   walks?: Record<string, { population: string; perRun: number }>;
-  // The viewer's own key, each population by its own predicate, and the rows the flow reads at most per row they gain
-  // together (0: none, a lookup by key).
+  // The viewer's own key, and the rows the flow reads at most per row it gains (0: a lookup by key).
   own: { count: Record<string, string>; walks: number };
-  // The viewer's schedules of DAY at `own` (own / 12 + 1 by default), and the operation's value.
   day?: (own: number) => number;
   answer?: unknown;
 };
@@ -269,7 +237,6 @@ const others = (table: string) => `SELECT count(*) AS n FROM ${table} WHERE acco
 const mine = (table: string, where = "1") =>
   `SELECT count(*) AS n FROM ${table} WHERE account_id = '${VIEWER}' AND ${where}`;
 
-// The instance's counts: the local accounts and their statuses, the peer domains.
 const INSTANCE_COUNTS: Flow = {
   main: [COUNTS_ID],
   witness: COUNTS_WITNESS,
@@ -286,15 +253,12 @@ const INSTANCE_COUNTS: Flow = {
 };
 
 const FLOWS: Record<string, Flow> = {
-  // A block of TARGET: the viewer's conversations with it go (one naming it twice among them; not the one naming it
-  // with a NUL after it).
   "the conversations a block leaves": {
     main: ["483bcfadf028a776"],
     run: (sql) => leaveConversationsWith(new Db(sql), VIEWER, TARGET),
     neighbours: { conversations: others("conversations") },
     own: { count: { conversations: mine("conversations") }, walks: 3 },
   },
-  // The viewer's filter status by its id.
   "the viewer's filter status": {
     main: ["6e80489968ad0885"],
     run: (sql, transact) => getFilterStatus.run(sql, { id: id18("31", 1), credential: credential("read") }, transact),
@@ -310,7 +274,6 @@ const FLOWS: Record<string, Flow> = {
       walks: 0,
     },
   },
-  // Another owner's filter status by its id: none.
   "another owner's filter status": {
     main: ["6e80489968ad0885"],
     run: (sql, transact) => getFilterStatus.run(sql, { id: id18("21", 1), credential: credential("read") }, transact),
@@ -326,7 +289,6 @@ const FLOWS: Record<string, Flow> = {
       walks: 0,
     },
   },
-  // A schedule of the day after moved to DAY: the day's count reads the viewer's schedules of DAY.
   "a schedule moved to a day": {
     main: ["d634d9244eae5d1e"],
     run: (sql, transact) =>
@@ -340,7 +302,6 @@ const FLOWS: Record<string, Flow> = {
       walks: 1,
     },
   },
-  // The same, the viewer's schedules of DAY held: other days grown, the day's count reads no more.
   "a schedule moved to a day, other days grown": {
     main: ["d634d9244eae5d1e"],
     run: (sql, transact) =>
@@ -350,7 +311,6 @@ const FLOWS: Record<string, Flow> = {
     day: () => 5,
     answer: { status: "ok" },
   },
-  // A schedule moved to a DAY that already holds more than DAILY_LIMIT: refused, the count read to its limit.
   "a schedule moved to a full day": {
     main: ["d634d9244eae5d1e"],
     run: (sql, transact) =>
@@ -369,14 +329,12 @@ const FLOWS: Record<string, Flow> = {
       error: `Validation failed: You have exceeded the limit of ${DAILY_LIMIT} scheduled posts for today`,
     },
   },
-  // The viewer's lists.
   "the viewer's lists": {
     main: ["c062eb1780f68065"],
     run: (sql, transact) => listLists.run(sql, { credential: credential("read") }, transact),
     neighbours: { lists: others("lists") },
     own: { count: { lists: mine("lists") }, walks: 2 },
   },
-  // The viewer's lists that hold TARGET.
   "the viewer's lists holding an account": {
     main: ["8822fc5989936ace"],
     run: (sql, transact) => accountLists.run(sql, { account: TARGET, credential: credential("read") }, transact),
@@ -392,14 +350,10 @@ const FLOWS: Record<string, Flow> = {
       walks: 2,
     },
   },
-  // After the cron kept the peer domain count: no walk of the remote accounts, whether they share a domain or each has
-  // one (the walks stay empty), and main's count over import-shaped domains.
   "the instance's counts after a refresh": { ...INSTANCE_COUNTS, refreshed: true },
   "the instance's counts after a refresh, one domain each": { ...INSTANCE_COUNTS, refreshed: true, distinct: true },
 };
 
-// Remote accounts whose domains an import can hold and Kopje's writers do not make: one domain three times, one with a
-// trailing dot, one with a NUL inside and its prefix, an empty one, and a non-ASCII one.
 function importShapedDomains(sql: SqlStorage) {
   for (const [i, domain] of [
     "dup.example",
@@ -450,7 +404,6 @@ async function sides(statistics: Statistics, flow: Flow, n: number, own: number)
   });
 }
 
-// The flow's own populations, named apart from its neighbours'.
 const owned = (flow: Flow) =>
   Object.fromEntries(Object.entries(flow.own.count).map(([name, count]) => [`own ${name}`, count]));
 
@@ -486,9 +439,7 @@ describe("group 9's pinned reads beside main's (RES-7)", () => {
           expect(run.result).toMatchObject({ status: "ok", value: flow.answer });
         }
       }
-      // The neighbours: the same rows but for a walk of a population.
       expectGrowth(few, many, { populations: Object.keys(flow.neighbours), perSide: flow.walks ?? {} });
-      // The own key: at most `walks` rows per row it gained (its populations added up), at least one when it walks.
       expectGrowth(few, ownMany, {
         populations: Object.keys(owned(flow)),
         total: { atLeast: flow.own.walks === 0 ? 0 : 1, walks: flow.own.walks },

@@ -36,25 +36,16 @@ import { noticeOf, STRINGS } from "../web/strings";
 import { textareaText } from "../web/textarea";
 import { PRIVATE_HEADERS } from "./web-headers";
 
-// The web UI's signed-in part: sign-in through Access and the settings page. Posting and reading happen in
-// Mastodon clients; the public pages are app/public-pages.tsx, and the consent page app/authorize.tsx.
-//
-//   - WEB-2, WEB-3, WEB-5: the header sets of app/web-headers.ts.
-//   - WEB-1, WEB-4: every POST checks Origin (missing, `null` and foreign answer 403) and the session's anti-forgery
-//     token before anything else is read or written; redirects go to validated local paths only.
-//   - AUTH: the session is an access token of the web client in an opaque __Host- cookie (domain/web-session.ts),
-//     validated by the Store in the transaction of each operation.
+// The web UI's signed-in part: sign-in through Access and the settings page (WEB-1 to WEB-5; the session AUTH-8).
 
 export type WebEnv = { Bindings: Env; Variables: { domain: string; site: Site } };
 type WebContext = Context<WebEnv>;
 
 export type WebDeps = ApiDeps & {
-  // Rings the delivery doorbell (app.ts): a saved profile or image records an Update(Person) to deliver.
   doorbell?: (env: Env) => Promise<void>;
 };
 
-// A profile change may have recorded an Update(Person) to deliver: ring once it has committed, as app.ts does after an
-// API write. A lost ring only delays it until the cron.
+// A lost ring only delays it until the cron.
 function ringSoon(c: WebContext, deps: WebDeps): void {
   const ring = deps.doorbell?.(c.env);
   if (ring !== undefined) {
@@ -73,7 +64,6 @@ function privatePage(c: WebContext, status: PageStatus, body: Parameters<WebCont
   return c.html(<>{body}</>, status, PRIVATE_HEADERS);
 }
 
-// The header and footer: the site facts the gate read.
 function chromeOf(c: WebContext): Chrome {
   return c.get("site");
 }
@@ -88,7 +78,6 @@ function message(
   return privatePage(c, status, <MessagePage chrome={chromeOf(c)} title={title} message={text} link={link} />);
 }
 
-// A redirect to a local path (never a URL from the request).
 function redirect(path: string): Response {
   return new Response(null, { status: 303, headers: { location: path, "cache-control": "no-store" } });
 }
@@ -105,13 +94,11 @@ const BACK = { href: "/settings", text: STRINGS.settings.backToSettings };
 // The text a settings form's body may hold (readParams' limit), but the profile form's.
 const FORM_LIMIT = 64 * 1024;
 
-// The credential a web session presents: its digest, then the time (taken after the digest, at the call).
 export async function sessionCredential(session: string, scope: Scope, now: () => number): Promise<UserCredential> {
   const tokenHash = await sha256Hex(session);
   return { tokenHash, scope, now: now() };
 }
 
-// The sign-in that returns to `returnTo`, with /authorize_interaction's target when it returns there.
 export function loginPath(returnTo: string, interaction: string | null = null): string {
   const target = returnTo === INTERACTION_PATH ? interactionTarget(interaction) : null;
   const query = new URLSearchParams({ return: returnTo });
@@ -121,17 +108,14 @@ export function loginPath(returnTo: string, interaction: string | null = null): 
   return `/login?${query.toString()}`;
 }
 
-// Where a completed sign-in goes: its validated return path, or /authorize_interaction with the target the attempt
-// kept, rebuilt here so the return path itself never carries it and returnPath's check stays unchanged.
+// The return path itself never carries /authorize_interaction's target, so returnPath's check stays unchanged.
 function afterSignIn(returnTo: string, interaction: string | null): string {
   const path = returnPath(returnTo);
   const target = path === INTERACTION_PATH ? interactionTarget(interaction) : null;
   return target === null ? path : `${INTERACTION_PATH}?uri=${encodeURIComponent(target)}`;
 }
 
-// The gate of these pages: the site facts in one Store call, as requireSetup reads the domain (503 before setup, and
-// on another host the answer of WEB-6, so the cookies belong to the instance's own host), so their header and footer
-// are those of the public pages.
+// The site facts in one Store call, so the cookies belong to the instance's own host (WEB-6).
 export function siteGate(deps: ApiDeps) {
   return decidesHost(
     createMiddleware<WebEnv>(async (c, next) => {
@@ -154,14 +138,11 @@ export function webRoutes(deps: WebDeps): Hono<WebEnv> {
   const app = new Hono<WebEnv>();
   const setup = siteGate(deps);
 
-  // ---- sign-in (Access at /oauth/authorize) and sign-out
-
   app.get("/login", setup, async (c) => {
     const domain = c.get("domain");
     const target = returnPath(c.req.query("return"));
     const interaction = target === INTERACTION_PATH ? interactionTarget(c.req.query("interaction")) : null;
-    // RES-6: sign-ins are limited per client IP, the key an anonymous caller controls; nothing here can hold a slot
-    // another browser needs.
+    // RES-6: per client IP, the key an anonymous caller controls.
     const ip = c.req.header("cf-connecting-ip") ?? "unknown";
     if (!(await c.env.LOGIN_LIMIT.limit({ key: ip })).success) {
       return message(c, 429, STRINGS.signIn.busyTitle, STRINGS.signIn.busy);
@@ -264,9 +245,6 @@ export function webRoutes(deps: WebDeps): Hono<WebEnv> {
     });
   });
 
-  // ---- settings
-
-  // The signed-in session, or the answer for a request without one: GETs go to sign in and come back.
   const sessionOf = (c: WebContext): string | null => getCookie(c, SESSION_COOKIE, "host") ?? null;
 
   const toLogin = (c: WebContext) => {
@@ -310,7 +288,7 @@ export function webRoutes(deps: WebDeps): Hono<WebEnv> {
     return session === null ? toLogin(c) : renderSettings(c, session);
   });
 
-  // WEB-1, WEB-4: the Origin first (no body is read for a cross-site post), then the session and its token.
+  // WEB-1, WEB-4.
   async function checkForm(c: WebContext, limit = FORM_LIMIT): Promise<{ session: string; params: Params } | Response> {
     if (!sameOrigin(c.req.raw)) {
       return message(c, 403, STRINGS.errors.forbiddenTitle, STRINGS.errors.forbidden, BACK);
@@ -331,7 +309,6 @@ export function webRoutes(deps: WebDeps): Hono<WebEnv> {
     return result.ok ? result.params : null;
   }
 
-  // An authorized operation's outcome: its value, or the sign-in for a session that is gone.
   function settled<O>(c: WebContext, result: Authorized<O>, then: (value: O) => Response | Promise<Response>) {
     return result.status === "ok" ? then(result.value) : toLogin(c);
   }
@@ -352,16 +329,14 @@ export function webRoutes(deps: WebDeps): Hono<WebEnv> {
     );
   }
 
-  // The profile form posts update_credentials' names, read with its limit: a note within MAX_RAW_LENGTH code units
-  // may take nine bytes for each as the form encodes it, past FORM_LIMIT.
+  // A note within MAX_RAW_LENGTH code units may take nine bytes for each as the form encodes it, past FORM_LIMIT.
   app.post("/settings/profile", setup, async (c) => {
     const checked = await checkForm(c, API_BODY_LIMIT);
     if (checked instanceof Response) {
       return checked;
     }
     const { changes, problems } = credentialChanges(withTextareaDescriptions(checked.params));
-    // Only what the profile form and the image cards' description forms edit (an absent name keeps its value); anything
-    // else a forged or stale form sends is ignored.
+    // Anything else a forged or stale form sends is ignored.
     const {
       displayName,
       note,
@@ -436,7 +411,6 @@ export function webRoutes(deps: WebDeps): Hono<WebEnv> {
       if (!(await csrfMatches(session, read.params.get("csrf")))) {
         return message(c, 403, STRINGS.errors.forbiddenTitle, STRINGS.errors.forbidden, BACK);
       }
-      // The API's checks and pipeline (mastodon/accounts.ts), with the page's one file as the image.
       const file = read.params.file("file");
       const files = file === undefined ? "string" : await profileFiles(new Params([], new Map([[kind, file]])));
       if (files === "string" || files.problems[kind].length > 0) {
@@ -479,7 +453,6 @@ export function webRoutes(deps: WebDeps): Hono<WebEnv> {
         ringSoon(c, deps);
         return redirect(`/settings?notice=${kind}`);
       } catch (error) {
-        // The session ended during the upload.
         if (error instanceof HTTPException && error.status === 401) {
           return toLogin(c);
         }

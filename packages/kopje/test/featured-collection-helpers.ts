@@ -22,8 +22,6 @@ export const FEATURE_CONTEXT = [
 
 let sequence = 0;
 
-// A remote owner whose actor names its featuredCollections collection, with only the members `extra` keeps (an
-// undefined member is left out of its document).
 export async function featuredOwner(
   web: RemoteWeb,
   username: string,
@@ -39,8 +37,6 @@ export async function featuredOwner(
   return { ...actor, featuredCollections };
 }
 
-// An actor whose sync reads its featuredCollections collection alone: no featured, featuredTags or network
-// collections, so no other part fetches.
 export const COLLECTIONS_ONLY = {
   featured: undefined,
   featuredTags: undefined,
@@ -51,7 +47,6 @@ export const COLLECTIONS_ONLY = {
 
 export type Item = { id: string; type: "FeaturedItem"; featuredObject: string; featureAuthorization: string };
 
-// A FeaturedItem of `owner`'s naming `member`, its authorization on the member's server.
 export function item(owner: TestActor, member: { uri: string }, n = ++sequence): Item {
   return {
     id: `${owner.uri}/collection_items/${n}`,
@@ -61,7 +56,6 @@ export function item(owner: TestActor, member: { uri: string }, n = ++sequence):
   };
 }
 
-// A FeaturedCollection of `owner`'s holding `items`.
 export function collection(owner: TestActor, items: unknown[], extra: Record<string, unknown> = {}, n = ++sequence) {
   return {
     id: `${owner.uri}/collections/${n}`,
@@ -80,8 +74,8 @@ export function collection(owner: TestActor, items: unknown[], extra: Record<str
   };
 }
 
-// The owner's featuredCollections root and its pages, each page holding one list of `pages` (Mastodon's: a Collection
-// with `first`, then CollectionPages linked by `next`). `more`: the last page links to one more, never served.
+// The owner's featuredCollections root and its pages (Mastodon's: a Collection with `first`, then CollectionPages
+// linked by `next`).
 export function serveCollections(
   web: RemoteWeb,
   owner: { featuredCollections: string },
@@ -105,7 +99,6 @@ export function serveCollections(
   });
 }
 
-// The authorization of `entry` (an item of `collection`), as the member's server serves it while the item is accepted.
 export function serveAuthorization(web: RemoteWeb, entry: Item, collectionId: string) {
   web.serve(entry.featureAuthorization, {
     "@context": FEATURE_CONTEXT,
@@ -116,14 +109,12 @@ export function serveAuthorization(web: RemoteWeb, entry: Item, collectionId: st
   });
 }
 
-// A remote member stored by Kopje (its Follow of dave), on `origin`.
 export async function storedMember(t: Setup, username: string, origin?: string): Promise<TestActor> {
   const member = await mastodonActor(t.web, username, origin === undefined ? {} : { origin });
   await followed(t, member);
   return member;
 }
 
-// The owner stored by Kopje (its Follow of dave), which asks for a sync of its collections; its account id.
 export async function storedOwner(t: Setup, owner: TestActor): Promise<string> {
   await followed(t, owner);
   return (await accountId(t.store, owner.uri))!;
@@ -131,8 +122,6 @@ export async function storedOwner(t: Setup, owner: TestActor): Promise<string> {
 
 let seededBatch = 0;
 
-// `n` remote accounts Kopje stores on `origin`'s host, `<origin>/users/<prefix><i>` (inserted, as an earlier activity
-// of theirs leaves them): members whose documents are never served.
 export async function seededMembers(t: Setup, n: number, prefix = "m", origin = OTHER): Promise<{ uri: string }[]> {
   const base = ++seededBatch * 100_000;
   await sql(
@@ -164,7 +153,6 @@ export function cavageRefused(web: RemoteWeb, prefix: string, sent: string[]): t
   };
 }
 
-// Asks for a sync of `accountId` (as a stored actor document does: requestCollectionSync), due at once.
 export async function requestSync(t: Setup, accountId: string): Promise<void> {
   await sql(
     t.store,
@@ -181,7 +169,6 @@ export function syncsFor(t: Setup, uri: string) {
 
 type Loader = Parameters<typeof inboxDeps>[1];
 
-// Job rounds' syncs until none waits.
 export async function syncAll(t: Setup, loader: Loader = t.web.loader, now = NOW): Promise<void> {
   const deps = { ...inboxDeps(() => t.store, loader), now: () => now };
   for (let round = 0; round < 8 && (await syncCollections(t.env, deps)); round++) {
@@ -190,7 +177,6 @@ export async function syncAll(t: Setup, loader: Loader = t.web.loader, now = NOW
   expect(await sql(t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
 }
 
-// One job round's checks at `now`; whether another is due.
 export async function checkRound(
   t: Setup,
   now: number | (() => number) = NOW,
@@ -200,13 +186,10 @@ export async function checkRound(
   return (await checkCollectionItems(t.env, { ...inboxDeps(() => t.store, loader), now: clock })).pending;
 }
 
-// The earliest queued check's due time, or null when none is queued.
 export async function nextDue(t: Setup): Promise<number | null> {
   return (await sql<{ due: number | null }>(t.store, "SELECT min(check_due_at) AS due FROM collection_items"))[0]!.due;
 }
 
-// Check rounds from `start` until no check is queued, the clock moved to the next due check whenever none is due:
-// the rounds run, and the clock at the end. `before`: run before each round, at its time.
 export async function checkUntilQuiet(
   t: Setup,
   start = NOW,
@@ -263,8 +246,6 @@ export const ACCEPTED = 1;
 export const REJECTED = 2;
 export const REVOKED = 3;
 
-// ---- Local accounts in remote collections (#1589's D24, PR 6).
-
 export const FEATURE_REQUEST_CONTEXT = [AS, { FeatureRequest: "https://w3id.org/fep/7aa9#FeatureRequest" }];
 const COLLECTION_CONTEXT = [
   AS,
@@ -276,13 +257,11 @@ const COLLECTION_CONTEXT = [
 
 let requests = 0;
 
-// The owner's collection `listed` served at its id, and the owner's featuredCollections listing it alone.
 export function serveListing(web: RemoteWeb, owner: { featuredCollections: string }, listed: { id: string }): void {
   web.serve(listed.id, { "@context": COLLECTION_CONTEXT, ...listed });
   serveCollections(web, owner, [[listed]]);
 }
 
-// The owner's FeatureRequest for `member` with `instrument`, as feature_request_serializer.rb writes it: no actor.
 export function featureRequest(owner: TestActor, member: string, instrument: string, id?: string) {
   return {
     "@context": FEATURE_REQUEST_CONTEXT,
@@ -293,7 +272,6 @@ export function featureRequest(owner: TestActor, member: string, instrument: str
   };
 }
 
-// An item of the owner's naming the local member `member` with the authorization `authorization`.
 export function localItem(owner: TestActor, member: string, authorization: string, n = ++sequence): Item {
   return {
     id: `${owner.uri}/collection_items/${n}`,
@@ -317,7 +295,6 @@ export type LocalRow = {
   updated_at: string;
 };
 
-// The rows of the local account `account` in remote collections.
 export function localRows(t: Setup, account: string): Promise<LocalRow[]> {
   return sql<LocalRow>(
     t.store,
@@ -334,13 +311,11 @@ export type Outbound = {
   activity: Record<string, unknown>;
   retracts: number;
   superseded: number;
-  // Sent byte for byte to every target (deliveries.ts DeliveryEnvelope.immutable).
   immutable: boolean;
   deliveries: Delivery[];
 };
 export type Delivery = { inbox: string; state: string; error: string | null };
 
-// Each activity the account recorded, with its deliveries once expanded, in record order.
 export async function outbound(t: Setup, account: string): Promise<Outbound[]> {
   await settleDeliveries(t.store);
   const rows = await sql<{ id: string; body: string; retracts: number; superseded: number }>(

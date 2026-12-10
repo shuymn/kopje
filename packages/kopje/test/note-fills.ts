@@ -1,8 +1,7 @@
 import { MAX_NOTE } from "../src/domain/accounts";
 import { MAX_RAW_LENGTH, MAX_URL_LENGTH } from "../src/domain/status-text";
 
-// Local notes at the writer's bounds (E5 of #1606): MAX_RAW_LENGTH UTF-16 code units that noteLength counts as
-// MAX_NOTE.
+// Local notes at the writer's bounds: MAX_RAW_LENGTH UTF-16 code units that noteLength counts as MAX_NOTE.
 
 // A link noteLength counts as 23 characters, of MAX_URL_LENGTH code units: https://example.com/ and '&', which the
 // stored HTML escapes to `&amp;` (a "'" would end the link where no letter follows it, as linkify-it reads it).

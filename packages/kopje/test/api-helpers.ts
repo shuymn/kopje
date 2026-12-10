@@ -16,7 +16,6 @@ import { NOW } from "./app-helpers";
 import { LEGACY_EMPTY_KEK } from "./federation-helpers";
 import { BUILD, migratedStore, runStoreJobs } from "./helpers";
 
-// Test-only seeding: tests insert accounts through this operation, run directly inside the Store.
 type SeedAccount = {
   username: string;
   domain?: string;
@@ -76,8 +75,6 @@ export async function sql<T extends Record<string, SqlStorageValue>>(
   return runInDurableObject(store, (_instance, state) => state.storage.sql.exec<T>(query, ...params).toArray());
 }
 
-// Stored actor_type values against Account#bot?, which holds for Application or Service exactly (isBotActorType,
-// src/domain/audience.ts): each as an SQL expression, a label, and whether it is a bot.
 export const STORED_ACTOR_TYPES: readonly (readonly [value: string, label: string, bot: boolean])[] = [
   ["'Application'", "Application", true],
   ["'Service'", "Service", true],
@@ -88,9 +85,6 @@ export const STORED_ACTOR_TYPES: readonly (readonly [value: string, label: strin
   ["CAST('Service' AS BLOB)", "Service as a BLOB", false],
 ];
 
-// `count` new remote accounts of `domain` (ids from `base`), each with an accepted follow of `accountId`
-// (`followers`) or followed by it (`following`), in one statement; then the account's counts are recomputed from its
-// edges (recountFollows).
 export async function seedFollows(
   store: StoreStub,
   accountId: string,
@@ -117,7 +111,6 @@ export async function seedFollows(
   await recountFollows(store, accountId);
 }
 
-// The account's counts as the follow writers keep them, recomputed from its accepted edges.
 export async function recountFollows(store: StoreStub, accountId: string): Promise<void> {
   await sql(
     store,
@@ -141,7 +134,6 @@ export type AccessTeam = {
   assertion: (claims?: Record<string, unknown>, key?: CryptoKey | JsonWebKey) => Promise<string>;
   otherKey: JsonWebKey;
   fetch: ReturnType<typeof vi.fn<typeof fetch>>;
-  // Publishes a new signing key next to the current one, as Access does before a rotation; returns its private key.
   rotate: () => Promise<JsonWebKey>;
 };
 
@@ -159,7 +151,6 @@ async function rsaPair(): Promise<RsaKey> {
   };
 }
 
-// `pair` as a team publishes it under `kid`.
 function labelled(pair: RsaKey, kid: string): RsaKey {
   return {
     privateJwk: { ...pair.privateJwk, alg: "RS256", kid } as JsonWebKey,
@@ -169,8 +160,6 @@ function labelled(pair: RsaKey, kid: string): RsaKey {
 
 const rsaKey = async (kid: string): Promise<RsaKey> => labelled(await rsaPair(), kid);
 
-// `make`'s promise, made by the first call and shared by every later one; a rejected one is dropped, so the next call
-// makes it again.
 export function kept<T>(make: () => Promise<T>): () => Promise<T> {
   let made: Promise<T> | undefined;
   return () => {
@@ -182,8 +171,8 @@ export function kept<T>(make: () => Promise<T>): () => Promise<T> {
   };
 }
 
-// The signing key and the other key of every team, generated once per isolate (vitest.config.ts) and relabelled with
-// each team's kid: a run builds thousands of harnesses, and a 2048-bit pair takes tens of milliseconds in workerd.
+// One key pair per isolate, relabelled per team: a 2048-bit pair takes tens of milliseconds in workerd, and a run
+// builds thousands of harnesses.
 const sharedPairs = kept(() => Promise.all([rsaPair(), rsaPair()]));
 
 export async function accessTeam(): Promise<AccessTeam> {
@@ -192,7 +181,6 @@ export async function accessTeam(): Promise<AccessTeam> {
   const kid = crypto.randomUUID();
   const [signing, another] = await sharedPairs();
   const key = labelled(signing, kid);
-  // Same kid, different key: a token it signs must not verify.
   const other = labelled(another, kid);
   const published = [key.publicJwk];
   const fetchJwks = vi.fn<typeof fetch>((input) => {
@@ -232,9 +220,6 @@ export async function accessTeam(): Promise<AccessTeam> {
 
 export type ApiHarness = Awaited<ReturnType<typeof apiHarness>>;
 
-// The real app over a fresh migrated Store, with Access configured, an injected JWKS fetch and clock, and
-// deterministic-looking but unique OAuth values.
-// deps replaces the image codec, or wraps the Store stub the app calls (tests still reach the real Store as `store`).
 export async function apiHarness(
   overrides: Record<string, unknown> = {},
   deps: Pick<AppDeps, "images" | "federation" | "mediaProcessor" | "wait"> & {
@@ -251,7 +236,6 @@ export async function apiHarness(
   const randomToken = () => `token-${++counter}-${crypto.randomUUID()}`;
   const now = vi.fn(() => NOW);
   const testEnv = { ...env, ...overrides };
-  // Doorbells are recorded, never sent: the test pool's Queue would run the real consumer.
   const doorbell = vi.fn(() => Promise.resolve());
   const jobs = vi.fn(() => Promise.resolve());
   const app = createApp({
@@ -260,9 +244,6 @@ export async function apiHarness(
     store: () => (wrapStore === undefined ? store : wrapStore(store)),
     fetch: team.fetch,
     randomToken,
-    // The accounts seedAccount makes hold no usable key: an author's signature (a public status's Delete) is made
-    // with the fixture key instead, which their actor documents do not publish. A test of the proof itself uses
-    // inbox-status-helpers' setup, whose accounts hold the fixture key.
     signAsAuthor: (_env: Env, sign: AuthorSignature) =>
       signAsAuthor(LEGACY_EMPTY_KEK.kek, {
         ...sign,
@@ -272,9 +253,6 @@ export async function apiHarness(
     doorbell,
     jobs,
   });
-  // Work a response leaves running (waitUntil, such as the media sweep) settles before the request returns. A test
-  // that must see the response itself, before that work (the media upload route's deadlines), or count the work a
-  // request registers, listens with `watch`.
   const watchers = new Set<Watcher>();
   const send = async (request: Request): Promise<Response> => {
     const ctx = createExecutionContext();
@@ -296,13 +274,11 @@ export async function apiHarness(
     watchers.add(watcher);
     return () => watchers.delete(watcher);
   };
-  // A request to the instance domain; send takes one to any URL.
   const request = (path: string, init?: RequestInit): Promise<Response> =>
     send(new Request(`https://kopje.test${path}`, init));
   return { store, team, request, send, watch, now, env: testEnv, doorbell, jobs };
 }
 
-// What a test hears of a request in flight: each waitUntil it registers, and its response before that work settles.
 export type Watcher = { registered?: () => void; answered?: (response: Response) => void };
 
 export function bearer(token: string, init: RequestInit = {}): RequestInit {
@@ -318,7 +294,6 @@ export function json(body: unknown, init: RequestInit = {}): RequestInit {
   };
 }
 
-// A urlencoded body: pairs keep a repeated name.
 export function form(body: Record<string, string> | [string, string][], init: RequestInit = {}): RequestInit {
   return {
     method: "POST",
@@ -330,7 +305,6 @@ export function form(body: Record<string, string> | [string, string][], init: Re
 
 export type App = { client_id: string; client_secret: string; redirect_uri: string };
 
-// The harness with the local account alice (alice@example.com, the default Access identity), and its id.
 export async function withAlice() {
   const h = await apiHarness();
   const aliceId = await seedAccount(h.store, { username: "alice", email: "alice@example.com", displayName: "Alice" });
@@ -356,9 +330,7 @@ export type AuthorizeOptions = {
   codeChallenge?: string;
   email?: string;
   state?: string;
-  // The Access assertion sent instead of a valid one for `email`; null sends none.
   assertion?: string | null;
-  // The host the request goes to (and the decision's Origin names) instead of the instance domain.
   host?: string;
 };
 
@@ -392,7 +364,6 @@ export async function consentPage(h: ApiHarness, app: App, options: AuthorizeOpt
   );
 }
 
-// Posts the consent decision the way the consent page's form does.
 export async function decide(
   h: ApiHarness,
   app: App,
@@ -436,7 +407,6 @@ export function exchange(h: ApiHarness, app: App, code: string, extra: Record<st
   );
 }
 
-// A full login: register an app, consent, and exchange the code.
 export async function login(
   h: ApiHarness,
   options: AuthorizeOptions & { app?: App } = {},
@@ -451,14 +421,11 @@ export async function login(
   return { app, token: access_token };
 }
 
-// A token of the local account with `email`, from an app registered with `scope`.
 export async function userToken(h: ApiHarness, email: string, scope: string): Promise<string> {
   const app = await registerApp(h, { scopes: scope });
   return (await login(h, { app, scope, email })).token;
 }
 
-// Runs the Store's jobs (the moderation jobs among them, as the Queue and the cron do) until none is left; how many
-// calls it took.
 export async function settle(store: StoreStub): Promise<number> {
   for (let call = 1; call <= 200; call++) {
     if (!(await runStoreJobs(store, BUILD, { now: NOW })).pending) {
@@ -468,8 +435,6 @@ export async function settle(store: StoreStub): Promise<number> {
   throw new Error("the jobs did not settle");
 }
 
-// settle, then every target the jobs staged (a status's Delete, a boost's Undo) written as deliveries rows at `now`,
-// as a delivery round's claims expand them (expandPending), without claiming any.
 export async function settleDeliveries(store: StoreStub, now = NOW): Promise<void> {
   await settle(store);
   await runInDurableObject(store, (_instance, state) => {

@@ -43,19 +43,14 @@ import type { RemoteWeb } from "./inbox-helpers";
 import { OTHER, setup, type Setup } from "./inbox-status-helpers";
 import { measuredRead } from "./read-helpers";
 
-// The checks of remote members' feature authorizations (#1589's D22: domain/collection-checks.ts,
-// federation/collection-checks.ts): each item of a remote collection checked once per revision, in job rounds apart
-// from the syncs, each claim fenced by its token, at most five attempts a revision and OWNER_CHECKS_PER_DAY claims an
-// owner a UTC day.
+// At most five attempts a revision and OWNER_CHECKS_PER_DAY claims an owner a UTC day.
 
 type Loader = Parameters<typeof inboxDeps>[1];
 
 const byUri = (rows: ItemRow[]) => new Map(rows.map((row) => [row.uri, row]));
 
-// The web's loader with `fetch` in place of its own.
 const withFetch = (web: RemoteWeb, fetch: typeof globalThis.fetch): Loader => ({ ...web.loader, fetch });
 
-// The web's fetch, answering 503 to the first fetch of each of `urls`.
 function failingOnce(web: RemoteWeb, urls: Set<string>): typeof fetch {
   const failed = new Set<string>();
   return async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -163,12 +158,10 @@ describe("the check of an item", () => {
     const moved = item(owner, restored!);
     const listed = collection(owner, [named, moved]);
     serveCollections(t.web, owner, [[listed]]);
-    // The member's server serves an authorization of the collection for another of its accounts.
     serveAuthorization(t.web, { ...named, featuredObject: neighbour!.uri }, listed.id);
     await storedOwner(t, owner);
     await syncAll(t);
-    // A restored row whose candidate is on another server than its member (no writer stores one), that server serving
-    // an authorization naming the member.
+    // A restored row whose candidate is on another server than its member: no writer stores one.
     const elsewhere = "https://elsewhere.example/feature_authorizations/1";
     await sql(t.store, "UPDATE collection_items SET candidate_approval_uri = ? WHERE uri = ?", elsewhere, moved.id);
     serveAuthorization(t.web, { ...moved, featureAuthorization: elsewhere }, listed.id);
@@ -198,7 +191,7 @@ describe("the check of an item", () => {
     serveCollections(t.web, owner, [[listed]]);
     await storedOwner(t, owner);
     await syncAll(t);
-    // A row the schema admits and a restore may hold: revoked, its candidate kept, queued now.
+    // The schema admits it and a restore may hold it.
     await sql(t.store, "UPDATE collection_items SET state = ? WHERE uri = ?", REVOKED, entry.id);
     expect(await items(t)).toMatchObject([{ state: REVOKED, check_due_at: NOW }]);
     await checkRound(t);
@@ -206,12 +199,8 @@ describe("the check of an item", () => {
     expect(await items(t)).toMatchObject([{ state: REVOKED, approval_uri: null }]);
   });
 
-  // The member's Delete reached Kopje before the owner listed its authorization (the two servers' deliveries are
-  // independent), so it revoked no row and is kept as the member's retraction (ID-7); the check of the listed item
-  // then revokes it, though the member's server still serves the authorization from its cache. Fails if the check's
-  // completion does not read the retraction (the item accepted).
-  // Once the retraction expired (ID-7's 30 days) the check decides alone. Fails if the completion reads an expired
-  // retraction (the second item revoked).
+  // ID-7: the member's Delete, kept as its retraction, revokes the item though its server still serves the
+  // authorization from its cache; once the retraction expired (30 days) the check decides alone.
   it("revokes an item whose authorization its member deleted before the owner listed it, though still served", async () => {
     for (const expired of [false, true]) {
       const t = await setup();
@@ -241,11 +230,8 @@ describe("the check of an item", () => {
     }
   });
 
-  // The member's Delete of R revokes the item (verified with R, or with R its unchecked candidate), and is kept as the
-  // member's retraction (ID-7). The owner then changes the item's authorization to S and back to R, each change a
-  // revision checked anew, within the 30 seconds the member's server serves the withdrawn R from its cache (Mastodon
-  // 4.7.5's FeatureAuthorizationsController#show, public), so the check's fetch finds R. Fails if a revoking Delete is
-  // not kept as the member's retraction (R accepted again).
+  // ID-7. Mastodon 4.7.5's FeatureAuthorizationsController#show is cached for 30 seconds, so the check's fetch finds
+  // the withdrawn R.
   it("keeps revoked an item whose owner lists its deleted authorization again, though still served", async () => {
     for (const verified of [true, false]) {
       const t = await setup();
@@ -301,7 +287,6 @@ describe("the check of an item", () => {
     expect(await checkRound(t)).toBe(false);
     expect(await items(t)).toMatchObject([{ state: ACCEPTED, approval_uri: first.featureAuthorization }]);
 
-    // A second collection naming the same authorization, which the member's server now serves for it.
     const second = { ...item(owner, member!), featureAuthorization: first.featureAuthorization };
     const secondListed = collection(owner, [second]);
     serveCollections(t.web, owner, [[firstListed, secondListed]]);
@@ -345,7 +330,7 @@ describe("the check rounds", () => {
       const { rounds } = await checkUntilQuiet(t, NOW, loader, async (now) => {
         perRound.push({ sends: sent.length - before, bytes: bytesOf(sent.slice(before)) });
         before = sent.length;
-        // An owner's change before every round: a sync reads it (no sync phase holds the checks).
+        // No sync phase holds the checks.
         renamed++;
         const pages = [listed.slice(0, 5), listed.slice(5)].map((page) =>
           page.map((entry) => ({ ...entry, name: `${entry.name} (${renamed})` })),
@@ -374,7 +359,6 @@ describe("the check rounds", () => {
     await storedOwner(t, owner);
     await syncAll(t);
 
-    // A Worker that claimed and died: its leases run out.
     const abandoned = await t.store.claimItemChecks(BUILD, { now: NOW });
     expect(abandoned.checks).toHaveLength(ITEM_CHECKS_PER_ROUND);
     const third = new Set(entries.filter((_, n) => n % 3 === 0).map((entry) => entry.featureAuthorization));
@@ -384,7 +368,6 @@ describe("the check rounds", () => {
     for (const row of rows) {
       expect(row).toMatchObject({ state: ACCEPTED, check_due_at: null, check_token: null });
     }
-    // One attempt each, one more for a transient failure and one for the abandoned claim.
     const abandonedClaims = new Set(abandoned.checks.map((check) => check.authorization));
     for (const entry of entries) {
       const extra = [third, abandonedClaims].filter((set) => set.has(entry.featureAuthorization)).length;
@@ -402,7 +385,6 @@ describe("the check rounds", () => {
     await syncAll(t);
 
     const a = (await t.store.claimItemChecks(BUILD, { now: NOW })).checks[0]!;
-    // A's lease runs out; B claims the item again.
     const later = NOW + CHECK_LEASE_MS;
     const b = (await t.store.claimItemChecks(BUILD, { now: later })).checks[0]!;
     expect(b.item).toBe(a.item);
@@ -430,7 +412,6 @@ describe("the check rounds", () => {
     await syncAll(t);
 
     expect(await checkRound(t, NOW)).toBe(true);
-    // The four are due again after the backoff, the fifth since the first round.
     expect(await checkRound(t, NOW + CHECK_BACKOFF_MS)).toBe(true);
     expect(byUri(await items(t)).get(gone.id)).toMatchObject({ state: REJECTED });
     await checkUntilQuiet(t, NOW + CHECK_BACKOFF_MS);
@@ -497,8 +478,7 @@ describe("the check rounds", () => {
     serveCollections(t.web, owner, [[collection(owner, [entry])]]);
     const ownerId = await storedOwner(t, owner);
     await syncAll(t);
-    // The latest day collection_check_quotas_day admits (as an import may restore it): a day after it would defer past
-    // what collection_items.check_due_at holds, and is refused as stored.
+    // The latest day collection_check_quotas_day admits (as an import may restore it).
     const last = Math.floor(Number.MAX_SAFE_INTEGER / DAY_MS) - 1;
     expect((last + 2) * DAY_MS).toBeGreaterThan(Number.MAX_SAFE_INTEGER);
     await sql(
@@ -582,7 +562,6 @@ describe("amplification", () => {
         const round = sent.slice(before);
         claimed.readding += round.some((url) => url === readded.featureAuthorization) ? 1 : 0;
         claimed.changing += round.some((url) => url === version(k).featureAuthorization) ? 1 : 0;
-        // The item removed and listed again; the other's authorization changed.
         serveCollections(t.web, readding, [[{ ...readdedListed, orderedItems: [] }]]);
         relist(k + 1);
         await requestSync(t, readdingId);
@@ -595,9 +574,8 @@ describe("amplification", () => {
       expect(claimed).toEqual({ readding: OWNER_CHECKS_PER_DAY, changing: OWNER_CHECKS_PER_DAY });
       expect(await quota(t, readdingId)).toEqual({ day: dayOf(NOW), used: OWNER_CHECKS_PER_DAY });
       expect(await quota(t, changingId)).toEqual({ day: dayOf(NOW), used: OWNER_CHECKS_PER_DAY });
-      // At most two sends a claim: the draft-cavage signature, refused, and its RFC 9421 retry.
+      // The draft-cavage signature, refused, and its RFC 9421 retry.
       expect(sent.length).toBeLessThanOrEqual(2 * 2 * OWNER_CHECKS_PER_DAY);
-      // The last listings' items are deferred as the claim reads them, with no send: the next claims are the next day's.
       const quiet = sent.length;
       expect(await checkRound(t, NOW, loader)).toBe(false);
       expect(sent.length).toBe(quiet);
@@ -687,8 +665,6 @@ describe("an attacker's listing first", () => {
 });
 
 describe("a claim's reads", () => {
-  // A claim over `collections` full collections of known members, every item due; with `spent`, the owner's quota is
-  // spent and the claim defers what it reads. The rows the claim read.
   async function claimRows(collections: number, spent: boolean): Promise<number> {
     const t = await setup();
     const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
@@ -717,7 +693,7 @@ describe("a claim's reads", () => {
     }
     const { output, rows } = await measuredRead(t, claimItemChecks, { now: NOW });
     expect(output.checks).toHaveLength(spent ? 0 : ITEM_CHECKS_PER_ROUND);
-    // A spent owner's candidates are all deferred: ITEM_CHECK_CANDIDATES of them, whatever the queue.
+    // ITEM_CHECK_CANDIDATES, whatever the queue.
     const deferred = await sql(t.store, "SELECT 1 FROM collection_items WHERE check_due_at > ?", NOW + CHECK_LEASE_MS);
     expect(deferred).toHaveLength(spent ? ITEM_CHECK_CANDIDATES : 0);
     return rows;

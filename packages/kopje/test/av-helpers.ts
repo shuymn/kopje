@@ -1,7 +1,4 @@
-// Helpers for the output verifier's suites (src/platform/av-bytes.ts): the committed outputs of the shipped image
-// (test/fixtures/av/, through the AV_FIXTURES binding), and the hand-built changes of the mutation tests (an MP4 box
-// tree edited and written back with its chunk offsets moved, an SPS written from its fields, MP3 tails and synthetic
-// MP3 streams with the muxer's Xing fields).
+// Helpers for the output verifier's suites (src/platform/av-bytes.ts).
 import { env } from "cloudflare:workers";
 
 import { avVerifier, type AvType, type AvVerdict, type AvVerifyOptions } from "../src/platform/av-bytes";
@@ -22,8 +19,7 @@ export async function avFixture(name: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-// A committed output, fresh bytes each call, with its duration as the verifier reads it, in whole milliseconds (what a
-// container declares in Kopje-Duration-Ms).
+// The duration in whole milliseconds, as a container declares it in Kopje-Duration-Ms.
 export async function timedFixture(
   name: string,
   type: AvType = "video/mp4",
@@ -36,7 +32,6 @@ export async function timedFixture(
   return { bytes, durationMs: Math.round(verdict.facts.duration * 1000) };
 }
 
-// A stream of `bytes` in pieces of `size`.
 export function chunked(bytes: Uint8Array, size: number): ReadableStream<Uint8Array> {
   let at = 0;
   return new ReadableStream<Uint8Array>(
@@ -56,7 +51,6 @@ export function chunked(bytes: Uint8Array, size: number): ReadableStream<Uint8Ar
 
 export type Verified = AvVerdict & { peakHeld: number; passed: number };
 
-// Runs the verifier over a stream, counting the bytes it passed through.
 export async function verifyStream(
   type: AvType,
   stream: ReadableStream<Uint8Array>,
@@ -147,7 +141,6 @@ export function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-// The top-level boxes of a file: [type, offset, size].
 export function topBoxes(b: Uint8Array): [string, number, number][] {
   const out: [string, number, number][] = [];
   for (let i = 0; i < b.length;) {
@@ -158,7 +151,6 @@ export function topBoxes(b: Uint8Array): [string, number, number][] {
   return out;
 }
 
-// Finds a box under moov by a path such as "trak/mdia/mdhd" ("trak#1" for the second trak).
 export function find(moov: BoxNode, path: string): BoxNode {
   let node = moov;
   for (const part of path.split("/")) {
@@ -172,8 +164,7 @@ export function find(moov: BoxNode, path: string): BoxNode {
   return node;
 }
 
-// Edits the moov of an MP4 and writes the file back, every chunk offset moved by the moov's change in size (unless
-// `shift` is false: the edit set the offsets itself).
+// Every chunk offset is moved by the moov's change in size, unless `shift` is false.
 export function editMoov(file: Uint8Array, edit: (moov: BoxNode) => void, shift = true): Uint8Array {
   const top = topBoxes(file);
   const [, moovAt, moovSize] = top.find(([t]) => t === "moov") ?? ["", 0, 0];
@@ -195,7 +186,6 @@ export function editMoov(file: Uint8Array, edit: (moov: BoxNode) => void, shift 
   return concat(file.slice(0, moovAt), writeNode(moov), file.slice(moovAt + moovSize));
 }
 
-// A copy of `file` with `bytes` written at `at`.
 export function patch(file: Uint8Array, at: number, bytes: number[]): Uint8Array {
   const out = file.slice();
   out.set(bytes, at);
@@ -210,7 +200,6 @@ export function u16(value: number): number[] {
   return [(value >>> 8) & 0xff, value & 0xff];
 }
 
-// Sets a box's body bytes at `at` (relative to the body, after any container head).
 export function setBody(node: BoxNode, at: number, bytes: number[]): void {
   if (node.body === undefined) {
     throw new Error(`${node.type} is a container`);
@@ -222,7 +211,7 @@ export function box(type: string, body: number[] | Uint8Array): BoxNode {
   return { type, head: new Uint8Array(), body: Uint8Array.from(body) };
 }
 
-// ---- SPS writer (H.264 7.3.2.1.1, the fields parseSps reads)
+// ---- SPS writer (H.264 7.3.2.1.1)
 
 class BitWriter {
   private readonly bits: number[] = [];
@@ -260,8 +249,7 @@ export type SpsFields = {
   hrd?: boolean;
 };
 
-// An SPS NAL unit (header 0x67) with the fields given and x264's others; no emulation prevention is needed for the
-// values the tests use.
+// x264's other fields; the tests' values need no emulation prevention.
 export function sps(f: SpsFields): Uint8Array {
   const w = new BitWriter()
     .u(8, f.profile ?? 100)
@@ -310,14 +298,13 @@ export function sps(f: SpsFields): Uint8Array {
   return concat(Uint8Array.of(0x67), w.bytes());
 }
 
-// Replaces the video track's SPS (in its avcC), with the avc1's and tkhd's dimensions set to `width` x `height`.
 export function withSps(file: Uint8Array, nal: Uint8Array, width: number, height: number): Uint8Array {
   return editMoov(file, (moov) => {
     const avc1 = find(moov, "trak/mdia/minf/stbl/stsd/avc1");
     const avcC = find(avc1, "avcC");
     const old = avcC.body as Uint8Array;
     const oldLength = view(old).getUint16(6);
-    // avcC: version, then the SPS's profile, constraints and level, the lengths' size and the SPS count.
+    // avcC: version, the SPS's profile, constraints and level, the lengths' size and the SPS count.
     avcC.body = concat(
       Uint8Array.of(1, nal[1] ?? 0, nal[2] ?? 0, nal[3] ?? 0, 0xff, 0xe1, ...u16(nal.length)),
       nal,
@@ -331,12 +318,8 @@ export function withSps(file: Uint8Array, nal: Uint8Array, width: number, height
 
 // ---- Synthetic MP4
 
-// A video-only MP4 from a silent fixture's moov: `samples` samples of `size` bytes, each one non-IDR slice NAL
-// filling it, `delta` ticks apart at the track's timescale, in one chunk; `fixed` writes one stsz size for all, and
-// `delayMs` a leading empty edit of that many movie ticks (the track starting late). With `audio`, from a fixture with
-// an AAC track (r1-av.mp4): that track's samples of `size` zero bytes, `delta` ticks apart, in one chunk after the
-// video's, its media edit after the fixture's priming. Its mdat is generated as it is read, so a large one is never
-// held. Returns the stream factory and the length.
+// Its mdat is generated as it is read, so a large one is never held. `delayMs` is a leading empty edit; `audio` takes
+// the AAC track of r1-av.mp4.
 export function syntheticMp4(
   template: Uint8Array,
   shape: {
@@ -452,8 +435,6 @@ export function syntheticMp4(
   return { length, stream, head };
 }
 
-// Rewrites an AAC trak for syntheticMp4: its samples in one chunk at `offset`, its edit, tkhd, roll group and esds
-// average bitrate following them. Returns its tkhd duration.
 function syntheticAudio(trak: BoxNode, a: { samples: number; size: number; delta: number }, offset: number): number {
   const mdhd = find(trak, "mdia/mdhd");
   const timescale = view(mdhd.body as Uint8Array).getUint32(12);
@@ -511,8 +492,7 @@ export function crc16(bytes: Uint8Array, crc = 0): number {
   return c;
 }
 
-// The length of the Layer III frame whose 4-byte header is h, from its version, bitrate, rate and padding: computed
-// here, apart from the verifier's parser.
+// Computed apart from the verifier's parser.
 export function mp3FrameLength(h: number): number {
   const mpeg1 = ((h >>> 19) & 3) === 3;
   const br =
@@ -524,7 +504,6 @@ export function mp3FrameLength(h: number): number {
   return Math.floor(((mpeg1 ? 144000 : 72000) * br) / sr) + ((h >>> 9) & 1);
 }
 
-// The Xing frame's layout in a fixture: its length, the Xing tag's offset and the LAME fields' offset.
 export function xingLayout(file: Uint8Array): { frame: number; xing: number; lame: number } {
   const h = view(file).getUint32(0);
   const mpeg1 = ((h >>> 19) & 3) === 3;
@@ -534,7 +513,6 @@ export function xingLayout(file: Uint8Array): { frame: number; xing: number; lam
   return { frame, xing, lame: xing + 120 };
 }
 
-// Rewrites the Xing frame's byte count, music length, music CRC and tag CRC for `file` as given.
 export function refreshXing(file: Uint8Array, musicCrc?: number): Uint8Array {
   const out = file.slice();
   const { frame, xing, lame } = xingLayout(out);
@@ -550,8 +528,7 @@ export function refreshXing(file: Uint8Array, musicCrc?: number): Uint8Array {
   return out;
 }
 
-// An MP3 of the fixture's Xing frame (its fields rewritten) followed by `frames` copies of the fixture's second
-// frame, with the TOC, frame count and CRCs the muxer would write. The frames' music is not changed.
+// With the TOC, frame count and CRCs the muxer would write.
 export function repeatedMp3(fixture: Uint8Array, frames: number): Uint8Array {
   const { frame } = xingLayout(fixture);
   const length = mp3FrameLength(view(fixture).getUint32(frame));

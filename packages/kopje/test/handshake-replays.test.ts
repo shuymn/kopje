@@ -25,9 +25,7 @@ import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
 import { act, receive, unsuspend, uriOf, world, type World } from "./remote-suspension-helpers";
 import { follow, post, remoteAccount } from "./status-helpers";
 
-// VIS-30's held handshakes (src/domain/handshake-replays.ts, deliveries.ts holdHandshake): a Follow or Accept the
-// send-time check drops because of its recipient holds its follow, and a jobs round records it again, with its
-// original id, once the recipient is available. #1422 (a local Follow) and #1423 (an Accept to a remote follower).
+// VIS-30.
 
 const RECHECK = HANDSHAKE_RECHECK_MS;
 
@@ -38,7 +36,6 @@ afterEach(() => {
 type Body = { id: string; type: string; actor: string; object: string | { id?: string; type?: string } };
 type Sent = { type: string; id: string; inbox: string; object: Body["object"] };
 
-// Claims at `now` until nothing is due then; each row sent, in order.
 function drain(store: StoreStub, now = NOW): Promise<Sent[]> {
   return drainDeliveries(
     store,
@@ -70,7 +67,6 @@ const edge = async (store: StoreStub, follower: string, target: string) =>
     )
   )[0];
 
-// The intents of `type` recorded so far, with their follow pair.
 const intents = (store: StoreStub, type: string) =>
   sql<{ id: string; pair: string | null }>(
     store,
@@ -87,7 +83,6 @@ const lift = async (w: World, id: string) => expect(await unsuspend(w, id)).toMa
 const SHARED = "https://remote.example/inbox";
 const PERSONAL = "https://remote.example/users/r/inbox";
 
-// alice follows r (remote.example): her Follow is queued with the id kept in the follow.
 async function aliceFollowsR(w: World): Promise<{ r: string; id: string; uri: string }> {
   const r = await remoteAccount(w.h.store, "r", "remote.example");
   await follow(w.h, w.alice, r);
@@ -96,7 +91,6 @@ async function aliceFollowsR(w: World): Promise<{ r: string; id: string; uri: st
   return { r, id: row.id, uri: row.uri! };
 }
 
-// r follows alice, unlocked, with `followId`: her Accept is queued.
 async function rFollowsAlice(w: World, followId = "https://remote.example/follows/1") {
   const r =
     (await sql<{ id: string }>(w.h.store, "SELECT id FROM accounts WHERE username = 'r'"))[0]?.id ??
@@ -116,12 +110,10 @@ describe("a Follow refused at its claim (#1422)", () => {
     await suspend(w, r);
     expect(await drain(w.h.store)).toEqual([]);
     expect(await holds(w.h.store)).toEqual([{ follow_id: id, check_at: NOW + RECHECK, attempts: 0 }]);
-    // W3: a round while r is suspended selects the hold, moves its check and records nothing.
     expect(await replays(w.h.store, NOW + RECHECK)).toEqual({ pending: false, delivers: false });
     expect(await holds(w.h.store)).toEqual([{ follow_id: id, check_at: NOW + 2 * RECHECK, attempts: 0 }]);
     expect(await intents(w.h.store, "Follow")).toEqual([]);
     expect(await drain(w.h.store, NOW + RECHECK)).toEqual([]);
-    // A round before the check is due selects nothing.
     await lift(w, r);
     expect(await replays(w.h.store, NOW + 2 * RECHECK - 1)).toEqual({ pending: false, delivers: false });
     expect(await holds(w.h.store)).toHaveLength(1);
@@ -207,9 +199,7 @@ describe("a Follow refused at its claim (#1422)", () => {
     expect(sent.map((s) => [s.type, s.id])).toEqual([["Follow", uri]]);
   });
 
-  // R21 (followableBySql): a target that has moved since is not followed, so its hold waits as under a block. A
-  // target whose move is being resolved (accounts.move_pending) is held as a moved one is, and sent once its move
-  // settles with nothing (its collection sync's final failure or give-up clears the bit and writes no move).
+  // R21 (followableBySql): a target that has moved since is not followed, so its hold waits as under a block.
   type TargetState = { set: () => Promise<unknown>; clear: () => Promise<unknown> };
   it.each([
     [
@@ -295,7 +285,6 @@ describe("what is never held (W9)", () => {
   it("drops a stale Accept that is also refused without a hold; the newer generation's Accept is held", async () => {
     const w = await world();
     const { r, aliceUri, accept } = await rFollowsAlice(w);
-    // The first Accept is leased, then r follows again: the leased one is superseded (stale) and the new one queued.
     const claim = await w.h.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "lost" });
     expect(claim.deliveries).toHaveLength(1);
     const renewal = "https://remote.example/follows/2";
@@ -304,7 +293,6 @@ describe("what is never held (W9)", () => {
     ).toMatchObject({ applied: true });
     await suspend(w, r);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    // The lease expires: the claim reads the stale Accept, which the send-time check refuses first.
     const later = NOW + 60_000;
     const first = await w.h.store.claimDeliveries(BUILD, { now: later, leaseToken: "again" });
     expect(first.deliveries).toEqual([]);
@@ -315,7 +303,6 @@ describe("what is never held (W9)", () => {
     expect(warn.mock.calls.map(([entry]) => (entry as { event?: string }).event)).not.toContain(
       "kopje.delivery.stale_follow_answer",
     );
-    // The guarded branch: the newer Accept, current and refused, is held.
     expect(await drain(w.h.store, later)).toEqual([]);
     expect(await holds(w.h.store)).toEqual([
       { follow_id: (await edge(w.h.store, r, w.alice.id))!.id, check_at: later + RECHECK, attempts: 0 },
@@ -336,7 +323,6 @@ describe("what is never held (W9)", () => {
     const w = await world();
     const { r, aliceUri, edgeId } = await rFollowsAlice(w);
     expect(await drain(w.h.store)).toHaveLength(1);
-    // r asks locked bob, who rejects: a Reject that withdraws nothing.
     await sql(w.h.store, "UPDATE accounts SET locked = 1 WHERE id = ?", w.bob.id);
     expect(
       await receive(w.h.store, await uriOf(w.h.store, r), { type: "Follow", object: await uriOf(w.h.store, w.bob.id) }),
@@ -344,7 +330,6 @@ describe("what is never held (W9)", () => {
     expect(
       (await w.h.request(`/api/v1/follow_requests/${r}/reject`, bearer(w.bob.token, { method: "POST" }))).status,
     ).toBe(200);
-    // Content to r, and an Accept of a quote request that names r's follow's Follow id but carries no follow pair.
     await post(w.h, w.alice, { status: "to followers" });
     await runInDurableObject(w.h.store, (_instance, state) => {
       const db = new Db(state.storage.sql);
@@ -375,7 +360,6 @@ describe("what is never held (W9)", () => {
     expect(await drain(w.h.store)).toEqual([]);
     expect(await sql(w.h.store, "SELECT 1 FROM deliveries")).toEqual([]);
     expect(await holds(w.h.store)).toEqual([]);
-    // The Reject's pair holds it (test/reject-replays.test.ts); content and the quote's Accept hold nothing.
     expect(await sql(w.h.store, "SELECT account_id, follower_id FROM reject_replays")).toEqual([
       { account_id: w.bob.id, follower_id: r },
     ]);
@@ -384,7 +368,6 @@ describe("what is never held (W9)", () => {
 });
 
 describe("an inbox the replay cannot use (W10)", () => {
-  // A held Follow of r, r unsuspended with `routing` stored: the round keeps the hold; with r's inbox back, it replays.
   it.each([
     ["an http inbox and no shared inbox", "inbox_url = 'http://remote.example/users/r/inbox', shared_inbox_url = NULL"],
     [
@@ -430,7 +413,6 @@ const LATER = NOW + RECHECK;
 const G1 = "https://remote.example/follows/1";
 const G2 = "https://remote.example/follows/2";
 
-// r's Follow of alice with the id `g2`, or its Undo of g1.
 async function answerChange(w: World, r: string, aliceUri: string, change: "Follow" | "Undo") {
   const rUri = await uriOf(w.h.store, r);
   const activity =
@@ -484,7 +466,6 @@ describe("a generation change ends the hold (W6a, W7)", () => {
 });
 
 describe("a replayed Accept is the pair's answer (W6b–e, NET-2)", () => {
-  // r's follow of alice, its Accept held and replayed at LATER; `ahead` runs before the replay.
   async function replayed(ahead: (w: World) => Promise<void> = async () => {}) {
     const w = await world();
     const { r, aliceUri, accept } = await rFollowsAlice(w, G1);
@@ -521,7 +502,6 @@ describe("a replayed Accept is the pair's answer (W6b–e, NET-2)", () => {
     "cancels it while its targets are not yet expanded behind a backlog (%s)",
     async (change) => {
       const { w, r, aliceUri, accept } = await replayed(async (w) => {
-        // 350 followers on servers of their own: the Create's targets stay unexpanded past two expansion steps.
         await backlog(w, 350);
         await post(w.h, w.alice, { status: "to many servers" });
       });
@@ -594,7 +574,6 @@ describe("a replayed Accept is the pair's answer (W6b–e, NET-2)", () => {
   );
 });
 
-// `n` remote followers of alice, each on a server of its own (one target each).
 async function backlog(w: World, n: number): Promise<void> {
   await sql(
     w.h.store,
@@ -616,7 +595,6 @@ describe("severing (W8)", () => {
   it("in an account's suspension severs the held Accept's follow, keeps r's request, and replays alice's Follow", async () => {
     const w = await world();
     const { r, aliceUri } = await rFollowsAlice(w, G1);
-    // r asks locked bob, and alice follows r: her Follow is queued too.
     await sql(w.h.store, "UPDATE accounts SET locked = 1 WHERE id = ?", w.bob.id);
     expect(
       await receive(w.h.store, await uriOf(w.h.store, r), { type: "Follow", object: await uriOf(w.h.store, w.bob.id) }),
@@ -627,7 +605,6 @@ describe("severing (W8)", () => {
     expect(await drain(w.h.store)).toEqual([]);
     expect(await holds(w.h.store)).toHaveLength(2);
     await settle(w.h.store);
-    // r's accepted follow of alice is severed with the withdrawing Reject to r's personal inbox; its hold goes.
     expect(await edge(w.h.store, r, w.alice.id)).toBeUndefined();
     expect(await edge(w.h.store, r, w.bob.id)).toMatchObject({ state: "pending" });
     expect(await holds(w.h.store)).toEqual([{ follow_id: aliceEdge, check_at: NOW + RECHECK, attempts: 0 }]);
@@ -668,7 +645,6 @@ describe("the replayed id (W11, W12)", () => {
     const w = await world();
     const r = await remoteAccount(w.h.store, "r", "remote.example");
     await sql(w.h.store, "UPDATE accounts SET locked = 1 WHERE id = ?", w.alice.id);
-    // An imported request: no Follow id.
     await sql(
       w.h.store,
       "INSERT INTO follows (account_id, target_account_id, state, uri) VALUES (?, ?, 'pending', NULL)",
@@ -703,7 +679,6 @@ describe("the replayed id (W11, W12)", () => {
     await lift(w, r);
     expect(await replays(w.h.store, LATER)).toMatchObject({ delivers: true });
     expect((await drain(w.h.store, LATER)).map((s) => [s.type, s.id])).toEqual([["Accept", accept]]);
-    // Held again, then undone by its pair id and followed again with it: a new row, no hold.
     await suspend(w, r);
     const rUri = await uriOf(w.h.store, r);
     await sql(w.h.store, "UPDATE follows SET state = 'accepted' WHERE account_id = ?", r);
@@ -738,7 +713,6 @@ describe("the account's deletion (W13)", () => {
     expect(await drain(w.h.store)).toEqual([]);
     expect(await holds(w.h.store)).toHaveLength(2);
     const rUri = await uriOf(w.h.store, r);
-    // The actor's Delete of itself, as the Worker passes it once its document is gone.
     expect(await receive(w.h.store, rUri, { type: "DeleteActor" })).toMatchObject({ applied: true });
     await settle(w.h.store);
     expect(await sql(w.h.store, "SELECT 1 FROM follows WHERE ? IN (account_id, target_account_id)", r)).toEqual([]);
@@ -759,7 +733,6 @@ describe("a hold that keeps failing (W14, RES-5)", () => {
     expect(await drain(w.h.store)).toEqual([]);
     await lift(w, r);
     await lift(w, s);
-    // Recording r's Follow fails.
     await sql(
       w.h.store,
       `CREATE TRIGGER test_record_fails BEFORE INSERT ON outbound_activities
@@ -826,7 +799,6 @@ describe("inbound acceptance's rule (W15)", () => {
   });
 });
 
-// Runs `operation` in one Store transaction as the kernel does: its result and the rows it wrote (total_changes()).
 function operationRows<I, O>(
   store: StoreStub,
   operation: StoreOperation<I, O>,
@@ -843,8 +815,6 @@ function operationRows<I, O>(
 }
 
 describe("bounds (RES-4, RES-6, RES-7)", () => {
-  // Holds of alice's pending follows with the ids `from`…`to`, all due at NOW, of accounts the instance suspended but
-  // for follow 10's; the follow ids are integers whose TEXT order differs from their order (2 < 10, '10' < '2').
   const holdsFrom = async (store: StoreStub, alice: string, from: number, to: number) => {
     await sql(
       store,
@@ -894,8 +864,6 @@ describe("bounds (RES-4, RES-6, RES-7)", () => {
         return plans;
       },
     });
-    // Each of the two steps: the two seeks (failing, then fresh), each one index entry, and key lookups; no scan of
-    // the holds but the fresh index's ordered read, none of the follows or accounts, and no sort.
     for (const step of after) {
       const seeks = step.filter((s) => s.query.includes("INDEXED BY handshake_replays_"));
       expect(seeks).toHaveLength(2);
@@ -918,10 +886,8 @@ describe("bounds (RES-4, RES-6, RES-7)", () => {
         expect(scans, statement.query).toEqual([]);
       }
     }
-    // The two steps read the same rows: none grows with the holds.
     const read = after.map((step) => step.reduce((sum, s) => sum + s.rows, 0));
     expect(read[0]).toBe(read[1]);
-    // Rounds of 20 steps in integer order: follows 1 and 2 above, then 3…22, follow 10 replayed among them.
     expect(await replays(store, NOW)).toEqual({ pending: true, delivers: true });
     const moved = await sql<{ f: number }>(
       store,
@@ -930,7 +896,6 @@ describe("bounds (RES-4, RES-6, RES-7)", () => {
     );
     expect(moved.map((row) => row.f)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1).filter((i) => i !== 10));
     expect(await sql(store, "SELECT 1 FROM handshake_replays WHERE follow_id = 10")).toEqual([]);
-    // 979 holds left after it: 48 rounds that use their 20 steps and ask for another, then one of 19 that asks for none.
     let rounds = 1;
     while ((await replays(store, NOW)).pending) {
       rounds++;
@@ -947,15 +912,12 @@ describe("bounds (RES-4, RES-6, RES-7)", () => {
     await suspend(w, r);
     expect(await drain(w.h.store)).toEqual([]);
     await lift(w, r);
-    // Every input at its worst: the hold failed before, and more targets wait unexpanded than two expansion steps take.
-    // A replay deletes the hold, so its reset then matches no row: the recording and one more.
     await sql(w.h.store, "UPDATE handshake_replays SET attempts = 1, due_at = ? WHERE follow_id = ?", NOW, id);
     await backlog(w, 350);
     await post(w.h, w.alice, { status: "to many servers" });
     const unexpanded = () =>
       sql<{ n: number }>(w.h.store, "SELECT sum(json_array_length(targets) - next) AS n FROM outbound_targets");
     expect((await unexpanded())[0]!.n).toBeGreaterThan(2 * 100);
-    // The follow API's recording of a Follow, in the same state.
     const aliceUri = await uriOf(w.h.store, w.alice.id);
     const recording = await writtenBy(w.h.store, (db) =>
       recordOutbound(
@@ -976,7 +938,6 @@ describe("bounds (RES-4, RES-6, RES-7)", () => {
     expect(await holds(w.h.store)).toEqual([]);
     expect(await intents(w.h.store, "Follow")).toEqual(expect.arrayContaining([{ id: uri, pair: null }]));
     expect(step.rows).toBeLessThanOrEqual(recording.rows + 1);
-    // The two rows past it: a failed hold that is deferred writes its move and its reset, and records nothing.
     await suspend(w, s);
     await sql(
       w.h.store,
@@ -1003,7 +964,6 @@ describe("bounds (RES-4, RES-6, RES-7)", () => {
       await follow(w.h, w.alice, target);
       await suspend(w, target);
     }
-    // The hold's statement under statistics older than the follows and accounts: key lookups only.
     await sql(w.h.store, "ANALYZE");
     await backlog(w, 2_000);
     const { plans } = await plannedRun(w.h, /INSERT INTO handshake_replays/, claimDeliveries, {
@@ -1016,24 +976,15 @@ describe("bounds (RES-4, RES-6, RES-7)", () => {
       scansOf(plans[0]!.plan, ["o", "t", "f", "outbound_activities", "accounts", "follows"]),
       plans[0]!.plan.join(" | "),
     ).toEqual([]);
-    // The intent by key in each branch, the target account by its uri and the follow by its pair (each an index entry
-    // and its row): 6, whatever the Store holds.
     expect(plans[0]!.rows).toBeLessThanOrEqual(6);
     expect(await holds(w.h.store)).toHaveLength(1);
-    // A full claim of refused Follows: CLAIM_LIMIT more holds, though more rows are due.
     const { rows } = await operationRows(w.h.store, claimDeliveries, { now: NOW, leaseToken: "b3" });
     expect(await holds(w.h.store)).toHaveLength(1 + CLAIM_LIMIT);
-    // Each refused row: its hold, its delete and its intent's (one target, one chunk already expanded).
     expect(rows).toBeLessThanOrEqual(3 * CLAIM_LIMIT);
   });
 });
 
-// B4: every path that deletes a follow or changes its uri or state also deletes its hold (the cascade, the trigger),
-// one row a follow. The row-budgeted ones reserve it (SEVER_ROWS, PURGED_FOLLOW_ROWS: their own bounds tests seed a
-// hold on every follow); these are the bulk paths without a row budget, each with a hold on every follow it ends, its
-// rows measured against the ceiling derived from what it writes per follow.
 describe("the cascaded hold in bulk paths without a row budget (B4)", () => {
-  // `n` remote accounts on `domain` (ids from `base`), each with its personal and shared inbox.
   const remotes = (store: StoreStub, n: number, domain: string, base: string) =>
     sql(
       store,
@@ -1060,7 +1011,6 @@ describe("the cascaded hold in bulk paths without a row budget (B4)", () => {
         object: aliceUri,
       }),
     ).toMatchObject({ applied: true });
-    // Each follow's delete cascades to its hold: two rows besides the request's, a constant.
     expect(await sql(w.h.store, "SELECT 1 FROM follows")).toEqual([]);
     expect(await holds(w.h.store)).toEqual([]);
   });
@@ -1068,11 +1018,6 @@ describe("the cascaded hold in bulk paths without a row budget (B4)", () => {
   it("a user's domain block cleanup stays within its derived ceiling with every follow of its call held", async () => {
     const w = await world();
     const store = w.h.store;
-    // Every input of a call at its worst: DOMAIN_BLOCK_BATCHES_PER_RUN windows of DOMAIN_BLOCK_WINDOW follows, each
-    // one the user's and of the domain (each ended), each a remote follower's accepted follow (the costlier side:
-    // its Reject, its retraction, its notification and both counts) holding its Accept, with a pin trigger's row
-    // counted too. Not at a cap here, and unbounded in a batch as before: the earlier activities about a follow its
-    // Reject supersedes, a local follower's list rows and another activity's expansion backlog (none).
     const n = DOMAIN_BLOCK_WINDOW * DOMAIN_BLOCK_BATCHES_PER_RUN;
     await remotes(store, n, "d.example", "40");
     await sql(
@@ -1100,12 +1045,8 @@ describe("the cascaded hold in bulk paths without a row budget (B4)", () => {
       block!.id,
     );
     const { rows } = await operationRows(store, runDomainBlockCleanups, { now: NOW });
-    // The guarded branch: the call ended every follow, and every hold went with its follow.
     expect(await sql(store, "SELECT 1 FROM follows")).toEqual([]);
     expect(await holds(store)).toEqual([]);
-    // A follow: its delete, its hold, its two notifications, the two counts, the retraction, the Reject's intent and
-    // chunk, its delivery and its chunk's cursor update and delete, a pin: 13. A batch: its cleanup row, and its retry
-    // state's.
     const ceiling = DOMAIN_BLOCK_BATCHES_PER_RUN * (DOMAIN_BLOCK_WINDOW * 13 + 2);
     console.info({ event: "b4.domain-cleanup", rows, ceiling });
     expect(rows).toBeLessThanOrEqual(ceiling);
@@ -1115,8 +1056,6 @@ describe("the cascaded hold in bulk paths without a row budget (B4)", () => {
   it("a Move batch stays within its derived ceiling with every moved follow held", async () => {
     const w = await world();
     const store = w.h.store;
-    // MOVE_BATCH local followers of the source, each its accepted follow holding its Follow (imported), the target
-    // remote (so each follower gets a new Follow), no lists.
     await remotes(store, 1, "m.example", "50");
     await remotes(store, 1, "n.example", "51");
     const source = "500000000000000001";
@@ -1148,14 +1087,9 @@ describe("the cascaded hold in bulk paths without a row budget (B4)", () => {
       NOW,
     );
     const { rows } = await operationRows(store, runInboundJobs, { now: NOW });
-    // The guarded branch: every follower moved, and every hold went with its old follow.
     expect(await sql(store, "SELECT 1 FROM follows WHERE target_account_id = ?", source)).toEqual([]);
     expect(await sql(store, "SELECT 1 FROM follows WHERE target_account_id = ?", target)).toHaveLength(MOVE_BATCH);
     expect(await holds(store)).toEqual([]);
-    // A follower: the old follow's delete, its hold, its two notifications, its pin, the Undo's intent, chunk,
-    // delivery and its chunk's cursor update and delete; the new follow, its uri, the Follow's intent, chunk, delivery
-    // and its chunk's two rows: 17. The batch: each changed account's recount (the followers and the target), and the
-    // job's cursor and end.
     const ceiling = MOVE_BATCH * 17 + (MOVE_BATCH + 1) + 2;
     console.info({ event: "b4.move", rows, ceiling });
     expect(rows).toBeLessThanOrEqual(ceiling);

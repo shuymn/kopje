@@ -163,14 +163,10 @@ import {
 } from "./stored-bounds-fixtures";
 import { deriveTagKeyTables, seconds } from "./tag-key-tables";
 
-// The shipped migrations, in order; test-only files are named after them (9999_*).
 const NAMES = MIGRATIONS.map((m) => m.name);
 
-// A Store this file's tests create, its pending upgrade alarm cleared after the test. A kernel that finds the schema
-// pending schedules the alarm (StoreKernel's state), so most of these Stores, brought to a partial schema by a test
-// kernel, would each be upgraded through every later migration once the tests stop holding the isolate: about 600
-// upgrades in a row on the isolate the worker's suites share (vitest.config.ts), stalling the setup's measure and
-// audit after the last test (test/sql-depth-setup.ts) for half a minute, longer on a slower host.
+// A kernel that finds the schema pending schedules an upgrade alarm, cleared after each test: otherwise about 600
+// upgrades would run on the isolate the suites share (vitest.config.ts) after the last test.
 const created: StoreStub[] = [];
 function freshStore(): StoreStub {
   const store = newStore();
@@ -183,7 +179,6 @@ afterEach(async () => {
   }
 });
 
-// `text` as a BLOB of its UTF-8 bytes.
 const blob = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
 
 // A generated migration: a header of comment lines, a blank line, then exactly the generator's output.
@@ -296,8 +291,6 @@ function bookkeeping(sql: SqlStorage) {
     .toArray();
 }
 
-// The triggers of the schema written by hand, by the reason none repeats a predicate a writer shares: each holds a
-// structure, a derived value or a cap whose constants its migration's tests compare.
 const HAND_WRITTEN_TRIGGERS: readonly { reason: string; names: readonly string[] }[] = [
   {
     reason: "0000: a local account keeps no domain and its statuses no raw document (structure)",
@@ -399,9 +392,7 @@ const HAND_WRITTEN_TRIGGERS: readonly { reason: string; names: readonly string[]
   },
 ];
 
-// What differs between the triggers of `sql`'s schema and the registry: a trigger whose text (SQLite keeps it
-// verbatim, without the trailing `;`) is not what `emit` gives for its name, one neither registered nor written by
-// hand, and a registered or hand-written name the schema lacks.
+// SQLite keeps a trigger's text verbatim, without the trailing `;`.
 function triggerMismatches(sql: SqlStorage, emit: (name: string) => string | undefined): string[] {
   const rows = sql
     .exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
@@ -471,7 +462,6 @@ describe("the triggers in force", () => {
   });
 });
 
-// The tables of a migrated Store that declare a reference: one check step each when the upgrade checks them.
 async function referencingTables(): Promise<number> {
   return runInDurableObject(
     await migratedStore(),
@@ -485,13 +475,10 @@ async function referencingTables(): Promise<number> {
   );
 }
 
-// The time a chain of real alarm deliveries may take: each step is one delivery, which took about 8 ms on CI (a fresh
-// Store's ~200 steps outlast vi.waitFor's default second there), so each step is allowed STEP_DELIVERY_MS.
 const STEP_DELIVERY_MS = 50;
 
 describe("Store migration runner", () => {
   it("applies the schema on a fresh Store through the alarm, never on construction", async () => {
-    // At most the bookmark, every file, every table's check and the finish.
     const steps = 2 + NAMES.length + (await referencingTables());
     const store = freshStore();
 
@@ -499,8 +486,6 @@ describe("Store migration runner", () => {
     expect(before.schema).toMatchObject({ status: "pending", pending: NAMES, applied: [] });
     expect(before.readonly).toBe(true);
 
-    // Detecting the pending file scheduled an immediate alarm; nothing else upgrades the schema. Each step schedules
-    // the next, and the last deletes the alarm.
     await vi.waitFor(
       async () => expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, upgrading: false }),
       { timeout: steps * STEP_DELIVERY_MS, interval: 50 },
@@ -516,7 +501,6 @@ describe("Store migration runner", () => {
     await runInDurableObject(store, (_instance, state) => {
       expect(tableNames(state.storage.sql)).toEqual(expect.arrayContaining([...SCHEMA_TABLES, "kopje_migrations"]));
     });
-    // Above the default: the wait for the steps is sized by their count.
   }, 60_000);
 
   it("0001 adds mute expiry and domain block cleanups to a Store with data, keeping every mute indefinite", async () => {
@@ -610,8 +594,6 @@ describe("Store migration runner", () => {
         alice,
         bob,
       );
-      // A converted dotted block with a cleanup, and the same domain blocked again through the API; two dotted
-      // spellings of one domain; a dotted block alone; one already in form; another account's dotted block.
       sql.exec(
         `INSERT INTO domain_blocks (id, account_id, domain) VALUES
 					(1, ?1, 'pair.example.'), (2, ?1, 'pair.example'), (3, ?1, 'dotted.example.'), (4, ?1, 'plain.example'),
@@ -629,7 +611,6 @@ describe("Store migration runner", () => {
         { id: 5, account_id: bob, domain: "pair.example" },
         { id: 6, account_id: alice, domain: "twin.example" },
       ]);
-      // The merged row's cleanup now belongs to the block that stays.
       expect(sql.exec("SELECT domain_block_id, bound FROM domain_block_cleanups").toArray()).toEqual([
         { domain_block_id: 2, bound: 7 },
       ]);
@@ -682,7 +663,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // One pass over the table per statement that looks for dotted rows; nothing per pair of rows.
     expect(large - small).toBeLessThanOrEqual(2 * (10_000 - 1000));
   }, 60_000);
 
@@ -747,7 +727,6 @@ describe("Store migration runner", () => {
           "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
           alice,
         );
-        // Every other status public, each with two hashtags.
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
 					INSERT INTO statuses (id, uri, account_id, visibility, published_at)
@@ -771,8 +750,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // A few reads per hashtag row added (the backfill's pass with its status lookup, the index build's pass), nothing
-    // per pair of rows.
     const added = 2 * (10_000 - 1000);
     expect(large - small).toBeLessThanOrEqual(5 * added);
   }, 60_000);
@@ -811,7 +788,6 @@ describe("Store migration runner", () => {
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
         alice,
       );
-      // bob's purge runs, carol's finished (her row is gone) and dan has none.
       for (const [i, name] of ["bob", "dan"].entries()) {
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES (?, ?, ?, ?)",
@@ -840,7 +816,6 @@ describe("Store migration runner", () => {
         { username: "bob", deleted_at: "2026-10-14T12:34:56.789Z" },
         { username: "dan", deleted_at: null },
       ]);
-      // A local account is never marked.
       expect(() => sql.exec("UPDATE accounts SET deleted_at = '2026-10-15T00:00:00.000Z' WHERE id = ?", alice)).toThrow(
         /CHECK constraint failed/,
       );
@@ -871,7 +846,6 @@ describe("Store migration runner", () => {
 					FROM n`,
           count,
         );
-        // Ten running purges, whatever the number of accounts.
         sql.exec(
           `INSERT INTO inbound_jobs (kind, key, actor_uri, created_at)
 					SELECT 'purge', uri, uri, 1 FROM accounts ORDER BY id LIMIT 10`,
@@ -888,7 +862,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // A few reads per account added (the CHECK's pass over the table, the index build's pass), none per pair.
     const added = 10_000 - 1000;
     expect(large - small).toBeLessThanOrEqual(5 * added);
   }, 60_000);
@@ -920,7 +893,6 @@ describe("Store migration runner", () => {
           `r${n}`,
         );
       }
-      // u1 follows r3 and has asked r4; u2 follows r5. r6 is followed by nobody.
       sql.exec(
         `INSERT INTO follows (account_id, target_account_id, state) VALUES
 					(?1, ?3, 'accepted'), (?1, ?4, 'pending'), (?2, ?5, 'accepted')`,
@@ -953,7 +925,6 @@ describe("Store migration runner", () => {
         { list_id: "800000000000000001", account_id: id(4) },
         { list_id: "800000000000000002", account_id: id(5) },
       ]);
-      // A follow's end takes its account out of the follower's lists only; an accepted request keeps it.
       sql.exec("UPDATE follows SET state = 'accepted' WHERE target_account_id = ?", id(4));
       sql.exec("DELETE FROM follows WHERE account_id = ? AND target_account_id = ?", id(1), id(3));
       sql.exec("DELETE FROM follows WHERE account_id = ? AND target_account_id = ?", id(2), id(5));
@@ -993,7 +964,6 @@ describe("Store migration runner", () => {
 					FROM n`,
           count,
         );
-        // The owner follows every other account; every account is in one of five lists.
         sql.exec(
           `INSERT INTO follows (account_id, target_account_id, state)
 					SELECT '100000000000000000', id, 'accepted' FROM accounts WHERE domain IS NOT NULL AND id % 2 = 0`,
@@ -1014,7 +984,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // A few reads per member added (the row, its list, its follow), none per pair.
     expect(large - small).toBeLessThanOrEqual(5 * (10_000 - 1000));
   }, 60_000);
 
@@ -1098,7 +1067,6 @@ describe("Store migration runner", () => {
 					('100000000000000002', 'https://kopje.test/ap/users/bob', 'bob', NULL),
 					('100000000000000003', 'https://kopje.test/ap/users/carol', 'carol', NULL)`,
         );
-        // Every other status direct, each mentioning two accounts.
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 					INSERT INTO statuses (id, uri, account_id, visibility, published_at)
@@ -1128,8 +1096,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // A few reads per mention row added (the backfill's pass with its status lookup, the index build's pass), nothing
-    // per pair of rows.
     const added = 2 * (10_000 - 1000);
     expect(large - small).toBeLessThanOrEqual(5 * added);
   }, 60_000);
@@ -1201,7 +1167,6 @@ describe("Store migration runner", () => {
       expect(sql.exec("PRAGMA foreign_key_check").toArray()).toEqual([]);
     });
   });
-  // Found by name, so the tests hold whatever migrations come before it.
   const CONVERSATIONS = NAMES.indexOf("0009_conversations");
 
   it("0009_conversations runs the backfill the cutover runs", () => {
@@ -1262,8 +1227,6 @@ describe("Store migration runner", () => {
           );
         }
       };
-      // u1 writes to u2, who answers; r writes to u1 in reply to a status never stored, and to u2, whose notification
-      // is gone (cleared). A limited, a private and a public status mention u1 too.
       status(1, 1, "direct", [2], [2]);
       status(2, 2, "direct", [1], [1], { id: 1 });
       status(3, 3, "direct", [1], [1], { uri: "https://remote.example/objects/gone" });
@@ -1310,7 +1273,6 @@ describe("Store migration runner", () => {
           statuses: JSON.stringify([statusId(3)]),
         },
       ]);
-      // Every status has its thread: the start of its chain, or the uri a reply to a status never stored names.
       expect(sql.exec("SELECT id, thread FROM statuses ORDER BY id").toArray()).toEqual([
         { id: statusId(1), thread: "https://kopje.test/ap/o/1" },
         { id: statusId(2), thread: "https://kopje.test/ap/o/1" },
@@ -1320,7 +1282,6 @@ describe("Store migration runner", () => {
         { id: statusId(6), thread: "https://kopje.test/ap/o/6" },
         { id: statusId(7), thread: "https://kopje.test/ap/o/7" },
       ]);
-      // A deleted status leaves: the last status moves back, and a conversation with none left goes.
       sql.exec("DELETE FROM statuses WHERE id = ?", statusId(2));
       sql.exec("DELETE FROM statuses WHERE id = ?", statusId(3));
       expect(conversations()).toEqual([
@@ -1340,7 +1301,6 @@ describe("Store migration runner", () => {
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000003', 'https://remote.example/users/r', 'r', 'remote.example')",
       );
       const uri = (i: number) => `https://remote.example/objects/${i}`;
-      // A chain of 5,000 replies, the first replying to a status never stored; and A and B replying to each other.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
 				INSERT INTO statuses (id, uri, account_id, visibility, in_reply_to_id, in_reply_to_uri, published_at)
@@ -1369,12 +1329,9 @@ describe("Store migration runner", () => {
           .exec(`SELECT DISTINCT thread FROM statuses WHERE ${where}`)
           .toArray()
           .map((row) => row.thread);
-      // The whole chain takes the uri its first status names, however deep.
       expect(threads("id < '300000000000000000'")).toEqual([uri(0)]);
-      // Neither status of the cycle starts a chain: each takes the uri it names.
       expect(threads("id = '300000000000000001'")).toEqual(["https://remote.example/objects/300000000000000002"]);
       expect(threads("id = '300000000000000002'")).toEqual(["https://remote.example/objects/300000000000000001"]);
-      // Statuses written after take their parent's thread, which never changes.
       for (const [id, parent] of [
         ["400000000000000001", "200000000000005000"],
         ["400000000000000002", "300000000000000001"],
@@ -1422,8 +1379,6 @@ describe("Store migration runner", () => {
         conversation,
         ...extra,
       });
-      // Stored before the upgrade: R naming its conversation, and S naming one too long to be one (as no release
-      // stored a thread then, both without one).
       const before = (n: number, raw: Record<string, unknown>) =>
         sql.exec(
           `INSERT INTO statuses (id, uri, account_id, visibility, published_at, raw)
@@ -1442,11 +1397,7 @@ describe("Store migration runner", () => {
         sql.exec<{ thread: string }>("SELECT thread FROM statuses WHERE uri = ?", uri).one().thread;
       expect([threadOf(r.id), threadOf(s.id)]).toEqual([conversation, s.id]);
 
-      // After it, P replies to R and Q to P, and Q arrives first: all of them are in one thread and one conversation.
-      // This build's code writes them, over the schema it ships.
       expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
-      // Alice accepts private mentions from anyone, so bob's reach her conversations (the default policy filters a
-      // private mention from an account she does not follow).
       sql.exec("INSERT INTO notification_policies (account_id, for_private_mentions) VALUES (?, 'accept')", alice);
       const db = new Db(sql);
       const p = note(2, { inReplyTo: r.id });
@@ -1499,8 +1450,6 @@ describe("Store migration runner", () => {
             );
           }
         }
-        // One status in ten is direct, from u1 or r to u2 (notified), each the reply to the one before it of its
-        // author; the rest are public.
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 					INSERT INTO statuses (id, uri, account_id, visibility, in_reply_to_id, in_reply_to_uri, published_at)
@@ -1533,9 +1482,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // A few reads per status added (its thread, from the start of its chain down, and its write), and a bounded number
-    // per direct status (its mention, its notification, its two owners' rows), however long its reply chain: none per
-    // pair.
     const added = 10_000 - 1000;
     expect(large - small).toBeLessThanOrEqual(6 * added + 20 * (added / 10));
   }, 60_000);
@@ -1595,7 +1541,6 @@ describe("Store migration runner", () => {
       expect(() =>
         sql.exec("INSERT INTO account_pins (account_id, target_account_id) VALUES (?, ?)", id(1), id(1)),
       ).toThrow(/CHECK/);
-      // Only a local account endorses or keeps notes.
       expect(() =>
         sql.exec("INSERT INTO account_pins (account_id, target_account_id) VALUES (?, ?)", id(3), id(1)),
       ).toThrow(/FOREIGN KEY/);
@@ -1606,7 +1551,6 @@ describe("Store migration runner", () => {
       expect(() => note(id(2), id(3), "a".repeat(2001))).toThrow(/CHECK/);
       expect(() => note(id(1), id(3), "again")).toThrow(/UNIQUE|PRIMARY KEY/);
 
-      // A follow's end takes its endorsement, and only that one.
       sql.exec("DELETE FROM follows WHERE account_id = ? AND target_account_id = ?", id(1), id(3));
       expect(pins()).toEqual([
         { account_id: id(1), target_account_id: id(2) },
@@ -1669,14 +1613,12 @@ describe("Store migration runner", () => {
       pin(id(1), id(11));
       pin(id(2), id(12));
       expect(() => pin(id(1), id(10))).toThrow(/UNIQUE|PRIMARY KEY/);
-      // Only a local account pins or mutes.
       expect(() => pin(id(3), id(12))).toThrow(/FOREIGN KEY/);
       expect(() => muteThread(id(3), "https://kopje.test/ap/o/10")).toThrow(/FOREIGN KEY/);
       muteThread(id(1), "https://kopje.test/ap/o/10");
       muteThread(id(2), "https://kopje.test/ap/o/10");
       expect(() => muteThread(id(1), "https://kopje.test/ap/o/10")).toThrow(/UNIQUE|PRIMARY KEY/);
       const pins = () => sql.exec("SELECT account_id, status_id FROM status_pins ORDER BY 1, 2").toArray();
-      // A pin goes with its status; a mute outlives the statuses of its thread.
       sql.exec("DELETE FROM statuses WHERE id = ?", id(10));
       expect(pins()).toEqual([
         { account_id: id(1), status_id: id(11) },
@@ -1761,7 +1703,6 @@ describe("Store migration runner", () => {
         rule_ids: null,
         forwarded: 0,
       });
-      // Only a local account reports, in Mastodon's categories, with arrays of ids and a Flag id of its own.
       expect(() => report(id(3), id(4))).toThrow(/FOREIGN KEY/);
       expect(() => report(id(1), id(3), { category: "rude" })).toThrow(/CHECK/);
       expect(() => report(id(1), id(3), { status_ids: "{}" })).toThrow(/CHECK/);
@@ -1775,7 +1716,6 @@ describe("Store migration runner", () => {
       ).toThrow(/UNIQUE/);
       const reports = () =>
         sql.exec("SELECT account_id, target_account_id, status_ids FROM reports ORDER BY id").toArray();
-      // A deleted status stays named; the reported account's delete and the reporter's take their reports.
       sql.exec("DELETE FROM statuses WHERE id = ?", id(10));
       expect(reports()).toHaveLength(3);
       sql.exec("DELETE FROM accounts WHERE id = ?", id(4));
@@ -1790,7 +1730,6 @@ describe("Store migration runner", () => {
   });
 
   it("upgrades a Store with 0010_markers: a new table whose rows go with their local account", async () => {
-    // By name, not position: the files before it are whatever this build ships.
     const at = NAMES.indexOf("0010_markers");
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
@@ -1828,7 +1767,6 @@ describe("Store migration runner", () => {
       expect(() => sql.exec("UPDATE markers SET last_read_id = ? WHERE timeline = 'home'", "a".repeat(256))).toThrow(
         /CHECK constraint failed/,
       );
-      // Only a local account has markers.
       expect(() => insert("100000000000000002", "home", "1")).toThrow(/FOREIGN KEY constraint failed/);
       expect(sql.exec("SELECT version FROM markers").toArray()).toEqual([{ version: 0 }, { version: 0 }]);
       sql.exec("DELETE FROM local_accounts WHERE account_id = ?", alice);
@@ -1926,7 +1864,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // The column is added without a pass, and the partial index's build reads each notification once.
     expect(large - small).toBeLessThanOrEqual(3 * (10_000 - 1000));
   }, 60_000);
 
@@ -1970,7 +1907,6 @@ describe("Store migration runner", () => {
         .toArray()
         .map((row) => row.detail);
       expect(plan.join("\n")).toContain("notifications_unfiltered");
-      // The policy's defaults, and its choices limited to accept, filter and drop.
       sql.exec("INSERT INTO notification_policies (account_id) VALUES (?)", alice);
       expect(
         sql
@@ -1986,7 +1922,6 @@ describe("Store migration runner", () => {
         for_limited_accounts: "filter",
       });
       expect(() => sql.exec("UPDATE notification_policies SET for_new_accounts = 'block'")).toThrow(/CHECK/);
-      // Only a local account has a policy, permissions, requests or jobs; a sender may be remote.
       expect(() => sql.exec("INSERT INTO notification_policies (account_id) VALUES (?)", bob)).toThrow(/FOREIGN KEY/);
       sql.exec("INSERT INTO notification_permissions (account_id, from_account_id) VALUES (?, ?)", alice, bob);
       expect(() =>
@@ -2005,7 +1940,6 @@ describe("Store migration runner", () => {
         alice,
         bob,
       );
-      // A request's last status goes to null with its status.
       sql.exec("DELETE FROM statuses WHERE id = '200000000000000001'");
       expect(sql.exec("SELECT last_status_id FROM notification_requests").toArray()).toEqual([
         { last_status_id: null },
@@ -2063,7 +1997,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // The column is added without a pass, and the partial index's build reads each notification once.
     expect(large - small).toBeLessThanOrEqual(3 * (10_000 - 1000));
   }, 60_000);
 
@@ -2104,7 +2037,6 @@ describe("Store migration runner", () => {
       };
       const tag = (statusId: string, name: string, isPublic: number) =>
         sql.exec("INSERT INTO status_tags (status_id, name, public) VALUES (?, ?, ?)", statusId, name, isPublic);
-      // Names as NFKC and lowercase left them.
       const both = status(1, alice, "public", 1);
       tag(both, "café", 1);
       tag(both, "cafe", 1);
@@ -2117,7 +2049,6 @@ describe("Store migration runner", () => {
       const bobs = status(4, bob, "public", 4);
       tag(bobs, "blåhaj", 1);
       tag(bobs, "cats", 1);
-      // alice followed cafe before café; bob followed café first, then cafe, and a name that becomes empty.
       for (const [account, name] of [
         [alice, "cafe"],
         [bob, "café"],
@@ -2128,7 +2059,6 @@ describe("Store migration runner", () => {
       ] as const) {
         sql.exec("INSERT INTO tag_follows (account_id, name) VALUES (?, ?)", account, name);
       }
-      // alice featured Café first, then cafe and BLÅHAJ; bob only blahaj, before any status of his had it (counted 0).
       const feature = (id: string, account: string, name: string, display: string) =>
         sql.exec(
           `INSERT INTO featured_tags (id, account_id, name, display_name, statuses_count, last_status_at)
@@ -2160,7 +2090,6 @@ describe("Store migration runner", () => {
         { id: 2, account_id: bob, name: "cafe" },
         { id: 6, account_id: alice, name: "cats" },
       ]);
-      // The earliest featured hashtag of each name stays, recounted from its account's public and unlisted statuses.
       expect(
         sql
           .exec(
@@ -2193,7 +2122,6 @@ describe("Store migration runner", () => {
           last_status_at: "2026-10-01T00:04:00.000Z",
         },
       ]);
-      // No Remove is queued for the featured hashtag that went, and the helper tables are gone.
       expect(sql.exec("SELECT count(*) AS n FROM outbound_activities").one()).toEqual({ n: 0 });
       expect(tableNames(sql)).not.toEqual(expect.arrayContaining(["tag_renames"]));
       expect(tableNames(sql)).not.toEqual(expect.arrayContaining(["tag_folds"]));
@@ -2203,9 +2131,7 @@ describe("Store migration runner", () => {
 
   it("0019_tag_normalization names each stored name as normalizeTag names what it was made from", async () => {
     const index = NAMES.indexOf("0019_tag_normalization");
-    // Every letter of ASCIIFolding's table, every character of the first blocks (Latin to Thai, combining marks and
-    // connectors included), Japanese, fullwidth forms, and every 97th code point beyond, each between two letters;
-    // and some whole names. Characters the runtime does not know are left out: the migration judges by Unicode 17.
+    // Characters the runtime does not know are left out: the migration judges by Unicode 17.
     const samples = [
       ..."ÀÁÂÃÄÅàáâãäåĀāĂăĄąÇçĆćĈĉĊċČčÐðĎďĐđÈÉÊËèéêëĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħÌÍÎÏìíîïĨĩĪīĬĭĮįİıĴĵĶķĸĹĺĻļĽľĿŀŁłÑñŃńŅņŇňŉŊŋÒÓÔÕÖØòóôõöøŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšſŢţŤťŦŧÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲųŴŵÝýÿŶŷŸŹźŻżŽž",
     ];
@@ -2245,7 +2171,6 @@ describe("Store migration runner", () => {
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL)",
       );
-      // One status for each, so no two names meet.
       const stored = samples.map((sample) => sample.normalize("NFKC").toLowerCase());
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -2270,7 +2195,6 @@ describe("Store migration runner", () => {
         .map((sample, i) => ({ sample, migrated: names.get(i) ?? "", normalized: normalizeTag(sample) }))
         .filter(({ migrated, normalized }) => migrated !== normalized);
       expect(mismatches).toEqual([]);
-      // Not vacuous: names were folded and cut, and one that leaves nothing went.
       expect(names.get(samples.indexOf("Café"))).toBe("cafe");
       expect(names.get(samples.indexOf("İstanbul"))).toBe("istanbul");
       expect(names.has(samples.indexOf("\u0301"))).toBe(false);
@@ -2295,8 +2219,6 @@ describe("Store migration runner", () => {
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
         await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)));
-        // `count` local accounts, each with a public status tagged café, cafe and cats, follows of café and cafe, and
-        // cafe and café featured: every row is renamed or merged.
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 					INSERT INTO accounts (id, uri, username, domain) SELECT CAST(100000000000000000 + i AS TEXT),
@@ -2348,8 +2270,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // Per account added: three hashtag rows, two follows and two featured hashtags, each read a few times (the pass
-    // that finds the names, the merge, the rename) with lookups by index, and one status walked by the recount.
     const added = 7 * (10_000 - 1000);
     expect(large - small).toBeLessThanOrEqual(10 * added);
   }, 120_000);
@@ -2362,9 +2282,6 @@ describe("Store migration runner", () => {
       .join("\n")
       .split(";")
       .filter((statement) => statement.trim() !== "");
-    // `accounts` accounts, each following dogs and then one of `spellings` names that all become cafe (two combining
-    // marks, which a hashtag cannot hold, between caf and e), each name also on a status: a merge that looked up every
-    // spelling of the new name for each follow would grow with their product.
     const measure = async (accounts: number, spellings: number) => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
@@ -2417,8 +2334,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(400, 16);
     const large = await measure(4000, 160);
-    // Per account added: two follows; per spelling added: a status, its hashtag row and the spelling's rename, each
-    // read a few times with lookups by index.
     const added = 2 * (4000 - 400) + 3 * (160 - 16);
     expect(large - small).toBeLessThanOrEqual(10 * added);
   }, 120_000);
@@ -2461,7 +2376,6 @@ describe("Store migration runner", () => {
         );
       schedule("600000000000000001");
       sql.exec("UPDATE media_attachments SET scheduled_status_id = '600000000000000001', gc_at = NULL");
-      // The time in the one form the module writes, params a bounded JSON object, and an upload held or attached.
       expect(() => schedule("600000000000000002", "2026-10-20T00:00:00Z")).toThrow(/CHECK/);
       expect(() => schedule("600000000000000002", "2026-10-20T00:00:00.000Z", "[]")).toThrow(/CHECK/);
       expect(() =>
@@ -2472,7 +2386,6 @@ describe("Store migration runner", () => {
         alice,
       );
       expect(() => sql.exec("UPDATE media_attachments SET status_id = '200000000000000001'")).toThrow(/CHECK/);
-      // Deleting the scheduled status lets the upload go; deleting the account deletes its scheduled statuses.
       sql.exec("DELETE FROM scheduled_statuses WHERE id = '600000000000000001'");
       expect(sql.exec("SELECT scheduled_status_id FROM media_attachments").toArray()).toEqual([
         { scheduled_status_id: null },
@@ -2517,7 +2430,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // The column's check and the partial index's build each read an upload once, nothing per pair of rows.
     expect(large - small).toBeLessThanOrEqual(5 * (10_000 - 1000));
   }, 60_000);
 
@@ -2557,7 +2469,6 @@ describe("Store migration runner", () => {
           tallies,
           expiresAt,
         );
-      // As many counts as choices, at least one choice and at most 100, and a time in the one form the Store writes.
       expect(() => poll('["a","b"]', "[0]")).toThrow(/CHECK/);
       expect(() => poll("[]", "[]")).toThrow(/CHECK/);
       expect(() => poll(JSON.stringify(Array.from({ length: 101 }, String)), "[]")).toThrow(/CHECK/);
@@ -2573,7 +2484,6 @@ describe("Store migration runner", () => {
       expect(() => vote(remote, 0)).toThrow(/UNIQUE/);
       vote(alice, 1);
       expect(() => sql.exec("UPDATE status_edits SET poll_options = '{}'")).toThrow(/CHECK/);
-      // A vote goes with its account; the poll and its votes go with the status.
       sql.exec("DELETE FROM accounts WHERE id = ?", remote);
       expect(sql.exec("SELECT account_id FROM poll_votes").toArray()).toEqual([{ account_id: alice }]);
       sql.exec("DELETE FROM statuses WHERE id = '200000000000000001'");
@@ -2618,20 +2528,17 @@ describe("Store migration runner", () => {
           name,
           name,
         );
-      // No actor has been sent with its featured collections yet.
       expect(sql.exec("SELECT featured_announced FROM local_accounts").toArray()).toEqual([{ featured_announced: 0 }]);
       expect(() => sql.exec("UPDATE local_accounts SET featured_announced = 2")).toThrow(/CHECK/);
       followTag(alice, "cats");
       expect(() => followTag(alice, "cats")).toThrow(/UNIQUE/);
       expect(() => followTag(alice, "")).toThrow(/CHECK/);
-      // Only a local account follows or features a hashtag.
       expect(() => followTag(remote, "cats")).toThrow(/FOREIGN KEY/);
       featureTag("700000000000000001", alice, "cats");
       expect(() => featureTag("700000000000000002", alice, "cats")).toThrow(/UNIQUE/);
       expect(() => featureTag("7", alice, "dogs")).toThrow(/CHECK/);
       expect(() => featureTag("700000000000000003", remote, "dogs")).toThrow(/FOREIGN KEY/);
       expect(() => sql.exec("UPDATE featured_tags SET statuses_count = -1")).toThrow(/CHECK/);
-      // Both go with the account.
       sql.exec("DELETE FROM local_accounts WHERE account_id = ?", alice);
       expect(
         sql.exec("SELECT (SELECT count(*) FROM tag_follows) + (SELECT count(*) FROM featured_tags) AS n").one(),
@@ -2674,16 +2581,12 @@ describe("Store migration runner", () => {
       }
       const later = (ms: number) => new Date(Date.now() + ms).toISOString();
       const HOUR = 60 * 60 * 1000;
-      // id: [account, status_id, gc_at, token, url]
       const rows: Record<string, [string, string | null, string | null, string | null, string]> = {
-        // Shown now; kept for good by the cutover; detached by an edit a day ago, or an hour and a half before its
-        // sweep, or half an hour before it; doomed.
         "800000000000000001": [alice, edited, null, "t1", "https://kopje.test/media/t1/full.png"],
         "800000000000000002": [alice, null, null, "t2", "https://kopje.test/media/t2/full.png"],
         "800000000000000003": [alice, null, later(23 * HOUR), "t3", "https://kopje.test/media/t3/full.png"],
         "800000000000000004": [alice, null, later(HOUR / 2), "t4", "https://kopje.test/media/t4/full.png"],
         "800000000000000005": [alice, null, "1970-01-01T00:00:00.000Z", "t5", "https://kopje.test/media/t5/full.png"],
-        // Named by earlier versions of two statuses; named by none; alice's avatar; bob's; a remote file.
         "800000000000000006": [alice, null, null, "t6", "https://kopje.test/media/t6/full.png"],
         "800000000000000007": [alice, null, null, "t7", "https://kopje.test/media/t7/full.png"],
         "800000000000000008": [alice, null, null, "alice-avatar", "https://kopje.test/media/alice-avatar/full.png"],
@@ -2732,7 +2635,6 @@ describe("Store migration runner", () => {
         linked("800000000000000003"),
         ...[4, 5, 6, 7, 8, 9, 10].map((n) => unchanged(String(800000000000000000n + BigInt(n)))),
       ]);
-      // Unshown media has a status; the index seeks what statuses show.
       expect(() => sql.exec("UPDATE media_attachments SET shown = 0 WHERE id = '800000000000000007'")).toThrow(/CHECK/);
       expect(() => sql.exec("UPDATE media_attachments SET shown = 2 WHERE id = '800000000000000001'")).toThrow(/CHECK/);
       expect(
@@ -2760,7 +2662,6 @@ describe("Store migration runner", () => {
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL)",
         );
-        // Each status shows one upload, and its earlier version names another, kept unattached.
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 					INSERT INTO statuses (id, uri, account_id, visibility, published_at)
@@ -2798,8 +2699,6 @@ describe("Store migration runner", () => {
     };
     const small = await measure(1000);
     const large = await measure(10_000);
-    // The column's check and the index build read each upload once, the link each edit's media once and each named
-    // upload, its status and its account once: nothing per pair of rows.
     expect(large - small).toBeLessThanOrEqual(20 * (10_000 - 1000));
   }, 60_000);
 
@@ -2819,7 +2718,6 @@ describe("Store migration runner", () => {
       expect(await k.health(BUILD)).toMatchObject({ readonly: true, hold: "upgrade-failed" });
       await expect(k.execute(BUILD, countSettings, undefined)).rejects.toThrow("schema-pending");
 
-      // The same build does not retry on its own; rescue RPCs keep working.
       expect(await upgradeAll(k)).toMatchObject({ ok: false, detail: "held" });
       expect(await kernel(state, broken).version()).toEqual({
         build: BUILD,
@@ -2827,7 +2725,6 @@ describe("Store migration runner", () => {
         applied: LATEST,
       });
 
-      // A fix-forward deploy (new build, corrected file) clears the hold and upgrades.
       const fixed = [...MIGRATIONS, { name: "9999_fixed", sql: "CREATE TABLE fixed (a);" }];
       expect(await upgradeAll(kernel(state, fixed, { build: "next" }))).toMatchObject({
         ok: true,
@@ -2840,7 +2737,6 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       let thrown = false;
-      // Throws once, right after the transaction that recorded 9999_extra committed.
       const timesOutAfterCommit = <T>(fn: () => T): T => {
         const value = state.storage.transactionSync(fn);
         if (!thrown && bookkeeping(state.storage.sql).some((m) => m.name === "9999_extra")) {
@@ -2859,7 +2755,6 @@ describe("Store migration runner", () => {
       expect(bookkeeping(state.storage.sql).map((m) => m.name)).toEqual([...NAMES, "9999_extra"]);
       expect(tableNames(state.storage.sql)).toContain("extra");
 
-      // The schema is complete but the Store stays readonly: reads pass, writes are refused.
       expect(await k.health(BUILD)).toMatchObject({ schema: { status: "current" }, readonly: true });
       expect(await k.execute(BUILD, countSettings, undefined)).toBe(0);
       await expect(k.execute(BUILD, putSetting, "domain")).rejects.toThrow("kopje-maintenance: upgrade-failed");
@@ -2911,18 +2806,15 @@ describe("Store migration runner", () => {
     await runInDurableObject(store, async (_instance, state) => {
       await upgradeAll(kernel(state, MIGRATIONS));
       await state.storage.deleteAlarm();
-      // Verification throws, and so does recording the hold: only the upgrade marker is durable.
       const failing = kernel(state, EXTRA, {
         inject: (phase) => {
           failAt("verify")(phase);
           failAt("hold")(phase);
         },
       });
-      // No hold is stored, so the step's error is thrown: the platform delivers the alarm again.
       await expect(upgradeAll(failing)).rejects.toThrow("injected verify failure");
       expect(await failing.health(BUILD)).toMatchObject({ readonly: true, hold: null });
 
-      // A new isolate sees every file applied but no successful verification.
       const logs: Record<string, unknown>[] = [];
       const fresh = kernel(state, EXTRA, { log: (entry) => logs.push(entry) });
       expect(await fresh.health(BUILD)).toMatchObject({ schema: { status: "current" }, readonly: true, hold: null });
@@ -2932,7 +2824,6 @@ describe("Store migration runner", () => {
       );
       expect(await state.storage.getAlarm()).not.toBeNull();
 
-      // The alarm re-runs verification only, table by table, then leaves readonly.
       expect(await upgradeAll(fresh)).toMatchObject({ ok: true, applied: [] });
       expect(logs).toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.step", phase: "verify" }));
       expect(logs).not.toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.start" }));
@@ -2941,7 +2832,6 @@ describe("Store migration runner", () => {
     });
   });
 
-  // A reference no key serves, outside anything the files below touch: only a whole-Store check finds it.
   const seedMismatch = (sql: SqlStorage) =>
     sql.exec("CREATE TABLE fk_elsewhere (name TEXT REFERENCES accounts (display_name))");
   const declared = (name: string, sql: string) => ({ name, sql, foreignKeys: "unchanged" as const });
@@ -2960,7 +2850,6 @@ describe("Store migration runner", () => {
         ok: true,
         applied: ["9999_extra"],
       });
-      // The mismatch the files did not make is still there: the upgrade did not scan the Store.
       expect(() => sql.exec("PRAGMA foreign_key_check").toArray()).toThrow(/foreign key mismatch/);
       expect(startLog(logs)).toMatchObject({ foreignKeyCheck: "skipped" });
       expect(await kernel(state, DECLARED_EXTRA).health(BUILD)).toMatchObject({ readonly: false });
@@ -3020,12 +2909,10 @@ describe("Store migration runner", () => {
     await runInDurableObject(store, async (_instance, state) => {
       await upgradeAll(kernel(state, MIGRATIONS));
       expect(await upgradeAll(kernel(state, DECLARED_EXTRA))).toMatchObject({ ok: true, applied: ["9999_extra"] });
-      // The marker an earlier release leaves when its verification is lost: no plan vouches for the files.
       const marker = JSON.stringify({ build: BUILD, bookmark: "b", at: 0 });
       state.storage.sql.exec("INSERT INTO kopje_state (name, value) VALUES ('upgrade', ?)", marker);
       seedMismatch(state.storage.sql);
 
-      // Nothing is pending, and the marker means this run cannot vouch for the files applied before it.
       expect(await upgradeAll(kernel(state, DECLARED_EXTRA))).toMatchObject({
         ok: false,
         reason: "verify-failed",
@@ -3057,13 +2944,11 @@ describe("Store migration runner", () => {
       seedMismatch(state.storage.sql);
       const logs: Record<string, unknown>[] = [];
 
-      // The new build clears the older build's hold, keeps its marker and applies only 9999_b.
       expect(await upgradeAll(kernel(state, range, { build: "next", log: (e) => logs.push(e) }))).toMatchObject({
         ok: false,
         reason: "verify-failed",
         detail: expect.stringMatching(/foreign key mismatch/),
       });
-      // The marker is kept, so no new bookmark; the plan the older build wrote vouches for nothing here.
       expect(startLog(logs)).toBeUndefined();
       const steps = logs.filter((e) => e.event === "kopje.store.upgrade.step");
       expect(steps[0]).toMatchObject({ step: "9999_b", phase: "apply", attempt: 1 });
@@ -3114,7 +2999,6 @@ describe("Store migration runner", () => {
     const dump = await store.dumpStart("0.0.0-other");
     expect(dump).toMatchObject({ ok: true });
     expect(await store.dumpFinish("0.0.0-other", dump.ok ? dump.cursor : null, true)).toMatchObject({ aborted: true });
-    // The object was neither restarted nor rewound.
     await runInDurableObject(store, (_instance, state) => {
       expect(state.storage.sql.exec("SELECT value FROM instance_settings WHERE name = 'marker'").toArray()).toEqual([
         { value: "kept" },
@@ -3141,7 +3025,6 @@ describe("0021_directory", () => {
   const NAME = "0021_directory";
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // The file's statements, a trigger's body kept whole.
   function statements(): string[] {
     const out: string[] = [];
     let current = "";
@@ -3158,8 +3041,6 @@ describe("0021_directory", () => {
     return out;
   }
 
-  // `accounts` remote accounts, each with `statuses` statuses: public, then private, unlisted and direct in turn, the
-  // newest direct when there are four or more; and one account without statuses.
   function seed(sql: SqlStorage, accounts: number, statuses: number): void {
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -3219,7 +3100,6 @@ describe("0021_directory", () => {
         { id: id(2), last: null },
         { id: id(3), last: null },
       ]);
-      // A newer status raises it, a direct one does not; an older one stored late does not lower it.
       status(5, 2, "private");
       status(6, 2, "direct");
       sql.exec(
@@ -3229,7 +3109,6 @@ describe("0021_directory", () => {
         id(2),
       );
       expect(last()[1]).toEqual({ id: id(2), last: id(1005) });
-      // Deleting or hiding the newest moves it back; deleting an older one changes nothing.
       sql.exec("DELETE FROM statuses WHERE id = ?", id(1002));
       expect(last()[0]).toEqual({ id: id(1), last: id(1001) });
       sql.exec("UPDATE statuses SET visibility = 'direct' WHERE id = ?", id(1005));
@@ -3239,7 +3118,6 @@ describe("0021_directory", () => {
       status(7, 3, "public");
       sql.exec("DELETE FROM statuses WHERE id = ?", id(1003));
       expect(last()[0]).toEqual({ id: id(1), last: id(1001) });
-      // A status moved to another account (none does; the trigger covers it) leaves the first and joins the second.
       sql.exec("UPDATE statuses SET account_id = ? WHERE id = ?", id(1), id(1007));
       expect(last()).toEqual([
         { id: id(1), last: id(1007) },
@@ -3271,7 +3149,6 @@ describe("0021_directory", () => {
           cursor.toArray();
           read += cursor.rowsRead;
         }
-        // Not vacuous: the newest status that is not direct is each account's, and the last account has none.
         const wrong = sql
           .exec<{ n: number }>(
             `SELECT count(*) AS n FROM accounts a WHERE last_status_id IS NOT (SELECT max(s.id) FROM statuses s
@@ -3288,7 +3165,6 @@ describe("0021_directory", () => {
     const few = await measure(1000, 4);
     const long = await measure(1000, 40);
     const many = await measure(10_000, 4);
-    // Each account: its row for the column, one seek of its newest status, and a pass per index.
     expect(long).toBeLessThanOrEqual(few + 10);
     expect(many - few).toBeLessThanOrEqual(10 * (10_000 - 1000));
   }, 120_000);
@@ -3328,7 +3204,6 @@ describe("0023_notification_clears", () => {
         expect([table, sql.exec(`SELECT count(*) AS n FROM ${table}`).one()]).toEqual([table, { n: 0 }]);
       }
       expect(sql.exec("SELECT type FROM notifications").toArray()).toEqual([{ type: "follow" }]);
-      // Only a local account clears or dismisses, one clear each and one dismissal per group.
       expect(() => sql.exec("INSERT INTO notification_clears (account_id, max_id) VALUES (?, 1)", bob)).toThrow(
         /FOREIGN KEY/,
       );
@@ -3391,7 +3266,6 @@ describe("0025_remote_collections", () => {
   const NAME = "0025_remote_collections";
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // The file's statements (it has no trigger).
   function statements(): string[] {
     const out: string[] = [];
     let current = "";
@@ -3451,7 +3325,6 @@ describe("0025_remote_collections", () => {
         id(31),
         alice,
       );
-      // A remote account's rows were refused before.
       expect(() => sql.exec("INSERT INTO status_pins (account_id, status_id) VALUES (?, ?)", bob, id(21))).toThrow(
         /FOREIGN KEY/,
       );
@@ -3473,7 +3346,6 @@ describe("0025_remote_collections", () => {
       ]);
       expect(sql.exec("SELECT count(*) AS n FROM collection_syncs").one()).toEqual({ n: 0 });
 
-      // Now a remote account pins, features, hides and waits for a sync; an unknown account still cannot.
       sql.exec("INSERT INTO status_pins (account_id, status_id) VALUES (?, ?)", bob, id(21));
       sql.exec(
         "INSERT INTO featured_tags (id, account_id, name, display_name) VALUES (?, ?, 'dogs', 'Dogs')",
@@ -3502,7 +3374,6 @@ describe("0025_remote_collections", () => {
           bob,
         ),
       ).toThrow(/UNIQUE/);
-      // They go with their status and their account.
       sql.exec("DELETE FROM statuses WHERE id = ?", id(11));
       expect(pins()).toEqual([pinsBefore[1], expect.objectContaining({ account_id: bob, status_id: id(21) })]);
       sql.exec("DELETE FROM accounts WHERE id = ?", bob);
@@ -3515,8 +3386,6 @@ describe("0025_remote_collections", () => {
 
   it("reads each pin and featured hashtag a bounded number of times, and nothing remote", async () => {
     const at = NAMES.indexOf(NAME);
-    // `locals` local accounts with `each` pins and featured hashtags each, and `remotes` remote accounts, each with a
-    // stored document of about 2 KB and ten statuses.
     const measure = async (locals: number, each: number, remotes: number) => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
@@ -3564,7 +3433,6 @@ describe("0025_remote_collections", () => {
           cursor.toArray();
           read += cursor.rowsRead;
         }
-        // Not vacuous: every row was copied.
         expect(
           sql.exec("SELECT (SELECT count(*) FROM status_pins) + (SELECT count(*) FROM featured_tags) AS n").one(),
         ).toEqual({ n: 2 * locals * each });
@@ -3575,7 +3443,6 @@ describe("0025_remote_collections", () => {
     const remote = await measure(100, 5, 5000);
     const locals = await measure(1000, 5, 0);
     const each = await measure(100, 50, 0);
-    // The remote accounts and their statuses are not read; each pin and featured hashtag a few times.
     expect(remote).toBeLessThanOrEqual(few + 10);
     expect(locals - few).toBeLessThanOrEqual(4 * 2 * (1000 - 100) * 5);
     expect(each - few).toBeLessThanOrEqual(4 * 2 * 100 * (50 - 5));
@@ -3611,7 +3478,6 @@ describe("0026_streaming", () => {
         ok: true,
         applied: ["0026_streaming"],
       });
-      // Nothing is journaled for what was written before, nor without a subscription.
       expect(sql.exec("SELECT count(*) AS n FROM stream_events").one().n).toBe(0);
       expect(sql.exec("SELECT event_id, account_id FROM stream_cursor").toArray()).toEqual([
         { event_id: 0, account_id: null },
@@ -3619,7 +3485,6 @@ describe("0026_streaming", () => {
       sql.exec("INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)", bob, alice);
       expect(sql.exec("SELECT count(*) AS n FROM stream_events").one().n).toBe(0);
       sql.exec("INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'user', 1)", alice);
-      // Filtered, then unfiltered: only the second is journaled, and another account's never.
       sql.exec(
         "INSERT INTO notifications (account_id, type, from_account_id, filtered) VALUES (?, 'mention', ?, 1)",
         alice,
@@ -3636,7 +3501,6 @@ describe("0026_streaming", () => {
       expect(sql.exec("SELECT kind, subject FROM stream_events").toArray()).toEqual([
         { kind: "notification", subject: String(id) },
       ]);
-      // Once the journal spans 4,096 ids, nothing more is recorded.
       sql.exec(
         "INSERT INTO stream_events (id, kind, subject, created_at) SELECT max(id) + 4095, 'notification', '0', '2026-10-12T00:00:00.000Z' FROM stream_events",
       );
@@ -3672,7 +3536,6 @@ describe("0028_streaming_home", () => {
         "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?, 'alice@example.com', X'00', X'00', 'k')",
         alice,
       );
-      // A position mid-event and a registry row, as a Store running 0026 may hold them.
       sql.exec("UPDATE stream_cursor SET event_id = 7, account_id = ?", alice);
       sql.exec(
         "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'user:notification', 1)",
@@ -3696,12 +3559,10 @@ describe("0028_streaming_home", () => {
       const edit = (id: string, editedAt: string | null) =>
         sql.exec("UPDATE statuses SET edited_at = ? WHERE id = ?", editedAt, id);
       const journal = () => sql.exec("SELECT kind, subject FROM stream_events ORDER BY id").toArray();
-      // Only `user:notification`: an edit is journaled (the mention reference), an insert is not.
       status("200000000000000001");
       edit("200000000000000001", "2026-10-12T01:00:00.000Z");
       expect(journal()).toEqual([{ kind: "edit", subject: "200000000000000001" }]);
       sql.exec("DELETE FROM stream_events");
-      // With `user`: both; an update that leaves edited_at as it was, or clears it, is no edit.
       sql.exec("INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'user', 1)", alice);
       status("200000000000000002");
       edit("200000000000000002", "2026-10-12T01:00:00.000Z");
@@ -3712,7 +3573,6 @@ describe("0028_streaming_home", () => {
         { kind: "status", subject: "200000000000000002" },
         { kind: "edit", subject: "200000000000000002" },
       ]);
-      // A capture names its journal row by id only: the row's delete leaves it to streamPrune.
       const event = sql
         .exec<{ id: number }>(
           "INSERT INTO stream_events (kind, subject, created_at) VALUES ('delete', '200000000000000002', '2026-10-12T00:00:00.000Z') RETURNING id",
@@ -3726,7 +3586,6 @@ describe("0028_streaming_home", () => {
       sql.exec("DELETE FROM stream_events WHERE id = ?", event);
       expect(sql.exec("SELECT count(*) AS n FROM stream_delete_viewers").one().n).toBe(1);
       sql.exec("DELETE FROM stream_delete_viewers");
-      // Once the journal spans 4,096 ids, nothing more is recorded.
       sql.exec(
         "INSERT INTO stream_events (id, kind, subject, created_at) SELECT max(id) + 4095, 'status', '0', '2026-10-12T00:00:00.000Z' FROM stream_events",
       );
@@ -3743,8 +3602,6 @@ describe("0029_admin_reports", () => {
   const at = NAMES.indexOf("0029_admin_reports");
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // Two local accounts, a remote one, and `reports` reports of the remote one by the first; `others` more remote
-  // accounts, each with a status and a follow of the first local account.
   function seed(sql: SqlStorage, reports: number, others = 0) {
     for (const n of [1, 2]) {
       sql.exec(
@@ -3822,7 +3679,6 @@ describe("0029_admin_reports", () => {
         "reports_state",
         "reports_target_state",
       ]);
-      // The admin's account goes to NULL if it ever went; the reporter's reports go with the reporter.
       sql.exec(
         "UPDATE reports SET action_taken_at = '2026-10-13T00:00:00.000Z', action_taken_by_account_id = ?1, assigned_account_id = ?1",
         id(2),
@@ -3834,7 +3690,6 @@ describe("0029_admin_reports", () => {
       expect(() => sql.exec("UPDATE reports SET assigned_account_id = ?", id(3))).toThrow(
         /FOREIGN KEY constraint failed/,
       );
-      // The log: an actor of two kinds, JSON detail, no foreign key.
       sql.exec(
         "INSERT INTO admin_actions (actor, account_id, action, target_type, target_id, created_at) VALUES ('oauth', ?, 'resolve', 'Report', '1', '2026-10-13T00:00:00.000Z')",
         id(9),
@@ -3880,8 +3735,6 @@ describe("0029_admin_reports", () => {
     const few = await measure(1000, 0);
     const crowded = await measure(1000, 10_000);
     const many = await measure(10_000, 0);
-    // Each of the five index builds reads the reports a bounded number of times; the accounts, statuses and follows
-    // are not read.
     expect(crowded).toBeLessThanOrEqual(few + 10);
     expect(many - few).toBeLessThanOrEqual(10 * (10_000 - 1000));
   }, 120_000);
@@ -3890,7 +3743,6 @@ describe("0029_admin_reports", () => {
 describe("0030_admin_accounts", () => {
   const at = NAMES.indexOf("0030_admin_accounts");
 
-  // `accounts` remote accounts with display names, `follows` follows of each, and `statuses` statuses among them.
   function seed(sql: SqlStorage, accounts: number, follows = 0, statuses = 0) {
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -3898,7 +3750,6 @@ describe("0030_admin_accounts", () => {
 				'https://remote.example/users/u' || i, 'u' || i, 'remote.example', 'Name ' || i FROM n`,
       accounts,
     );
-    // Each account follows the next `follows` accounts.
     for (let k = 1; k <= follows; k++) {
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -3968,7 +3819,6 @@ describe("0030_admin_accounts", () => {
     const few = await measure(1000, 0, 0);
     const crowded = await measure(1000, 30, 20_000);
     const many = await measure(10_000, 0, 0);
-    // The index build reads the accounts a bounded number of times; the follows and statuses are not read.
     expect(crowded).toBeLessThanOrEqual(few + 10);
     expect(many - few).toBeLessThanOrEqual(3 * (10_000 - 1000));
     expect(many).toBeGreaterThan(few);
@@ -3978,7 +3828,6 @@ describe("0030_admin_accounts", () => {
 describe("0031_admin_accounts_available", () => {
   const at = NAMES.indexOf("0031_admin_accounts_available");
 
-  // `accounts` remote accounts, every `deleted`-th of them with its deletion started, and `follows` follows of each.
   function seed(sql: SqlStorage, accounts: number, follows = 0, deleted = 0) {
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -4046,7 +3895,6 @@ describe("0031_admin_accounts_available", () => {
     const few = await measure(1000, 0, 0);
     const crowded = await measure(1000, 30, 2);
     const many = await measure(10_000, 0, 0);
-    // The index build reads the accounts a bounded number of times, deleted or not; the follows are not read.
     expect(crowded).toBeLessThanOrEqual(few + 10);
     expect(many - few).toBeLessThanOrEqual(3 * (10_000 - 1000));
     expect(many).toBeGreaterThan(few);
@@ -4057,8 +3905,6 @@ describe("0032_streaming_lists", () => {
   const at = NAMES.indexOf("0032_streaming_lists");
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // A local account with `conversations` conversations (each holding one status of its own), and `others` remote
-  // statuses nobody's conversation holds.
   function seed(sql: SqlStorage, conversations: number, others = 0) {
     sql.exec(
       "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')",
@@ -4106,7 +3952,6 @@ describe("0032_streaming_lists", () => {
           `https://kopje.test/ap/o/s${n}`,
           id(1),
         );
-      // Nobody listens: nothing; a list alone arms both triggers.
       status(1);
       expect(journal()).toEqual([]);
       sql.exec(
@@ -4119,8 +3964,6 @@ describe("0032_streaming_lists", () => {
         { kind: "status", subject: id(302) },
         { kind: "edit", subject: id(302) },
       ]);
-      // The conversation gains a newer status, then loses it: without a mark, stream_seq stays; with one, the
-      // removal takes the next value.
       const conversation = sql.exec<{ id: number }>("SELECT id FROM conversations").one().id;
       sql.exec("UPDATE conversations SET last_status_id = ? WHERE id = ?", id(302), conversation);
       sql.exec("INSERT INTO conversation_statuses (conversation_id, status_id) VALUES (?, ?)", conversation, id(302));
@@ -4135,7 +3978,6 @@ describe("0032_streaming_lists", () => {
       expect(sql.exec("SELECT last_status_id, stream_seq FROM conversations").toArray()).toEqual([
         { last_status_id: "200000000000000001", stream_seq: 8 },
       ]);
-      // The last link's delete deletes the conversation and leaves the mark where it was.
       sql.exec("DELETE FROM conversation_statuses");
       expect(sql.exec("SELECT count(*) AS n FROM conversations").one().n).toBe(0);
       expect(sql.exec("SELECT seq FROM stream_conversation_marks").toArray()).toEqual([{ seq: 8 }]);
@@ -4144,7 +3986,6 @@ describe("0032_streaming_lists", () => {
   });
 
   it("reads each conversation a bounded number of times, and no status", async () => {
-    // The file's statements: a trigger's body holds statements of its own, and ends at END.
     const statements: string[] = [];
     let statement = "";
     for (const line of (MIGRATIONS[at]?.sql ?? "").split("\n").filter((line) => !line.startsWith("--"))) {
@@ -4175,7 +4016,6 @@ describe("0032_streaming_lists", () => {
     const few = await measure(1000, 0);
     const crowded = await measure(1000, 10_000);
     const many = await measure(10_000, 0);
-    // The index reads the conversations once; the statuses and their links are not read.
     expect(crowded).toBeLessThanOrEqual(few + 10);
     expect(many - few).toBeLessThanOrEqual(3 * (10_000 - 1000));
   }, 120_000);
@@ -4185,7 +4025,6 @@ describe("0033_quotes", () => {
   const NAME = "0033_quotes";
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // The file's statements, a trigger whole (its body holds semicolons of its own).
   function statements(): string[] {
     const out: string[] = [];
     let current = "";
@@ -4232,7 +4071,6 @@ describe("0033_quotes", () => {
           state_,
         );
       const count = () => sql.exec("SELECT quotes_count AS n FROM statuses WHERE id = ?", id(13)).one().n;
-      // The count follows accepted quotes, by deltas.
       quote(11, "accepted", 13);
       quote(12, "pending", 13);
       expect(count()).toBe(1);
@@ -4242,7 +4080,6 @@ describe("0033_quotes", () => {
       expect(count()).toBe(1);
       sql.exec("DELETE FROM quotes WHERE status_id = ?", id(12));
       expect(count()).toBe(0);
-      // An accepted quote needs its quoted status, its author goes with it, and work is only for a live quote.
       expect(() => quote(12, "accepted", null)).toThrow(/CHECK constraint failed/);
       expect(() =>
         sql.exec(
@@ -4297,7 +4134,6 @@ describe("0033_quotes", () => {
           cursor.toArray();
           read += cursor.rowsRead;
         }
-        // Not vacuous: the column is there for every status.
         expect(sql.exec("SELECT count(*) AS n FROM statuses WHERE quotes_count = 0").one()).toEqual({ n: statuses });
         return read;
       });
@@ -4314,8 +4150,6 @@ describe("0036_quotes_list", () => {
   const at = NAMES.indexOf(NAME);
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // `statuses` public statuses of one remote account, the first of them quoted by the next `quotes`, one in four of
-  // those accepted.
   function seed(sql: SqlStorage, statuses: number, quotes: number): void {
     sql.exec(
       "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.example/users/bob', 'bob', 'remote.example')",
@@ -4372,8 +4206,6 @@ describe("0036_quotes_list", () => {
     });
   });
 
-  // The index reads the quotes and no status: the same with 200 or 20,000 statuses, and a row or two (the quote and its
-  // index entry) more for each quote more.
   it("reads the quotes and no status, however many statuses there are", async () => {
     const measure = async (statuses: number, quotes: number) => {
       const store = freshStore();
@@ -4383,7 +4215,6 @@ describe("0036_quotes_list", () => {
         seed(sql, statuses, quotes);
         const cursor = sql.exec(MIGRATIONS[at]?.sql ?? "");
         cursor.toArray();
-        // Not vacuous: the index holds the accepted quotes.
         expect(
           sql
             .exec(
@@ -4406,7 +4237,6 @@ describe("0034_admin_suspension", () => {
   const at = NAMES.indexOf("0034_admin_suspension");
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // `locals` local accounts, each with `tokens` access tokens and a follow of the next account.
   function seed(sql: SqlStorage, locals: number, tokens = 0) {
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -4468,7 +4298,6 @@ describe("0034_admin_suspension", () => {
       sql.exec("INSERT INTO moderation_reach (job_id, inbox) VALUES (?, 'https://a.example/inbox')", job);
       sql.exec("INSERT OR IGNORE INTO moderation_reach (job_id, inbox) VALUES (?, 'https://a.example/inbox')", job);
       expect(sql.exec("SELECT count(*) AS n FROM moderation_reach").one().n).toBe(1);
-      // The staged rows do not cascade from their job: it deletes them before itself.
       expect(() => sql.exec("DELETE FROM moderation_jobs WHERE id = ?", job)).toThrow(/FOREIGN KEY constraint failed/);
       sql.exec("DELETE FROM moderation_reach WHERE job_id = ?", job);
       sql.exec("DELETE FROM moderation_jobs WHERE id = ?", job);
@@ -4508,7 +4337,6 @@ describe("0035_streaming_public", () => {
   const at = NAMES.indexOf("0035_streaming_public");
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // A local account with `statuses` public statuses, each with a hashtag.
   function seed(sql: SqlStorage, statuses: number) {
     sql.exec(
       "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')",
@@ -4553,7 +4381,6 @@ describe("0035_streaming_public", () => {
       const edit = (n: number) =>
         sql.exec("UPDATE statuses SET edited_at = '2026-10-12T01:00:00.000Z' WHERE id = ?", id(300 + n));
       const journal = () => sql.exec("SELECT kind, subject FROM stream_events ORDER BY id").toArray();
-      // Before: a feed alone arms nothing.
       status(1, "public");
       expect(journal()).toEqual([]);
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
@@ -4569,7 +4396,6 @@ describe("0035_streaming_public", () => {
         { kind: "status", subject: id(302) },
         { kind: "edit", subject: id(302) },
       ]);
-      // A hashtag key arms them too; `user` arms them for every status, as before.
       sql.exec("DELETE FROM stream_events");
       sql.exec("UPDATE stream_subscriptions SET stream_key = 'hashtag:local:cats'");
       status(5, "public");
@@ -4586,7 +4412,6 @@ describe("0035_streaming_public", () => {
   });
 
   it("reads the same rows with 0 or 10,000 statuses", async () => {
-    // The file's statements: a trigger's body holds statements of its own, and ends at END.
     const statements: string[] = [];
     let statement = "";
     for (const line of (MIGRATIONS[at]?.sql ?? "").split("\n").filter((line) => !line.startsWith("--"))) {
@@ -4614,7 +4439,6 @@ describe("0035_streaming_public", () => {
         return read;
       });
     };
-    // A table and triggers made: no status, hashtag or other row of the Store is read.
     expect(await measure(10_000)).toBe(await measure(0));
   }, 120_000);
 });
@@ -4624,7 +4448,6 @@ describe("0037_quote_policy", () => {
   const at = NAMES.indexOf(NAME);
   const id = (n: number) => String(100000000000000000n + BigInt(n));
 
-  // `locals` local accounts, and `statuses` public statuses of the first of them.
   function seed(sql: SqlStorage, locals: number, statuses: number) {
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -4672,9 +4495,8 @@ describe("0037_quote_policy", () => {
     });
   });
 
-  // Both columns have a constant default, so neither table is rewritten, and the statuses column has no CHECK: the rows
-  // read are the same with 10,000 statuses or 500 local accounts as with none. SQLite also tests the local_accounts
-  // column's CHECK against each stored local account (a handful on any instance), which the cursor does not count.
+  // Both columns have a constant default, so neither table is rewritten; SQLite still tests the local_accounts column's
+  // CHECK on each stored account, which the cursor does not count.
   it("reads the same rows however many statuses or local accounts there are", async () => {
     const statements = (MIGRATIONS[at]?.sql ?? "")
       .split("\n")
@@ -4695,7 +4517,6 @@ describe("0037_quote_policy", () => {
           cursor.toArray();
           read += cursor.rowsRead;
         }
-        // Not vacuous: the rows are there, and the columns were added.
         expect(sql.exec("SELECT count(*) AS n, sum(quote_policy) AS p FROM statuses").one()).toEqual({
           n: statuses,
           p: statuses === 0 ? null : 0,
@@ -4718,7 +4539,6 @@ describe("0038_quote_requests", () => {
   const NAME = "0038_quote_requests";
   const at = NAMES.indexOf(NAME);
 
-  // A local account with `statuses` public statuses, and `quotes` quotes among them (status i + 1 quoting status i).
   function seed(sql: SqlStorage, statuses: number, quotes: number) {
     sql.exec(
       `INSERT INTO accounts (id, uri, username) VALUES ('100000000000000001', 'https://kopje.test/ap/users/u1', 'u1')`,
@@ -4754,7 +4574,6 @@ describe("0038_quote_requests", () => {
       seed(sql, 4, 3);
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const quote = (n: number) => String(200000000000000000n + BigInt(n));
-      // 2 quotes 1 (pending), 3 quotes 2 (accepted), 4 quotes 3 (pending).
       expect(() => sql.exec("UPDATE quotes SET authorization_id = 'a' WHERE status_id = ?", quote(2))).toThrow(
         /CHECK constraint failed/,
       );
@@ -4787,8 +4606,6 @@ describe("0038_quote_requests", () => {
     });
   });
 
-  // The ALTERs change the schema alone; the CHECK is tested against each stored quote (all NULL), so the rows read
-  // grow with the quotes and with nothing else.
   it("reads the stored quotes once, for the CHECK, and nothing else", async () => {
     const measure = async (statuses: number, quotes: number) => {
       const store = freshStore();
@@ -4796,7 +4613,6 @@ describe("0038_quote_requests", () => {
         const sql = state.storage.sql;
         await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, statuses, quotes);
-        // The file in one call, as the kernel runs it.
         const cursor = sql.exec(MIGRATIONS[at]?.sql ?? "");
         cursor.toArray();
         const read = cursor.rowsRead;
@@ -4820,8 +4636,6 @@ describe("0039_quotes_local", () => {
   const at = NAMES.indexOf(NAME);
   const status = (n: number) => String(200000000000000000n + BigInt(n));
 
-  // A remote account with `statuses` public statuses, and `quotes` quotes among them (status i + 1 quoting status i,
-  // each naming the stamp s<i>).
   function seed(sql: SqlStorage, statuses: number, quotes: number) {
     sql.exec(
       `INSERT INTO accounts (id, uri, username, domain)
@@ -4857,7 +4671,6 @@ describe("0039_quotes_local", () => {
       expect(() => sql.exec("UPDATE quotes SET local = 2 WHERE status_id = ?", status(2))).toThrow(
         /CHECK constraint failed/,
       );
-      // Received quotes may name one stamp many times; local ones once per quoted author.
       sql.exec(
         "UPDATE quotes SET approval_uri = 'https://remote.test/s' WHERE status_id IN (?, ?)",
         status(2),
@@ -4872,8 +4685,6 @@ describe("0039_quotes_local", () => {
     });
   });
 
-  // The ALTER's CHECK is tested against each stored quote, and the index reads each once: the rows read grow with the
-  // quotes (linearly, give or take the index build's own page reads) and with nothing else.
   it("reads the stored quotes, and nothing else", async () => {
     const measure = async (statuses: number, quotes: number) => {
       const store = freshStore();
@@ -4897,11 +4708,9 @@ describe("0039_quotes_local", () => {
   }, 120_000);
 });
 
-// The reporter and the reported account of the report notification migrations (0040, 0041).
 const REPORTER = "100000000000000001";
 const TARGET = "100000000000000002";
 
-// A local reporter with `notifications` mentions of it by the target, and one report of the target.
 function seedReport(sql: SqlStorage, notifications: number) {
   sql.exec(
     `INSERT INTO accounts (id, uri, username, domain) VALUES
@@ -4952,7 +4761,6 @@ describe("0040_report_notifications", () => {
         "INSERT INTO notifications (account_id, type, from_account_id, report_id) VALUES (?, 'admin.report', ?, ?)";
       expect(() => sql.exec(admin, REPORTER, TARGET, 8)).toThrow(/FOREIGN KEY constraint failed/);
       sql.exec(admin, REPORTER, TARGET, 7);
-      // One admin.report per recipient and sender (notifications_natural is unchanged).
       sql.exec(
         `INSERT INTO reports (id, account_id, target_account_id, uri, created_at)
 				VALUES (8, ?, ?, 'https://kopje.test/actor#reports/8', '2026-10-12T00:00:00.000Z')`,
@@ -4971,8 +4779,6 @@ describe("0040_report_notifications", () => {
     });
   });
 
-  // The ALTER reads nothing; the partial index reads each notification once: the rows read grow with the
-  // notifications (linearly, give or take the index build's own page reads) and with nothing else.
   it("reads the stored notifications, and nothing else", async () => {
     const measure = async (notifications: number) => {
       const store = freshStore();
@@ -5035,7 +4841,6 @@ describe("0042_report_action_fence", () => {
   const NAME = "0042_report_action_fence";
   const at = NAMES.indexOf(NAME);
   const SUSPENDED_AT = "2026-10-12T00:00:00.000Z";
-  // The file's statements, in order (its comments dropped; no statement holds a semicolon).
   const STATEMENTS = (MIGRATIONS[at]?.sql ?? "")
     .split("\n")
     .filter((line) => !line.startsWith("--"))
@@ -5067,7 +4872,6 @@ describe("0042_report_action_fence", () => {
     );
   }
 
-  // REPORTER suspended at SUSPENDED_AT in epoch 1, its suspension job still in the report phase.
   function suspended(sql: SqlStorage) {
     sql.exec(
       "UPDATE local_accounts SET suspended_at = ?, credential_epoch = 1 WHERE account_id = ?",
@@ -5099,7 +4903,6 @@ describe("0042_report_action_fence", () => {
         "INSERT INTO moderation_jobs (kind, account_id, generation, phase) VALUES ('tokens', ?, 1, 'tokens')",
         REPORTER,
       );
-      // The first suspension's job, of an epoch that ended: it never resolves again, so it keeps NULL.
       sql.exec(
         `INSERT INTO moderation_jobs (kind, account_id, generation, since, phase)
 				VALUES ('suspension', ?, 0, '2026-10-11T00:00:00.000Z', 'reports')`,
@@ -5117,7 +4920,6 @@ describe("0042_report_action_fence", () => {
         { kind: "suspension", action_bound: null },
         { kind: "suspension", action_bound: 5 },
       ]);
-      // The jobs are sought by their unique key, from the suspended accounts, never scanned.
       const plan = sql
         .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${STATEMENTS.at(-1)}`)
         .toArray()
@@ -5130,8 +4932,6 @@ describe("0042_report_action_fence", () => {
     });
   });
 
-  // Before the upgrade: REPORTER is suspended, then the admin reopens a report on REPORTER; `pruned` drops both log
-  // rows before the upgrade, while the job is still pending. The job's first round then runs.
   async function reopenedAcrossUpgrade(pruned: boolean) {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
@@ -5149,7 +4949,6 @@ describe("0042_report_action_fence", () => {
         sql.exec("DELETE FROM admin_actions WHERE id <= 3");
       }
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // The round of this build, on the schema it runs on: the rest of the migrations applied, as a deploy does.
       expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       state.storage.transactionSync(() =>
         moderationRound(new Db(sql, (fn) => state.storage.transactionSync(fn)), Date.parse(SUSPENDED_AT)),
@@ -5171,7 +4970,6 @@ describe("0042_report_action_fence", () => {
         { id: 11, resolved: 1 },
       ],
     });
-    // The suspension's row is gone, so its bound is unknown: the job resolves none, and leaves them to the admin.
     expect(await reopenedAcrossUpgrade(true)).toEqual({
       bound: null,
       reports: [
@@ -5183,9 +4981,6 @@ describe("0042_report_action_fence", () => {
 
   type Scale = { reports?: number; log?: number; current?: number; obsolete?: number };
 
-  // The rows each statement of the file reads, summed, on a store of `reports` reports, `log` logged report writes,
-  // `current` suspended accounts each with its suspend row and its job in the report phase, and `obsolete` jobs of
-  // epochs that ended (REPORTER's, which has a suspend row too).
   async function cost({ reports = 0, log = 0, current = 0, obsolete = 0 }: Scale) {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
@@ -5252,8 +5047,6 @@ describe("0042_report_action_fence", () => {
     });
   }
 
-  // The carry-over reads the log twice and seeks each suspended account's current job: the rows read grow with the
-  // log and the current jobs, and never with the reports or with jobs of epochs that ended.
   it("reads the log and the current jobs, and nothing that grows with the reports or obsolete jobs", async () => {
     const none = await cost({});
     const logged = (await cost({ log: 1_000 })) - none;
@@ -5266,7 +5059,6 @@ describe("0042_report_action_fence", () => {
     const jobsTwice = (await cost({ current: 200 })) - none;
     expect(jobs).toBeGreaterThan(0);
     expect(Math.abs(jobsTwice - 2 * jobs)).toBeLessThanOrEqual(3);
-    // The log at its cap, and a backlog of 5,000 jobs of ended epochs, besides the current ones.
     const capped = await cost({ log: MODERATION_LOG_KEEP, current: 100 });
     expect(await cost({ log: MODERATION_LOG_KEEP, current: 100, obsolete: 5_000, reports: 10_000 })).toBe(capped);
   }, 300_000);
@@ -5276,7 +5068,6 @@ describe("0044_delivery_provenance", () => {
   const NAME = "0044_delivery_provenance";
   const at = NAMES.indexOf(NAME);
 
-  // The rows the file reads on a store of `deliveries` queued rows, and what an old row holds after it.
   async function upgrade(deliveries: number) {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
@@ -5312,7 +5103,6 @@ describe("0044_delivery_provenance", () => {
     });
   }
 
-  // Each ALTER changes the schema alone: no row is read or written, however many deliveries are queued.
   it("reads and writes no delivery, and leaves queued rows without provenance", async () => {
     const none = await upgrade(0);
     const many = await upgrade(10_000);
@@ -5332,7 +5122,6 @@ describe("0045_remote_suspension", () => {
     .split(";")
     .filter((statement) => statement.trim() !== "");
 
-  // `accounts` remote accounts, every second one being deleted, with `follows` follows of each; and one local account.
   function seed(sql: SqlStorage, accounts: number, follows: number) {
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -5421,11 +5210,9 @@ describe("0045_remote_suspension", () => {
     const few = await measure(1000, 0);
     const crowded = await measure(1000, 30);
     const many = await measure(10_000, 0);
-    // The two index builds read the accounts a bounded number of times; the follows are not read.
     expect(crowded.read).toBeLessThanOrEqual(few.read + 10);
     expect(many.read - few.read).toBeLessThanOrEqual(4 * (10_000 - 1000));
     expect(many.read).toBeGreaterThan(few.read);
-    // The index of the active accounts holds every available one; nothing else is written per account.
     expect(many.written - few.written).toBeLessThanOrEqual(2 * (10_000 - 1000));
   }, 120_000);
 });
@@ -5439,7 +5226,6 @@ describe("0046_instance_domain_blocks", () => {
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
       await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
-      // Nothing of the existing schema is read: a store with accounts upgrades the same way.
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://r.example/u', 'u', 'r.example')",
       );
@@ -5535,12 +5321,10 @@ describe("0048_stored_bounds", () => {
       }
 
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // Each stored value is, byte for byte (hex), P of the value before, row by row, by 0048's projections.
       expect(tables.map((table) => sql.exec(columnsSql(table)).toArray())).toEqual(expected);
       expect(tables.map((table) => sql.exec<{ n: number }>(movedCountSql(table, COLUMNS_0048)).one().n)).toEqual([
         0, 0, 0, 0,
       ]);
-      // The rows at their bounds are unchanged; the JSON-bounded values of 400,000 U+0001 are past their bounds.
       for (const table of tables) {
         const rows = sql.exec(textSql(table)).toArray();
         expect(rows[0]).toMatchObject(valuesOf(table, "at"));
@@ -5614,11 +5398,9 @@ describe("0049_instance_bounds", () => {
   const astral = "\u{1F600}";
   const ENCODER = new TextEncoder();
   const bytes = (text: string) => ENCODER.encode(text).length;
-  // 50,000 UTF-8 bytes exactly, of three-byte characters and two ASCII ones.
   const documentAt = `${"日".repeat(16_666)}aa`;
   const emailAt = `${"a".repeat(254 - "@example.com".length)}@example.com`;
   const rulesAt = JSON.stringify(["r".repeat(65_536 - 4)]);
-  // Each covered name at its bound (kept), and one past it in its unit (refused, and rewritten by the migration).
   const BOUNDS: Record<InstanceSettingName, { at: string; past: string[] }> = {
     title: { at: astral.repeat(1024), past: [astral.repeat(1025), `${"t".repeat(1024)}\u3000`] },
     description: { at: astral.repeat(200), past: [astral.repeat(201)] },
@@ -5639,7 +5421,6 @@ describe("0049_instance_bounds", () => {
     },
     privacy_policy_updated_at: { at: "9999-12-31T23:59:59.999Z", past: ["2026-10-19 00:00:00.000Z"] },
   };
-  // Names 0049 does not cover, with values far past any covered bound.
   const UNCOVERED = { domain: "d".repeat(70_000), admin_email: " ", web_client_id: "" };
   const rows = (sql: SqlStorage) =>
     sql.exec<{ name: string; value: string }>("SELECT name, value FROM instance_settings ORDER BY name").toArray();
@@ -5657,8 +5438,6 @@ describe("0049_instance_bounds", () => {
     expect(bytes(BOUNDS.rules.past[0] ?? "")).toBe(65_537);
   });
 
-  // One round per value of each name (a name holds one row): every value at its bound, then each value past it in
-  // turn, with the uncovered names beside them.
   const rounds: Record<string, string>[] = [
     Object.fromEntries(INSTANCE_SETTING_NAMES.map((name) => [name, BOUNDS[name].at])),
     ...[0, 1, 2, 3].map((i) =>
@@ -5683,7 +5462,6 @@ describe("0049_instance_bounds", () => {
             return [{ name, value }];
           }
           const stored = sql.exec<{ v: string | null }>(`SELECT ${bound.projection("?1")} AS v`, value).one().v;
-          // The writer agrees with P on these normalized values.
           expect(storedInstanceSetting(name as InstanceSettingName, value), name).toBe(stored);
           return stored === null ? [] : [{ name, value: stored }];
         });
@@ -5695,7 +5473,6 @@ describe("0049_instance_bounds", () => {
         if (round === 0) {
           expect(rows(sql)).toHaveLength(INSTANCE_SETTING_NAMES.length + 3);
         } else {
-          // Only the cut names keep a row past their bound, cut.
           expect(rows(sql).map((row) => row.name)).toEqual(
             [
               "admin_email",
@@ -5728,7 +5505,6 @@ describe("0049_instance_bounds", () => {
         }
         expect(sql.exec("SELECT value AS v FROM instance_settings WHERE name = ?", name).one().v).toBe(value);
       }
-      // A rename into a covered name is checked too; uncovered names take anything.
       sql.exec("INSERT INTO instance_settings (name, value) VALUES ('scratch', ?)", "x".repeat(300));
       expect(() =>
         sql.exec("UPDATE instance_settings SET name = 'contact_email_x' WHERE name = 'scratch'"),
@@ -5768,7 +5544,6 @@ describe("0050_follow_recommendation_mutes", () => {
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
       await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
-      // Nothing of the existing schema is read: a store with accounts upgrades the same way.
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					('100000000000000001', 'https://kopje.test/ap/users/a', 'a', NULL),
@@ -5788,7 +5563,6 @@ describe("0050_follow_recommendation_mutes", () => {
       dismiss("100000000000000001", "100000000000000002");
       dismiss("100000000000000001", "100000000000000003");
       expect(() => dismiss("100000000000000001", "100000000000000002")).toThrow(/UNIQUE constraint failed/);
-      // The owner is a local account, the target a known one.
       expect(() => dismiss("100000000000000002", "100000000000000003")).toThrow(/FOREIGN KEY constraint failed/);
       expect(() => dismiss("100000000000000001", "100000000000000009")).toThrow(/FOREIGN KEY constraint failed/);
       const { created_at } = sql
@@ -5846,8 +5620,6 @@ describe("0051_follow_answer_pairs", () => {
       const bodies = [
         answer("Accept", "Follow", "https://r.example/u"),
         answer("Reject", "Follow", "https://r.example/u"),
-        // Not tagged: a QuoteRequest's answer, another activity, an answer to an actor never stored, and one to a
-        // local actor's Follow.
         answer("Accept", "QuoteRequest", "https://r.example/u"),
         '{"activity":{"type":"Create","object":{"type":"Note"}},"audience":{"followers":true,"accounts":[]}}',
         answer("Accept", "Follow", "https://gone.example/u"),
@@ -5937,8 +5709,6 @@ describe("0052_favourite_likes", () => {
           .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params)
           .toArray()
           .map((row) => row.detail);
-      // An Undo's lookup (inbox.ts trackedLike, interactionOf) names favourite_likes_uri: the actor's favourites,
-      // any number, are never ranged over.
       expect(
         planOf(
           `SELECT l.id FROM favourite_likes l INDEXED BY favourite_likes_uri
@@ -5947,7 +5717,6 @@ describe("0052_favourite_likes", () => {
           "100000000000000002",
         ),
       ).toEqual(["SEARCH l USING INDEX favourite_likes_uri (uri=?)", "SEARCH f USING INTEGER PRIMARY KEY (rowid=?)"]);
-      // A retained id, the actor's own (inbox.ts retainedLike) and any actor's (like's admission), one seek each.
       expect(
         planOf(
           `SELECT f.id, f.status_id FROM favourites f INDEXED BY favourites_like_uri
@@ -5964,11 +5733,9 @@ describe("0052_favourite_likes", () => {
       ).toEqual(["SEARCH favourites USING COVERING INDEX favourites_like_uri (uri=?)"]);
       const insert = (favourite: number, uri: string) =>
         sql.exec("INSERT INTO favourite_likes (favourite_id, uri, received_at) VALUES (?, ?, 0)", favourite, uri);
-      // Favourite 2 retains its id, which counts: three rows make its four.
       for (let n = 0; n < 3; n++) {
         insert(2, `https://r.example/likes/2-${n}`);
       }
-      // The cap, a repeated id (for another favourite too) and an id past ACTIVITY_ID_LIMIT, as an import writes them.
       expect(() => insert(2, "https://r.example/likes/2-x")).toThrow(
         /favourite_likes: more than 4 Like ids for one favourite/,
       );
@@ -5976,7 +5743,6 @@ describe("0052_favourite_likes", () => {
       const long = `https://r.example/likes/${"x".repeat(4097 - "https://r.example/likes/".length)}`;
       expect(() => insert(3, long)).toThrow(/like_id_within_4096_json_bytes/);
       insert(3, long.slice(0, -1));
-      // A favourite's delete takes its ids.
       sql.exec("DELETE FROM favourites WHERE id = 2");
       expect(sql.exec("SELECT count(*) AS n FROM favourite_likes WHERE favourite_id = 2").one().n).toBe(0);
     });
@@ -6035,7 +5801,6 @@ describe("0053_custom_emoji_snapshots", () => {
         expect(sql.exec(`SELECT emojis FROM ${table} WHERE ${c.key} = ?`, c.id).one().emojis).toBe(c.at);
         update(null);
         update(c.at);
-        // A write that leaves emojis alone does not judge it again.
         sql.exec(`UPDATE ${table} SET rowid = rowid WHERE ${c.key} = ?`, c.id);
       }
       const insertAccount = (id: string, emojis: string) =>
@@ -6068,7 +5833,6 @@ describe("0053_custom_emoji_snapshots", () => {
     });
   });
 
-  // Adding the columns rewrites only the schema: what the file reads does not grow with the rows of the tables.
   it("reads no row of the tables", async () => {
     const readFor = async (rows: number) => {
       const store = freshStore();
@@ -6114,8 +5878,6 @@ describe("0054_remote_reports", () => {
   const CAROL = "100000000000000003";
   const DAN = "100000000000000004";
 
-  // Two local accounts (the admin and a former admin), two remote ones, and `reports` reports by the admin, each with
-  // its admin.report for both admins and two pushes of the first.
   function seed(sql: SqlStorage, reports = 4): void {
     sql.exec(
       `INSERT INTO accounts (id, uri, username, domain) VALUES
@@ -6191,7 +5953,6 @@ describe("0054_remote_reports", () => {
     tags: sql.exec("SELECT count(*) AS n FROM notifications WHERE type GLOB 'admin.report#*'").one().n,
     tables: sql.exec("SELECT name FROM sqlite_schema WHERE name GLOB 'reports_0054*'").toArray(),
   });
-  // A fresh Store upgraded to the file before 0054, seeded with 4 reports.
   const withSeeded = (step: (sql: SqlStorage, state: DurableObjectState) => Promise<void>) =>
     runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -6244,12 +6005,10 @@ describe("0054_remote_reports", () => {
         "sqlite_autoindex_reports_1",
       ]);
       expect(sequence(sql)).toBe(12);
-      // A report's delete still takes its notifications and their pushes.
       sql.exec(
         "DELETE FROM reports WHERE id = (SELECT report_id FROM push_deliveries d JOIN notifications n ON n.id = d.notification_id LIMIT 1)",
       );
       expect(sql.exec("SELECT count(*) AS n FROM push_deliveries").one().n).toBe(0);
-      // A remote reporter; one report per Flag id and account; the uri within 4,096 JSON-escaped bytes.
       const insert = (uri: string, target = ADMIN) =>
         sql.exec(
           "INSERT INTO reports (account_id, target_account_id, uri, created_at) VALUES (?, ?, ?, 'x')",
@@ -6269,7 +6028,6 @@ describe("0054_remote_reports", () => {
       insert(at4096);
       expect(() => insert(`${at4096}x`)).toThrow(/report_uri_within_4096_json_bytes/);
       expect(withinIdentityBound(`${at4096}x`, ACTIVITY_ID_LIMIT)).toBe(false);
-      // Ids are never given twice: the next is above the deleted one.
       expect(sql.exec("SELECT max(id) AS id FROM reports").one().id).toBe(15);
     });
   });
@@ -6307,8 +6065,6 @@ describe("0054_remote_reports", () => {
     });
   });
 
-  // A log target names a report when it spells a signed 64-bit integer (leading zeros allowed); anything else is
-  // skipped, and an id past the integer range cannot be a report's.
   it.each([
     ["18 digits, the last that leaves room", "999999999999999998", 999999999999999998n],
     ["leading zeros", "0000000000000000000009", 9n],
@@ -6329,7 +6085,6 @@ describe("0054_remote_reports", () => {
     });
   });
 
-  // A next report id past 18 digits could not be read by id (reportRow) nor linked: the upgrade is held first.
   it.each([
     [
       "a log target of 999999999999999999",
@@ -6370,13 +6125,11 @@ describe("0054_remote_reports", () => {
     });
   });
 
-  // A counter seeded near the end of the 18-digit range still gives a remote report the admin reads and resolves.
   it("refuses a Flag past the last 18-digit id whole, and files, shows and resolves one at it", async () => {
     await withSeeded(async (sql, state) => {
       sql.exec(
         "INSERT INTO admin_actions (actor, action, target_type, target_id, created_at) VALUES ('access', 'resolve', 'Report', '999999999999999998', 'x')",
       );
-      // Through every migration: the admin's reads below are the current code's, which read later columns too.
       expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       sql.exec("INSERT INTO instance_settings (name, value) VALUES ('admin_email', 'a@x')");
       sql.exec(
@@ -6390,8 +6143,6 @@ describe("0054_remote_reports", () => {
         );
       const users = (...names: string[]) => names.map((name) => `https://kopje.test/ap/users/${name}`);
       const before = { ...snapshot(sql), sequence: sequence(sql) };
-      // Two new reports need two ids, and only one is left: the second insert fails its CHECK, and the whole Flag
-      // with it (its first report and both notifications included).
       expect(() => flag("https://r.example/flags/two", users("admin", "former"))).toThrow(/report_id_within_18_digits/);
       expect({ ...snapshot(sql), sequence: sequence(sql) }).toEqual(before);
       expect(flag("https://r.example/flags/last", users("former"))).toEqual({ filed: true, reason: "reported" });
@@ -6410,7 +6161,6 @@ describe("0054_remote_reports", () => {
         status: "ok",
         value: { status: "ok", report: { id, action_taken: true } },
       });
-      // The ids are used up: a further report is refused whole.
       const after = snapshot(sql);
       expect(() => flag("https://r.example/flags/more", users("admin"))).toThrow(/report_id_within_18_digits/);
       expect(snapshot(sql)).toEqual(after);
@@ -6553,7 +6303,6 @@ describe("0054_remote_reports", () => {
     });
   });
 
-  // The rows read grow with the reports and their notifications, and not with the other notifications.
   it("reads the reports and their notifications, and not the other notifications", async () => {
     const measure = async (reports: number, others: number) => {
       const store = freshStore();
@@ -6606,7 +6355,6 @@ describe("0055_local_custom_emojis", () => {
     expect(sql).toContain("shortcode NOT GLOB '*[^A-Za-z0-9_]*'");
     expect(sql).toContain("BETWEEN 2 AND 128");
     expect(LOCAL_EMOJI_SHORTCODE.source).toBe("^[A-Za-z0-9_]{2,128}$");
-    // Not in the file, but the limits it names: the Worker's checks (platform/emoji-image.ts).
     expect([EMOJI_IMAGE_LIMIT, EMOJI_PREVIEW_LIMIT, EMOJI_INPUT_TYPES]).toEqual([
       262_144,
       524_288,
@@ -6661,7 +6409,6 @@ describe("0055_local_custom_emojis", () => {
         );
       };
       const remove = (id: string) => sql.exec("DELETE FROM custom_emojis WHERE id = ?", id);
-      // Shortcodes: 2 and 128 ASCII characters; 1, 129, '+', '-', non-ASCII and a NUL refused.
       for (const shortcode of ["ab", "x".repeat(128), "A_9"]) {
         insert(kept, { shortcode });
         remove(kept);
@@ -6670,8 +6417,6 @@ describe("0055_local_custom_emojis", () => {
         expect(() => insert(kept, { shortcode })).toThrow(/custom_emoji_shortcode_2_to_128_ascii/);
       }
       expect(() => insert(kept, { shortcode: 12 })).toThrow(/custom_emoji_shortcode/);
-      // Categories: 64 four-byte code points (256 bytes) and 64 three-byte ones; 65 code points, 257 bytes, NUL,
-      // U+0001, U+001F and DEL refused; empty refused (NULL is none).
       for (const category of ["\u{1F600}".repeat(64), "日".repeat(64), "a", null]) {
         insert(kept, { category });
         remove(kept);
@@ -6695,7 +6440,6 @@ describe("0055_local_custom_emojis", () => {
         kept,
       );
       remove(kept);
-      // Ids, flags and times.
       for (const id of ["1", `${kept}0`, kept.replace("3", "x")]) {
         expect(() => insert(id)).toThrow(/custom_emoji_id_is_a_snowflake|FOREIGN KEY|kept local upload/);
       }
@@ -6707,7 +6451,6 @@ describe("0055_local_custom_emojis", () => {
       }
       insert(kept, { created_at: "2026-10-12T23:59:59.999Z" });
       remove(kept);
-      // strftime keeps hour 24, which Temporal.Instant.from (the actor's Emoji tags) refuses.
       for (const created_at of [
         "2026-10-12T00:00:00Z",
         "2026-10-12 00:00:00.000Z",
@@ -6718,7 +6461,6 @@ describe("0055_local_custom_emojis", () => {
       ]) {
         expect(() => insert(kept, { created_at })).toThrow(/custom_emoji_created_at_iso/);
       }
-      // The image: a kept, complete, unattached local upload served as PNG or WebP within the recorded edges.
       const refused = /custom_emojis: the image is not a kept local upload within the emoji limits/;
       const cases: Record<string, Record<string, string | number | null>> = {
         remote: { account_id: REMOTE },
@@ -6748,10 +6490,8 @@ describe("0055_local_custom_emojis", () => {
       expect(() => insert(attached)).toThrow(refused);
       expect(() => insert("399999999999999999")).toThrow(refused);
       insert(media({ meta: '{"original":{"width":1024,"height":1}}', content_type: "image/webp" }));
-      // One enabled emoji per shortcode; a disabled one may share it.
       expect(() => insert(media())).toThrow(/UNIQUE constraint failed: custom_emojis.shortcode/);
       insert(media(), { disabled: 1 });
-      // The id, shortcode and time never change; the flags and category may.
       const id = sql.exec<{ id: string }>("SELECT id FROM custom_emojis WHERE disabled = 0").one().id;
       const immutable = /custom_emojis: an emoji's id, shortcode and time never change/;
       expect(() => sql.exec("UPDATE custom_emojis SET shortcode = 'other' WHERE id = ?", id)).toThrow(immutable);
@@ -6760,7 +6500,6 @@ describe("0055_local_custom_emojis", () => {
       ).toThrow(immutable);
       expect(() => sql.exec("UPDATE custom_emojis SET id = ? WHERE id = ?", kept, id)).toThrow(immutable);
       sql.exec("UPDATE custom_emojis SET category = 'c', visible_in_picker = 0 WHERE id = ?", id);
-      // The image of an emoji is never deleted: its row's delete fails on the foreign key.
       expect(() => sql.exec("DELETE FROM media_attachments WHERE id = ?", id)).toThrow(/FOREIGN KEY constraint failed/);
     });
   });
@@ -6801,7 +6540,6 @@ describe("0055_local_custom_emojis", () => {
       expect(() => sql.exec("UPDATE custom_emojis SET disabled = 0 WHERE shortcode = 'e1001'")).toThrow(over);
       sql.exec("UPDATE custom_emojis SET disabled = 1 WHERE shortcode = 'e1'");
       sql.exec("UPDATE custom_emojis SET disabled = 0 WHERE shortcode = 'e1001'");
-      // A write that leaves `disabled` as it is, or keeps an enabled emoji enabled, is not judged.
       sql.exec("UPDATE custom_emojis SET disabled = 0 WHERE shortcode = 'e2'");
       expect(sql.exec("SELECT count(*) AS n FROM custom_emojis WHERE disabled = 0").one().n).toBe(1000);
     });
@@ -6867,9 +6605,7 @@ describe("0056_announcements", () => {
       expect(sql.exec("SELECT event_id, account_id FROM stream_cursor").toArray()).toEqual([
         { event_id: 9, account_id: ALICE },
       ]);
-      // Byte for byte, as 0032_streaming_lists and 0035_streaming_public made them.
       expect(objects(sql)).toEqual(before);
-      // The new kinds; an unknown one is refused; the next id follows the highest.
       sql.exec("DELETE FROM stream_events WHERE id = 4103");
       for (const kind of ["announcement", "announcement_reaction"]) {
         sql.exec("INSERT INTO stream_events (kind, subject, created_at) VALUES (?, ?, ?)", kind, "1", T);
@@ -6877,7 +6613,6 @@ describe("0056_announcements", () => {
       expect(() =>
         sql.exec("INSERT INTO stream_events (kind, subject, created_at) VALUES ('announcement.delete', '1', ?)", T),
       ).toThrow(/CHECK constraint failed/);
-      // Statuses, edits and notifications still journal for a `user` listener.
       sql.exec(
         `INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')`,
         ALICE,
@@ -6906,7 +6641,6 @@ describe("0056_announcements", () => {
     });
   });
 
-  // A migrated Store with two local accounts and an enabled custom emoji `blob` (id EMOJI).
   const EMOJI = "300000000000000001";
   async function migrated(state: DurableObjectState) {
     const sql = state.storage.sql;
@@ -6959,7 +6693,6 @@ describe("0056_announcements", () => {
       const sql = await migrated(state);
       const insert = inserter(sql);
       const remove = (id: string) => sql.exec("DELETE FROM announcements WHERE id = ?", id);
-      // Text: 10,000 bytes (one- and four-byte characters), 10,001 refused, NUL anywhere, ASCII blank.
       for (const text of ["x".repeat(10_000), "\u{1F600}".repeat(2500), " a ", "　"]) {
         remove(insert({ text }));
       }
@@ -6981,7 +6714,6 @@ describe("0056_announcements", () => {
           T,
         ),
       ).toThrow(/announcement_text_within_10000_bytes/);
-      // Times: written by strftime's own form, fractions .001 and .999, NULL where nullable.
       const times = /announcement_times_iso/;
       for (const column of ["starts_at", "ends_at", "published_at", "scheduled_at", "created_at", "updated_at"]) {
         const pair = column === "starts_at" || column === "ends_at";
@@ -7006,24 +6738,20 @@ describe("0056_announcements", () => {
           expect(() => insert(fill(value)), `${column} ${value}`).toThrow(times);
         }
       }
-      // An UPDATE is judged too.
       const kept = insert({ starts_at: T, ends_at: T });
       sql.exec("UPDATE announcements SET ends_at = '2026-10-13T00:00:00.000Z', updated_at = ? WHERE id = ?", T, kept);
       expect(() =>
         sql.exec("UPDATE announcements SET updated_at = '2026-10-12T24:00:00.000Z' WHERE id = ?", kept),
       ).toThrow(times);
-      // Both ends or neither, the end not before the start.
       const range = /announcement_range/;
       expect(() => insert({ starts_at: T })).toThrow(range);
       expect(() => insert({ ends_at: T })).toThrow(range);
       expect(() => insert({ starts_at: "2026-10-12T00:00:00.001Z", ends_at: T })).toThrow(range);
-      // Flags and publication: a published row has a time and no schedule.
       expect(() => insert({ all_day: 2 })).toThrow(/announcement_flags/);
       expect(() => insert({ published: 1 })).toThrow(/announcement_publication/);
       expect(() => insert({ published: 1, published_at: T, scheduled_at: T })).toThrow(/announcement_publication/);
       remove(insert({ published: 1, published_at: T }));
       remove(insert({ scheduled_at: T }));
-      // Ids are 18-digit snowflakes and never change; so is the creation time.
       for (const id of ["1", `${announcementId(1)}0`, announcementId(1).replace("2", "x")]) {
         expect(() => insert({ id })).toThrow(/announcement_id_is_a_snowflake/);
       }
@@ -7055,7 +6783,6 @@ describe("0056_announcements", () => {
         live,
       );
       expect(() => sql.exec("UPDATE announcements SET scheduled_at = ? WHERE id = ?", T, draft)).toThrow(live);
-      // Publishing a scheduled row makes nothing newly live, so it is not judged.
       const scheduled = sql
         .exec<{ id: string }>("SELECT id FROM announcements WHERE scheduled_at IS NOT NULL LIMIT 1")
         .one().id;
@@ -7063,10 +6790,8 @@ describe("0056_announcements", () => {
         "UPDATE announcements SET published = 1, published_at = scheduled_at, scheduled_at = NULL WHERE id = ?",
         scheduled,
       );
-      // Unpublishing one frees a place.
       sql.exec("UPDATE announcements SET published = 0 WHERE id = ?", scheduled);
       sql.exec("UPDATE announcements SET scheduled_at = ? WHERE id = ?", T, draft);
-      // 1,000 in all.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 				INSERT INTO announcements (id, text, created_at, updated_at)
@@ -7095,7 +6820,6 @@ describe("0056_announcements", () => {
         );
       const unreact = (name: string) => sql.exec("DELETE FROM announcement_reactions WHERE name = ?", name);
       const check = /announcement_reaction_name_within_128_bytes/;
-      // 128 bytes: 32 four-byte characters; 129 refused, NUL, U+0001, DEL, ASCII without a custom emoji.
       for (const name of ["\u{1F600}".repeat(32), "👍", "é"]) {
         react(name);
         unreact(name);
@@ -7112,25 +6836,20 @@ describe("0056_announcements", () => {
       ]) {
         expect(() => react(name), JSON.stringify(name)).toThrow(check);
       }
-      // A custom emoji's reaction is its ASCII shortcode, and the emoji's.
       react("blob", ALICE, EMOJI);
-      // (The trigger runs before the CHECK, which backs it up.)
       expect(() => react("blob👍", BOB, EMOJI)).toThrow(/a custom emoji reaction is named by its shortcode/);
       expect(() => react("blab", BOB, EMOJI)).toThrow(/a custom emoji reaction is named by its shortcode/);
       expect(() => react("blob", BOB, "399999999999999999")).toThrow(/shortcode|FOREIGN KEY/);
-      // One per (name, account); never changed.
       expect(() => react("blob", ALICE, EMOJI)).toThrow(/UNIQUE constraint failed/);
       expect(() => sql.exec("UPDATE announcement_reactions SET name = '👎'")).toThrow(
         /a reaction is added or removed, never changed/,
       );
-      // 8 names: the ninth refused, an existing one still added.
       for (const name of ["1", "2", "3", "4", "5", "6", "7"].map((d) => `${d}⃣`)) {
         react(name);
       }
       expect(() => react("👍")).toThrow(/announcement_reactions: more than 8 names for one announcement/);
       react("1⃣", BOB);
       react("blob", BOB, EMOJI);
-      // The rows go with the announcement or the account; dismissals are one per pair.
       sql.exec("INSERT INTO announcement_dismissals (account_id, announcement_id) VALUES (?, ?)", ALICE, announcement);
       expect(() =>
         sql.exec(
@@ -7198,7 +6917,6 @@ describe("0057_trends", () => {
     return sql;
   }
 
-  // `count` public statuses of the author `author` from status number `first`.
   function statuses(sql: SqlStorage, author: number, first: number, count: number) {
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT CAST(?1 AS INTEGER) UNION ALL SELECT i + 1 FROM n WHERE i < ?1 + ?2 - 1)
@@ -7229,7 +6947,6 @@ describe("0057_trends", () => {
           );
         };
         const check = table === "trend_tags" ? /trend_tag_name/ : /tag_trend_review_name/;
-        // 1,024 bytes (256 four-byte characters) and 256 characters pass; 1,025 bytes, 257 characters fail.
         for (const name of ["\u{1F600}".repeat(256), "é".repeat(256), "a_0", "ß"]) {
           insert(name);
         }
@@ -7289,7 +7006,6 @@ describe("0057_trends", () => {
         );
         sql.exec(`UPDATE ${table} SET ${at} = '2026-10-21T00:00:00.000Z' WHERE name = 't0'`);
       }
-      // Scores: 0 <= score <= max_score <= 1e15, numbers only.
       const score = (s: SqlStorageValue, max: SqlStorageValue) =>
         sql.exec("INSERT INTO trend_tags (name, score, max_score, max_score_at) VALUES (?, ?, ?, ?)", "s", s, max, T);
       for (const [s, max] of [
@@ -7307,7 +7023,6 @@ describe("0057_trends", () => {
       score(0, 1e15);
       sql.exec("DELETE FROM trend_tags WHERE name = 's'");
       score(1e15, 1e15);
-      // The settings: 'true' and 'false' only, for these two names; other names keep 0049's bounds.
       const setting = /instance_settings: a value past its stored bound/;
       for (const name of ["trends", "trendable_by_default"]) {
         for (const value of ["true", "false"]) {
@@ -7336,7 +7051,6 @@ describe("0057_trends", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = await migrated(state, 90);
-      // 250 trend tags; the 251st refused; an update and an upsert of a stored key pass.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 				INSERT INTO trend_tags (name, score, max_score, max_score_at) SELECT 't' || i, 1, 1, ?2 FROM n`,
@@ -7356,7 +7070,6 @@ describe("0057_trends", () => {
       expect(sql.exec("SELECT score FROM trend_tags WHERE name = 't1'").one().score).toBe(2);
       sql.exec("DELETE FROM trend_tags WHERE name = 't3'");
       tag("new");
-      // 250 trend statuses of 84 authors at 3 each (the last at 1); the 251st refused, a stored one upserts.
       for (let a = 1; a <= 84; a++) {
         statuses(sql, a, a * 10, a === 84 ? 1 : 3);
       }
@@ -7378,14 +7091,12 @@ describe("0057_trends", () => {
       expect(() => trend(statusId(2000), accountId(85))).toThrow(/trend_statuses: more than 250/);
       trend(statusId(10), accountId(1), 7);
       expect(sql.exec("SELECT score FROM trend_statuses WHERE status_id = ?", statusId(10)).one().score).toBe(7);
-      // Three per author: a fourth refused, a stored one still upserted.
       sql.exec("DELETE FROM trend_statuses WHERE account_id IN (?, ?)", accountId(83), accountId(84));
       for (let i = 0; i < 3; i++) {
         trend(statusId(2000 + i), accountId(85));
       }
       expect(() => trend(statusId(2003), accountId(85))).toThrow(/trend_statuses: more than 3 for one author/);
       trend(statusId(2000), accountId(85), 9);
-      // The author is the status's, and a row's status and author never change.
       sql.exec("DELETE FROM trend_statuses WHERE account_id = ?", accountId(85));
       expect(() => trend(statusId(2000), accountId(1))).toThrow(/account_id is the status's author/);
       expect(() => trend(statusId(99_999), accountId(1))).toThrow(/account_id is the status's author/);
@@ -7398,7 +7109,6 @@ describe("0057_trends", () => {
       ).toThrow(/a row's status and author never change/);
       expect(() => trend(statusId(2001), accountId(85), 0.29)).toThrow(/trend_status_score/);
       expect(() => trend(statusId(2001), accountId(85), 1e15 + 1)).toThrow(/trend_status_score/);
-      // Rows go with their status, reviews with theirs.
       sql.exec(
         "INSERT INTO status_trend_reviews (status_id, trendable, reviewed_at) VALUES (?, 1, ?)",
         statusId(2000),
@@ -7510,8 +7220,6 @@ describe("0058_profile_credentials", () => {
       for (const value of [0, 1, null]) {
         setIndexable(value);
       }
-      // INTEGER affinity stores '1' as 1 (and '1' with a NUL after it, read up to the NUL), which is the stored value
-      // the trigger judges.
       for (const value of ["1", "1\u0000"]) {
         setIndexable(value);
         expect(
@@ -7572,7 +7280,6 @@ describe("0059_contact_and_activity", () => {
           ...(kept ? [{ name: "contact_username" }] : []),
           { name: "title" },
         ]);
-        // The instance reads without throwing and names no contact (alice has no account here), at the current schema.
         await upgradeAll(kernel(state, MIGRATIONS));
         const info = instanceInfo.run(sql, { now: NOW, storeNow: NOW, present: { origin: "https://kopje.test" } });
         expect(info).toMatchObject({ title: "Herd", contactAccount: null, contactUsername: kept ? "alice" : null });
@@ -7638,13 +7345,11 @@ describe("0059_contact_and_activity", () => {
         expect(() => insert(value), shown).toThrow(/instance_settings: a value past its stored bound/);
         expect(() => update(value), shown).toThrow(/instance_settings: a value past its stored bound/);
       }
-      // TEXT affinity stores an integer as its text, which is a username.
       insert(7);
       expect(sql.exec("SELECT typeof(value) AS t FROM instance_settings WHERE name = 'contact_username'").one().t).toBe(
         "text",
       );
       update("bob@remote.test");
-      // Other names are left alone; renaming one of their rows to contact_username is judged too.
       insert("a b", "some_other_name");
       sql.exec("DELETE FROM instance_settings WHERE name = 'contact_username'");
       expect(() =>
@@ -7689,12 +7394,9 @@ describe("0060_account_moves", () => {
           domain,
           value,
         );
-      // Another account's id, a local one's too, a dangling one and none.
       for (const value of [B, LOCAL, "999999999999999999", null]) {
         update(value);
       }
-      // In order: the storage class (TEXT affinity stores an integer as its text, so a BLOB), 17 and 19 bytes, a NUL
-      // at 18 bytes, a non-digit, the row's own id, a local row.
       const refused: [string, SqlStorageValue, string?][] = [
         ["a BLOB", new Uint8Array([...B].map((c) => c.charCodeAt(0))).buffer],
         ["17 bytes", B.slice(1)],
@@ -7712,7 +7414,6 @@ describe("0060_account_moves", () => {
       }
       expect(() => insert(B, null)).toThrow(/accounts: moved_to_account_id past its stored bound/);
       insert(B);
-      // The row's domain is watched too: a pointing row never becomes a local one.
       expect(() => sql.exec("UPDATE accounts SET domain = NULL WHERE id = '100000000000000004'")).toThrow(
         /accounts: moved_to_account_id past its stored bound/,
       );
@@ -7757,8 +7458,6 @@ describe("0061_account_static_images", () => {
       // malformed UTF-8 that length() counts as fewer characters than its bytes.
       const blob = (text: string) => new Uint8Array([...text].map((c) => c.charCodeAt(0))).buffer;
       const malformed = (bytes: number) => blob(`https://x/${"\u00ff".repeat(bytes - 10)}`);
-      // In order: the storage class (TEXT affinity stores a number as its text, so a BLOB), 513 ASCII bytes, 513 bytes
-      // of malformed UTF-8, a NUL. A malformed value is bound as TEXT cast from its bytes.
       const values: [string, SqlStorageValue, string?][] = [
         ["a BLOB", blob(STILL)],
         ["513 bytes", `https://x/${"a".repeat(503)}`],
@@ -7772,7 +7471,6 @@ describe("0061_account_static_images", () => {
           expect(() => update(value, LOCAL, expression), `${column}: ${name}`).toThrow(REFUSED);
         }
         expect(() => update(STILL, REMOTE), `${column} on a remote row`).toThrow(REFUSED);
-        // 512 bytes, of malformed UTF-8 too, and NULL are accepted.
         update(`https://x/${"a".repeat(502)}`);
         update(malformed(512), LOCAL, "CAST(? AS TEXT)");
         expect(sql.exec(`SELECT length(CAST(${column} AS BLOB)) AS n FROM accounts WHERE id = ?`, LOCAL).one().n).toBe(
@@ -7781,8 +7479,6 @@ describe("0061_account_static_images", () => {
         update(null);
         update(STILL);
       }
-      // The structure: never without its image, so the image is not cleared under a static, and a row holding one never
-      // becomes a remote one.
       expect(() => sql.exec("UPDATE accounts SET avatar_url = NULL WHERE id = ?", LOCAL)).toThrow(REFUSED);
       expect(() => sql.exec("UPDATE accounts SET header_url = NULL WHERE id = ?", LOCAL)).toThrow(REFUSED);
       expect(() => sql.exec("UPDATE accounts SET domain = 'remote.test' WHERE id = ?", LOCAL)).toThrow(REFUSED);
@@ -7808,7 +7504,6 @@ describe("0061_account_static_images", () => {
   });
 });
 
-// The accounts of the account warning migrations' tests: WARNED_LOCAL, a local account, and WARNED_REMOTE.
 const WARNED_LOCAL = "100000000000000001";
 const WARNED_REMOTE = "100000000000000002";
 
@@ -7833,13 +7528,11 @@ describe("0062_account_warnings", () => {
   const ID = "300000000000000001";
   const STAMP = "2026-10-12T00:00:00.000Z";
 
-  // The accounts, and a notification of the local one, before the file.
   const seed = (sql: SqlStorage) => {
     seedWarnedAccounts(sql);
     sql.exec("INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)", LOCAL, REMOTE);
   };
 
-  // The bytes of `text`, each code unit below 256 one byte.
   const blob = (text: string) => new Uint8Array([...text].map((c) => c.charCodeAt(0))).buffer;
 
   it("keeps notifications as they were, then bounds each column as stored, in order, on INSERT and UPDATE", async () => {
@@ -7852,7 +7545,6 @@ describe("0062_account_warnings", () => {
       expect(sql.exec("SELECT type, account_warning_id FROM notifications").toArray()).toEqual([
         { type: "follow", account_warning_id: null },
       ]);
-      // A row within the bounds, then `column` updated to the value; or a row inserted with it.
       const update = (column: string, value: SqlStorageValue, expression = "?") => {
         sql.exec("DELETE FROM account_warnings");
         sql.exec(
@@ -7871,7 +7563,6 @@ describe("0062_account_warnings", () => {
       };
       const ids = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => String(BigInt(ID) + BigInt(i))));
       const malformed = (bytes: number) => blob("ÿ".repeat(bytes));
-      // In order: the storage class, the raw bytes (malformed UTF-8 counted as bytes), NUL; then the structure.
       const refused: [string, string, SqlStorageValue, RegExp, string?][] = [
         ["action", "another action", "suspend", /account_warning_action/],
         ["text", "a BLOB", blob("stop"), /account_warning_text_within_10000_bytes/],
@@ -7913,7 +7604,6 @@ describe("0062_account_warnings", () => {
         ["status_ids", "a number element", `[${ID}]`, /status_ids past its stored bound/],
         ["status_ids", "a short id", '["1"]', /status_ids past its stored bound/],
         ["status_ids", "a non-digit", `["${ID.slice(0, -1)}x"]`, /status_ids past its stored bound/],
-        // An escaped NUL decodes to 18 bytes that GLOB stops at: judged on the decoded bytes.
         ["status_ids", "an escaped NUL", '["30000000000000000\\u0000"]', /status_ids past its stored bound/],
         ["status_ids", "a nested array", `[["${ID}"]]`, /status_ids past its stored bound/],
       ];
@@ -7921,7 +7611,6 @@ describe("0062_account_warnings", () => {
         expect(() => update(column, value, expression), `UPDATE ${column}: ${name}`).toThrow(error);
         expect(() => insert(column, value, expression), `INSERT ${column}: ${name}`).toThrow(error);
       }
-      // The bounds themselves, of malformed UTF-8 too, are accepted.
       for (const [column, value, expression] of [
         ["text", "é".repeat(WARNING_TEXT_BYTES / 2)],
         ["text", malformed(WARNING_TEXT_BYTES), "CAST(? AS TEXT)"],
@@ -7933,7 +7622,6 @@ describe("0062_account_warnings", () => {
         insert(column, value, expression);
       }
       expect(JSON.stringify(JSON.parse(ids(WARNING_STATUS_IDS))).length).toBe(WARNING_STATUS_IDS_BYTES);
-      // The target is a local account.
       expect(() =>
         sql.exec(
           "INSERT INTO account_warnings (target_account_id, action, created_at) VALUES (?, 'none', ?)",
@@ -7944,8 +7632,6 @@ describe("0062_account_warnings", () => {
     });
   });
 
-  // The writer's twin (storedWarningStatusIds, which judges a report's stored status_ids before a warning copies them)
-  // accepts exactly what the triggers accept, and what it writes back is accepted.
   it("agrees with storedWarningStatusIds on what status_ids may be stored", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
@@ -8026,7 +7712,6 @@ describe("0062_account_warnings", () => {
             STAMP,
           )
           .one().id;
-      // Before 0063 the natural key holds one per sender, so `from` varies the sender.
       const notified = (id: number, from = LOCAL) =>
         sql.exec(
           "INSERT INTO notifications (account_id, type, from_account_id, account_warning_id) VALUES (?, 'moderation_warning', ?, ?)",
@@ -8085,7 +7770,6 @@ describe("0063_account_warning_notifications_key", () => {
           id,
         );
       warned(1);
-      // Before the file, a second warning of the account collides on the natural key.
       expect(() => warned(2)).toThrow(/UNIQUE constraint failed: index 'notifications_natural'/);
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       warned(2);
@@ -8113,7 +7797,6 @@ describe("0064_status_applications", () => {
   const OWN = "100000000000000011";
   const BOOST = "100000000000000012";
   const THEIRS = "100000000000000013";
-  // A Kopje client id (43 base64url characters) and a converted legacy client's (a UUID).
   const CLIENT = "A".repeat(42) + "_";
   const LEGACY = "0b8c4a2e-6f1d-4e3a-9c7b-5d2e8f1a3b4c";
   const REFUSED = /statuses: application_id past its stored bound/;
@@ -8148,8 +7831,6 @@ describe("0064_status_applications", () => {
       ]);
       const update = (value: SqlStorageValue, id = OWN) =>
         sql.exec("UPDATE statuses SET application_id = ? WHERE id = ?", value, id);
-      // In order: the storage class (TEXT affinity stores a number as its text, so a BLOB), 65 bytes, a NUL, a
-      // character outside base64url, the row (a boost, a remote author), and the empty string.
       const refused: [string, SqlStorageValue, string?][] = [
         ["a BLOB", blob(CLIENT)],
         ["65 bytes", "a".repeat(APP_ID_BYTES + 1)],
@@ -8168,8 +7849,6 @@ describe("0064_status_applications", () => {
         update(accepted);
         expect(sql.exec("SELECT application_id FROM statuses WHERE id = ?", OWN).one().application_id).toBe(accepted);
       }
-      // The watched columns: a status holding an app never becomes a boost or a remote author's, and a deferred boost
-      // link of a row without one passes.
       update(CLIENT);
       expect(() => sql.exec("UPDATE statuses SET reblog_of_id = ? WHERE id = ?", THEIRS, OWN)).toThrow(REFUSED);
       expect(() => sql.exec("UPDATE statuses SET account_id = ? WHERE id = ?", REMOTE, OWN)).toThrow(REFUSED);
@@ -8246,7 +7925,6 @@ describe("0065_media_blurhash", () => {
       const update = (value: SqlStorageValue, id = THEIR_MEDIA) =>
         sql.exec("UPDATE media_attachments SET blurhash = ? WHERE id = ?", value, id);
       const valid = blurhashOf(4, 3);
-      // In order: the storage class, the bytes, a NUL, a character outside base83, the size flag, the length.
       const refused: [string, SqlStorageValue][] = [
         ["a BLOB", blob(valid)],
         ["5 bytes", "LEHV6"],
@@ -8333,7 +8011,6 @@ describe("0066_field_verification", () => {
       const set = (column: string, value: SqlStorageValue) =>
         sql.exec(`UPDATE local_accounts SET ${column} = ? WHERE account_id = ?`, value, LOCAL);
       for (const [column, check, refused] of [
-        // A numeric text is stored as its integer (INTEGER affinity), so only another text is refused.
         ["links_due_at", "links_due_at_time", [-1, 1.5, "5x", blob("5")]],
         ["links_hold_until", "links_hold_until_time", [-1, 1.5, "x"]],
         ["links_claim", "links_claim_count", [-1, null, "x", 2.5]],
@@ -8350,7 +8027,6 @@ describe("0066_field_verification", () => {
       set("links_attempts", 2);
       const pair = (value: string, time = TIME) => [value, time];
       const max = (c: string) => `https://${c.repeat(255 - "https://".length)}`;
-      // In order: the storage class, the bytes, NUL, the structure, the values, the times, the values once each.
       const refused: [string, SqlStorageValue][] = [
         ["a BLOB", blob(JSON.stringify([pair("https://a/")]))],
         ["an integer", 7],
@@ -8381,15 +8057,12 @@ describe("0066_field_verification", () => {
       for (const [name, value] of refused) {
         expect(() => set("verified_links", value), name).toThrow(REFUSED);
       }
-      // The widest values escape every character but the scheme's to two bytes: four of them stay within the derived
-      // worst (every character escaped), well within the bound.
       const widest = JSON.stringify(Array.from({ length: 4 }, (_, i) => pair(max('"').slice(0, -1) + String(i))));
       expect(new TextEncoder().encode(widest).length).toBe(2133);
       expect(4 * (2 + 2 * 255 + 3 + 26) + 5).toBe(2169);
       for (const accepted of [
         JSON.stringify([pair("https://a/")]),
         widest,
-        // Non-canonical JSON within the bound: whitespace, and an escape that decodes to printable ASCII.
         ' [ [ "https://a/" , "2026-10-22T00:00:00.000Z" ] ] ',
         '[["https:\\/\\/a\\u002f","2026-10-22T00:00:00.000Z"]]',
         null,
@@ -8454,8 +8127,6 @@ describe("0067_status_cards", () => {
       const set = (column: string, value: SqlStorageValue) =>
         sql.exec(`UPDATE status_cards SET ${column} = ? WHERE status_id = ?`, value, STATUS);
       const url = (length: number) => `https://a.example/${"a".repeat(length - "https://a.example/".length)}`;
-      // Each column's refusals in order: the storage class, the bytes, NUL, then the structure. TEXT affinity stores a
-      // number as its text, so only a BLOB is another class there.
       const refused: [string, SqlStorageValue[]][] = [
         [
           "url",
@@ -8470,7 +8141,6 @@ describe("0067_status_cards", () => {
             ...[...'"<>\\^`{|}'].map((c) => `https://a.example/${c}`),
           ],
         ],
-        // A numeric text is stored as its integer (INTEGER affinity), so only another text is refused.
         ["due_at", [-1, 1.5, "x", blob("5"), Number.MAX_SAFE_INTEGER + 1]],
         ["enqueued_at", [-1, 1.5, "x", null, Number.MAX_SAFE_INTEGER + 1]],
         ["claim", [-1, 2.5, "x", null]],
@@ -8478,14 +8148,7 @@ describe("0067_status_cards", () => {
         ["generation", [-1, 0.5, "x", null]],
         ...Object.entries(CARD_TEXTS).map(([column, bytes]): [string, SqlStorageValue[]] => [
           column,
-          [
-            blob("a"),
-            "a".repeat(bytes - 1),
-            "a\u0000",
-            // Within the raw bytes, past the escaped ones: each control escapes to six bytes.
-            "\u0001".repeat(Math.floor((bytes - 2) / 6) + 1),
-            null,
-          ],
+          [blob("a"), "a".repeat(bytes - 1), "a\u0000", "\u0001".repeat(Math.floor((bytes - 2) / 6) + 1), null],
         ]),
         ...(["author_url", "provider_url"] as const).map((column): [string, SqlStorageValue[]] => [
           column,
@@ -8505,7 +8168,6 @@ describe("0067_status_cards", () => {
       for (const [column, values] of refused) {
         for (const value of values) {
           const label = `${column} ${value instanceof ArrayBuffer ? "BLOB" : JSON.stringify(value)?.slice(0, 40)}`;
-          // The BEFORE triggers run before NOT NULL is checked, so they refuse NULL too.
           expect(() => set(column, value), label).toThrow(REFUSED);
         }
       }
@@ -8529,7 +8191,6 @@ describe("0067_status_cards", () => {
         set(column, accepted);
         expect(sql.exec(`SELECT ${column} AS v FROM status_cards`).one().v, column).toBe(accepted);
       }
-      // The structure: pending (due_at set) or attached (fetched_at set, with a title), never both or neither.
       expect(() => set("fetched_at", 9)).toThrow(/status_card_pending_or_attached/);
       expect(() =>
         sql.exec("UPDATE status_cards SET due_at = NULL, fetched_at = 9, title = '' WHERE status_id = ?", STATUS),
@@ -8537,7 +8198,6 @@ describe("0067_status_cards", () => {
       sql.exec("UPDATE status_cards SET due_at = NULL, fetched_at = 9, title = 't' WHERE status_id = ?", STATUS);
       expect(() => set("fetched_at", Number.MAX_SAFE_INTEGER + 1)).toThrow(REFUSED);
       expect(() => set("due_at", 9)).toThrow(/status_card_pending_or_attached/);
-      // An import passes the same triggers: a raw NUL after a valid value, a status id that is not a snowflake.
       sql.exec("DELETE FROM status_cards");
       const insert = (statusId: SqlStorageValue, link: string) =>
         sql.exec(
@@ -8606,8 +8266,6 @@ describe("0068_remote_field_verification", () => {
         JSON.stringify(
           Array.from({ length: REMOTE_VERIFIED_SHOWN }, (_, i) => [12 + i, href(bytes), TIME.slice(0, 24), 1]),
         );
-      // Each column's refusals in order: the storage class, the bytes, NUL, then the structure. TEXT affinity stores a
-      // number as its text, so only a BLOB is another class there.
       const refused: [string, SqlStorageValue[]][] = [
         [
           "link_back",
@@ -8628,11 +8286,9 @@ describe("0068_remote_field_verification", () => {
           [
             blob(LINKS),
             null,
-            // Past the bytes, valid JSON: padding, then a raw NUL and more after a valid value (json_valid accepts it).
             LINKS + " ".repeat(REMOTE_FIELD_LINKS_BYTES),
             `${LINKS}\u0000junk`,
             '[[0,"https://site.example/",null,0]',
-            // Valid JSON, not canonical: spaces, an escaped character, an integer written as a real.
             '[ [0,"https://site.example/",null,0]]',
             '[[0,"https:\\/\\/site.example\\/",null,0]]',
             '[[0.0,"https://site.example/",null,0]]',
@@ -8645,8 +8301,6 @@ describe("0068_remote_field_verification", () => {
             entry(0, 1, null, 0),
             entry(0, HREF, 1, 0),
             entry(0, HREF, null, true),
-            // The decoded elements: an href past its bytes, an escaped NUL (GLOB stops at it), non-ASCII, a space, an
-            // astral character, each refused character, http, a bare prefix; a time not in the 24-byte form.
             entry(0, href(REMOTE_FIELD_LINK_BYTES + 1), null, 0),
             entry(0, `${HREF}\u0000`, null, 0),
             entry(0, `${HREF}é`, null, 0),
@@ -8658,7 +8312,6 @@ describe("0068_remote_field_verification", () => {
             entry(0, HREF, "2026-10-23T00:00:00Z", 1),
             entry(0, HREF, "2026-10-23T24:00:00.000Z", 1),
             entry(0, HREF, `${TIME}\u0000`, 1),
-            // The invariants: the index range and order, checked 0 or 1, a verified entry checked.
             entry(-1, HREF, null, 0),
             entry(16, HREF, null, 0),
             JSON.stringify([
@@ -8684,7 +8337,6 @@ describe("0068_remote_field_verification", () => {
       for (const [column, values] of refused) {
         for (const value of values) {
           const label = `${column} ${value instanceof ArrayBuffer ? "BLOB" : JSON.stringify(value)?.slice(0, 60)}`;
-          // The BEFORE triggers run before NOT NULL is checked, so they refuse NULL too.
           expect(() => set(column, value), label).toThrow(REFUSED);
         }
       }
@@ -8710,13 +8362,10 @@ describe("0068_remote_field_verification", () => {
         set(column, value);
         expect(sql.exec(`SELECT ${column} AS v FROM remote_field_links`).one().v, column).toBe(value);
       }
-      // The writer's maximum is the bound, exactly.
       expect(new TextEncoder().encode(full(REMOTE_FIELD_LINK_BYTES)).length).toBe(REMOTE_FIELD_LINKS_BYTES);
-      // Armed: due_at and armed_at set together or neither.
       expect(() => set("due_at", 9)).toThrow(/remote_field_links_armed/);
       sql.exec("UPDATE remote_field_links SET due_at = 9, armed_at = 9 WHERE account_id = ?", ACCOUNT);
       expect(() => set("armed_at", null)).toThrow(/remote_field_links_armed/);
-      // An import passes the same triggers: an account id that is not a snowflake.
       sql.exec("DELETE FROM remote_field_links");
       expect(() => insert(LINKS, ` ${ACCOUNT.slice(1)}`)).toThrow(REFUSED);
       expect(() => insert(LINKS, `${ACCOUNT}0`)).toThrow(REFUSED);
@@ -8791,8 +8440,6 @@ describe("0069_card_embeds", () => {
       const src = (bytes: number, tail = "a") =>
         `https://v.example/${tail.repeat((bytes - "https://v.example/".length) / tail.length)}`;
       const video = (embed: SqlStorageValue) => ({ card_type: 2, embed_src: embed });
-      // Each column's refusals in order: the storage class, the bytes, NUL, then the structure. A numeric text is
-      // stored as its integer (INTEGER affinity), so only another text is refused.
       const refused: [string, Record<string, SqlStorageValue>[]][] = [
         ["card_type", [-1, 3, 1.5, "video", blob("2"), null].map((v) => ({ card_type: v }))],
         ...(["width", "height"] as const).map((column): [string, Record<string, SqlStorageValue>[]] => [
@@ -8822,7 +8469,6 @@ describe("0069_card_embeds", () => {
           column,
           [-1, CARD_DIMENSION_MAX + 1, 0.5, "x", blob("1")].map((v) => ({ ...video(src(30)), [column]: v })),
         ]),
-        // The invariants: a video without an embed, an embed without a video, iframe dimensions without an embed.
         [
           "invariants",
           [
@@ -8853,9 +8499,7 @@ describe("0069_card_embeds", () => {
         const columns = Object.keys(accepted).join(", ");
         expect(sql.exec(`SELECT ${columns} FROM status_cards WHERE status_id = ?`, STATUS).one()).toEqual(accepted);
       }
-      // The escaped bound with its & at most: 512 bytes once & becomes &amp;.
       expect(escapedBound.length + 4 * (escapedBound.split("&").length - 1)).toBeLessThanOrEqual(CARD_EMBED_SRC_BYTES);
-      // An import passes the same triggers: a video row without an embed.
       sql.exec("DELETE FROM status_cards WHERE status_id = ?", PENDING);
       expect(() =>
         sql.exec(
@@ -8865,7 +8509,6 @@ describe("0069_card_embeds", () => {
         ),
       ).toThrow(REFUSED);
 
-      // card_oembed_endpoints: each column's refusals in order, then what it accepts.
       const TEMPLATE = "https://e.example/oembed?url={url}&format=json";
       const endpoint = (domain: SqlStorageValue, template: SqlStorageValue, expires: SqlStorageValue) =>
         sql.exec(
@@ -8888,8 +8531,6 @@ describe("0069_card_embeds", () => {
           "é.example",
           null,
         ].map((domain): [SqlStorageValue, SqlStorageValue, SqlStorageValue] => [domain, TEMPLATE, 1]),
-        // The storage class (TEXT affinity stores a number as its text) and NOT NULL, then each refused fixture of
-        // the stored rule (test/oembed-template-fixtures.ts).
         ...[blob(TEMPLATE), null, ...TEMPLATE_FIXTURES.filter(([, accepted]) => !accepted).map(([t]) => t)].map(
           (t): [SqlStorageValue, SqlStorageValue, SqlStorageValue] => ["a.example", t, 1],
         ),
@@ -8985,8 +8626,6 @@ describe("0070_card_images", () => {
       expect(indexes("status_cards").map((row) => row.name)).toContain("status_cards_image");
       expect(sql.exec("SELECT count(*) AS n FROM pragma_foreign_key_list('card_images')").one().n).toBe(0);
 
-      // status_cards: each new column's refusals in order (the storage class, the bytes, NUL, the structure), the
-      // strict https fixtures included, then the invariant: no image id without an image URL.
       const set = (assignments: Record<string, SqlStorageValue>) => {
         const columns = Object.keys(assignments);
         sql.exec(
@@ -9039,7 +8678,6 @@ describe("0070_card_images", () => {
         expect(sql.exec(`SELECT ${columns} FROM status_cards WHERE status_id = ?`, STATUS).one()).toEqual(accepted);
       }
 
-      // card_images: each column's refusals in order, then the invariants, then what it accepts.
       const pending = { id: IMAGE, source_url: url(30), due_at: 1, enqueued_at: 1, claim: 0, attempts: 0 };
       const stored = { ...pending, due_at: null, token: TOKEN, width: 1, height: 1, stored_at: 1 };
       const insert = (row: Record<string, SqlStorageValue>) => {
@@ -9084,8 +8722,6 @@ describe("0070_card_images", () => {
           width: 1,
           height: 1,
         })),
-        // The invariants: neither or both of due_at and stored_at; a stored row without its token or size; a pending
-        // row with any of them.
         { ...pending, due_at: null },
         { ...pending, stored_at: 1 },
         { ...stored, token: null },
@@ -9108,7 +8744,6 @@ describe("0070_card_images", () => {
       ]) {
         insert(accepted);
       }
-      // The stored tokens are unique.
       sql.exec(
         "INSERT INTO card_images (id, source_url, enqueued_at, token, width, height, stored_at) VALUES (?, ?, 1, ?, 1, 1, 1)",
         IMAGE,
@@ -9220,8 +8855,6 @@ describe("0071_link_trends", () => {
           ...Object.values(assignments),
         );
       };
-      // Each new column's refusals in order (the storage class, the bytes, NUL, the structure). A numeric text is
-      // stored as its integer (INTEGER affinity), so only another text is refused.
       const refused: Record<string, SqlStorageValue>[] = [
         ...[-1, 2, 0.5, "article", blob("1"), null].map((v) => ({ link_type: v })),
         ...badUrls(CARD_URL_LIMIT).map((v) => ({ final_url: v })),
@@ -9230,7 +8863,6 @@ describe("0071_link_trends", () => {
       for (const value of refused) {
         expect(() => set(value), label(value)).toThrow(REFUSED);
       }
-      // The twins: each value at its bound, and an article that is a video (link_type is independent of the type).
       for (const accepted of [
         { link_type: 1, final_url: url(CARD_URL_LIMIT), public: 1 },
         { link_type: 0, final_url: "https://l.example/'a~!", public: 0 },
@@ -9262,18 +8894,15 @@ describe("0071_link_trends", () => {
         );
       };
       const attached = { title: "t", fetched_at: 9, final_url: FINAL, public: 1 };
-      // The public twin is stored, and so is public = 0 on a row that would qualify (it only hides).
       attach("public", attached);
       attach("public", { ...attached, public: 0 });
       for (const visibility of ["unlisted", "private", "direct"]) {
         attach(visibility, { ...attached, public: 0 });
         expect(() => attach(visibility, attached), visibility).toThrow(REFUSED);
       }
-      // A pending row, and an attached one without a final URL.
       expect(() => attach("public", { due_at: 5, final_url: FINAL, public: 1 })).toThrow(REFUSED);
       attach("public", { due_at: 5, final_url: FINAL, public: 0 });
       expect(() => attach("public", { ...attached, final_url: "" })).toThrow(REFUSED);
-      // The update trigger judges the resulting row: public kept on a row whose status is no longer public.
       attach("public", attached);
       sql.exec("UPDATE statuses SET visibility = 'unlisted' WHERE id = ?", STATUS);
       expect(() => sql.exec("UPDATE status_cards SET public = 1 WHERE status_id = ?", STATUS)).toThrow(REFUSED);
@@ -9366,7 +8995,6 @@ describe("0071_link_trends", () => {
         insert(table, { ...row, trendable: 0 });
       }
 
-      // The caps refuse a new key only: full, a stored key still updates and upserts.
       const caps = [
         ["trend_links", "url", MAX_TREND_LINKS],
         ["link_trend_reviews", "url", MAX_TREND_REVIEWS],
@@ -9527,21 +9155,17 @@ describe("0072_activity_tracking", () => {
       ]) {
         expect(() => login("2026-10-12", id), label(id)).toThrow(refused);
       }
-      // The twins at the bounds.
       for (const day of ["0000-01-01", "9999-12-31", "2024-02-29"]) {
         count("statuses", day, 1);
         count("registrations", day, ACTIVITY_VALUE_MAX);
         login(day, ID);
       }
-      // A numeric text takes the INTEGER column's affinity and passes as stored; a REAL id reads as text that is not
-      // 18 digits.
       count("statuses", "2026-10-12", "7");
       expect(sql.exec("SELECT typeof(value) AS t FROM activity_counts WHERE day = '2026-10-12'").one().t).toBe(
         "integer",
       );
       expect(() => login("2026-10-12", 1e17)).toThrow(refused);
       login("2026-10-12", ID);
-      // Updates and upserts are held to the same CHECKs.
       expect(() => sql.exec("UPDATE activity_counts SET value = 0 WHERE day = '2026-10-12'")).toThrow(refused);
       expect(() => sql.exec("UPDATE activity_counts SET day = '2026-02-30' WHERE day = '2026-10-12'")).toThrow(refused);
       expect(() =>
@@ -9600,8 +9224,6 @@ describe("0073_actor_document_revision", () => {
           value,
         );
       const last = () => `1000000000000000${10 + n - 1}`;
-      // The extrema, and what INTEGER affinity stores as an integer: numeric text (read up to a NUL) and an integral
-      // REAL.
       for (const [value, stored] of [
         [0, 0],
         [DOCUMENT_REVISION_MAX, DOCUMENT_REVISION_MAX],
@@ -9618,7 +9240,6 @@ describe("0073_actor_document_revision", () => {
             .one(),
         ).toEqual({ r: stored, t: "integer" });
       }
-      // In order: a text, a NUL in a text, a REAL that is not integral, a BLOB, NULL, below 0 and past 2^53 - 1.
       for (const [name, value] of [
         ["a text", "x"],
         ["a NUL first", "\u00007"],
@@ -9641,8 +9262,6 @@ describe("0074_last_status_lookup", () => {
   const at = NAMES.indexOf(NAME);
   const ACCOUNT = "100000000000000001";
 
-  // The rows the hide of the account's last status reads (its trigger's lookup included), with 50,000 newer direct
-  // statuses grown after ANALYZE, through the migrations up to `upto`; and the last status it leaves.
   async function hideReads(upto: number): Promise<{ read: number; last: string | null }> {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
@@ -9668,8 +9287,6 @@ describe("0074_last_status_lookup", () => {
 				SELECT printf('3%017d', i), 'https://remote.test/d/' || i, ?, 'direct', '', '2026-10-12T00:00:00.000Z' FROM n`,
         ACCOUNT,
       );
-      // Statistics as stale as they come: statuses_feed taken for one account's every row, statuses_account for a
-      // selective key, so an unpinned lookup walks statuses_account past every newer direct status.
       sql.exec("UPDATE sqlite_stat1 SET stat = '100000 100000 1' WHERE idx = 'statuses_feed'");
       sql.exec("UPDATE sqlite_stat1 SET stat = '100000 2 1' WHERE idx = 'statuses_account'");
       sql.exec("ANALYZE sqlite_schema");
@@ -9720,11 +9337,9 @@ describe("0075_boost_withdrawal", () => {
         );
       status("200000000000000001", null);
       status("200000000000000002", null);
-      // A withdrawn boost and a kept one of different originals, and another account's boost.
       status("300000000000000001", "200000000000000001", OTHER, 1);
       status("300000000000000002", "200000000000000002", OTHER);
       status("300000000000000003", "200000000000000001");
-      // Before: one boost per account and original, withdrawn or not.
       expect(() => status("300000000000000004", "200000000000000001", OTHER)).toThrow(/UNIQUE/);
       await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(
@@ -9757,7 +9372,6 @@ describe("0075_boost_withdrawal", () => {
         where: "reblog_of_id IS NOT NULL AND withdrawn = 0",
       });
       expect(sql.exec("SELECT name FROM sqlite_master WHERE name = 'statuses_account_reblogs'").toArray()).toEqual([]);
-      // After: a new boost while the withdrawn one is kept; a second kept one is refused.
       status("300000000000000004", "200000000000000001", OTHER);
       expect(() => status("300000000000000005", "200000000000000001", OTHER)).toThrow(/UNIQUE/);
       expect(() => status("300000000000000006", "200000000000000001", OTHER, 1)).not.toThrow();
@@ -9816,7 +9430,6 @@ describe("0076_field_link_checks", () => {
         );
       };
       const max = (c: string) => `https://${c.repeat(255 - "https://".length)}`;
-      // In order: the storage class, the bytes, NUL, the structure, the values, the values once each.
       const refused: [string, SqlStorageValue][] = [
         ["a BLOB", blob(JSON.stringify(["https://a/"]))],
         ["an integer", 7],
@@ -9844,19 +9457,15 @@ describe("0076_field_link_checks", () => {
         expect(() => set(value), name).toThrow(REFUSED);
         expect(() => insert(value), name).toThrow(REFUSED);
       }
-      // The widest values the writer can store escape every character but the scheme's to two bytes: four of them
-      // stay within the derived worst (every character escaped), well within the bound.
       const widest = JSON.stringify(Array.from({ length: 4 }, (_, i) => max('"').slice(0, -1) + String(i)));
       expect(new TextEncoder().encode(widest).length).toBe(2017);
       expect(4 * (2 + 2 * 255) + 5).toBe(2053);
-      // The derived worst: four values of 255 characters that each escape to two bytes.
       const derived = JSON.stringify(Array.from({ length: 4 }, (_, i) => "\\".repeat(255 - i) + '"'.repeat(i)));
       expect(new TextEncoder().encode(derived).length).toBe(2053);
       for (const accepted of [
         JSON.stringify(["https://a/"]),
         widest,
         derived,
-        // Non-canonical JSON within the bound: whitespace, and an escape that decodes to printable ASCII.
         ' [ "https://a/" , "https://b/" ] ',
         '["https:\\/\\/a\\u002f"]',
         `[${Array.from({ length: 4 }, (_, i) => `"https://${"\\u0061".repeat(150)}${i}"`).join(",")}]`,
@@ -9912,7 +9521,6 @@ describe("0077_remote_media", () => {
       const counters = (base: Record<string, SqlStorageValue>, column: string, max: number, nullable: boolean) =>
         [-1, max + 1, 1.5, "x", blob("1"), ...(nullable ? [] : [null])].map((v) => ({ ...base, [column]: v }));
 
-      // remote_media: each column's refusals in order, then the invariants, then what it accepts.
       const pending = {
         id: 1,
         kind: "avatar",
@@ -9959,7 +9567,6 @@ describe("0077_remote_media", () => {
         ...counters(stored, "stored_at", Number.MAX_SAFE_INTEGER, false),
         ...counters({ ...pending, due_at: null }, "failed_at", Number.MAX_SAFE_INTEGER, true),
         ...counters(pending, "seen_at", Number.MAX_SAFE_INTEGER, true),
-        // The invariants.
         { ...pending, owner_id: null },
         { ...pending, account_id: null },
         { ...pending, domain: "remote.example" },
@@ -9991,7 +9598,6 @@ describe("0077_remote_media", () => {
       ]) {
         expect(() => insert("remote_media", accepted), label(accepted)).not.toThrow();
       }
-      // One slot per owner and kind, one emoji slot per domain and URL.
       sql.exec(
         "INSERT INTO remote_media (kind, owner_id, account_id, url, host, category, lane, generation, enqueued_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 1)",
         "avatar",
@@ -10014,7 +9620,6 @@ describe("0077_remote_media", () => {
       ).toThrow(/UNIQUE/);
       sql.exec("DELETE FROM remote_media");
 
-      // remote_media_objects.
       const reserved = { token: TOKEN, slot_id: 1, state: "reserved", charge: 10, kind: "avatar", claimed_at: 1 };
       const storedObject = {
         ...reserved,
@@ -10051,7 +9656,6 @@ describe("0077_remote_media", () => {
         ...counters(storedObject, "stored_at", Number.MAX_SAFE_INTEGER, false),
         ...counters(doomed, "due_at", Number.MAX_SAFE_INTEGER, false),
         ...counters(reserved, "delete_attempts", 64, false),
-        // The invariants.
         { ...reserved, due_at: 1 },
         { ...doomed, slot_id: 1 },
         { ...doomed, due_at: null },
@@ -10088,7 +9692,6 @@ describe("0077_remote_media", () => {
       ).toThrow(/UNIQUE/);
       sql.exec("DELETE FROM remote_media_objects");
 
-      // remote_media_usage: one row, its sums in range, the doomed bytes within the bytes.
       for (const change of [
         "id = 2",
         "bytes = -1",
@@ -10147,7 +9750,6 @@ describe("0079_filter_text_units", () => {
       let n = 2;
       const insert = (value: SqlStorageValue) =>
         insertRow(`2${String(n++).padStart(17, "0")}`, ", filter_text_units", [value]);
-      // Each probed alone: past the range on either side, a REAL that INTEGER affinity keeps as one, and a BLOB.
       const refused: [string, SqlStorageValue][] = [
         ["-1", -1],
         ["10001", FILTER_TEXT_UNITS_MAX + 1],
@@ -10160,7 +9762,6 @@ describe("0079_filter_text_units", () => {
         expect(() => insert(value), name).toThrow(REFUSED);
       }
       expect(units()).toBeNull();
-      // NULL, both ends, and numeric text, which INTEGER affinity stores as the integer.
       for (const [value, stored] of [
         [0, 0],
         [FILTER_TEXT_UNITS_MAX, FILTER_TEXT_UNITS_MAX],
@@ -10178,8 +9779,6 @@ describe("0079_filter_text_units", () => {
         });
         insert(value);
       }
-      // statuses_filter_text_stale: a change of each text column clears a measure; a change of another column, or a
-      // writer clearing it in its own SET, leaves the column as that write left it.
       for (const column of ["content", "spoiler_text", "source_text"]) {
         set(7);
         sql.exec(`UPDATE statuses SET ${column} = 'b' WHERE id = ?`, OWN);
@@ -10242,7 +9841,6 @@ describe("0081_account_invitations", () => {
     expect(at).toBeGreaterThan(-1);
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     expect([INVITATION_EMAIL_BYTES, LOCAL_USERNAME_BYTES, MAX_ACCOUNT_INVITATIONS]).toEqual([254, 30, 10]);
-    // workerd refuses a LIKE or GLOB pattern over 50 bytes.
     for (const [, pattern] of (MIGRATIONS[at]?.sql ?? "").matchAll(/GLOB\s+'([^']*)'/g)) {
       expect(new TextEncoder().encode(pattern).length).toBeLessThanOrEqual(50);
     }
@@ -10288,7 +9886,6 @@ describe("0081_account_invitations", () => {
       ] as const) {
         expect(() => insert("bob@example.com", username), label).toThrow(REFUSED);
       }
-      // Text of malformed UTF-8, as only an import stores it.
       expect(() =>
         sql.exec(
           "INSERT INTO account_invitations (email, username, created_at) VALUES ('bob@example.com', CAST(x'6280' AS TEXT), ?)",
@@ -10299,19 +9896,16 @@ describe("0081_account_invitations", () => {
         expect(() => insert("bob@example.com", "bob", created), String(created)).toThrow(REFUSED);
       }
       expect(sql.exec("SELECT count(*) AS n FROM account_invitations").one().n).toBe(0);
-      // Every email the writer stores passes the CHECK: at the bound, astral, and the controls past ASCII it refuses.
       for (const [i, raw] of [at254, "\u{1F600}@x.example", " Bob@Example.com "].entries()) {
         const email = storedInvitationEmail(raw);
         expect(email, raw).not.toBeNull();
         insert(email, `u${i}`);
       }
       expect(storedInvitationEmail("bob\u0085@example.com")).toBeNull();
-      // The email and the username are unique by lower(), ASCII case only: a Kelvin sign is another email.
       expect(() => insert("bob@EXAMPLE.com", "carol")).toThrow(/UNIQUE constraint failed/);
       insert("\u212Aim@example.com", "u3");
       insert("kim@example.com", "kim");
       expect(() => insert("carol@example.com", "U0")).toThrow(/UNIQUE constraint failed/);
-      // Updates are refused; the cap holds at the 11th row.
       expect(() => sql.exec("UPDATE account_invitations SET username = 'x' WHERE username = 'u0'")).toThrow(
         /an invitation is added or removed, never changed/,
       );
@@ -10327,8 +9921,6 @@ describe("0081_account_invitations", () => {
 describe("0084_family_job_attempts", () => {
   const NAME = "0084_family_job_attempts";
   const at = NAMES.indexOf(NAME);
-  // Every job table but inbound_jobs (0080), handshake_replays (0088), reject_replays (0092) and collection_jobs
-  // (0108), in JOB_TABLES order.
   const TABLES = JOB_TABLES.filter(
     (t) => t !== INBOUND_JOBS && t !== HANDSHAKE_REPLAYS && t !== REJECT_REPLAYS && t !== COLLECTION_JOBS,
   );
@@ -10344,8 +9936,6 @@ describe("0084_family_job_attempts", () => {
       "moderation_jobs",
       "remote_moderation_jobs",
     ]);
-    // The generator's output after the header, then the normalization of the legacy values (below): its updates, and
-    // the deletion of the request jobs that had nothing left to read.
     const sql = MIGRATIONS[at]?.sql ?? "";
     const body = sql.slice(sql.indexOf("\n\n") + 2);
     const generated = TABLES.map((t) => jobAttemptColumnsSql(t.table) + jobAttemptIndexesSql(t)).join("");
@@ -10410,7 +10000,6 @@ describe("0084_family_job_attempts", () => {
       ];
       const before = rest.map((query) => sql.exec(query).toArray());
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // The request job's exclusive cursor becomes inclusive (below); nothing else changes.
       before[2] = [{ kind: "accept", cursor: 10 }];
       expect(rest.map((query) => sql.exec(query).toArray())).toEqual(before);
       for (const t of TABLES) {
@@ -10476,8 +10065,6 @@ describe("0084_family_job_attempts", () => {
           from,
           to,
         );
-      // Request jobs: s1's at INT64_MAX with the REAL successor an older build computed; s2's exclusive cursor 101 over
-      // 100 (and not 101).
       notification(INT64_MAX, s1);
       notification("100", s2);
       notification("101", s2);
@@ -10489,9 +10076,6 @@ describe("0084_family_job_attempts", () => {
         s2,
         INT64_MAX,
       );
-      // Local reach jobs in their followers phase: alice's with a REAL bound (INT64_MAX rounded to 2^63) and her
-      // follower f at 2^62 + 1; bob's with the cursor 4611686018427389000 an older build wrote (its Number() read
-      // 4611686018427388928) and his follower g at 4611686018427388929.
       follow("4611686018427387905", f, alice);
       follow("4611686018427388929", g, bob);
       sql.exec(
@@ -10503,8 +10087,6 @@ describe("0084_family_job_attempts", () => {
         bob,
         INT64_MAX,
       );
-      // A remote account job severing r's local followers from 'accepted 4611686018427389000'; alice's follow of r at
-      // 4611686018427388930. A domain job's side in the same shape.
       follow("4611686018427388930", alice, r);
       sql.exec(
         "UPDATE accounts SET suspended_at = '2026-01-01T00:00:00.000Z', suspension_source = 'account' WHERE id = ?",
@@ -10547,7 +10129,6 @@ describe("0084_family_job_attempts", () => {
           cursor: '{"after":"","severing":"x","side":{"dir":"in","cursor":"accepted 4611686018427388928"}}',
         },
       ]);
-      // The jobs resume where those builds would have: each handles the follow or the notification it must.
       sql.exec("DELETE FROM remote_moderation_jobs WHERE kind = 'domain'");
       expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       const savepoint = (fn: () => unknown) => state.storage.transactionSync(fn);
@@ -10590,9 +10171,6 @@ describe("0084_family_job_attempts", () => {
           name,
         );
       }
-      // An accept job an older build ran to its last full window: its exclusive cursor INT64_MIN reads nothing more.
-      // The notification at INT64_MIN it passed stayed filtered (its sender muted then). A dismiss job's REAL cursor
-      // below INT64_MIN reads nothing either.
       sql.exec("INSERT INTO mutes (account_id, target_account_id, hide_notifications) VALUES (?, ?, 1)", alice, muted);
       sql.exec(
         `INSERT INTO notifications (id, account_id, type, from_account_id, filtered)
@@ -10613,7 +10191,6 @@ describe("0084_family_job_attempts", () => {
         { t: "real" },
       ]);
       expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
-      // Both jobs ended; after an unmute, a round brings back none of what they passed.
       expect(sql.exec("SELECT 1 FROM notification_request_jobs").toArray()).toEqual([]);
       sql.exec("DELETE FROM mutes");
       const savepoint = (fn: () => unknown) => state.storage.transactionSync(fn);
@@ -10630,7 +10207,6 @@ describe("0085_retraction_staging", () => {
   const NAME = "0085_retraction_staging";
   const at = NAMES.indexOf(NAME);
 
-  // A staging row and a staged target as Kopje writes them, then one column at a time out of its CHECK.
   const HEADER = "INSERT INTO retraction_stagings (id, activity_id, follow_bound, phase) VALUES (1, 7, 0, 'accounts')";
   const REACH = (columns: string, values: string) =>
     `INSERT INTO retraction_reach (staging_id, neutral, key, ${columns}) VALUES (1, ${values})`;
@@ -10723,7 +10299,6 @@ describe("0085_retraction_staging", () => {
         `INSERT INTO retraction_stagings (id, activity_id, follow_bound, phase) VALUES (1, 7, 0, 'accounts'),
 					(2, 7, 0, 'accounts'), (3, 9, 0, 'accounts')`,
       );
-      // 7 names 1; 8 names 2, another intent's; 9 is no retraction.
       sql.exec("UPDATE outbound_activities SET staged = NULL");
       expect(sql.exec("SELECT id, ended FROM retraction_stagings ORDER BY id").toArray()).toEqual([
         { id: 1, ended: 1 },
@@ -10788,7 +10363,6 @@ describe("0086_authorized_apps", () => {
       const sql = state.storage.sql;
       sql.exec(CLIENT("x"));
       sql.exec("UPDATE oauth_clients SET authorized = 1");
-      // Text and a real that read as an integer are stored as it, by the column's affinity.
       sql.exec("UPDATE oauth_clients SET authorized = '1'");
       sql.exec("UPDATE oauth_clients SET authorized = 0.0");
       expect(sql.exec("SELECT authorized, typeof(authorized) AS t FROM oauth_clients").one()).toEqual({
@@ -10816,9 +10390,7 @@ describe("0087_tag_key_fixed_points", () => {
   const SQL = MIGRATIONS[at]?.sql ?? "";
   const u = (...cps: number[]) => String.fromCodePoint(...cps);
   const [ALICE, BOB, CAROL] = ["100000000000000001", "100000000000000002", "100000000000000003"];
-  // 가 spelled as its jamo (the single pass's key of U+1100 U+0301 U+1161) and composed; 각 as L V T and LV T.
   const [J, G, JT, GT, K] = [u(0x1100, 0x1161), u(0xac00), u(0x1100, 0x1161, 0x11a8), u(0xac00, 0x11a8), u(0xac01)];
-  // α U+0345 (the single pass's key of α - U+0345) and ᾳ.
   const [A1, A2] = [u(0x3b1, 0x345), u(0x1fb3)];
 
   function accounts(sql: SqlStorage): void {
@@ -10881,9 +10453,6 @@ describe("0087_tag_key_fixed_points", () => {
       const s5 = status(sql, 5, BOB, "public", [GT]);
       const s6 = status(sql, 6, ALICE, "public", [A1]);
       const s7 = status(sql, 7, CAROL, "public", [J]);
-      // Names the repair leaves: at the input bound (150,000 code points and 300,000 bytes at once) it is repaired;
-      // just past the code points (150,001 of 150,005 bytes), just past the bytes (100,001 of 300,003), malformed
-      // UTF-8, a NUL, ASCII only, a character no key holds (A), and a BLOB stay as stored.
       const atBound = `${u(0x627).repeat(149_999)}${u(0x653)}`;
       const pastLength = `${"a".repeat(149_999)}${J}`;
       const pastBytes = `${u(0x1100).repeat(100_000)}${u(0x1161)}`;
@@ -10906,7 +10475,6 @@ describe("0087_tag_key_fixed_points", () => {
         .map((row) => row.name)
         .toSorted();
       expect(excluded).toHaveLength(7);
-      // alice followed the jamo spelling first, bob the composed one; alice and bob each 각 in some spelling.
       for (const [account, name] of [
         [ALICE, J],
         [ALICE, G],
@@ -10918,8 +10486,6 @@ describe("0087_tag_key_fixed_points", () => {
       ] as const) {
         sql.exec("INSERT INTO tag_follows (account_id, name) VALUES (?, ?)", account, name);
       }
-      // Featured: alice the jamo spelling first, bob the composed one first, carol (remote) both; alice ᾳ, which only
-      // receives a moved status. The counts are wrong on purpose: the recount sets the local ones.
       const feature = (id: string, account: string, name: string, display: string) =>
         sql.exec(
           `INSERT INTO featured_tags (id, account_id, name, display_name, statuses_count, last_status_at)
@@ -10936,8 +10502,6 @@ describe("0087_tag_key_fixed_points", () => {
       feature("05", ALICE, A2, A2);
       feature("06", CAROL, J, J);
       feature("07", CAROL, G, G);
-      // trend_tags at its cap of 250, two spellings with equal peaks; tag_trend_reviews at its cap of 10,000, two
-      // spellings decided at the same time, two at different times.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 247)
 				INSERT INTO trend_tags (name, score, max_score, max_score_at)
@@ -11012,7 +10576,6 @@ describe("0087_tag_key_fixed_points", () => {
           )
           .toArray(),
       ).toEqual([
-        // alice's public and unlisted originals with 가, the newest by id s2.
         {
           id: "700000000000000001",
           account_id: ALICE,
@@ -11037,7 +10600,6 @@ describe("0087_tag_key_fixed_points", () => {
           statuses_count: 1,
           last_status_at: "2026-10-01T00:06:00.000Z",
         },
-        // A remote account's featured hashtags are counted when read.
         {
           id: "700000000000000006",
           account_id: CAROL,
@@ -11085,8 +10647,6 @@ describe("0087_tag_key_fixed_points", () => {
     for (const key of tables.pairs.keys()) {
       pool.push(Math.floor(key / 0x110000), key % 0x110000);
     }
-    // Jamo, Greek with U+0345, alef and waw with U+0653 to U+0655, two-part Indic vowels, marks with a class and
-    // the separators a pass drops, so that many single-pass keys are no fixed point.
     const narrow = [
       [0x1100, 0x1101, 0x1112, 0x1161, 0x1162, 0x1175, 0x11a8, 0x11c2, 0xac00, 0xac01],
       [0x391, 0x3b1, 0x397, 0x3b7, 0x3a9, 0x3c9, 0x1f00, 0x301, 0x313, 0x342, 0x345],
@@ -11115,7 +10675,6 @@ describe("0087_tag_key_fixed_points", () => {
         [0x1100, 0x1161, 0x345, 0x11a8, 0x345],
       ].map((cps) => u(...cps)),
     ];
-    // Each single-pass key once, with what the fixed point is.
     const keys = new Map<string, string>();
     for (const raw of raws) {
       const key = normalizeOnce(raw);
@@ -11184,10 +10743,6 @@ describe("0087_tag_key_fixed_points", () => {
   }, 300_000);
 
   it("takes its input bound from the writers' own bounds, so every key a writer stored is repaired", () => {
-    // A status's hashtag holds at most MAX_RAW_LENGTH UTF-16 code units, and a single pass leaves at most so many code
-    // points and bytes for each: NFKC composes across characters but never lengthens, and lowercase, fold and the
-    // drop act on each character alone. A received Hashtag's key holds at most MAX_TAG_LENGTH code units; follows,
-    // features and reviews hold MAX_TAG_LENGTH code points and TAG_NAME_BYTES bytes.
     let points = 0;
     let bytes = 0;
     for (let cp = 0; cp < 0x110000; cp++) {
@@ -11246,10 +10801,6 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
   const u = (...cps: number[]) => String.fromCodePoint(...cps);
   const [J, G] = [u(0x1100, 0x1161), u(0xac00)];
 
-  // A Store at 0086 with statistics taken over one status, then grown: `unrelated` status_tags rows under ASCII names
-  // (the seed's scan reads them, nothing else does), `ranged` public statuses spread over `locals` local accounts and
-  // tagged 가 in either spelling, each account (local or one of `remotes` remote ones) featuring both spellings, and
-  // each local one following one. Each statement of the file is planned (EXPLAIN QUERY PLAN) and run in turn.
   async function upgradeReads(shape: { unrelated: number; ranged: number; locals: number; remotes: number }) {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
@@ -11348,11 +10899,8 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
 
   it("walks status_tags only by name and statuses only by key, under statistics taken before the data grew", async () => {
     const { plans, counted } = await upgradeReads({ unrelated: 20_000, ranged: 2000, locals: 20, remotes: 1000 });
-    // Every local account's 100 statuses, and the seed's.
     expect(counted).toBe(2001);
     const lines = plans.flatMap((p) => p.plan);
-    // The seed's pass over status_tags is the only scan of status_tags or statuses; the other scans are passes over
-    // tag_follows and featured_tags (as 0019's) and over the capped trend tables.
     const scans = lines.filter((line) =>
       /^SCAN (status_tags|statuses|s|tag_follows|featured_tags|f|trend_tags|tag_trend_reviews|o)\b/.test(line),
     );
@@ -11371,8 +10919,6 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
         "SCAN trend_tags",
       ]),
     );
-    // The rows under an old name are read through status_tags_name, then renamed and deleted by their key while the
-    // name indexes are rebuilt.
     expect(planOf(plans, "INSERT INTO tag_status_moves")).toContain(
       "SEARCH t USING COVERING INDEX status_tags_name (name=?)",
     );
@@ -11398,7 +10944,6 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
     for (const table of ["tag_trend_moves", "tag_review_moves"]) {
       expect(planOf(plans, `INSERT INTO ${table}`)).toContain("SEARCH t USING PRIMARY KEY (name=?)");
     }
-    // The nfc recursion reads each piece by key, and its composite by key.
     expect(planOf(plans, "INSERT INTO tag_nfc_out")).toEqual(
       expect.arrayContaining([
         "SEARCH q USING PRIMARY KEY (id=? AND n=?)",
@@ -11414,24 +10959,15 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
     const unrelated = (await measure({ ...base, unrelated: 40_000 })) - before;
     const ranged = (await measure({ ...base, ranged: 4000 })) - before;
     const remotes = (await measure({ ...base, remotes: 2000 })) - before;
-    // The same 2,000 statuses over 40 local accounts: the recount reads the key's range once, not once per account.
     const locals = (await measure({ ...base, locals: 40 })) - before;
     console.info({ event: "migration-0087.reads", before, unrelated, ranged, remotes, locals });
-    // An unrelated row is read by the seed's scan, and twice by each of the two name indexes' rebuilds.
     expect(unrelated).toBeGreaterThanOrEqual(5 * 20_000);
     expect(unrelated).toBeLessThanOrEqual(5.5 * 20_000);
-    // A renamed row: the seed's scan, the moves' seek and their table, the rename's and the delete's lookups by key,
-    // both rebuilds, the recount's seek and its status by key.
     expect(ranged).toBeLessThanOrEqual(18 * 2000);
-    // A remote account: its two featured rows, read by the seed's pass, both merge passes and the rename.
     expect(remotes).toBeLessThanOrEqual(12 * 2 * 1000);
-    // A local account adds its two featured rows and a follow, each read a few times, and nothing per status: a
-    // recount that read the key's range for each account featuring it would add 2,000 for each.
     expect(locals).toBeLessThanOrEqual(100 * 20);
   }, 600_000);
 
-  // The rows the file reads on a Store at 0086 with one remote account and one status, where `fill` adds the rows a
-  // witness grows.
   async function fileReads(fill: (sql: SqlStorage) => void): Promise<number> {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
@@ -11457,8 +10993,6 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
   }
 
   it("reads a group of names that share a long prefix once for each of its rows", async () => {
-    // `count` reviews, each a name of 64 a and a number before the jamo of 가, so each is renamed; a lookup by a
-    // prefix of the name would compare each row with every name of the group.
     const reviews = (count: number) =>
       fileReads((sql) =>
         sql.exec(
@@ -11472,14 +11006,10 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
     const small = await reviews(1000);
     const large = await reviews(10_000);
     console.info({ event: "migration-0087.prefix-group", small, large });
-    // Each review: the seed's pass, its walk of 72 characters, its pieces, and its merge, in place (an insert would
-    // run the cap's trigger, whose count reads the table once a row); the 9,000 after the first cost what they did.
     expect((large - small) / 9000).toBeLessThanOrEqual(small / 1000);
   }, 300_000);
 
   it("reads a status's renamed hashtags once each, however many it holds", async () => {
-    // One status with `count` hashtags under old names (the jamo of 가 and a number of five digits): a lookup of the
-    // moved rows by the status alone would compare each with all of them.
     const tagged = (count: number) =>
       fileReads((sql) =>
         sql.exec(
@@ -11491,8 +11021,6 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
       );
     const [base, small, large] = [await tagged(10), await tagged(1000), await tagged(2000)];
     console.info({ event: "migration-0087.tag-density", base, small, large });
-    // Each hashtag: the seed's pass, its walk, its pieces, its move, rename and delete by key, and the rebuilds; the
-    // thousand after the first cost what the first did (a lookup by the status alone would cost twice as much).
     expect((small - base) / 990).toBeLessThanOrEqual(200);
     expect((large - small) / 1000).toBeLessThanOrEqual((1.1 * (small - base)) / 990);
   }, 300_000);
@@ -11502,7 +11030,6 @@ describe("0088_handshake_replays", () => {
   const NAME = "0088_handshake_replays";
   const at = NAMES.indexOf(NAME);
   const SAFE = String(SAFE_MS);
-  // A local follower and a remote target, and their follow 7.
   const seed = (sql: SqlStorage) => {
     sql.exec(
       `INSERT INTO accounts (id, uri, username, domain) VALUES
@@ -11522,7 +11049,6 @@ describe("0088_handshake_replays", () => {
     expect(NAMES[at - 1]).toBe("0087_tag_key_fixed_points");
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     const sql = MIGRATIONS[at]?.sql ?? "";
-    // The generator's column definitions, as a CREATE TABLE holds them, and its indexes.
     const columns = jobAttemptColumnsSql("handshake_replays")
       .split(";\n")
       .filter((s) => s.trim() !== "")
@@ -11539,7 +11065,6 @@ describe("0088_handshake_replays", () => {
   it.each([
     ["SAFE_MS + 1", `${SAFE_MS + 1}`],
     ["a negative time", "-1"],
-    // Text that reads as an integer is stored as one, by the column's affinity.
     ["text", "'soon'"],
     ["a real", "1.5"],
     ["a blob", "X'01'"],
@@ -11598,7 +11123,6 @@ describe("0088_handshake_replays", () => {
       const held = () => sql.exec("SELECT count(*) AS n FROM handshake_replays").one().n;
       const hold = () => sql.exec("INSERT OR REPLACE INTO handshake_replays (follow_id, check_at) VALUES (7, 0)");
       hold();
-      // The same values, and another column: the hold stays.
       sql.exec("UPDATE follows SET uri = uri, state = state, show_reblogs = 0 WHERE id = 7");
       expect(held()).toBe(1);
       sql.exec("UPDATE follows SET uri = 'https://kopje.test/f/7b' WHERE id = 7");
@@ -11637,7 +11161,6 @@ describe("0089_pin_cap", () => {
   it("is declared foreignKeys: 'unchanged', at both limits", () => {
     expect(NAMES[at - 1]).toBe("0088_handshake_replays");
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
-    // The trigger's limits are the writers' constants (0089's header states them).
     expect([PIN_LIMIT, MAX_REMOTE_PINS]).toEqual([5, 20]);
     expect(MIGRATIONS[at]?.sql).toContain(`, ${PIN_LIMIT}, ${MAX_REMOTE_PINS})`);
     expect(MIGRATIONS[at]?.sql).toContain(`LIMIT ${MAX_REMOTE_PINS}))`);
@@ -11683,8 +11206,6 @@ describe("0089_pin_cap", () => {
         sql.exec("INSERT INTO status_pins (account_id, status_id, created_at) VALUES (?, ?, ?)", account, id, created);
         return id;
       };
-      // L: eight pins, one of a direct status and one of another account's (the trim counts every row), two at the
-      // same time (the later status id is the newer pin), and one of an imported time that sorts after every date.
       const l = [
         pinOf(L, day(1)),
         pinOf(L, day(2)),
@@ -11718,18 +11239,14 @@ describe("0089_pin_cap", () => {
           id,
           day(20),
         );
-      // At the local limit: a new pin is refused; a pin that exists passes an insert that ignores or updates it.
       expect(() => insert(L, statusOf(L))).toThrow(REFUSED);
       insert(L, l[7]!, "ON CONFLICT DO NOTHING");
       insert(L, l[7]!, "ON CONFLICT DO UPDATE SET created_at = excluded.created_at");
-      // At the remote limit, alike.
       expect(() => insert(R, statusOf(R))).toThrow(REFUSED);
       insert(R, r[5]!, "ON CONFLICT DO UPDATE SET created_at = excluded.created_at");
-      // Below the limit, pins are added up to it.
       insert(S, statusOf(S));
       insert(S, statusOf(S));
       expect(() => insert(S, statusOf(S))).toThrow(REFUSED);
-      // A pin moved to an account at its limit is refused; to one below it, and a change of its time, pass.
       expect(() => sql.exec("UPDATE status_pins SET account_id = ? WHERE status_id = ?", L, s[0])).toThrow(REFUSED);
       sql.exec("UPDATE status_pins SET account_id = ? WHERE status_id = ?", T, s[0]);
       sql.exec("UPDATE status_pins SET created_at = ? WHERE account_id = ?", day(21), L);
@@ -11751,7 +11268,6 @@ describe("0090_exact_conversation_seq", () => {
   const EXHAUSTED = /the owner's conversation stream sequence is exhausted/;
   const OWNER = "100000000000000001";
   const trigger = (sql: string) => /CREATE TRIGGER conversation_statuses_removed[\s\S]*?\nEND;/.exec(sql)?.[0] ?? "";
-  // The refusal 0090 adds, the first statement of the trigger's body.
   const refusal = /\n {2}SELECT RAISE\(ABORT, [^\n]*\n(?: {4}[^\n]*\n)+?(?= {2}UPDATE)/;
 
   it("makes 0032's trigger again with the refusal first, declared foreignKeys: 'unchanged'", () => {
@@ -11763,8 +11279,6 @@ describe("0090_exact_conversation_seq", () => {
     expect(after.replace(refusal, "\n")).toBe(before);
   });
 
-  // A conversation of OWNER holding two statuses, the newer its last, and OWNER's mark at `seq`: the newer status's
-  // delete (a status delete cascades to its conversation_statuses row) moves the mark on.
   async function removeLast(migrations: number, seq: string, markType: "INTEGER" | "REAL" = "INTEGER") {
     return runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -11820,22 +11334,18 @@ describe("0090_exact_conversation_seq", () => {
   }
 
   it("refuses the increment at the largest INTEGER, as requireExactIncrement does, and moves the mark below it", async () => {
-    // At 2^63 - 1 the delete is refused and rolls back: the mark, the conversation and the status stay as they were.
     const exhausted = await removeLast(at + 1, MAX);
     expect(exhausted.error).toMatch(EXHAUSTED);
     expect([exhausted.mark, exhausted.conversation]).toEqual([
       { seq: MAX, type: "integer" },
       { seq: MAX, type: "integer", last: "200000000000000002" },
     ]);
-    // One below it, the mark and the conversation take 2^63 - 1, an INTEGER, and the older status is the last.
     const below = await removeLast(at + 1, "9223372036854775806");
     expect(below.error).toBeNull();
     expect([below.mark, below.conversation]).toEqual([
       { seq: MAX, type: "integer" },
       { seq: MAX, type: "integer", last: "200000000000000001" },
     ]);
-    // A mark stored as a REAL (the column's INTEGER affinity keeps one only when no INTEGER holds its value) has no
-    // next INTEGER either: the delete is refused.
     const real = await removeLast(at + 1, "1e19", "REAL");
     expect(real.error).toMatch(EXHAUSTED);
     expect([real.mark, real.conversation]).toEqual([
@@ -11851,7 +11361,6 @@ describe("0090_exact_conversation_seq", () => {
 describe("0091_live_local_quotes", () => {
   const NAME = "0091_live_local_quotes";
   const at = NAMES.indexOf(NAME);
-  // Local account L, remote account R; R's original O, which every quote below quotes.
   const [L, R] = ["100000000000000001", "100000000000000002"];
   const O = "200000000000000000";
   const status = (n: number) => `2000000000000000${String(n).padStart(2, "0")}`;
@@ -11887,8 +11396,6 @@ describe("0091_live_local_quotes", () => {
           author,
           withdrawn,
         );
-      // A quote of O by the status `id` in `quoteState` (a deleted one names no target), its copy given explicitly
-      // when `copy` is.
       const quoteOf = (id: string, local: 0 | 1, quoteState = "pending", copy?: 0 | 1) =>
         sql.exec(
           `INSERT INTO quotes (status_id, quoted_uri, quoted_status_id, quoted_account_id, state, local, updated_at
@@ -11903,7 +11410,6 @@ describe("0091_live_local_quotes", () => {
           ...(copy === undefined ? [] : [copy]),
         );
       statusOf(O, R, 0);
-      // Before 0091: a live and a withdrawn local quote in each state, and a received quote whose status is withdrawn.
       const states = ["pending", "accepted", "rejected", "revoked", "deleted"] as const;
       states.forEach((s, i) => {
         statusOf(status(2 * i + 1), L, 0);
@@ -11930,23 +11436,19 @@ describe("0091_live_local_quotes", () => {
           )
           .toArray()
           .map((row) => row.id);
-      // The backfill: each local quote takes its status's withdrawn; the received one stays 0.
       expect(copies()).toEqual({
         ...Object.fromEntries(states.flatMap((_s, i) => [[status(2 * i + 1), 0] as const, [status(2 * i + 2), 1]])),
         [status(20)]: 0,
       });
-      // The index holds the live local quotes that name O, in every state but deleted (which names no target).
       expect(live()).toEqual([status(1), status(3), status(5), status(7)]);
 
       const set = (query: string, ...params: SqlStorageValue[]) =>
         state.storage.transactionSync(() => sql.exec(query, ...params));
-      // statuses.withdrawn 0 -> 1 and 1 -> 0 move a local copy; a remote status's leaves its received quote at 0.
       set("UPDATE statuses SET withdrawn = 1 WHERE id = ?", status(1));
       set("UPDATE statuses SET withdrawn = 0 WHERE id = ?", status(4));
       set("UPDATE statuses SET withdrawn = 0 WHERE id = ?", status(20));
       set("UPDATE statuses SET withdrawn = 1 WHERE id = ?", status(20));
       expect([copies()[status(1)], copies()[status(4)], copies()[status(20)]]).toEqual([1, 0, 0]);
-      // A quote inserted under a withdrawn status takes 1; one given an inconsistent value either way, the rule's.
       statusOf(status(30), L, 1);
       quoteOf(status(30), 1);
       statusOf(status(31), L, 1);
@@ -11956,24 +11458,19 @@ describe("0091_live_local_quotes", () => {
       statusOf(status(33), R, 1);
       quoteOf(status(33), 0, "pending", 1);
       expect([status(30), status(31), status(32), status(33)].map((id) => copies()[id])).toEqual([1, 1, 0, 0]);
-      // A direct write of the copy is put back.
       set("UPDATE quotes SET withdrawn = 1 WHERE status_id = ?", status(32));
       set("UPDATE quotes SET withdrawn = 0 WHERE status_id = ?", status(30));
       expect([copies()[status(32)], copies()[status(30)]]).toEqual([0, 1]);
-      // local 1 -> 0 clears the copy, 0 -> 1 takes the status's.
       set("UPDATE quotes SET local = 0 WHERE status_id = ?", status(30));
       expect(copies()[status(30)]).toBe(0);
       set("UPDATE quotes SET local = 1 WHERE status_id = ?", status(30));
       expect(copies()[status(30)]).toBe(1);
-      // status_id moved to a live status takes its 0, to a withdrawn one its 1.
       statusOf(status(40), L, 0);
       set("UPDATE quotes SET status_id = ? WHERE status_id = ?", status(40), status(30));
       statusOf(status(41), L, 1);
       set("UPDATE quotes SET status_id = ? WHERE status_id = ?", status(41), status(32));
       expect([copies()[status(40)], copies()[status(41)]]).toEqual([0, 1]);
-      // The CHECK is the column's stored bound.
       expect(() => set("UPDATE quotes SET withdrawn = 2 WHERE status_id = ?", status(3))).toThrow(/CHECK/);
-      // The index holds exactly the live local quotes: the rows a scan of the table finds with the same terms.
       const scanned = sql
         .exec<{ id: string }>(
           `SELECT status_id AS id FROM quotes NOT INDEXED
@@ -11994,7 +11491,6 @@ describe("0092_reject_replays", () => {
   const SAFE = String(SAFE_MS);
   const LOCAL = /reject_replays: the follower is local/;
   const FULL = /reject_replays: more held Rejects than an account may keep/;
-  // Local accounts L1, L2 and remote accounts remote(1..n), each of its own domain.
   const L1 = "100000000000000001";
   const L2 = "100000000000000002";
   const remote = (n: number) => `3${String(n).padStart(17, "0")}`;
@@ -12029,7 +11525,6 @@ describe("0092_reject_replays", () => {
 
   it("follows 0091, holds the retry columns and indexes of a job table as job-attempts.ts writes them, and the writers' constants", () => {
     expect(NAMES[at - 1]).toBe("0091_live_local_quotes");
-    // A new table: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     const sql = MIGRATIONS[at]?.sql ?? "";
     const columns = jobAttemptColumnsSql("reject_replays")
@@ -12042,12 +11537,10 @@ describe("0092_reject_replays", () => {
     }
     expect(sql).toContain(jobAttemptIndexesSql(REJECT_REPLAYS));
     expect(sql).toContain(`check_at BETWEEN 0 AND ${SAFE}`);
-    // ACTIVITY_ID_LIMIT in JSON-escaped bytes (its quotes added), and the raw length no escape can carry past it.
     expect([ACTIVITY_ID_LIMIT + 2, Math.floor(ACTIVITY_ID_LIMIT / 6)]).toEqual([4098, 682]);
     expect(sql).toContain(
       "length(CAST(follow_uri AS BLOB)) <= 682 OR length(CAST(json_quote(follow_uri) AS BLOB)) <= 4098",
     );
-    // The writer's acceptance rule is the CHECK's (HOLD_REJECT shares it, so the hold never fails on it).
     const spaced = (text: string) => text.replace(/\s+/g, " ");
     expect(spaced(sql)).toContain(spaced(`follow_uri IS NULL OR ${heldFollowUriSql("follow_uri")}`));
     expect(HELD_REJECTS_PER_ACCOUNT).toBe(100);
@@ -12065,8 +11558,6 @@ describe("0092_reject_replays", () => {
         sql.exec("UPDATE reject_replays SET follow_uri = ?, edge_id = ?", uri, edge);
       hold(sql, L1, remote(1));
       const control = "\u0001";
-      // 4,096 escaped bytes or fewer: ASCII at the raw bound, 682 control characters (6 bytes each escaped), an
-      // astral character's 4 bytes, two-byte characters, and quotes (2 bytes each escaped).
       for (const ok of [
         "a".repeat(ACTIVITY_ID_LIMIT),
         control.repeat(682),
@@ -12091,7 +11582,6 @@ describe("0092_reject_replays", () => {
         }
         expect(() => set(past)).toThrow(/reject_replays_follow_uri/);
       }
-      // A malformed UTF-8 Follow id is stored as its bytes: the replay judges it.
       sql.exec("UPDATE reject_replays SET follow_uri = CAST(X'68ff' AS TEXT)");
       expect(sql.exec("SELECT hex(CAST(follow_uri AS BLOB)) AS h FROM reject_replays").one().h).toBe("68FF");
       expect(() => set(null, null)).toThrow(/reject_replays_name/);
@@ -12174,7 +11664,6 @@ describe("0092_reject_replays", () => {
       const sql = state.storage.sql;
       const cap = HELD_REJECTS_PER_ACCOUNT;
       seed(sql, cap + 2);
-      // A local follower, by its stored domain; a missing account passes the guard and fails the reference.
       expect(() => hold(sql, L1, L2)).toThrow(LOCAL);
       expect(() => hold(sql, L1, "399999999999999999")).toThrow(/FOREIGN KEY constraint failed/);
       expect(() => hold(sql, "399999999999999999", remote(1))).toThrow(/FOREIGN KEY constraint failed/);
@@ -12184,7 +11673,6 @@ describe("0092_reject_replays", () => {
       const count = (account: string) =>
         sql.exec("SELECT count(*) AS n FROM reject_replays WHERE account_id = ?", account).one().n;
       expect(count(L1)).toBe(cap);
-      // The 101st new pair is refused; an existing pair's upsert passes and replaces its identity.
       expect(() => hold(sql, L1, remote(cap + 1))).toThrow(FULL);
       sql.exec(
         `INSERT INTO reject_replays (account_id, follower_id, follow_uri, check_at) VALUES (?, ?, 'https://r.example/g2', 5)
@@ -12196,7 +11684,6 @@ describe("0092_reject_replays", () => {
         sql.exec("SELECT follow_uri, check_at FROM reject_replays WHERE follower_id = ?", remote(1)).one(),
       ).toEqual({ follow_uri: "https://r.example/g2", check_at: 5 });
       expect(count(L1)).toBe(cap);
-      // An update: a row moved into a full account is refused, a new remote follower within it passes, a local one not.
       hold(sql, L2, remote(cap + 1));
       const move = (set: string, value: string, account: string, follower: string) =>
         sql.exec(
@@ -12208,7 +11695,6 @@ describe("0092_reject_replays", () => {
       expect(() => move("account_id", L1, L2, remote(cap + 1))).toThrow(FULL);
       move("follower_id", remote(cap + 2), L1, remote(1));
       expect(() => move("follower_id", L2, L1, remote(2))).toThrow(LOCAL);
-      // Another column changes without the guard.
       sql.exec("UPDATE reject_replays SET check_at = 9 WHERE account_id = ?", L1);
       expect(count(L1)).toBe(cap);
       expect(count(L2)).toBe(1);
@@ -12229,7 +11715,6 @@ describe("0092_reject_replays", () => {
           .toArray()
           .map((r) => `${r.a}:${r.f}`);
       let id = 0;
-      // The rows a follow insert writes: its own, and those of the triggers that fire.
       const follow = (follower: string, target: string) => {
         const before = sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
         sql.exec(
@@ -12241,15 +11726,12 @@ describe("0092_reject_replays", () => {
         return sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n - before;
       };
       const base = follow(remote(3), L2);
-      // local -> remote, local -> local, remote -> remote: the follow and its usual rows only.
       expect(follow(L1, remote(1))).toBe(base);
       expect(follow(L2, L1)).toBe(base);
       expect(follow(remote(2), remote(1))).toBe(base);
       expect(held()).toEqual([`${L1}:${remote(1)}`, `${L1}:${remote(2)}`, `${L2}:${remote(1)}`]);
-      // remote(1) -> L1 ends L1's hold of remote(1) only.
       expect(follow(remote(1), L1)).toBe(base + 1);
       expect(held()).toEqual([`${L1}:${remote(2)}`, `${L2}:${remote(1)}`]);
-      // The follower's delete cascades its holds (the purge deletes them first).
       sql.exec("DELETE FROM follows WHERE account_id = ?1 OR target_account_id = ?1", remote(2));
       sql.exec("DELETE FROM accounts WHERE id = ?", remote(2));
       expect(held()).toEqual([`${L2}:${remote(1)}`]);
@@ -12263,9 +11745,7 @@ describe("0092_reject_replays", () => {
       const cap = HELD_REJECTS_PER_ACCOUNT;
       seed(sql, 3_000);
       hold(sql, L1, remote(1));
-      // L2's key follows L1's: a walk of L1's prefix reads one entry past it, before and after the growth.
       hold(sql, L2, remote(1));
-      // Statistics taken while the table held two rows.
       sql.exec("ANALYZE");
       sql.exec(
         `INSERT INTO reject_replays (account_id, follower_id, follow_uri, check_at)
@@ -12274,7 +11754,6 @@ describe("0092_reject_replays", () => {
         remote(1),
         remote(cap),
       );
-      // L1 holds cap - 1 pairs: a new pair passes after the cap's walk; an existing pair's upsert seeks it.
       const reads = (follower: string) => {
         const cursor = sql.exec(
           `INSERT INTO reject_replays (account_id, follower_id, follow_uri, check_at) VALUES (?, ?, 'https://r.example/x', 0)
@@ -12288,7 +11767,6 @@ describe("0092_reject_replays", () => {
       const existing = reads(remote(1));
       const fresh = reads(remote(cap));
       sql.exec("DELETE FROM reject_replays WHERE account_id = ? AND follower_id = ?", L1, remote(cap));
-      // 30 other local accounts at the cap, with keys on both sides of L1's: no read for L1 grows with them.
       for (let i = 0; i < 30; i++) {
         const other = `${i < 15 ? 0 : 2}${String(i).padStart(17, "0")}`;
         sql.exec(
@@ -12309,11 +11787,9 @@ describe("0092_reject_replays", () => {
       expect(sql.exec("SELECT count(*) AS n FROM reject_replays").one().n).toBe(30 * cap + cap);
       sql.exec("ANALYZE sqlite_schema");
       expect([reads(remote(1)), reads(remote(cap))]).toEqual([existing, fresh]);
-      // The cap's walk: at most 100 entries of L1's prefix, besides a handful of key lookups.
       expect(fresh).toBeGreaterThanOrEqual(cap - 1);
       expect(fresh).toBeLessThanOrEqual(cap + 10);
       expect(existing).toBeLessThanOrEqual(10);
-      // The guard's and the trigger's statements as plans: each a seek of a named index.
       const plan = (query: string, ...params: SqlStorageValue[]) =>
         sql
           .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params)
@@ -12333,9 +11809,6 @@ describe("0092_reject_replays", () => {
     });
   }, 60_000);
 
-  // D5's late-local order: an import writes accounts (parents first), then local_accounts(A), the hold (A, F), and
-  // local_accounts(F) last. The guard reads F's stored domain, which its accounts row holds before any hold, so it
-  // refuses the hold whatever order local_accounts takes.
   it("refuses a hold of a local follower whose local_accounts row comes after it (D5, late-local order)", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       await upgraded(state);
@@ -12366,9 +11839,6 @@ describe("0092_reject_replays", () => {
         "UPDATE accounts SET inbox_url = uri || '/inbox', shared_inbox_url = 'https://r1.example/inbox' WHERE id = ?",
         r,
       );
-      // The previous release's Reject of r's request, queued with its delivery (the builder is unchanged). The current
-      // expansion reads delivery_hosts (0112_delivery_hosts); an empty stand-in, dropped before the upgrade, answers
-      // that every host is available, as the previous release had none unavailable.
       sql.exec("CREATE TABLE delivery_hosts (host TEXT PRIMARY KEY, unavailable_since INTEGER)");
       const db = new Db(sql, (fn) => state.storage.transactionSync(fn));
       const recorded = state.storage.transactionSync(() =>
@@ -12388,7 +11858,6 @@ describe("0092_reject_replays", () => {
       expect(recorded).toBe(true);
       sql.exec("DROP TABLE delivery_hosts");
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // The current claim reads tables that later migrations add.
       expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       sql.exec(
         "UPDATE accounts SET suspended_at = '2026-11-01T00:00:00.000Z', suspension_source = 'account' WHERE id = ?",
@@ -12412,7 +11881,6 @@ describe("0093_annual_reports", () => {
   const label = (value: unknown) => JSON.stringify(value, (_k, v: unknown) => (v instanceof ArrayBuffer ? "BLOB" : v));
   const OWNER = "100000000000000001";
   const STAMP = "2026-12-10T00:00:00.000Z";
-  // The file's statements, comments and blank runs left out.
   const statements = (text: string) =>
     text
       .split("\n")
@@ -12434,7 +11902,6 @@ describe("0093_annual_reports", () => {
 
   it("follows 0092, writes the generator's statements and triggers, and checks every reference", () => {
     expect(NAMES[at - 1]).toBe("0092_reject_replays");
-    // A new table: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     expect(Object.keys(WRAPSTODON_SETTING_BOUNDS)).toEqual(["wrapstodon"]);
     const sql = MIGRATIONS[at]?.sql ?? "";
@@ -12550,7 +12017,6 @@ describe("0093_annual_reports", () => {
         { top_status_id: "000000000000000000" },
         { top_hashtag: "a", top_hashtag_uses: 2 },
         { top_hashtag: name(MAX_TAG_LENGTH), top_hashtag_uses: MAX },
-        // MAX_TAG_LENGTH characters of four bytes each fill TAG_NAME_BYTES.
         { top_hashtag: "😀".repeat(MAX_TAG_LENGTH), top_hashtag_uses: 2 },
         { viewed_at: "0000-01-01T00:00:00.000Z", created_at: "9999-12-31T23:59:59.999Z" },
       ];
@@ -12617,7 +12083,6 @@ describe("0093_annual_reports", () => {
       expect(() => sql.exec("UPDATE annual_reports SET viewed_at = 'x'")).toThrow(refused);
       expect(() => sql.exec("UPDATE annual_reports SET top_hashtag = 'tag'")).toThrow(refused);
       expect(() => sql.exec("UPDATE annual_reports SET year = 0")).toThrow(refused);
-      // A report names a local account, and goes with it.
       expect(sql.exec("SELECT \"table\", on_delete FROM pragma_foreign_key_list('annual_reports')").toArray()).toEqual([
         { table: "local_accounts", on_delete: "CASCADE" },
       ]);
@@ -12636,7 +12101,6 @@ describe("0094_quote_author_fetches", () => {
   it("follows 0093, declared foreignKeys: 'unchanged', with the writers' constant", () => {
     expect(NAMES[at - 1]).toBe("0093_annual_reports");
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
-    // The CHECK's upper end is QUOTE_AUTHOR_FETCHES, which quotes.ts derives from its attempts.
     expect(QUOTE_AUTHOR_FETCHES).toBe(6);
     expect(MIGRATIONS[at]?.sql).toContain(
       "CHECK (typeof(author_fetches) = 'integer' AND author_fetches BETWEEN 0 AND 6)",
@@ -12656,7 +12120,6 @@ describe("0094_quote_author_fetches", () => {
           R,
         );
       }
-      // Before 0094: a quote with its work under way.
       sql.exec(
         `INSERT INTO quotes (status_id, quoted_uri, state, attempts, hops, verify_after, updated_at)
 					VALUES (?1, 'https://x.test/s/' || ?2, 'pending', 3, 2, 0, '2026-11-01T00:00:00.000Z')`,
@@ -12671,8 +12134,6 @@ describe("0094_quote_author_fetches", () => {
         state.storage.transactionSync(() =>
           sql.exec("UPDATE quotes SET author_fetches = ? WHERE status_id = ?", value, Q),
         );
-      // Each end of the domain is kept, and text that reads as an integer is stored as one; a value past either end, or
-      // not an integer, is refused.
       for (const value of [0, QUOTE_AUTHOR_FETCHES, "3"]) {
         set(value);
         expect(fetches()).toBe(Number(value));
@@ -12715,7 +12176,6 @@ describe("0095_notification_policy_bots", () => {
           `${name}@x.test`,
         );
       }
-      // A policy saved by the previous release, every condition chosen; the other account has none.
       sql.exec(
         `INSERT INTO notification_policies (account_id, for_not_following, for_not_followers, for_new_accounts,
 					for_private_mentions, for_limited_accounts) VALUES (?, 'drop', 'filter', 'drop', 'accept', 'drop')`,
@@ -12733,7 +12193,6 @@ describe("0095_notification_policy_bots", () => {
           for_bots: "accept",
         }),
       ]);
-      // A new row takes the default; each choice is stored; anything else is refused by the CHECK.
       sql.exec("INSERT INTO notification_policies (account_id) VALUES (?)", UNSAVED);
       expect(sql.exec("SELECT for_bots FROM notification_policies WHERE account_id = ?", UNSAVED).one()).toEqual({
         for_bots: "accept",
@@ -12760,21 +12219,15 @@ describe("0096_remote_handles", () => {
   const NAME = "0096_remote_handles";
   const at = NAMES.indexOf(NAME);
   const id = (n: number) => String(100000000000000000n + BigInt(n));
-  // Rows in rowid order: [n, username, domain, search_text (undefined: as accountSearchText writes it)].
   const ROWS: [number, string, string | null, string | undefined][] = [
-    // One handle in mixed case on one domain, a fourth on another domain, and a local row of the same username.
     [1, "alice", "d.example", undefined],
     [2, "Alice", "d.example", undefined],
     [3, "ALICE", "d.example", undefined],
     [4, "alice", "e.example", undefined],
     [5, "alice", null, undefined],
-    // An imported nonconforming username, alone at its address; and one sharing an address with a search_text that is
-    // not the derived one.
     [6, "not a username", "d.example", undefined],
     [7, "aLiCe", "d.example", "imported text"],
-    // A reserved-form row naming its own id already.
     [8, "! " + String(100000000000000008n), "d.example", undefined],
-    // The collision: '! <id11>' as row 9, then alice as 10 and Alice as 11 on one domain.
     [9, "! " + String(100000000000000011n), "c.example", undefined],
     [10, "alice", "c.example", undefined],
     [11, "Alice", "c.example", undefined],
@@ -12794,7 +12247,6 @@ describe("0096_remote_handles", () => {
         domain === null ? null : "2026-01-01T00:00:00.000Z",
       );
     }
-    // A sync waiting for an account the file invalidates, and one for an account it leaves.
     sql.exec("INSERT INTO collection_syncs (account_id, due_at, generation) VALUES (?, 5000, 3)", id(2));
     sql.exec("INSERT INTO collection_syncs (account_id, due_at) VALUES (?, 7000)", id(4));
   };
@@ -12802,7 +12254,6 @@ describe("0096_remote_handles", () => {
   it("follows 0095, runs the refresh requests the cutover runs, and checks every reference", () => {
     expect(NAMES[at - 1]).toBe("0095_notification_policy_bots");
     expect(MIGRATIONS[at]?.sql).toContain(HANDLE_REFRESH_REQUESTS);
-    // The index is recreated UNIQUE, which a file declared foreignKeys: 'unchanged' may not do.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
   });
 
@@ -12832,13 +12283,11 @@ describe("0096_remote_handles", () => {
         "alice",
         invalid(11),
       ]);
-      // search_text as accountSearchText writes it for the new username, or as it was when it is not the derived one.
       expect(rows.map((row) => row.search_text)).toEqual(
         ROWS.map(([n, , domain, search], i) => search ?? accountSearchText(rows[i]!.username, domain, `Name ${n}`)),
       );
       expect(rows[6]?.search_text).toBe("imported text");
       expect(rows.every((row) => row.handle_refreshed_at === null)).toBe(true);
-      // A refresh request for exactly the reserved-form remote rows, due at once; a waiting sync gains it.
       expect(
         sql.exec("SELECT account_id, due_at, generation, refresh FROM collection_syncs ORDER BY account_id").toArray(),
       ).toEqual([
@@ -12850,7 +12299,6 @@ describe("0096_remote_handles", () => {
         { account_id: id(9), due_at: 0, generation: 1, refresh: 1 },
         { account_id: id(11), due_at: 0, generation: 1, refresh: 1 },
       ]);
-      // The index is UNIQUE under its name: a second remote row of an address is refused, a local one is not.
       expect(
         sql.exec("SELECT \"unique\" FROM pragma_index_list('accounts') WHERE name = 'accounts_domain_username'").one(),
       ).toEqual({ unique: 1 });
@@ -12879,7 +12327,6 @@ describe("0096_remote_handles", () => {
   });
 
   it("fails on the collision when reserved-form usernames are not given their own id first", async () => {
-    // The file without its first statement: row 9's '! <id11>' and row 11's invalidation share an address.
     const sql = MIGRATIONS[at]!.sql;
     const first = sql.indexOf("UPDATE accounts");
     const withoutFirst = sql.slice(0, first) + sql.slice(sql.indexOf("UPDATE accounts", first + 1));
@@ -12901,7 +12348,6 @@ describe("0097_profile_descriptions", () => {
   const at = NAMES.indexOf(NAME);
   const [LOCAL, REMOTE] = ["100000000000000001", "100000000000000002"];
   const REFUSED = /accounts: profile setting past its stored bound/;
-  // The file's statements, comments and blank runs left out.
   const statements = (text: string) =>
     text
       .split("\n")
@@ -13023,7 +12469,6 @@ describe("0097_profile_descriptions", () => {
         update(column, "");
       }
       for (const column of ["show_featured", "show_media", "show_media_replies"]) {
-        // Each end of the domain, and what INTEGER affinity stores as an integer: numeric text and an integral REAL.
         for (const [value, kept] of [
           [0, 0],
           [1, 1],
@@ -13062,7 +12507,6 @@ describe("0098_card_attribution", () => {
 
   it("follows 0097, checks every reference, and writes the generator's statements and triggers", () => {
     expect(NAMES[at - 1]).toBe("0097_profile_descriptions");
-    // Its triggers read main.statuses, a name the narrow dialect of foreignKeys: 'unchanged' refuses.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     const sql = MIGRATIONS[at]?.sql ?? "";
     expect(statements(sql)).toBe(
@@ -13114,21 +12558,17 @@ describe("0098_card_attribution", () => {
           .one();
       const set = (id: string, value: SqlStorageValue) =>
         sql.exec("UPDATE status_cards SET unverified_author_account_id = ? WHERE status_id = ?", value, id);
-      // Refused in order: 17 and 19 digits (the bytes), a non-digit (the digits), 18 digits as a BLOB (the storage
-      // class only), and 18 bytes with a NUL inside, whose digits before the NUL are all GLOB reads (NUL only).
       const nul = sql.exec<{ v: string }>("SELECT '12345678' || char(0) || '123456789' AS v").one().v;
       for (const value of [AUTHOR.slice(1), `${AUTHOR}9`, `${AUTHOR.slice(1)}x`, blob(AUTHOR), nul]) {
         expect(() => set(STATUS, value), JSON.stringify(value)).toThrow(REFUSED);
       }
       expect(author(STATUS)).toEqual({ v: null, t: "null" });
-      // Accepted: 18 digits, and an 18-digit integer, which the column's TEXT affinity stores as those digits.
       set(STATUS, AUTHOR);
       expect(author(STATUS)).toEqual({ v: AUTHOR, t: "text" });
       sql.exec(`UPDATE status_cards SET unverified_author_account_id = ${AUTHOR} WHERE status_id = ?`, STATUS);
       expect(author(STATUS)).toEqual({ v: AUTHOR, t: "text" });
       set(STATUS, null);
       expect(author(STATUS)).toEqual({ v: null, t: "null" });
-      // Never on a pending row: set on one, kept while a row returns to pending, or inserted with one.
       expect(() => set(PENDING, AUTHOR)).toThrow(REFUSED);
       set(STATUS, AUTHOR);
       expect(() =>
@@ -13163,7 +12603,6 @@ describe("0099_reply_walks", () => {
   const SAFE = String(SAFE_MS);
   const refused = /constraint failed/;
 
-  // A context walk of ROOT, running, and a node of it.
   const seed = (sql: SqlStorage) => {
     sql.exec(
       "INSERT INTO reply_walks (status_id, kind, refresh_id, queued_at, due_at) VALUES (?, 0, ?, 0, 0)",
@@ -13198,7 +12637,6 @@ describe("0099_reply_walks", () => {
         { type: "table", name: "reply_walks" },
       ]);
       expect(sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger'").one().n).toBe(triggers);
-      // No reference to statuses: a walk of a status the Store does not hold is stored.
       seed(sql);
       expect(sql.exec("SELECT count(*) AS n FROM reply_walk_nodes").one().n).toBe(1);
     });
@@ -13223,9 +12661,7 @@ describe("0099_reply_walks", () => {
       const sql = state.storage.sql;
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       seed(sql);
-      // The node references the walk's key.
       sql.exec("DELETE FROM reply_walk_nodes");
-      // A kind 1 walk has no refresh id.
       const set = (value: string) =>
         sql.exec(
           `UPDATE reply_walks SET ${column} = ${value}${column === "kind" ? `, refresh_id = CASE WHEN ${value} = 0 THEN refresh_id END` : ""}`,
@@ -13247,14 +12683,12 @@ describe("0099_reply_walks", () => {
       for (const value of [`'${HEX.toUpperCase()}'`, `'${HEX}0'`, `'${HEX.slice(1)}'`, `'${HEX.slice(1)}g'`, "NULL"]) {
         expect(() => sql.exec(`UPDATE reply_walks SET refresh_id = ${value}`), value).toThrow(refused);
       }
-      // One id per walk.
       expect(() =>
         sql.exec(
           "INSERT INTO reply_walks (status_id, kind, refresh_id, queued_at, due_at) VALUES ('100000000000000002', 0, ?, 0, 0)",
           HEX,
         ),
       ).toThrow(/UNIQUE constraint failed/);
-      // Finished: due_at NULL and finished_at set, never one without the other.
       sql.exec("UPDATE reply_walks SET due_at = NULL, finished_at = ?", SAFE);
       sql.exec("UPDATE reply_walks SET due_at = 0, finished_at = NULL");
       for (const pair of ["due_at = NULL, finished_at = NULL", "due_at = 0, finished_at = 0", "finished_at = -1"]) {
@@ -13264,7 +12698,6 @@ describe("0099_reply_walks", () => {
   });
 
   it("holds the awaited hand-out's number to 1 to the walk's handouts, or NULL", async () => {
-    // A walk hands out at most NODE_ATTEMPTS × WALK_STATUSES + WALK_PAGES nodes a start (reply-walks.ts).
     expect(NODE_ATTEMPTS * WALK_STATUSES + WALK_PAGES).toBeLessThanOrEqual(100_000);
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -13286,8 +12719,6 @@ describe("0099_reply_walks", () => {
   });
 
   it("holds a node's state, stage, validity, parent and fetch together, and its attempts to 0 to NODE_ATTEMPTS", async () => {
-    // The CHECK's upper end is NODE_ATTEMPTS, the hand-outs of one document a walk charges (reply-walks.ts); a node's
-    // skip grows by at most REPLY_READ_ENTRIES a collection document, of which a walk reads at most WALK_PAGES.
     expect(NODE_ATTEMPTS).toBe(2);
     expect(WALK_PAGES * REPLY_READ_ENTRIES).toBeLessThanOrEqual(100_000);
     await runInDurableObject(freshStore(), async (_instance, state) => {
@@ -13309,12 +12740,9 @@ describe("0099_reply_walks", () => {
         sql.exec(`UPDATE reply_walk_nodes SET ${columns}`);
       }
       for (const columns of [
-        // Only a deferred node names a parent, and a deferred one names one.
         "parent = " + P,
         "state = 2",
-        // A deferred node is a status that is not valid yet.
         "state = 2, parent = " + P + ", valid = 1",
-        // Only a valid node's collection is read, and only a collection stage has a document to fetch.
         "stage = 1, fetch = " + F,
         "valid = 1, stage = 1",
         "fetch = " + F,
@@ -13333,10 +12761,8 @@ describe("0099_reply_walks", () => {
       ]) {
         expect(() => sql.exec(`UPDATE reply_walk_nodes SET ${columns}`), columns).toThrow(refused);
       }
-      // A uri of 4096 bytes is stored.
       sql.exec(`UPDATE reply_walk_nodes SET uri = 'https://r.example/' || substr(hex(zeroblob(2040)), 1, 4078)`);
       expect(sql.exec("SELECT length(CAST(uri AS BLOB)) AS n FROM reply_walk_nodes").one().n).toBe(4096);
-      // The walk's deletion takes its nodes.
       sql.exec("DELETE FROM reply_walks");
       expect(sql.exec("SELECT count(*) AS n FROM reply_walk_nodes").one().n).toBe(0);
     });
@@ -13391,7 +12817,6 @@ describe("0100_poll_refresh", () => {
       );
       const before = sql.exec("SELECT * FROM polls").one();
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // A carried poll was never fetched nor tried, and holds revision 0: it is due at its first signed-in read.
       expect(sql.exec("SELECT * FROM polls").one()).toEqual({
         ...before,
         fetched_at: null,
@@ -13411,8 +12836,6 @@ describe("0100_poll_refresh", () => {
           value,
         );
       };
-      // The times' CHECK: NULL, 0, 2^53 - 1 and what INTEGER affinity stores as an integer are kept; -1, past 2^53 - 1,
-      // a REAL that is not integral, a text and a BLOB are refused, on insert and on update.
       for (const column of ["fetched_at", "refresh_at"]) {
         for (const [value, kept] of [
           [null, null],
@@ -13435,7 +12858,6 @@ describe("0100_poll_refresh", () => {
         expect(read(column)).toEqual({ v: 8, t: "integer" });
         update(column, null);
       }
-      // The revision's triggers: 0, 2^53 - 1 and integer affinity's integers kept; anything else refused, NULL included.
       for (const [value, kept] of [
         [0, 0],
         [POLL_REVISION_MAX, POLL_REVISION_MAX],
@@ -13451,8 +12873,6 @@ describe("0100_poll_refresh", () => {
         expect(() => insert("revision", value), label(value)).toThrow(REVISION_REFUSED);
       }
 
-      // polls_revision: a write of any of the poll's columns moves the revision, from any stored value the maximum
-      // included, to another value within the bound; a write of the others moves nothing.
       const revision = () =>
         sql.exec<{ v: number }>("SELECT revision AS v FROM polls WHERE status_id = ?", STATUS).one().v;
       const values: Record<(typeof POLL_REVISION_COLUMNS)[number], SqlStorageValue> = {
@@ -13574,7 +12994,6 @@ describe("0102_quote_state_stream", () => {
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const added = triggers().filter((t) => !before.includes(t.name));
       expect(added.map((t) => t.name)).toEqual(["stream_quote_state"]);
-      // The listener condition is journalStatusUpdate's text, read for the quoting status; the span is JOURNAL_SPAN's.
       expect(added[0]!.sql).toContain(`FROM statuses s WHERE s.id = NEW.status_id AND ${EDIT_LISTENED_SQL};`);
       expect(added[0]!.sql).toContain(
         `coalesce((SELECT max(id) FROM stream_events) - (SELECT min(id) FROM stream_events), 0) < ${JOURNAL_SPAN}`,
@@ -13582,7 +13001,6 @@ describe("0102_quote_state_stream", () => {
     });
   });
 
-  // R's status Q quotes O; `user` is a listener on `user` once `listening` is set.
   async function quoted(listening: boolean) {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
@@ -13644,7 +13062,6 @@ describe("0102_quote_state_stream", () => {
   it("journals nothing for a write that sets the state to its own value, nor while nobody listens", async () => {
     await runInDurableObject(await quoted(true), (_instance, state) => {
       const sql = state.storage.sql;
-      // The trigger's event: the state is in the SET, its value unchanged (a retry's write, a write-back to pending).
       sql.exec("UPDATE quotes SET state = 'pending', attempts = attempts + 1 WHERE status_id = ?", Q);
       sql.exec("UPDATE quotes SET state = state, approval_uri = 'https://x.test/a/1' WHERE status_id = ?", Q);
       expect(
@@ -13707,7 +13124,6 @@ describe("0103_collections", () => {
     "reports_collection_ids_update",
   ];
 
-  // A Store at 0100 with a local owner and a remote account, and helpers inserting rows of the two tables.
   async function migrated(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -13760,7 +13176,6 @@ describe("0103_collections", () => {
 
   it("follows 0102, checks every reference, and writes the generator's statements and triggers", () => {
     expect(NAMES[at - 1]).toBe("0102_quote_state_stream");
-    // New tables: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     const sql = MIGRATIONS[at]?.sql ?? "";
     expect(statements(sql)).toBe(
@@ -13866,10 +13281,8 @@ describe("0103_collections", () => {
       for (const [what, fields, check] of refused) {
         expect(() => item(sql, 9, fields), what).toThrow(new RegExp(`CHECK constraint failed: ${check}\\b`));
       }
-      // A pending item's first retraction, and a queued watch of an answer, are accepted.
       item(sql, 1, { retracted_approval_uri: AUTH });
       item(sql, 2, { candidate_approval_uri: AUTH, check_due_at: 5, answer_activity_id: 1 });
-      // Two members' rows may hold one authorization; one member's two rows may not.
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/b', 'b', 'remote.example')",
         id(500),
@@ -13879,7 +13292,6 @@ describe("0103_collections", () => {
       expect(() => item(sql, 5, { collection_id: id(2), account_id: OTHER, state: 1, approval_uri: AUTH })).toThrow(
         /UNIQUE constraint failed/,
       );
-      // One item per member and collection, whatever its state.
       expect(() => item(sql, 6, { account_id: OTHER, state: 3 })).toThrow(/UNIQUE constraint failed/);
     });
   });
@@ -13894,7 +13306,6 @@ describe("0103_collections", () => {
       expect(() => sql.exec("UPDATE collections SET account_id = ? WHERE id = ?", OWNER, id(51))).toThrow(
         /collections: past the per-account bound/,
       );
-      // A row's other columns change freely at the bound.
       sql.exec("UPDATE collections SET name = 'm' WHERE id = ?", id(50));
       expect(sql.exec("SELECT count(*) AS n FROM collections WHERE account_id = ?", OWNER).one().n).toBe(50);
     });
@@ -13912,7 +13323,6 @@ describe("0103_collections", () => {
         item(sql, n, { state: n % 2 === 0 ? 2 : 3 });
       }
       expect(() => item(sql, 51, { state: 2 })).toThrow(/collection_items: past the per-collection bound/);
-      // A retired row back to pending past 25, and a live one moved into a collection holding 25.
       expect(() => sql.exec("UPDATE collection_items SET state = 0 WHERE id = ?", id(1026))).toThrow(
         /collection_items: past the live bound/,
       );
@@ -13920,10 +13330,8 @@ describe("0103_collections", () => {
       expect(() => sql.exec("UPDATE collection_items SET collection_id = ? WHERE id = ?", id(1), id(1060))).toThrow(
         /collection_items: past the per-collection bound|collection_items: past the live bound/,
       );
-      // A live item stays live and moves within the bound: its position and its state between pending and accepted.
       sql.exec("UPDATE collection_items SET position = 2 WHERE id = ?", id(1001));
       sql.exec("UPDATE collection_items SET state = 1, account_id = ? WHERE id = ?", OTHER, id(1001));
-      // Retiring one frees a live slot.
       sql.exec("UPDATE collection_items SET state = 3 WHERE id = ?", id(1002));
       sql.exec("DELETE FROM collection_items WHERE id = ?", id(1026));
       sql.exec("UPDATE collection_items SET state = 0 WHERE id = ?", id(1027));
@@ -13984,7 +13392,6 @@ describe("0104_quote_broadcast", () => {
           R,
         );
       }
-      // Before 0100: a quote with its work under way, which the previous release notified at the write-back.
       sql.exec(
         `INSERT INTO quotes (status_id, quoted_uri, state, attempts, hops, verify_after, updated_at)
 					VALUES (?1, 'https://x.test/s/' || ?2, 'pending', 3, 2, 0, '2026-11-01T00:00:00.000Z')`,
@@ -14002,7 +13409,6 @@ describe("0104_quote_broadcast", () => {
       expect(flag()).toEqual({ n: 0, type: "integer" });
       const set = (value: SqlStorageValue) =>
         state.storage.transactionSync(() => sql.exec("UPDATE quotes SET broadcast = ? WHERE status_id = ?", value, Q));
-      // Each value of the domain is kept, and text that reads as an integer is stored as one; anything else is refused.
       for (const value of [0, 1, 2, "1", "01", "1.0"]) {
         set(value);
         expect(flag(), String(value)).toEqual({ n: Number(value), type: "integer" });
@@ -14031,7 +13437,6 @@ describe("0105_media_description_bytes", () => {
   const hex = (buffer: ArrayBufferLike) =>
     Array.from(new Uint8Array(buffer), (b) => b.toString(16).toUpperCase().padStart(2, "0")).join("");
   const P = mediaDescriptionSql("description");
-  // Each row's description as bytes and its storage class, and P's, by id.
   const read = (sql: SqlStorage) =>
     sql
       .exec<{ id: string; kind: string; bytes: string; p_kind: string; p_bytes: string }>(
@@ -14041,8 +13446,6 @@ describe("0105_media_description_bytes", () => {
       .toArray();
   const moved = (sql: SqlStorage) =>
     sql.exec<{ n: number }>(`SELECT count(*) AS n FROM media_attachments WHERE (${P}) IS NOT description`).one().n;
-  // Inserts an unattached media row of ACCOUNT with `description`, bound as given (an ArrayBuffer as text with
-  // `text`, else as a BLOB).
   const insert = (sql: SqlStorage, n: number, description: string | ArrayBuffer, text = true) =>
     sql.exec(
       `INSERT INTO media_attachments (id, account_id, type, url, description)
@@ -14057,7 +13460,6 @@ describe("0105_media_description_bytes", () => {
   it("follows 0104, declared foreignKeys: 'unchanged', and writes the generator's statements and the triggers", () => {
     expect(NAMES[at - 1]).toBe("0104_quote_broadcast");
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
-    // The byte bound is four bytes a code point of MAX_MEDIA_DESCRIPTION_LENGTH (the header states both).
     expect([MAX_MEDIA_DESCRIPTION_LENGTH, MEDIA_DESCRIPTION_BYTES]).toEqual([10_000, 40_000]);
     expectGenerated(
       at,
@@ -14077,16 +13479,13 @@ describe("0105_media_description_bytes", () => {
         "a".repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
         astral.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
         `a\u0000${"b".repeat(100)}`,
-        // Lone surrogates as their three-byte encodings, 30,000 bytes: within both bounds, so kept.
         new Uint8Array(3 * MAX_MEDIA_DESCRIPTION_LENGTH).map((_, i) => [0xed, 0xa0, 0x80][i % 3] ?? 0).buffer,
       ];
       const imported = [malformedRun(50_000), malformedRun(999_999)];
       for (const [i, value] of [...kept, ...imported].entries()) {
         insert(sql, i + 1, value);
       }
-      // A BLOB within 10,000 bytes, which 0048's projection keeps as it is.
       insert(sql, 8, malformedRun(9_999), false);
-      // The seed reached the table past 0048's triggers, byte for byte.
       const before = read(sql);
       expect(before.map((row) => [row.kind, row.bytes])).toEqual([
         ...[...kept, ...imported].map((value) => [
@@ -14098,8 +13497,6 @@ describe("0105_media_description_bytes", () => {
       expect(moved(sql)).toBe(3);
 
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // Each value is P of the value before, row by row, as bytes: the values at the bounds unchanged, the malformed
-      // runs cut to MEDIA_DESCRIPTION_BYTES and the BLOB made text.
       const after = read(sql);
       expect(after.map((row) => [row.kind, row.bytes])).toEqual(before.map((row) => [row.p_kind, row.p_bytes]));
       expect(after.slice(0, kept.length)).toEqual(before.slice(0, kept.length));
@@ -14120,14 +13517,12 @@ describe("0105_media_description_bytes", () => {
       const at40k = malformedRun(MEDIA_DESCRIPTION_BYTES - 1);
       await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       account(sql);
-      // 0048's triggers take the value past the byte bound: one character to its cut.
       insert(sql, 1, past);
       expect(sql.exec("SELECT length(CAST(description AS BLOB)) AS n FROM media_attachments").one().n).toBe(
         MEDIA_DESCRIPTION_BYTES + 1,
       );
       sql.exec("DELETE FROM media_attachments");
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // P moves it (the triggers refuse what P moves).
       expect(
         sql.exec(`SELECT (${mediaDescriptionSql("CAST(?1 AS TEXT)")}) IS NOT CAST(?1 AS TEXT) AS moved`, past).one()
           .moved,
@@ -14142,7 +13537,6 @@ describe("0105_media_description_bytes", () => {
       expect(() => sql.exec("UPDATE media_attachments SET description = ? WHERE id = ?", blob("alt"), id)).toThrow(
         REFUSED,
       );
-      // A writer's update that keeps the stored description (media.ts, statuses.ts: COALESCE) passes.
       sql.exec(
         "UPDATE media_attachments SET description = COALESCE(NULL, description), focus_x = 0.5 WHERE id = ?",
         id,
@@ -14162,7 +13556,6 @@ describe("0106_reply_walk_debts", () => {
   const HEX = "0123456789abcdef0123456789abcdef";
   const refused = /constraint failed/;
 
-  // Three stored statuses, and a context walk of ROOT with a node, as 0099 left them.
   const seed = (sql: SqlStorage) => {
     sql.exec(
       "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.test/users/a', 'a', 'remote.test')",
@@ -14209,7 +13602,6 @@ describe("0106_reply_walk_debts", () => {
         { type: "table", name: "reply_walk_debts" },
       ]);
       expect(sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger'").one().n).toBe(triggers);
-      // The existing node and walk: ordinary, not scan-due, at depth 0 with no resume page; the walk owes nothing.
       expect(sql.exec("SELECT lane, scan_due, depth, resume_page FROM reply_walk_nodes").toArray()).toEqual([
         { lane: 0, scan_due: 0, depth: 0, resume_page: null },
       ]);
@@ -14297,8 +13689,6 @@ describe("0106_reply_walk_debts", () => {
           `INSERT INTO reply_walk_debts (root_id, status_id, kind, page, page_offset, owed_walk, owed_seq, owed_pos, depth)
 					VALUES (${values})`,
         );
-      // A row debt: no page, offset 0, a place in its scan's window, below the root; a collection debt: owed_pos 0, at
-      // most WALK_STATUSES - 2 deep, the root itself included.
       insert(`'${ROOT}', '${S1}', 0, NULL, 0, 1, 0, 1, 1`);
       insert(`'${ROOT}', '${ROOT}', 1, NULL, 0, 1, 0, 0, 0`);
       sql.exec("DELETE FROM reply_walk_debts");
@@ -14332,15 +13722,12 @@ describe("0106_reply_walk_debts", () => {
         sql.exec("DELETE FROM reply_walk_debts");
       }
       const others = [
-        // A row debt with a page, an offset, owed_pos 0, or at depth 0.
         row({ page: "'https://r.example/p'" }),
         row({ offset: "1" }),
         row({ pos: "0" }),
         row({ depth: "0" }),
-        // A collection debt with owed_pos above 0, or deeper than WALK_STATUSES - 2.
         row({ ...collection, pos: "1" }),
         row({ ...collection, depth: "199" }),
-        // Each column past its domain.
         row({ kind: "2" }),
         row({ kind: "0.5" }),
         row({ root: "'10000000000000000x'" }),
@@ -14361,13 +13748,11 @@ describe("0106_reply_walk_debts", () => {
       for (const values of others) {
         expect(() => insert(values), values).toThrow(refused);
       }
-      // One debt a root and status; one a status and depth, of any root; one a root and key.
       insert(row({}));
       expect(() => insert(row({ pos: "2", depth: "2" }))).toThrow(/UNIQUE constraint failed/);
       expect(() => insert(row({ root: `'${S2}'`, pos: "2" }))).toThrow(/UNIQUE constraint failed/);
       expect(() => insert(row({ status: `'${S2}'` }))).toThrow(/UNIQUE constraint failed/);
       insert(row({ root: `'${S2}'`, pos: "2", depth: "2" }));
-      // The statuses' deletion takes the debts they hold or are named by.
       sql.exec("DELETE FROM statuses WHERE id = ?", S1);
       expect(sql.exec("SELECT count(*) AS n FROM reply_walk_debts").one().n).toBe(0);
     });
@@ -14394,8 +13779,6 @@ describe("0107_collection_notifications", () => {
       .trim();
   const REFUSED = /notifications: collection keys past their stored bound/;
 
-  // A Store before the file with two local accounts, the owner's two collections each holding the member, and a
-  // follow notification of each; the file applied, then `run`.
   async function upgraded(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -14453,7 +13836,6 @@ describe("0107_collection_notifications", () => {
 
   it("follows 0106, checks every reference, and writes the registered triggers", () => {
     expect(NAMES[at - 1]).toBe("0106_reply_walk_debts");
-    // New foreign keys: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     const sql = MIGRATIONS[at]?.sql ?? "";
     expect(statements(sql)).toContain(
@@ -14464,8 +13846,6 @@ describe("0107_collection_notifications", () => {
     }
   });
 
-  // 2-T8. Fails if the insert trigger's type arms are dropped (a collection_update without its collection is written),
-  // or the update trigger's (a key changed within its type is refused).
   it("keeps every row as it was and holds the collection keys to their type", async () => {
     await upgraded((sql) => {
       expect(sql.exec("SELECT type, collection_item_id, collection_id FROM notifications").toArray()).toEqual([
@@ -14493,7 +13873,6 @@ describe("0107_collection_notifications", () => {
       expect(() =>
         sql.exec("UPDATE notifications SET type = 'collection_update' WHERE type = 'added_to_collection'"),
       ).toThrow(REFUSED);
-      // A key changed within its type is written, where the update trigger's ELSE arm would refuse any key.
       sql.exec("UPDATE notifications SET collection_item_id = ? WHERE type = 'added_to_collection'", OTHER_ITEM);
       sql.exec("UPDATE notifications SET collection_id = ? WHERE type = 'collection_update'", OTHER_COLLECTION);
       expect(sql.exec("SELECT count(*) AS n FROM notifications").one().n).toBe(3);
@@ -14510,8 +13889,6 @@ describe("0107_collection_notifications", () => {
       notification(sql, "collection_update", null, COLLECTION);
       notification(sql, "collection_update", null, OTHER_COLLECTION);
       expect(() => notification(sql, "collection_update", null, COLLECTION)).toThrow(/UNIQUE constraint failed/);
-      // One notification an item, and one collection_update a collection and recipient, whoever sends it: a delete of
-      // an item or a collection finds at most that many.
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.test/users/r', 'r', 'remote.test')",
         SENDER,
@@ -14572,7 +13949,6 @@ describe("0108_collection_jobs", () => {
 				ORDER BY type, name`,
       )
       .toArray();
-  // A local account and its job 1, at the migration.
   const migrated = async (state: DurableObjectState) => {
     expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
     const sql = state.storage.sql;
@@ -14680,8 +14056,6 @@ describe("0109_scheduled_media_cap", () => {
   const REFUSED = /media_attachments: more media than a scheduled status may hold/;
   const OWNER = "100000000000000001";
   const TRIGGERS = ["media_attachments_scheduled_cap_insert", "media_attachments_scheduled_cap_update"];
-  // The detach as removeScheduled writes it (src/domain/scheduled-statuses.ts), for the uploads past each scheduled
-  // status's first MAX_STATUS_MEDIA by (position, id), attachable again after DETACHED_GRACE_MS.
   const DETACH = `UPDATE media_attachments SET scheduled_status_id = NULL, position = 0,
   gc_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+${DETACHED_GRACE_MS / 86_400_000} day')
 WHERE id IN (
@@ -14690,7 +14064,6 @@ WHERE id IN (
     FROM media_attachments m
     WHERE m.scheduled_status_id IS NOT NULL
   ) h WHERE h.n > ${MAX_STATUS_MEDIA});`;
-  // The file's statements, comments left out.
   const statements = (text: string) =>
     text
       .split("\n")
@@ -14700,7 +14073,6 @@ WHERE id IN (
   const scheduled = (n: number) => String(300000000000000000n + BigInt(n));
   const upload = (n: number) => String(800000000000000000n + BigInt(n));
 
-  // OWNER, a local account, and its scheduled statuses `ids`.
   function seedOwner(sql: SqlStorage, ids: readonly string[]) {
     sql.exec(
       "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/owner', 'owner', NULL)",
@@ -14720,7 +14092,6 @@ WHERE id IN (
     }
   }
 
-  // An upload of OWNER's, held by `held` at `position`, or unattached (attachable until a day after NOW).
   function seedUpload(sql: SqlStorage, n: number, held: string | null, position = 0) {
     sql.exec(
       `INSERT INTO media_attachments (id, account_id, scheduled_status_id, position, type, url, gc_at)
@@ -14736,7 +14107,6 @@ WHERE id IN (
   it("follows 0108_collection_jobs, declared foreignKeys: 'unchanged', and writes the detach and the registry's triggers", () => {
     expect(NAMES[at - 1]).toBe("0108_collection_jobs");
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
-    // The detach's grace and cap are the writers' constants: the file's day and its four.
     expect([DETACHED_GRACE_MS, MAX_STATUS_MEDIA]).toEqual([86_400_000, 4]);
     expect(statements(MIGRATIONS[at]?.sql ?? "")).toBe(statements(`${DETACH}\n\n${emitTriggers(TRIGGERS)}`));
   });
@@ -14745,8 +14115,6 @@ WHERE id IN (
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
       await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
-      // Scheduled statuses holding 4, 40 and 400 uploads, one holding 6 whose positions tie (as an import may write
-      // them), and one holding none; beside them, an unattached upload.
       const [four, forty, many, tied, none] = [1, 2, 3, 4, 5].map(scheduled) as [
         string,
         string,
@@ -14756,7 +14124,6 @@ WHERE id IN (
       ];
       seedOwner(sql, [four, forty, many, tied, none]);
       let n = 0;
-      // Inserted with positions counting down, so the first by position are the last inserted.
       for (const [id, held] of [
         [four, 4],
         [forty, 40],
@@ -14797,11 +14164,8 @@ WHERE id IN (
       for (const id of [four, forty, many, tied]) {
         expect(held(id), id).toEqual(expected(id));
       }
-      // The ties keep their order by id: positions 0, 0, 0, 1 of the six.
       expect(held(tied)).toEqual([2, 4, 6, 1].map((i) => upload(tiedFrom - 1 + i)));
       expect(held(none)).toEqual([]);
-      // Each upload past four is detached as removeScheduled detaches one: no scheduled status, position 0, and
-      // attachable for DETACHED_GRACE_MS from the upgrade; the unattached upload keeps its own time.
       const detached = sql
         .exec<{ id: string; position: number; gc_at: string }>(
           `SELECT id, position, gc_at FROM media_attachments WHERE scheduled_status_id IS NULL AND id <> ? ORDER BY id`,
@@ -14821,7 +14185,6 @@ WHERE id IN (
       expect(sql.exec("SELECT gc_at FROM media_attachments WHERE id = ?", upload(n)).one()).toEqual({
         gc_at: new Date(NOW + 86_400_000).toISOString(),
       });
-      // Only fixed points are left: every scheduled status holds at most four.
       expect(
         sql
           .exec(
@@ -14839,7 +14202,6 @@ WHERE id IN (
       await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       const [full, three, other] = [1, 2, 3].map(scheduled) as [string, string, string];
       seedOwner(sql, [full, three, other]);
-      // Below the cap, uploads are held up to it: the fourth of `full` is held, by insert and by a move.
       for (let i = 1; i <= 3; i++) {
         seedUpload(sql, i, full, i);
       }
@@ -14850,7 +14212,6 @@ WHERE id IN (
       }
       seedUpload(sql, 8, other);
       seedUpload(sql, 9, null);
-      // At the cap: a fifth is refused, inserted held or moved from another scheduled status or from none.
       expect(() => seedUpload(sql, 10, full)).toThrow(REFUSED);
       expect(() =>
         sql.exec("UPDATE media_attachments SET scheduled_status_id = ? WHERE id = ?", full, upload(8)),
@@ -14858,8 +14219,6 @@ WHERE id IN (
       expect(() =>
         sql.exec("UPDATE media_attachments SET scheduled_status_id = ?, gc_at = NULL WHERE id = ?", full, upload(9)),
       ).toThrow(REFUSED);
-      // A write that keeps each upload's scheduled status passes, a reorder of all four included, and so does a move
-      // out of the full one into one holding three.
       sql.exec(
         "UPDATE media_attachments SET scheduled_status_id = scheduled_status_id, position = 10 - position WHERE scheduled_status_id = ?",
         full,
@@ -14876,13 +14235,11 @@ WHERE id IN (
         { scheduled_status_id: full, n: 4 },
         { scheduled_status_id: three, n: 4 },
       ]);
-      // Detaching passes whatever is held.
       sql.exec("UPDATE media_attachments SET scheduled_status_id = NULL WHERE scheduled_status_id = ?", full);
     });
   });
 
   it("reads as many rows for a held upload's insert or move, however many uploads others hold", async () => {
-    // The WHEN's count, planned with the trigger's NEW values bound.
     const counted = `SELECT (${heldFullSql("?1", "?2")}) AS full`;
     const subject = scheduled(500_000);
     const reads: number[][] = [];
@@ -14890,7 +14247,6 @@ WHERE id IN (
       await runInDurableObject(freshStore(), async (_instance, state) => {
         const sql = state.storage.sql;
         await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
-        // Other scheduled statuses holding four each, as many on each side of the subject's id.
         const neighbours = Array.from({ length: others }, (_, i) => [scheduled(i), scheduled(900_000 + i)]).flat();
         seedOwner(sql, [subject, ...neighbours]);
         let n = 0;
@@ -14905,8 +14261,6 @@ WHERE id IN (
             .toArray()
             .map((row) => row.detail),
         ).toContain("SEARCH media_attachments USING INDEX media_attachments_scheduled (scheduled_status_id=?)");
-        // The subject holds three; its fourth is held by an insert, then moved out and back by updates, each passing
-        // its trigger's WHEN, which reads the subject's held rows.
         for (let k = 0; k < 3; k++) {
           seedUpload(sql, 10_000 + k, subject, k);
         }
@@ -14925,7 +14279,6 @@ WHERE id IN (
           upload(10_003),
         );
         move.toArray();
-        // The subject is full now: its WHEN would refuse a fifth.
         expect(sql.exec(counted, subject, upload(99_999)).one()).toEqual({ full: 1 });
         expect(
           sql.exec("SELECT count(*) AS n FROM media_attachments WHERE scheduled_status_id IS NOT NULL").one(),
@@ -14944,7 +14297,6 @@ describe("0110_scheduled_params", () => {
   const REFUSED = /scheduled_statuses: a value past its stored bound/;
   const OWNER = "100000000000000001";
   const TRIGGERS = ["scheduled_statuses_params_insert", "scheduled_statuses_params_update"];
-  // The file's statements, comments left out.
   const statements = (text: string) =>
     text
       .split("\n")
@@ -14958,7 +14310,6 @@ describe("0110_scheduled_params", () => {
       OWNER,
       params,
     );
-  // A JSON object of exactly `bytes` bytes.
   const sized = (bytes: number) => `{"a":"${"x".repeat(bytes - 8)}"}`;
 
   it("follows 0109_scheduled_media_cap, declared foreignKeys: 'unchanged', and writes the registry's triggers", () => {
@@ -14979,7 +14330,6 @@ describe("0110_scheduled_params", () => {
         "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?1, 'o@x.test', X'00', X'00', 'k')",
         OWNER,
       );
-      // Before it, the CHECK of 0011 passes a NUL past the object and a BLOB of one: the witness reaches the trigger.
       const [nul, binary, plain] = ["300000000000000001", "300000000000000002", "300000000000000003"];
       insert(sql, nul, "{}\0x");
       insert(sql, binary, blob("{}"));
@@ -14997,7 +14347,6 @@ describe("0110_scheduled_params", () => {
         { id: plain, hex: "7B7D", type: "text" },
       ]);
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // No row is rewritten: the read judges them (paramsReadSql).
       expect(stored()).toEqual(before);
       for (const [label, value] of [
         ["a NUL past the object", "{}\0x"],
@@ -15009,8 +14358,6 @@ describe("0110_scheduled_params", () => {
           REFUSED,
         );
       }
-      // An object passes, at the CHECK's 128 KiB too, inserted or written over a stored one; another column's update
-      // passes on a row the trigger would refuse.
       insert(sql, "300000000000000004", sized(131_072));
       sql.exec("UPDATE scheduled_statuses SET params = ? WHERE id = ?", sized(131_072), nul);
       sql.exec(
@@ -15051,7 +14398,6 @@ describe("0111_account_urls", () => {
       expect(
         sql.exec("SELECT \"unique\", partial FROM pragma_index_list('accounts') WHERE name = 'accounts_url'").toArray(),
       ).toEqual([{ unique: 0, partial: 1 }]);
-      // Only the remote accounts that store a url, local ones and those without one left out.
       expect(
         sql
           .exec(
@@ -15085,8 +14431,6 @@ describe("0112_delivery_hosts", () => {
       .trim();
   const ACCOUNT = "100000000000000001";
 
-  // A Store before the file holding `lanes` (each an SQL expression and a state) as deliveries of one activity, the
-  // file applied, then `run`.
   async function upgraded(lanes: readonly [string, string][], run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -15114,7 +14458,6 @@ describe("0112_delivery_hosts", () => {
   }
 
   it("checks every reference, and writes the registered trigger and the shared predicates as their helpers do", () => {
-    // New table: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     const sql = MIGRATIONS[at]?.sql ?? "";
     expect(statements(sql)).toContain(statements(emitTriggers(["delivery_hosts_cap"])));
@@ -15188,15 +14531,12 @@ describe("0112_delivery_hosts", () => {
       for (const id of ["-1", "'x'", "0.5"]) {
         refused(draining, `0, 0, '', ${id}`, "delivery_hosts_drain_id");
       }
-      // The state: a count with its day, a row that counts or is unavailable, a cursor of both halves on an unavailable
-      // host.
       refused(failing, "1, NULL", "delivery_hosts_state");
       refused(failing, "0, 0", "delivery_hosts_state");
       refused("failure_days", "0", "delivery_hosts_state");
       refused(draining, "0, 0, '', NULL", "delivery_hosts_state");
       refused(draining, "0, 0, NULL, 0", "delivery_hosts_state");
       refused("failure_days, last_failure_day, drain_lane, drain_id", "1, 0, '', 0", "delivery_hosts_state");
-      // The cursor: its start, or a lane of the row's own host.
       accepted(draining, "0, 0, '', 0");
       accepted(draining, "0, 0, 'https://h.example..:8443', 57");
       for (const lane of ["'https://victim.example'", "'https://h.example.evil.test'", "'https://H.example'", "42"]) {
@@ -15213,7 +14553,6 @@ describe("0113_featured_collection_syncs", () => {
 
   it("follows 0112 and checks every reference", () => {
     expect(NAMES[at - 1]).toBe("0112_delivery_hosts");
-    // New table: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
   });
 
@@ -15251,13 +14590,11 @@ describe("0113_featured_collection_syncs", () => {
       ]) {
         expect(() => sql.exec(`UPDATE collection_check_quotas SET ${set}`), set).toThrow(name);
       }
-      // The last day: the start of the day after it is the latest due time collection_items.check_due_at holds.
       const DAY_MS = 86_400_000;
       const last = Math.floor(Number.MAX_SAFE_INTEGER / DAY_MS) - 1;
       expect(last).toBe(104_249_990);
       sql.exec("UPDATE collection_check_quotas SET day = ?", last);
       expect(sql.exec("SELECT day FROM collection_check_quotas").one()).toEqual({ day: last });
-      // The account's deletion takes its sync and its claims with it.
       sql.exec("DELETE FROM accounts WHERE id = ?", ACCOUNT);
       expect(sql.exec("SELECT count(*) AS n FROM collection_check_quotas").one()).toEqual({ n: 0 });
       expect(sql.exec("SELECT count(*) AS n FROM collection_syncs").one()).toEqual({ n: 0 });
@@ -15277,7 +14614,6 @@ describe("0114_untrusted_counts", () => {
   const COLUMNS = ["untrusted_favourites_count", "untrusted_reblogs_count"] as const;
   const LOCAL = "100000000000000001";
   const REMOTE = "100000000000000002";
-  // The file's statements, comments left out, each alone: the column lines, then the triggers a blank line apart.
   const statements = (text: string) =>
     text
       .split("\n")
@@ -15287,8 +14623,6 @@ describe("0114_untrusted_counts", () => {
       .split("\n\n")
       .flatMap((block) => (block.startsWith("ALTER TABLE") ? block.split("\n") : [block]));
 
-  // A Store before the file with a local and a remote account and `count` statuses, half local and half remote, every
-  // tenth holding its own counts as text (an import's legacy value), then `run` with the file's statements to apply.
   async function before<T>(count: number, run: (sql: SqlStorage, state: DurableObjectState) => T): Promise<T> {
     return runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -15325,8 +14659,6 @@ describe("0114_untrusted_counts", () => {
     expect(statements(MIGRATIONS[at]?.sql ?? "")).toHaveLength(6);
   });
 
-  // UC-M1: adding the columns and triggers reads and writes the schema only, never a status row, so a Store of 10,000
-  // statuses costs what an empty one does; every row it carries holds NULL in both.
   it("reads and writes as many rows over 10,000 statuses as over none, and carries every row with NULL counts", async () => {
     const measure = (count: number) =>
       before(count, (sql) => {
@@ -15348,7 +14680,6 @@ describe("0114_untrusted_counts", () => {
             )
             .one().n,
         ).toBe(0);
-        // Every other column as it was, the legacy text counts included.
         expect(rows().map(({ untrusted_favourites_count: _f, untrusted_reblogs_count: _r, ...row }) => row)).toEqual(
           kept,
         );
@@ -15356,16 +14687,11 @@ describe("0114_untrusted_counts", () => {
       });
     const empty = await measure(0);
     const large = await measure(10_000);
-    // The statements ran (they read and write the schema), and the statuses changed neither figure.
     expect(empty.read).toBeGreaterThan(0);
     expect(empty.written).toBe(6);
     expect(large).toEqual(empty);
   }, 60_000);
 
-  // UC5: the bound is on the stored type and value. INTEGER affinity stores numeric text and an integral REAL as the
-  // integer before the trigger sees it, so those pass as integers; any other text, a BLOB, a fraction and every value
-  // past either end is refused, on insert and on update of each column. Each value is an SQL literal, so its type is the
-  // one written.
   it("refuses each value past the bound on insert and update, and keeps numeric text as the integer it stores", async () => {
     await before(1, async (sql, state) => {
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
@@ -15414,7 +14740,6 @@ describe("0114_untrusted_counts", () => {
         for (const literal of refused) {
           expect(() => insert(column, literal), `${column} = ${literal}`).toThrow(message);
           expect(() => update(column, literal), `${column} = ${literal}`).toThrow(message);
-          // The refused update left the stored value: the trigger ran on the branch it guards.
           expect(stored(column)).toEqual({ v: 7, t: "integer" });
         }
         for (const [literal, value] of accepted) {
@@ -15426,14 +14751,12 @@ describe("0114_untrusted_counts", () => {
           });
         }
       }
-      // An update of another column passes on a row whatever its counts.
       update("untrusted_favourites_count", String(MAX_UNTRUSTED_COUNT));
       sql.exec("UPDATE statuses SET favourites_count = 'many', reblogs_count = -5 WHERE id = ?", OWN);
     });
   });
 });
 
-// 4-T8: a remote account's stored canFeature (#1589's D23), 0 on every local account.
 describe("0115_feature_policies", () => {
   const NAME = "0115_feature_policies";
   const at = NAMES.indexOf(NAME);
@@ -15493,7 +14816,6 @@ describe("0115_feature_policies", () => {
           sql.exec("SELECT feature_policy AS p, typeof(feature_policy) AS t FROM accounts WHERE id = ?", last()).one(),
         ).toEqual({ p: stored, t: "integer" });
       }
-      // In order: a text, a REAL that is not integral, a BLOB, NULL, below 0 and past 32 bits.
       for (const [name, value] of [
         ["a text", "x"],
         ["a REAL", 1.5],
@@ -15506,7 +14828,6 @@ describe("0115_feature_policies", () => {
         expect(() => insert(value), name).toThrow(REFUSED);
       }
       expect(sql.exec("SELECT feature_policy AS p FROM accounts WHERE id = ?", REMOTE).one().p).toBe(8);
-      // A local account holds 0 only: inserted, updated, or a remote row with a policy made local.
       expect(() => update(1, LOCAL)).toThrow(REFUSED);
       expect(() => insert(1, null)).toThrow(REFUSED);
       insert(0, null);
@@ -15529,8 +14850,6 @@ describe("media_focus_given", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
   });
 
-  // Rows the upgrade carries read 0, whatever their point (an omitted focus was stored as 0,0); the stored bound then
-  // holds the column to the integer 0 or 1 on insert and update.
   it("reads 0 on the rows a Store held before it, then bounds focus_given on insert and update", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -15565,7 +14884,6 @@ describe("media_focus_given", () => {
           value,
         );
       const last = () => mediaId(n - 1);
-      // Both values, and what INTEGER affinity stores as an integer: numeric text and an integral REAL.
       for (const [value, stored] of [
         [1, 1],
         [0, 0],
@@ -15583,7 +14901,6 @@ describe("media_focus_given", () => {
             .one(),
         ).toEqual({ g: stored, t: "integer" });
       }
-      // In order: a text, a REAL that is not integral, a BLOB, NULL, below 0 and past 1.
       for (const [name, value] of [
         ["a text", "x"],
         ["a REAL", 0.5],
@@ -15612,7 +14929,6 @@ describe("0117_retraction_counts", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
   });
 
-  // The upgrade's window: the Store's statistics were taken before the index existed, while the table held one actor.
   it("indexes the retractions by actor and expiry over the rows it carries, which the cap's count reads", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -15643,7 +14959,6 @@ describe("0117_retraction_counts", () => {
       expect(
         sql.exec("SELECT name FROM pragma_index_info('inbound_retractions_actor_expires') ORDER BY seqno").toArray(),
       ).toEqual([{ name: "actor_uri" }, { name: "expires_at" }]);
-      // The sweep's walk in expiry order stays.
       expect(
         sql.exec("SELECT name FROM pragma_index_info('inbound_retractions_expires') ORDER BY seqno").toArray(),
       ).toEqual([{ name: "expires_at" }]);
@@ -15675,7 +14990,6 @@ describe("0117_retraction_counts", () => {
           plan: [
             "SEARCH inbound_retractions USING COVERING INDEX inbound_retractions_actor_expires (actor_uri=? AND expires_at>?)",
           ],
-          // The actor's 200 live entries and the read that finds their end.
           rows: 201,
         },
       ]);
@@ -15715,10 +15029,8 @@ CREATE INDEX collections_url ON collections (url, uri) WHERE local = 0 AND url I
 
   it("follows 0119, checks every reference, and writes the table, its indexes and emitTriggers' triggers", () => {
     expect(NAMES[at - 1]).toBe("0119_answer_retractions");
-    // A new table: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     expect(statements(MIGRATIONS[at]?.sql ?? "")).toBe(statements(`${SCHEMA}\n\n${emitTriggers(TRIGGERS)}`));
-    // 0103's count triggers keep their exclusion of the moved row; status_collections, without an id, has none.
     expect(STORED_TRIGGERS.get("collections_per_account_move")).toContain("AND id <> OLD.id");
     expect(STORED_TRIGGERS.get("collection_items_per_collection_move")).toContain("AND id <> OLD.id");
     for (const name of TRIGGERS) {
@@ -15726,7 +15038,6 @@ CREATE INDEX collections_url ON collections (url, uri) WHERE local = 0 AND url I
     }
   });
 
-  // A Store at 0120 with an owner of 6 collections and an author of 110 statuses.
   async function migrated(run: (sql: SqlStorage) => void) {
     await runInDurableObject(newStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -15772,7 +15083,6 @@ CREATE INDEX collections_url ON collections (url, uri) WHERE local = 0 AND url I
         tag(sql, 1, c);
       }
       expect(() => tag(sql, 1, 5)).toThrow(PER_STATUS);
-      // A move to a status holding 3 succeeds, to its fourth; the next is refused.
       for (const c of [1, 2, 3]) {
         tag(sql, 2, c);
       }
@@ -15783,7 +15093,6 @@ CREATE INDEX collections_url ON collections (url, uri) WHERE local = 0 AND url I
       expect(() =>
         sql.exec("UPDATE status_collections SET status_id = ?1 WHERE status_id = ?2", status(2), status(4)),
       ).toThrow(PER_STATUS);
-      // At saturation, writing a full status's key unchanged moves nothing and passes (the move's guard).
       sql.exec("UPDATE status_collections SET status_id = status_id WHERE status_id = ?", status(1));
       expect(held(sql, "status_id", status(1))).toBe(4);
     });
@@ -15796,7 +15105,6 @@ CREATE INDEX collections_url ON collections (url, uri) WHERE local = 0 AND url I
       }
       tag(sql, 100, 1);
       tag(sql, 101, 2);
-      // A move to a collection holding 99 succeeds, to its 100th; the next, and a 101st insert, are refused.
       sql.exec("UPDATE status_collections SET collection_id = ?1 WHERE status_id = ?2", collection(6), status(100));
       expect(held(sql, "collection_id", collection(6))).toBe(100);
       expect(() =>
@@ -15840,7 +15148,6 @@ describe("0121_media_processing", () => {
 
   it("follows 0120 and only creates its two tables and their indexes (P26)", () => {
     expect(NAMES[at - 1]).toBe("0120_tagged_collections");
-    // A new table: the upgrade checks every reference of the Store.
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     const all = statements(MIGRATIONS[at]?.sql ?? "");
     expect(all).toHaveLength(8);
@@ -15900,8 +15207,6 @@ describe("0121_media_processing", () => {
           MEDIA,
           ...values,
         );
-      // Refused: staging with a queue time; pending without its dispatch; failed without its cause; a cause outside
-      // the list; running without a start; an input past AV_UPLOAD_LIMIT.
       for (const refused of [
         row("state, staged_at, staged_until, queued_at", ["staging", 1, 2, 1]),
         row("state, staged_at, staged_until, queued_at, deadline_at, input_bytes", ["pending", 1, 2, 1, 3, 1]),
@@ -16010,7 +15315,6 @@ DROP TRIGGER remote_media_bounds_update;`;
     }
   });
 
-  // A Store at 0121 with a remote attachment whose file is cached (a slot, its stored object), then upgraded.
   async function upgraded(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -16043,7 +15347,6 @@ DROP TRIGGER remote_media_bounds_update;`;
       });
       const before = { objects: objects(), rows: rows() };
       expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
-      // Every other object and row as it was; the new columns NULL on the existing slot.
       expect(objects()).toEqual(before.objects);
       expect(rows().objects).toEqual(before.rows.objects);
       expect(rows().slots).toEqual(before.rows.slots.map((r) => ({ ...r, still_key: null, still_blurhash: null })));
@@ -16058,8 +15361,6 @@ DROP TRIGGER remote_media_bounds_update;`;
         (columns: string, ...values: SqlStorageValue[]) =>
         () =>
           sql.exec(`UPDATE remote_media SET ${columns} WHERE id = 1`, ...values);
-      // The recreated insert trigger: the slot inserted again, refused with a still_key and no still_ext or a blurhash
-      // with no still_key, and accepted with the whole still.
       const slot = sql.exec("SELECT * FROM remote_media WHERE id = 1").one();
       sql.exec("DELETE FROM remote_media WHERE id = 1");
       const insert = (over: Record<string, SqlStorageValue>) => () => {
@@ -16075,8 +15376,6 @@ DROP TRIGGER remote_media_bounds_update;`;
       insert({ still_ext: "webp", still_key: `s${ATTEMPT}`, still_blurhash: BLURHASH })();
       sql.exec("DELETE FROM remote_media WHERE id = 1");
       insert({})();
-      // Refused: a still_key not s and 32 lowercase hex digits; a still_key without a still_ext; a blurhash without a
-      // still_key or past its bound.
       for (const refused of [
         set("still_ext = 'webp', still_key = ?", `s${ATTEMPT.slice(1)}`),
         set("still_ext = 'webp', still_key = ?", `s${ATTEMPT}0`),
@@ -16091,7 +15390,6 @@ DROP TRIGGER remote_media_bounds_update;`;
         expect(refused).toThrow(SLOT_REFUSED);
       }
       set("still_ext = 'webp', still_key = ?, still_blurhash = ?", `s${ATTEMPT}`, BLURHASH)();
-      // An existing column through the recreated update trigger.
       set("generation = generation + 1")();
       set(
         "token = NULL, ext = NULL, still_ext = NULL, still_key = NULL, still_blurhash = NULL, stored_at = NULL, due_at = 5",
@@ -16107,7 +15405,6 @@ DROP TRIGGER remote_media_bounds_update;`;
     await upgraded((sql) => {
       const key = `s${"a".repeat(30)}\u0000Z`;
       const attempt = `${"a".repeat(30)}\u0000Z`;
-      // The slot: updated, then inserted again.
       expect(() => sql.exec("UPDATE remote_media SET still_ext = 'webp', still_key = ? WHERE id = 1", key)).toThrow(
         SLOT_REFUSED,
       );
@@ -16121,7 +15418,6 @@ DROP TRIGGER remote_media_bounds_update;`;
           ...Object.values(row),
         ),
       ).toThrow(SLOT_REFUSED);
-      // The still: inserted, then updated.
       const still = (value: string) =>
         sql.exec(
           `INSERT INTO remote_media_stills (token, state, claims, claimed_at, attempt, still_charge)
@@ -16168,7 +15464,6 @@ DROP TRIGGER remote_media_bounds_update;`;
       ]) {
         expect(refused).toThrow(/CHECK constraint failed|FOREIGN KEY constraint failed|remote_media_stills/);
       }
-      // The bound trigger's own refusals (a value of another storage class).
       expect(insert({ ...claimed, due_at: 1.5 })).toThrow(STILL_REFUSED);
       insert({ ...claimed, state: "stored", still_charge: 2097152 })();
       insert({ ...claimed, outcome: "park" })();
@@ -16205,7 +15500,6 @@ describe("0123_media_thumbnails", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
   });
 
-  // A Store at 0122 with a local video, a local image, a remote video and another account's video, then upgraded.
   async function upgraded(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
@@ -16282,7 +15576,6 @@ describe("0123_media_thumbnails", () => {
         expect(insert(sql, over), JSON.stringify(over)).toThrow(REFUSED);
       }
       expect(sql.exec("SELECT count(*) AS n FROM media_attachments").one().n).toBe(4);
-      // The insert seeks no parent: an import may insert a child before its parent, or a retired child of none.
       insert(sql, { thumbnail_of: GONE })();
       insert(sql, { id: SECOND, file_token: token("d"), thumbnail_of: GONE, gc_at: T, url: "" })();
       expect(sql.exec("SELECT count(*) AS n FROM media_attachments WHERE thumbnail_of = ?", GONE).one().n).toBe(2);
@@ -16312,31 +15605,23 @@ describe("0123_media_thumbnails", () => {
       ] as const) {
         expect(refused, name).toThrow(REFUSED);
       }
-      // A second current child of the parent: the unique index.
       expect(insert(sql, { id: SECOND, file_token: token("d") })).toThrow(
         /UNIQUE constraint failed: media_attachments.thumbnail_of/,
       );
-      // Retired, its parent gone: allowed while retired; refused when made current, or given its parent's id (no row
-      // holds that id, so no primary key refuses it).
       set("gc_at = ?, url = '', thumbnail_of = ?", T, GONE)();
       set("processed = 1")();
       expect(set("gc_at = NULL, url = 'https://kopje.test/files/child'")).toThrow(REFUSED);
       expect(set("id = thumbnail_of")).toThrow(REFUSED);
-      // Doomed (gc_at the epoch): allowed; then current again under its parent.
       set("gc_at = ?", EPOCH)();
       set("thumbnail_of = ?, gc_at = NULL, url = 'https://kopje.test/files/child'", PARENT)();
-      // An unrelated column, and a row with no link at all.
       set("description = 'd'")();
       sql.exec("UPDATE media_attachments SET type = 'audio' WHERE id = ?", REMOTE);
-      // gc_at alone: a retired child of no parent that kept its url (an insert's shape the guard admits), made current
-      // by its gc_at only.
       insert(sql, { id: SECOND, file_token: token("d"), thumbnail_of: GONE, gc_at: T })();
       expect(() => sql.exec("UPDATE media_attachments SET gc_at = NULL WHERE id = ?", SECOND)).toThrow(REFUSED);
     });
   });
 
-  // RES-7 (T11): the trigger bodies' reads, as statements of their own: the delete trigger's UPDATE seeks the parent's
-  // current child through media_attachments_thumbnail, the UPDATE guard the parent by its key.
+  // RES-7: the trigger bodies' reads, as statements of their own.
   it("seeks the current child and the parent by their keys in the trigger bodies", async () => {
     await upgraded((sql) => {
       expect(
@@ -16403,12 +15688,9 @@ describe("0125_account_move_pending", () => {
       ]);
       const update = (set: string, id: string, ...params: SqlStorageValue[]) =>
         sql.exec(`UPDATE accounts SET ${set} WHERE id = ?`, ...params, id);
-      // A remote row without a move takes 1, and goes back to 0.
       update("move_pending = 1", A);
       update("move_pending = 0", A);
       update("move_pending = 1", A);
-      // In order: the storage class (INTEGER affinity keeps a non-numeric text as text), a value past 1, a local row,
-      // a row with a move; then the other watched columns: a pending row neither takes a move nor becomes local.
       const refused: [string, string, string, ...SqlStorageValue[]][] = [
         ["a text", "move_pending = ?", B, "x"],
         ["a BLOB", "move_pending = ?", B, new Uint8Array([1]).buffer],
@@ -16423,7 +15705,6 @@ describe("0125_account_move_pending", () => {
       for (const [name, set, id, ...params] of refused) {
         expect(() => update(set, id, ...params), name).toThrow(REFUSED);
       }
-      // A move and the bit written together, either way, pass.
       update("moved_to_account_id = ?, move_pending = 0", A, B);
       update("moved_to_account_id = NULL, move_pending = 1", A);
       const insert = (pending: SqlStorageValue, domain: string | null, moved: string | null = null) =>
@@ -16462,8 +15743,6 @@ describe("0126_directory_unmoved", () => {
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
       await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
-      // A local and a remote account, each discoverable; then one moved, one discoverable with no move, one not
-      // discoverable; the remote one moved to the local one.
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain, discoverable) VALUES
 					('100000000000000001', 'https://kopje.test/ap/users/a', 'a', NULL, 1),
@@ -16472,8 +15751,6 @@ describe("0126_directory_unmoved", () => {
 					('100000000000000004', 'https://remote.test/users/d', 'd', 'remote.test', 0)`,
       );
       sql.exec("UPDATE accounts SET moved_to_account_id = '100000000000000001' WHERE id = '100000000000000002'");
-      // The rows an index holds, read through it with its own WHERE (INDEXED BY refuses a read the index cannot serve):
-      // `unmovedOnly` after the upgrade, whose indexes name moved_to_account_id IS NULL.
       const held = (index: string, unmovedOnly: boolean) =>
         sql
           .exec<{ id: string }>(
@@ -16485,7 +15762,6 @@ describe("0126_directory_unmoved", () => {
           )
           .toArray()
           .map((row) => row.id);
-      // Before: 0021's indexes, the moved account among the remote ones.
       expect(INDEXES.map((index) => [index, held(index, false)])).toEqual([
         ["accounts_directory_active", ["100000000000000001", "100000000000000002", "100000000000000003"]],
         ["accounts_directory_local_active", ["100000000000000001"]],
@@ -16511,14 +15787,12 @@ describe("0126_directory_unmoved", () => {
           "CREATE INDEX accounts_directory_local_new ON accounts (id)\n  WHERE discoverable = 1 AND moved_to_account_id IS NULL AND domain IS NULL",
         ],
       ]);
-      // After: the moved account in none; the others as before.
       expect(INDEXES.map((index) => [index, held(index, true)])).toEqual([
         ["accounts_directory_active", ["100000000000000001", "100000000000000003"]],
         ["accounts_directory_local_active", ["100000000000000001"]],
         ["accounts_directory_new", ["100000000000000001", "100000000000000003"]],
         ["accounts_directory_local_new", ["100000000000000001"]],
       ]);
-      // The index follows a move set or cleared after the upgrade.
       sql.exec("UPDATE accounts SET moved_to_account_id = NULL WHERE id = '100000000000000002'");
       sql.exec("UPDATE accounts SET moved_to_account_id = '100000000000000001' WHERE id = '100000000000000003'");
       expect(held("accounts_directory_new", true)).toEqual(["100000000000000001", "100000000000000002"]);

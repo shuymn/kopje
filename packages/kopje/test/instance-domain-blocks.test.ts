@@ -35,8 +35,7 @@ import { rowsRead } from "./read-helpers";
 import { adminEntity, uriOf, world } from "./remote-suspension-helpers";
 import { community, post, remoteAccount, remoteFollows } from "./status-helpers";
 
-// Instance domain blocks (R38, VIS-30): the Store operations, the precedence of the longest matching block, the live
-// availability predicate on both keys of an account, account presentation, and the send-time check by domain.
+// Instance domain blocks (R38, VIS-30).
 
 const FIELDS = {
   rejectMedia: false,
@@ -50,7 +49,6 @@ const FIELDS = {
 const available = async (store: StoreStub, id: string) =>
   (await sql<{ yes: number }>(store, `SELECT ${availableSql("?1")} AS yes`, id))[0]!.yes === 1;
 
-// Moves the remote account's actor id to another host, keeping its stored domain (a domain confirmed elsewhere).
 const hostedOn = (store: StoreStub, id: string, host: string) =>
   sql(store, "UPDATE accounts SET uri = 'https://' || ? || '/users/' || username WHERE id = ?", host, id);
 
@@ -74,7 +72,6 @@ describe("the Store operations", () => {
     const labels = (n: number) => [...Array.from({ length: n - 1 }, (_, i) => `l${i}`), "example"].join(".");
     expect(await create(labels(MAX_BLOCK_LABELS + 1), "suspend")).toEqual({ ok: false, error: "too-deep" });
     expect(await create(labels(MAX_BLOCK_LABELS), "suspend")).toMatchObject({ ok: true });
-    // The table refuses a deeper domain too, whatever writes it.
     await expect(
       sql(
         h.store,
@@ -140,13 +137,10 @@ describe("precedence: the longest matching block rules (Mastodon DomainBlock.rul
 
   it("covers an account by either key: its stored domain or its actor host", async () => {
     const h = await community([]);
-    // Stored on blocked.example, hosted on free.example; and the reverse.
     const byDomain = await remoteAccount(h.store, "d", "blocked.example");
     await hostedOn(h.store, byDomain, "free.example");
     const byHost = await remoteAccount(h.store, "u", "free.example");
     await hostedOn(h.store, byHost, "social.blocked.example");
-    // An exempt stored domain does not lift a covered host, nor an exempt host a covered stored domain; an account
-    // whose keys are both exempt stays available.
     const exemptDomain = await remoteAccount(h.store, "e", "exempt.blocked.example");
     await hostedOn(h.store, exemptDomain, "social.blocked.example");
     const exemptHost = await remoteAccount(h.store, "x", "blocked.example");
@@ -178,8 +172,6 @@ describe("precedence: the longest matching block rules (Mastodon DomainBlock.rul
 });
 
 describe("the predicate's cost (availableSql)", () => {
-  // Rows read by one statement judging `count` remote accounts, a tenth of them on blocked.example. With `long`, each
-  // account's domain and actor host are distinct keys of 40 labels, under the same last two.
   async function judged(count: number, blocks: [string, "suspend" | "noop"][], long = false) {
     const h = await community([]);
     const prefix = (name: string) => (long ? `${Array.from({ length: 38 }, () => name).join(".")}.` : "");
@@ -210,17 +202,12 @@ describe("the predicate's cost (availableSql)", () => {
     const noop = await judged(1_000, [["blocked.example", "noop"]]);
     expect(noop).toEqual(none);
     const fewer = await judged(100, []);
-    // The accounts' scan, and one read of the suspend blocks' index for the statement.
     expect(none.read - fewer.read).toBe(900);
     const blocked = await judged(1_000, [["blocked.example", "suspend"]]);
     const blockedFewer = await judged(100, [["blocked.example", "suspend"]]);
     expect([blocked.available, blockedFewer.available]).toEqual([900, 90]);
-    // Per account, itemised: its row (the statement's scan), its row by key for its coverage, its keys' three rows (the
-    // two selectors and the distinct keys), and the walk of each key, at most MAX_BLOCK_LABELS - 1 rows (a key of more
-    // labels starts at its last MAX_BLOCK_LABELS, audience.ts ruledSql); and for a covered account the stopping
-    // block's two seeks. Pinned by the walks that run to their end: two-label keys, one walk row, domain and host
-    // the same key; and distinct keys of 40 labels, each walked through every suffix it has of 2 to MAX_BLOCK_LABELS
-    // labels.
+    // Per account: its row, its row by key, its keys' three rows and each key's walk (at most MAX_BLOCK_LABELS - 1
+    // rows); a covered account adds the stopping block's two seeks.
     const perAccount = (walkRows: number) => 1 + 1 + 3 + walkRows;
     const ceiling = 900 * perAccount(2 * (MAX_BLOCK_LABELS - 1)) + 90 * 2;
     const open = await judged(1_000, [["other.example", "suspend"]], true);
@@ -229,7 +216,6 @@ describe("the predicate's cost (availableSql)", () => {
     const shortOpen = await judged(1_000, [["other.example", "suspend"]]);
     const shortOpenFewer = await judged(100, [["other.example", "suspend"]]);
     expect(shortOpen.read - shortOpenFewer.read).toBe(900 * perAccount(1));
-    // A tenth of the accounts covered, at their keys' last suffix: within the ceiling, with keys of two labels or 40.
     const long = await judged(1_000, [["blocked.example", "suspend"]], true);
     const longFewer = await judged(100, [["blocked.example", "suspend"]], true);
     expect([long.available, longFewer.available]).toEqual([900, 90]);
@@ -239,8 +225,6 @@ describe("the predicate's cost (availableSql)", () => {
 });
 
 describe("the no-block fast path in result columns (account presentation)", () => {
-  // `count` remote accounts whose domain and actor host have `labels` labels, and the rows read by a projection of
-  // availability over them, by each form, and by the bulk account read (getAccounts) of 40 of them.
   async function projected(labels: number, blocks: [string, "suspend" | "noop"][]) {
     const h = await community([]);
     const domain = [...Array.from({ length: labels - 2 }, (_, i) => `l${i}`), "far", "example"].join(".");
@@ -264,7 +248,6 @@ describe("the no-block fast path in result columns (account presentation)", () =
     const ids = Array.from({ length: MAX_ACCOUNTS_BY_ID }, (_, i) => String(500000000000000000n + BigInt(i)));
     return {
       joined: await read(`SELECT a.id, ${availableJoinedSql("a", "l")} AS v FROM ${ACCOUNT_FROM} ${where}`),
-      // The joined form without domain coverage: what account presentation read before it.
       before: await read(
         `SELECT a.id, (l.suspended_at IS NULL AND ${activeSql("a")}) AS v FROM ${ACCOUNT_FROM} ${where}`,
       ),
@@ -277,16 +260,13 @@ describe("the no-block fast path in result columns (account presentation)", () =
     };
   }
 
-  // Rows read do not count the walk of a host no block names, so they cannot tell whether a projection ran it; the
-  // walk itself is counted by execution in test-node/domain-coverage-cost.test.ts.
+  // Rows read do not count the walk of a host no block names; test-node/domain-coverage-cost.test.ts counts it.
   it("reads as before while no suspend block exists, however deep the hosts", async () => {
     const shallow = await projected(2, []);
     const deep = await projected(MAX_BLOCK_LABELS + 4, []);
     expect(deep).toEqual(shallow);
     expect(await projected(2, [["far.example", "noop"]])).toEqual(shallow);
-    // One read of the suspend blocks' index per emitted predicate.
     expect(shallow.joined - shallow.before).toBeLessThanOrEqual(1);
-    // Covered or not, a suspend block elsewhere makes each account pay its walk.
     const walked = await projected(2, [["elsewhere.example", "suspend"]]);
     expect(walked.joined).toBeGreaterThan(shallow.joined + 1_000);
   });
@@ -310,9 +290,7 @@ describe("account presentation reads domain coverage live", () => {
   });
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// VIS-30 by domain: the send-time check at the claim and at confirmation
-// ---------------------------------------------------------------------------------------------------------------
+// VIS-30 by domain: the send-time check at the claim and at confirmation.
 
 type Row = { id: string; inbox: string; type: string; state: string };
 
@@ -323,7 +301,6 @@ const deliveries = (store: StoreStub) =>
 		FROM deliveries d JOIN outbound_activities o ON o.id = d.activity_id ORDER BY d.id`,
   );
 
-// Claims until nothing is due; the activity type and inbox of each row sent, in order.
 function drain(store: StoreStub): Promise<[string, string][]> {
   return drainDeliveries(
     store,
@@ -337,7 +314,6 @@ describe("deliveries to a blocked domain (VIS-30)", () => {
     const w = await world();
     const r = await remoteAccount(w.h.store, "r", "blocked.example");
     await remoteFollows(w.h.store, r, w.alice.id);
-    // g lives on blocked.example behind a gateway's inboxes.
     const g = await remoteAccount(w.h.store, "g", "blocked.example");
     await sql(
       w.h.store,
@@ -353,11 +329,9 @@ describe("deliveries to a blocked domain (VIS-30)", () => {
     await blockDomain(w.h.store, "blocked.example");
     expect(await drain(w.h.store)).toEqual([]);
     expect(await deliveries(w.h.store)).toEqual([]);
-    // No receipt was written, so the Delete goes where the Create was queued: by the activity's own reach, which
-    // still holds the block's followers, since a block severs no follow.
+    // No receipt was written, so the Delete goes by the activity's own reach; a block severs no follow.
     const deleted = await w.h.request(`/api/v1/statuses/${status.id}`, bearer(w.alice.token, { method: "DELETE" }));
     expect(deleted.status).toBe(200);
-    // Its job runs with the block's cleanup, whose Rejects end the follows on the domain.
     await settle(w.h.store);
     expect(new Set((await drain(w.h.store)).map(([type]) => type))).toEqual(new Set(["Delete", "Reject"]));
   });
@@ -452,7 +426,6 @@ describe("deliveries to a blocked domain (VIS-30)", () => {
       await post(w.h, w.alice, { status: "first" });
       await post(w.h, w.alice, { status: "second" });
       const { fetch, sent } = recordingFetch();
-      // Held at its host check: after the claim and the signer load, before confirmation.
       const gate = gatedHost();
       const round = deliveryRound(testEnv, {
         ...deliveryDeps(
@@ -505,11 +478,7 @@ describe("deliveries to a blocked domain (VIS-30)", () => {
   });
 });
 
-// Coverage of each account a rule names (docs/visibility.md "Instance domain blocks"): the notification rule reads
-// the coverage of each account a notification names where no sibling term already implies it, and the positioned home
-// read the coverage of a status's author and its original's. For each role an account takes, with every other reason
-// to hide excluded, the notification (or the home status) is shown, hidden once only that account's domain is
-// suspended, and shown again once the block is gone, through each path that reads the rule.
+// Coverage of each account a rule names (docs/visibility.md "Instance domain blocks"), through each path.
 describe("coverage of each role", () => {
   const ids = (prefix: string, n: number) => `${prefix}${String(n).padStart(18 - prefix.length, "0")}`;
   const VIEWER = ids("60", 1);
@@ -551,8 +520,6 @@ describe("coverage of each role", () => {
   const PRESENT = { origin: "https://kopje.test" };
   const credential = (scope: "read" | "write") => ({ tokenHash: "viewer", scope, now: NOW });
 
-  // The viewer follows the sender, the author and the quoted account, filters mentions from accounts it does not follow
-  // (the stranger's are requests), and has a push subscription wanting every type.
   function build(storage: SqlStorage): void {
     const exec = (query: string, ...params: SqlStorageValue[]) => storage.exec(query, ...params);
     exec("INSERT INTO instance_settings (name, value) VALUES ('domain', 'kopje.test')");
@@ -640,7 +607,6 @@ describe("coverage of each role", () => {
   }
 
   type Notification = { type: NotifyInput["type"]; from: string; status: string | null };
-  // Each path's answer to whether it shows the notification `n`, stored (but for "notify") while nothing covers it.
   type Transact = <T>(fn: () => T) => T;
   const PATHS: Record<
     string,
@@ -651,8 +617,6 @@ describe("coverage of each role", () => {
       notify(db, { recipientId: VIEWER, type: n.type, fromId: n.from, statusId: n.status, now: NOW });
       return storage.exec("SELECT 1 FROM notifications").toArray().length === 1;
     },
-    // The rule over a window's candidates (`within`, as shownWindow reads them), the notification named twice: each
-    // occurrence is shown or neither is.
     "within (duplicate ids)": (db, _storage, _n, id) => {
       const viewer = contextOf(VIEWER, NOW);
       const rows = statusReads(viewer, { viewer: "?1", now: "?2" }).notifications(
@@ -734,8 +698,6 @@ describe("coverage of each role", () => {
     ["requested status author", "author", { type: "mention", from: STRANGER, status: S.authorMention }, REQUESTED],
   ];
 
-  // What `check` answers while nothing covers the account, while a suspend block covers only its domain, and once the
-  // block is gone; each answer in a savepoint rolled back after it.
   function acrossCoverage(state: DurableObjectState, covered: keyof typeof ROLE, check: () => boolean): boolean[] {
     const rollback = new Error("rolled back");
     const answer = () => {
@@ -783,8 +745,6 @@ describe("coverage of each role", () => {
     },
   );
 
-  // homeStatus (streaming's positioned home read): the author and, on the branches a boost reaches, the original's
-  // author, on each branch; the viewer's own status has no remote author to cover.
   it.each([
     ["followed author", "author", S.authorPublic],
     ["followed author's boost, the booster", "author", S.authorBoost],

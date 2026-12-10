@@ -14,23 +14,15 @@ import { ADDED_STATEMENTS, MAIN_PARAMETERS, ROW_ALLOWANCES } from "./main-allowa
 import RECORDED from "./recorded.json";
 import { buildWorld, FLOWS, POPULATIONS, WORLDS, worldName } from "./witness-world";
 
-// The statements rewritten to stay within SQLite's cursor rule, the candidate windows' included (docs/engineering.md
-// "Queries"), cost no more than main's: on the runtime whose SQLite (3.53.4) prepares main's statements, each changed
-// statement returns main's rows (a window: main's Window, through each side's own post-processing), writes as many and changes
-// the same rows, and reads no more rows than main's, after ANALYZE and under the plan audit's singleton statistics, in
-// every world of witness-world.ts; and each flow runs as many statements as main's, each unchanged one as often, besides
-// the statements main's flows never ran (main-allowances.ts ADDED_STATEMENTS), each as often as recorded.
-// main's statements are main's literal text, recorded from main's sources at the commit recorded.json names, with the
-// flows' other statements (test-node/witness-recording.test.ts checks both sides against the sources): at the
-// position where main's sequence and the rewrite's differ, main's statement is the baseline and the rewrite's its
-// text; every other statement is allowed as often as main's flow ran it.
+// docs/engineering.md, "Queries": on the runtime whose SQLite (3.53.4) prepares main's statements, each rewritten
+// statement returns, writes and changes main's rows and reads no more, in every world of witness-world.ts. Main's text
+// is recorded at the commit recorded.json names (test-node/witness-recording.test.ts checks it).
 
 type Recorded = { statements: string[]; runs: Record<string, { main: number[]; mine: number[] }> };
 const { statements, runs } = RECORDED as Recorded;
 const ROLLBACK = new Error("rolled back");
 
-// A window statement's rows as its caller reads them: main's, cut by the bound it returned (main's mergedWindow, its
-// two lines copied); the rewrite's, by boundedWindow.
+// main's mergedWindow, its two lines copied.
 function windowResult(main: string, mine: string): NonNullable<Baseline["result"]> {
   const shape = (text: string, order: RegExp) => {
     const [, direction, limit] = order.exec(text) ?? [];
@@ -51,10 +43,7 @@ function windowResult(main: string, mine: string): NonNullable<Baseline["result"
   };
 }
 
-// The columns added to the account read since main's base (migrations 0097_profile_descriptions and
-// 0115_feature_policies), which main's statements cannot read, with their defaults: those of them the rewrite reads and
-// main's text does not, and the comparison of a pair's rows without them, so every row and every other value is still
-// main's.
+// Columns added since main's base (0097_profile_descriptions, 0115_feature_policies), which main cannot read.
 const ADDED_DEFAULTS = {
   avatar_description: "",
   header_description: "",
@@ -64,13 +53,9 @@ const ADDED_DEFAULTS = {
   feature_policy: 0,
 } as const;
 const ADDED_COLUMNS = Object.keys(ADDED_DEFAULTS);
-// The verdicts added to the account read since main's base, which no table holds (#1560 media_rejected, a domain
-// block's reject_media rule): fixedNumeric (src/db/columns.ts), so R counts each as one digit without reading it, and
-// each reads 0, no world holding a block with reject_media.
+// fixedNumeric (src/db/columns.ts): R counts each as one digit without reading it; no world holds a reject_media block.
 const ADDED_VERDICTS = ["media_rejected"] as const;
-// The verdicts added to the status and attachment reads (#1560 author_media_rejected and owner_media_rejected,
-// src/domain/status-rows.ts), fixedNumeric too: R counts the first for each status row of its x, as VALUE_BYTES + 2
-// (STATUS_VERDICT_BYTES); no world holds an attachment.
+// fixedNumeric too: STATUS_VERDICT_BYTES per status row; no world holds an attachment.
 const STATUS_VERDICTS = ["author_media_rejected", "owner_media_rejected"] as const;
 const STATUS_VERDICT_BYTES = VALUE_BYTES + 2;
 const reads = (text: string, column: string) => new RegExp(`\\bAS ${column}(?![A-Za-z0-9_])`).test(text);
@@ -86,9 +71,8 @@ function withoutAdded(columns: readonly string[]): NonNullable<Baseline["result"
   };
 }
 
-// #1564 D5: the account read presents created_at as the creation day's midnight UTC when it is a stored time
-// (account-columns.ts createdAtSql), where main's text reads it as stored: main's rows compared at that midnight, so
-// every other value is still main's. Every world stores its accounts' times as Date#toISOString writes them.
+// createdAtSql presents a stored time at its day's midnight, where main reads it as stored. Every world stores times as
+// Date#toISOString writes them.
 const CREATED_AT_MIDNIGHT = "|| 'T00:00:00.000Z', a.created_at) AS created_at";
 const STORED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function atMidnight(base: Baseline["result"]): NonNullable<Baseline["result"]> {
@@ -103,14 +87,8 @@ function atMidnight(base: Baseline["result"]): NonNullable<Baseline["result"]> {
   };
 }
 
-// R (statusRowBoundSql) counts the author account row of each status row an item reads by
-// rowHeapSql(ACCOUNT_COLUMN_MAP), and so the added columns, which main's text does not count: VALUE_BYTES and twice
-// its value's UTF-8 bytes for each, and VALUE_BYTES + 2 for each added verdict, ADDED_ROW_BYTES for an account that
-// holds their defaults, and STATUS_VERDICT_BYTES for each status row of its x. For a viewer it also
-// counts, for each status row of its x, the viewer's feature_approval answers for the author and its moved-to account
-// (#1589 D16, FEATURE_APPROVAL_COLUMNS twice), FEATURE_ROW_BYTES. R's rows as main's statement counts them: each
-// item's bytes less ADDED_ROW_BYTES for each of those account rows and, for a viewer, FEATURE_ROW_BYTES for each of
-// those status rows, counted in the world (itemRows), with every other value, the items and their order still main's.
+// R counts the added columns of each author account row, which main does not: ADDED_ROW_BYTES per account row and, for
+// a viewer, FEATURE_ROW_BYTES per status row.
 const ADDED_ROW_BYTES =
   Object.values(ADDED_DEFAULTS).reduce<number>(
     (sum, value) => sum + VALUE_BYTES + 2 * new TextEncoder().encode(String(value)).length,
@@ -145,12 +123,8 @@ function rWithoutAdded(itemRows: (ids: readonly string[]) => readonly ItemRows[]
   };
 }
 
-// The status rows of statusRowBoundSql's x for each item of `ids` in the world `sql` (the status, and for a stored one
-// its boosted original and the quoted status of the status or of its original), and the author account rows R reads
-// for it: those of each of them that is stored. Each holds the added columns' defaults and has not moved (its moved-to account's added flags would
-// count too), so that ADDED_ROW_BYTES is the whole of its difference. Each read takes one row by its primary key,
-// which SQLite plans without the statistics: the hook runs under the case's, and under singleton statistics a join of
-// these tables scans them for each item.
+// Each holds the added columns' defaults and has not moved, so ADDED_ROW_BYTES is its whole difference. Under singleton
+// statistics a join of these tables scans them for each item, so each is read by its primary key.
 const OTHER_THAN_DEFAULTS = [
   ...Object.entries(ADDED_DEFAULTS).map(
     ([column, value]) => `a.${column} IS NOT ${typeof value === "string" ? `'${value}'` : value}`,
@@ -191,7 +165,6 @@ function itemRowsIn(sql: SqlStorage, ids: readonly string[]): ItemRows[] {
   });
 }
 
-// The world the case runs in, for R's hook.
 let caseWorld: SqlStorage | undefined;
 const itemRows = (ids: readonly string[]) => {
   if (caseWorld === undefined) {
@@ -200,9 +173,7 @@ const itemRows = (ids: readonly string[]) => {
   return itemRowsIn(caseWorld, ids);
 };
 
-// How a pair's rows compare: a window's through each side's post-processing; R's and the account read's without what
-// the added columns add, and R's without the feature_approval answers; the account read's with main's created_at at
-// its midnight. Any other statement that counts an added column fails.
+// Any other statement that counts an added column fails.
 function resultOf(key: string, main: string, mine: string): Baseline["result"] {
   if (main.includes("f(bound) AS")) {
     return windowResult(main, mine);
@@ -222,7 +193,6 @@ function resultOf(key: string, main: string, mine: string): Baseline["result"] {
 type Plan = { witness: PlanWitness; expected: string[] };
 const plans = new Map<string, Plan>();
 
-// The witness of one flow in one world, from its recording.
 async function planOf(key: string, writes: string | undefined): Promise<Plan> {
   const recorded = runs[key];
   if (recorded === undefined) {
@@ -231,7 +201,7 @@ async function planOf(key: string, writes: string | undefined): Promise<Plan> {
   const baselines: Record<string, Baseline> = {};
   const allowed: Record<string, Count> = {};
   const expected: string[] = [];
-  // A statement main's flows never ran (ADDED_STATEMENTS) is allowed as often as recorded and pairs with none.
+  // ADDED_STATEMENTS: allowed as often as recorded, paired with none.
   const paired: string[] = [];
   for (const n of recorded.mine) {
     const mine = statements[n]!;
@@ -348,7 +318,7 @@ describe("the rewritten statements beside main's", () => {
   });
 
   it("are main's audited statements, each paired with one rewrite", async () => {
-    // Each allowance is a baseline's, so none outlives the statement it was given for.
+    // So no allowance outlives the statement it was given for.
     const baselineIds = new Set([...plans.values()].flatMap(({ expected }) => expected));
     const allowed = [...Object.keys(ROW_ALLOWANCES), ...Object.keys(MAIN_PARAMETERS)];
     expect(
@@ -401,7 +371,6 @@ describe("the rewritten statements beside main's", () => {
         }
         return { lines, populations };
       });
-      // The world holds what it claims: its suspend blocks, and in a "max" world the candidates at the caps.
       expect(figures.populations.suspends).toBe({ none: 0, noncovering: 100, covering: 2 }[world.blocks]);
       if (world.shape === "max") {
         expect(figures.populations.notifications).toBeGreaterThan(2_000 + 240 + 500);
@@ -413,7 +382,6 @@ describe("the rewritten statements beside main's", () => {
   );
 });
 
-// Every flow is recorded in every world.
 it("has a recording of each flow in each world", () => {
   expect(Object.keys(runs).toSorted()).toEqual(
     WORLDS.flatMap((world) => Object.keys(FLOWS).map((flow) => `${worldName(world)} ${flow}`)).toSorted(),

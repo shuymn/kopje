@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { readBodyPrefix } from "../src/platform/body";
 import { trackedStream } from "./stream-helpers";
 
-// A byte stream over `chunks` that records whether each pull came with a BYOB request.
 function byteStream(chunks: Uint8Array[]) {
   const state = { byobPulls: 0, cancelled: false };
   let index = 0;

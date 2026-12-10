@@ -5,8 +5,7 @@
 export const HEADER_PREFIX = "-- kopje-dump-header ";
 export const TRAILER_PREFIX = "-- kopje-dump-trailer ";
 export const END_LINE = "-- kopje-dump-end";
-// The Store's bounds on one import chunk (src/platform/store-admin.ts): at most this many statements in at most this
-// many bytes, or a single larger statement alone.
+// The Store's bounds on one import chunk (src/platform/store-admin.ts); a single larger statement goes alone.
 export const IMPORT_CHUNK_BYTES = 4 * 1024 * 1024;
 export const IMPORT_CHUNK_STATEMENTS = 2000;
 
@@ -34,7 +33,6 @@ const HEAD_PROBE = 4 * 1024 * 1024;
 const TAIL_PROBE = 4 * 1024 * 1024;
 
 /**
- * Locates header, body and trailer of a dump file without reading the body.
  * @param {FileIO} io
  * @param {string} path
  * @returns {Promise<DumpFile>}
@@ -80,9 +78,8 @@ export async function readDumpFile(io, path) {
 }
 
 /**
- * Splits the statement body of a dump into chunks of whole statements, each at most maxBytes and maxStatements (a
- * single larger statement becomes its own chunk). A statement ends at ";\n" outside a quoted literal; quotes inside
- * literals are doubled, so toggling on every quote byte tracks literal boundaries. Reads the file in blocks.
+ * A statement ends at ";\n" outside a quoted literal; quotes inside literals are doubled, so toggling on every quote
+ * byte tracks literal boundaries.
  * @param {FileIO} io
  * @param {string} path
  * @param {number} start
@@ -94,7 +91,6 @@ export async function readDumpFile(io, path) {
 export async function* statementChunks(io, path, start, end, maxBytes, maxStatements = Infinity) {
   const BLOCK = 1024 * 1024;
   let chunkStart = start;
-  // Offset (absolute) just after the last complete statement within the pending bytes, and how many there are.
   let lastBoundary = start;
   let statements = 0;
   let inQuote = false;
@@ -129,7 +125,6 @@ export async function* statementChunks(io, path, start, end, maxBytes, maxStatem
 }
 
 /**
- * SHA-256 of a text as UTF-8, in hex.
  * @param {string} text
  * @returns {Promise<string>}
  */
@@ -138,7 +133,7 @@ export async function sha256Hex(text) {
 }
 
 /**
- * Chain digest of import chunks: digest_n = hex(sha256(digest_{n-1} || chunk_n)), digest_0 = ''.
+ * docs/dump-format.md: the chain digest.
  * @param {string} previous
  * @param {Uint8Array} chunk
  * @returns {Promise<string>}

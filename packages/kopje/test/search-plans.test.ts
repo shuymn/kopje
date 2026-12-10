@@ -10,20 +10,8 @@ import { singletonStatistics } from "./plan-audit-store";
 import { observedSql, type PlannedStatement, plannedSql } from "./read-helpers";
 import { normalized } from "./sql-text";
 
-// RES-7 witness of the library windows pinned to the index each walks (#1564, D7: ORIGINALS and INTERACTIONS in
-// src/domain/search.ts): the status search of the viewer's library, the status search of the viewer's own account_id
-// (the author window alone), and the hashtag search's library windows. Each production statement names every pin its
-// windows take; with the pins taken out it is a baseline statement, named by its audited identity, and run beside it
-// with the same parameters it returns the same rows and reads no more, under the plan audit's singleton statistics and
-// after ANALYZE, taken once every population exists. The baselines of the own-account and hashtag flows are main's
-// (origin/main 2ab78dd60's, with the domain-block walk and actor host as #1875 reads them); the library flow's is its
-// statement since #1888 (the vote window and the probes) without the pins on the viewer's originals, favourites,
-// bookmarks, mentions and votes windows (PINNED); the kept boosts' window keeps its pin in both, as on main. The
-// viewer's own key (its statuses, boosts, favourites, bookmarks, mentions and votes) grows in a world small enough that
-// it dominates the statistics, and so do the same rows of the accounts on either side of it; each is counted by its
-// own predicate and asserted to grow. Import-shaped rows: one status in several sources at once, a silent mention (a
-// recipient the API does not show) alone and beside other sources, a status found through a vote alone, a vote of
-// several choices, and search text with NUL; ids are unique, so the order has no ties.
+// RES-7: the library windows pinned to the index each walks (src/domain/search.ts ORIGINALS, INTERACTIONS), each
+// beside its baseline without the pins: the same rows, no more read, as the viewer's own key and its neighbours grow.
 
 const PINNED = {
   own: " INDEXED BY statuses_account_originals",
@@ -33,7 +21,6 @@ const PINNED = {
   votes: " INDEXED BY poll_votes_account",
 };
 
-// Each flow: main's statement identity, the pins its windows take, and its request.
 const FLOWS = {
   library: {
     main: "0caa6e709acaa2d3",
@@ -56,8 +43,7 @@ const FLOWS = {
 >;
 type Flow = keyof typeof FLOWS;
 
-// The production statement without `pins`, each taken out once: main's statement (whose hashtag statement also kept
-// the space its empty mention term left).
+// main's hashtag statement also kept the space its empty mention term left.
 const unpinned = (text: string, pins: readonly string[]) =>
   normalized(pins.reduce((sql, pin) => sql.replace(pin, ""), normalized(text))).replace(
     "LIMIT ?4)), public(id)",
@@ -86,7 +72,6 @@ function status(sql: SqlStorage, account: string, text: string, extra: { reblogO
   return id;
 }
 
-// A poll on `statusId` and `account`'s vote in it, one row per choice.
 function vote(sql: SqlStorage, statusId: string, account: string, choices: number[]) {
   sql.exec(`INSERT INTO polls (status_id, options, tallies, multiple) VALUES (?, '["a","b"]', '[0,0]', 1)`, statusId);
   for (const choice of choices) {
@@ -154,10 +139,8 @@ const POPULATIONS = Object.fromEntries(
 type Side = { rows: unknown[]; read: number };
 type Measured = { main: string; pins: string[]; mine: Side; base: Side; populations: Record<string, number> };
 
-// The statement each flow witnesses.
 const STATEMENT = /^WITH (?:candidates|library)\(id\)/;
 
-// The flow's production statement and main's beside it, on a world of `shape` under `statistics`.
 async function measured(statistics: "singleton" | "analyzed", flow: Flow, shape: Shape): Promise<Measured> {
   const store = await migratedStore();
   return runInDurableObject(store, (_instance, state) => {
@@ -202,11 +185,8 @@ async function measured(statistics: "singleton" | "analyzed", flow: Flow, shape:
   });
 }
 
-// Each growth, and the rows a flow's statement may read more per row its population gains (main's as well): each
-// window row of the viewer's, its status by key with listableSql's seeks, for the library its probes (at most six rows:
-// a kept boost, a favourite, a bookmark, a mention, and a poll and a vote), and for hashtags each status's tags; the
-// accounts on either side reach only the hashtag search's public window (the newest HASHTAG_PUBLIC_WINDOW public
-// statuses, theirs included), so the status searches read no more as they grow.
+// Per row gained: each viewer window row and its status by key, the library's probes (at most six) and each status's
+// tags; the neighbours reach only the hashtag search's public window, so the status searches read no more.
 const GROWTHS: Record<string, { shape: Shape; population: string; walks: Record<Flow, number> }> = {
   "the viewer's library": {
     shape: { ...BASE, own: 400, library: 400 },
@@ -242,7 +222,6 @@ describe("the library windows beside main's (RES-7)", () => {
         expect(run.mine.rows).toEqual(run.base.rows);
         expect(run.mine.read).toBeLessThanOrEqual(run.base.read);
       }
-      // The rewrite's reads grow by at most its walks per row gained, and not at all with the other keys.
       const grew = after.mine.read - before.mine.read;
       expect(grew).toBeGreaterThanOrEqual(0);
       expect(grew).toBeLessThanOrEqual(growth.walks[flow] * gained);

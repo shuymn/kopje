@@ -11,14 +11,11 @@ import {
 } from "../src/domain/windows";
 import { CONDITION_WALK_ROUNDS } from "./condition-walk-helpers";
 
-// walkedWindow (src/domain/windows.ts, docs/visibility.md "Read bounds"): the rounds a page under request conditions
-// walks, their summed stream LIMITs within CONDITION_WALK, and the far end windowPage takes from a cut walk.
+// docs/visibility.md, "Read bounds".
 
 const id = (n: number) => String(n).padStart(18, "0");
 
-// A range of `total` raw candidates, ids 1 to `total`, read `streams` at a time per entry of the per-stream LIMIT (each
-// stream the same ids, as overlapping names are): a round answers the ids in the range in cursor order, at most `per`,
-// and is cut when it filled. Records each round's range and LIMIT.
+// Each stream answers the same ids, as overlapping names do; a round is cut when it filled.
 function rawRange(total: number, ascending: boolean) {
   const rounds: { max: string; min: string; per: number }[] = [];
   const round = (range: { max: string; min: string }, per: number): Window => {
@@ -47,10 +44,8 @@ describe("a condition walk's rounds stay within CONDITION_WALK (C1)", () => {
     for (const ascending of [false, true]) {
       for (let limit = 1; limit <= 40; limit++) {
         for (let streams = 1; streams <= 5; streams++) {
-          // Account statuses' first LIMIT is readWindow, a hashtag's streamWindow.
           for (const first of [readWindow(limit), streamWindow(limit)]) {
             const { round, rounds } = rawRange(1_000_000, ascending);
-            // Every candidate rejected: the walk runs until the budget ends it.
             const window = walkedWindow(round, () => new Set(), start(ascending), first, streams, 60);
             const spent = rounds.reduce((sum, r) => sum + streams * r.per, 0);
             const name = `${ascending ? "asc" : "desc"} limit ${limit} streams ${streams} first ${first}`;
@@ -83,7 +78,7 @@ describe("a condition walk's rounds stay within CONDITION_WALK (C1)", () => {
     const { round, rounds } = rawRange(1_000_000, false);
     const window = walkedWindow(round, () => new Set(), start(false), streamWindow(20), 3, readWindow(20));
     expect(rounds.map((r) => r.per)).toEqual([40, 40, 80, 160, 320, 26]);
-    // The last round's last candidate: the 666th raw id from the top (one stream's ids, read 666 deep).
+    // One stream's ids, read 666 deep.
     expect(window).toEqual({ candidates: [], cut: true, end: id(1_000_000 - 665) });
   });
 
@@ -105,7 +100,6 @@ describe("a condition walk's rounds stay within CONDITION_WALK (C1)", () => {
 });
 
 describe("collecting the window's size keeps whether its round was cut (C4)", () => {
-  // One round of `count` candidates, cut or exhausted, every one passing, for a window of 3.
   const once = (count: number, cut: boolean) =>
     walkedWindow(
       () => ({ candidates: [9, 8, 7, 6].slice(0, count).map((n) => ({ id: id(n), o: 0 })), cut }),

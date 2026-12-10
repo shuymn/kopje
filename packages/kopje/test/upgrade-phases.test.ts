@@ -25,27 +25,19 @@ import {
   type Status,
 } from "./upgrade-observe";
 
-// What the Store admits in each state its health reports. test/fixtures/upgrade-phases.json holds docs/upgrade.md's
-// two tables (test-node/upgrade-phases.test.ts compares them): the rules, one row for each combination of
-// `schema.status`, `hold` and `upgrading` ("any" matching every value, "set" every reason), with the reason each kind of
-// operation is refused (null: admitted; "hold": the hold's own reason) and `readonly`; and examples of how a Store
-// reaches a state. The first suite seeds every combination the kernel's types allow and holds the kernel's own
-// decision to the one rule it matches, so a state no row covers fails. The second builds each example through the
-// upgrade's steps (stopping between them, a failure or a timeout after a commit injected where a step begins, a step
-// lost with its invocation, a rollback) and reads it from the kernel that failed or a new isolate's. What a request
-// meets between steps: test/upgrade-steps.test.ts.
+// What the Store admits in each state its health reports, held to test/fixtures/upgrade-phases.json (docs/upgrade.md;
+// test-node/upgrade-phases.test.ts compares them): every combination the kernel's types allow, then each example
+// built through the upgrade's steps.
 
 // Two files after the shipped ones, so that a step can begin between them.
 const FIRST: Migration = { name: "9998_phase_first", sql: "CREATE TABLE phase_first (a);" };
 const SECOND: Migration = { name: "9999_phase_second", sql: "CREATE TABLE phase_second (a);" };
 const NEXT = [...MIGRATIONS, FIRST, SECOND];
 
-// A kernel whose alarm writes are recorded and do not fire on their own (alarmRecorder).
 function kernel(state: DurableObjectState, migrations: readonly Migration[], options: Partial<KernelOptions> = {}) {
   return testKernel(alarmRecorder(state).state, migrations, options);
 }
 
-// Throws at the nth time the upgrade reaches `phase`.
 function failAt(phase: UpgradePhase, nth: number): NonNullable<KernelOptions["inject"]> {
   let reached = 0;
   return (at) => {
@@ -60,8 +52,7 @@ const LOST = "upgrade step lost";
 // The Store's stub after an abort: the earlier stub stays broken.
 const again = (store: StoreStub): StoreStub => env.STORE.get(store.id);
 
-// Runs NEXT's steps, one per call and each committed before the next, in one isolate until the nth time the upgrade reaches `at`, where the object is
-// aborted: that invocation's step is lost, and every earlier step stays.
+// The object is aborted at the nth time the upgrade reaches `at`: that invocation's step is lost, earlier ones stay.
 async function lose(store: StoreStub, at: UpgradeInjection, nth: number): Promise<void> {
   await expect(
     runInDurableObject(again(store), async (_instance, state) => {
@@ -98,7 +89,6 @@ function newFiles(sql: SqlStorage): string[] {
 const marked = (sql: SqlStorage) =>
   sql.exec<{ n: number }>("SELECT count(*) AS n FROM kopje_state WHERE name = 'upgrade'").one().n === 1;
 
-// A transaction that commits and then reports a timeout, once: the first time `committed` holds after a commit.
 function timesOutAfter(state: DurableObjectState, committed: (sql: SqlStorage) => boolean) {
   let thrown = false;
   return <T>(fn: () => T): T => {
@@ -111,8 +101,6 @@ function timesOutAfter(state: DurableObjectState, committed: (sql: SqlStorage) =
   };
 }
 
-// Runs the upgrade's steps through `inject` (or a transaction that fails) until one fails, expecting `result`, and checks
-// which new files are recorded.
 async function upgradeFailing(
   state: DurableObjectState,
   options: Partial<KernelOptions>,
@@ -125,7 +113,6 @@ async function upgradeFailing(
   return k;
 }
 
-// Runs the upgrade's steps until `stop` holds of the stored state, and stops there: the state between two steps.
 async function stepUntil(k: StoreKernel, sql: SqlStorage, stop: (sql: SqlStorage) => boolean): Promise<void> {
   for (let call = 0; call < 50 && !stop(sql); call += 1) {
     expect(await k.upgrade()).toMatchObject({ ok: true, done: false });
@@ -133,8 +120,7 @@ async function stepUntil(k: StoreKernel, sql: SqlStorage, stop: (sql: SqlStorage
   expect(stop(sql)).toBe(true);
 }
 
-// Loses the step at `at` three times, each in an invocation of its own, and then starts it a fourth time: the
-// reservation holds the Store instead.
+// The fourth start finds the reservation holding the Store.
 async function heldAfterThree(store: StoreStub, at: "apply" | "verify", reached: (sql: SqlStorage) => boolean) {
   await runInDurableObject(again(store), (_instance, state) =>
     stepUntil(kernel(state, NEXT), state.storage.sql, reached),
@@ -145,9 +131,7 @@ async function heldAfterThree(store: StoreStub, at: "apply" | "verify", reached:
 }
 
 type Builder = {
-  // What happens to the Store before the example is read, in invocations that are lost.
   lose?: (store: StoreStub) => Promise<void>;
-  // The kernels that read the example once built.
   build: (state: DurableObjectState) => StoreKernel[] | Promise<StoreKernel[]>;
 };
 
@@ -250,7 +234,6 @@ const BUILDERS: Record<string, Builder> = {
       await expect(upgradeAll(k)).rejects.toThrow("injected apply failure");
       expect(armed).toBe(false);
       expect(newFiles(state.storage.sql)).toEqual([]);
-      // The reservation's recovery wake-up is the last write: the failure neither moved nor deleted it.
       expect(recorder.writes.at(-1)).toEqual({ set: expect.any(Number) });
       expect(await recorder.state.storage.getAlarm()).toBe((recorder.writes.at(-1) as { set: number }).set);
       return [k, kernel(state, NEXT)];
@@ -322,8 +305,6 @@ const BUILDERS: Record<string, Builder> = {
   },
 };
 
-// The older build's kernel once its alarm ran the upgrade, which changes nothing while the schema has files the build
-// does not ship, and a fresh one.
 async function rolledBack(state: DurableObjectState): Promise<StoreKernel[]> {
   const older = kernel(state, MIGRATIONS, { build: OLDER_BUILD });
   expect(await older.upgrade()).toMatchObject({ ok: false, reason: "schema-diverged" });
@@ -345,7 +326,6 @@ afterEach(async () => {
   }
 });
 
-// Each schema status, by the migrations a kernel of a migrated Store expects.
 const EXPECTING: Record<Status, readonly Migration[]> = {
   current: MIGRATIONS,
   pending: NEXT,

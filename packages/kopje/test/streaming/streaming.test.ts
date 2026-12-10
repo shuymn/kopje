@@ -13,10 +13,8 @@ import { block, community, follow, post } from "../status-helpers";
 import { csrfOf, postForm, signIn } from "../web-helpers";
 import { connect, drained, type Inbox, notifications, settled, subscribed, upgrade } from "./stream-helpers";
 
-// The streaming API (Mastodon 4.5's streaming server): the upgrade and its token
-// sources, the subscribe protocol and its errors, the caps, `notification` on `user` and `user:notification` (R33,
-// VIS-26), the closing of revoked tokens' sockets, hibernation and the fan-out's turns. Absence is proved with the
-// drain barrier: once it returns, every event written before it has been judged and anything due has been sent.
+// The streaming API (Mastodon 4.5's streaming server; R33, VIS-26). Absence is proved with the drain barrier: once it
+// returns, every event written before it has been judged and anything due has been sent.
 
 const LIMITS = { ...STREAM_LIMITS };
 
@@ -121,7 +119,6 @@ describe("the subscribe protocol", () => {
     const inbox = await connect(h, h.users.alice.token);
     inbox.send({ type: "subscribe", stream: ["user"] });
     inbox.send({ type: "subscribe", stream: "user:notification" });
-    // A subscription already present is ignored.
     inbox.send({ type: "subscribe", stream: "user" });
     await settled(h, inbox);
     await follow(h, h.users.bob, h.users.alice.id);
@@ -139,7 +136,6 @@ describe("the subscribe protocol", () => {
     expect(JSON.parse(sent[0]!.payload!)).toEqual(rest);
     expect(notifications(sent, "user")).toMatchObject([{ type: "follow" }]);
 
-    // Unsubscribed, a stream carries nothing more.
     await inbox.next();
     await inbox.next();
     inbox.send({ type: "unsubscribe", stream: "user" });
@@ -149,8 +145,6 @@ describe("the subscribe protocol", () => {
     expect(inbox.rest().map((m) => [m.stream, m.event])).toEqual([[["user:notification"], "notification"]]);
   });
 
-  // #1589 2-T3: an account in a streamed notification is presented for its subscriber. Fails if the stream presents it
-  // for no viewer (feature_approval.current_user denied).
   it("presents a streamed notification's account for its subscriber", async () => {
     const h = await community(["alice", "bob"]);
     await sql(h.store, "UPDATE accounts SET discoverable = 1, locked = 0 WHERE id = ?", h.users.bob.id);
@@ -163,7 +157,6 @@ describe("the subscribe protocol", () => {
     ]);
   });
 
-  // Fails if the streamed notification leaves out its collection (notificationStream, which REST shares).
   it("streams a collection notification with its collection, as REST presents it to the subscriber", async () => {
     const h = await community(["alice", "bob"]);
     await sql(h.store, "UPDATE accounts SET discoverable = 1");
@@ -198,7 +191,6 @@ describe("the subscribe protocol", () => {
     const [event] = notifications(inbox.rest(), "user:notification");
     expect(event).toMatchObject({ type: "admin.report" });
     expect(event).not.toHaveProperty("fallback");
-    // Control: the same notification listed with supported_types carries one.
     const listed = await h.request("/api/v1/notifications?supported_types[]=mention", bearer(h.users.owner.token));
     const [rest] = await listed.json<{ id: string; fallback?: unknown }[]>();
     expect(rest).toMatchObject({ id: event!.id, fallback: { description: null } });
@@ -206,7 +198,6 @@ describe("the subscribe protocol", () => {
 
   it("refuses a subscription the registry cannot record (a dump freezes it), so the client subscribes again", async () => {
     const h = await community(["alice", "bob", "carol"]);
-    // A turn has run: the registry is not rebuilt from the sockets again.
     const other = await subscribed(h, h.users.bob.token, "user:notification");
     await drained(h, other);
     const inbox = await connect(h, h.users.alice.token);
@@ -214,7 +205,6 @@ describe("the subscribe protocol", () => {
     if (!started.ok) {
       throw new Error(started.message);
     }
-    // An expected refusal: logged as a warning, not an error.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     inbox.send({ type: "subscribe", stream: "user:notification" });
@@ -295,8 +285,6 @@ describe("the subscribe protocol", () => {
 });
 
 describe("what a notification stream does not carry", () => {
-  // Each case writes what must not be sent, proves its absence with the drain barrier, then sends a control that
-  // must arrive.
   async function absent(h: ApiHarness, inbox: Inbox) {
     await drained(h, inbox);
     expect(inbox.rest()).toEqual([]);
@@ -306,7 +294,6 @@ describe("what a notification stream does not carry", () => {
     const h = await community(["alice", "bob", "carol", "dave", "erin"]);
     const inbox = await subscribed(h, h.users.alice.token, "user", "user:notification");
 
-    // The policy filters, then drops, mentions from accounts alice does not follow.
     await sql(
       h.store,
       "INSERT INTO notification_policies (account_id, for_not_following) VALUES (?, 'filter')",
@@ -330,18 +317,15 @@ describe("what a notification stream does not carry", () => {
       h.users.alice.id,
     );
 
-    // A sender alice blocks is not notified at all.
     await block(h.store, h.users.alice.id, h.users.dave.id);
     await post(h, h.users.dave, { status: "@alice blocked", visibility: "public" });
     await absent(h, inbox);
 
-    // Another account's notification: alice's own post reaches her home (`update`), and no notification.
     await post(h, h.users.alice, { status: "@bob yours", visibility: "public" });
     await drained(h, inbox);
     expect(inbox.rest().map((m) => [m.stream, m.event])).toEqual([[["user"], "update"]]);
     await inbox.next();
 
-    // The control: a mention alice's policy accepts arrives on both streams.
     await post(h, h.users.erin, { status: "@alice shown", visibility: "public" });
     await drained(h, inbox);
     expect(inbox.rest().map((m) => m.stream)).toEqual([["user"], ["user:notification"]]);
@@ -355,7 +339,6 @@ describe("what a notification stream does not carry", () => {
   it("leaves out a notification dismissed before its turn", async () => {
     const h = await community(["alice", "bob"]);
     const inbox = await subscribed(h, h.users.alice.token, "user:notification");
-    // Written and dismissed with no turn between (the sockets' turns run after the writes, in one go here).
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.sql.exec(
         "INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)",
@@ -381,7 +364,6 @@ describe("the caps", () => {
     }
     const seventeenth = await upgrade(h, h.users.alice.token);
     expect([seventeenth.status, seventeenth.headers.get("x-error-message")]).toEqual([429, "Too many connections"]);
-    // One closed makes room.
     open.pop()!.ws.close(1000);
     await settled(h, open[0]!);
     await expectEventually(async () => (await upgrade(h, h.users.alice.token)).status === 101, open[0]!, h);
@@ -431,7 +413,6 @@ describe("the caps", () => {
     await settled(h, oversize);
     oversize.send("x".repeat(STREAM_LIMITS.messageBytes + 1));
     expect((await oversize.closed()).code).toBe(1008);
-    // Counted in bytes of UTF-8, not characters.
     const multibyte = await connect(h, h.users.alice.token);
     multibyte.send("é".repeat(STREAM_LIMITS.messageBytes / 2 + 1));
     expect((await multibyte.closed()).code).toBe(1008);
@@ -441,7 +422,6 @@ describe("the caps", () => {
       flood.send({ type: "ping" });
     }
     expect((await flood.closed()).code).toBe(1008);
-    // The registry follows the sockets that are left.
     await drained(h);
     expect(await sql(h.store, "SELECT count(*) AS n FROM stream_subscriptions")).toEqual([{ n: 0 }]);
   });
@@ -490,7 +470,6 @@ describe("closing a token's sockets", () => {
       "UPDATE oauth_tokens SET expires_at = '2000-01-01T00:00:00.000Z' WHERE token_hash = ?",
       await sha256Hex(h.users.bob.token),
     );
-    // The cron's turn closes it.
     await h.store.streamTick(BUILD);
     expect((await expiring.closed()).code).toBe(1008);
 
@@ -519,7 +498,6 @@ describe("hibernation and turns", () => {
       "INSERT INTO notifications (account_id, type, from_account_id) SELECT ?, 'follow', id FROM accounts WHERE domain = 'many.example' ORDER BY id",
       h.users.alice.id,
     );
-    // One turn is asked for; nothing else starts one (no write, no drain barrier): the turns continue themselves.
     await h.store.streamTick(BUILD);
     for (let i = 0; i < count; i++) {
       await inbox.next((m) => m.event === "notification");
@@ -532,7 +510,6 @@ describe("hibernation and turns", () => {
     await evictDurableObject(h.store);
     await follow(h, h.users.bob, h.users.alice.id);
     expect(notifications([await inbox.next()], "user:notification")).toMatchObject([{ type: "follow" }]);
-    // The socket's attachment came back whole: it still takes messages and keeps its subscription.
     await evictDurableObject(h.store);
     inbox.send({ type: "subscribe", stream: "user" });
     await settled(h, inbox);
@@ -558,7 +535,6 @@ describe("hibernation and turns", () => {
       "INSERT INTO notifications (account_id, type, from_account_id) SELECT ?, 'follow', id FROM accounts WHERE domain = 'many.example' ORDER BY id",
       h.users.alice.id,
     );
-    // Turns asked for while one runs, by the cron and by writes, do not run alongside it.
     await Promise.all([h.store.streamTick(BUILD), h.store.streamTick(BUILD), h.store.streamTick(BUILD)]);
     const { turns } = await drained(h, inbox);
     const ids = notifications(inbox.rest(), "user:notification").map((n) => Number(n.id));
@@ -600,7 +576,6 @@ describe("hibernation and turns", () => {
   it("sends nothing for a unit when another turn moved the position past it first", async () => {
     const h = await community(["alice", "bob", "carol"]);
     const inbox = await subscribed(h, h.users.alice.token, "user:notification");
-    // The turn is held at its unit's execution, before the unit's transaction runs.
     let reached: (input: { from: StreamPosition; to: StreamPosition }) => void = () => {};
     const held = new Promise<{ from: StreamPosition; to: StreamPosition }>((resolve) => {
       reached = resolve;
@@ -630,7 +605,6 @@ describe("hibernation and turns", () => {
     try {
       await follow(h, h.users.bob, h.users.alice.id);
       const { from, to } = await held;
-      // Another turn moves the position past the held unit.
       const moved = await runInDurableObject(h.store, (_instance, state) =>
         streamAdvance.run(state.storage.sql, { from, to }),
       );
@@ -639,18 +613,15 @@ describe("hibernation and turns", () => {
       release();
     }
     await drained(h, inbox);
-    // The held unit's compare-and-set failed, and nothing was sent for it.
     expect(outcomes).toEqual([null]);
     expect(inbox.rest()).toEqual([]);
-    // The next unit is sent.
     await follow(h, h.users.carol, h.users.alice.id);
     await drained(h, inbox);
     expect(notifications(inbox.rest(), "user:notification")).toMatchObject([{ type: "follow" }]);
   });
 });
 
-// Retries `check` after each drain of the Store, for what a socket's close makes true once the Store has seen it: at
-// most 100 times, so a failing case ends.
+// At most 100 times, so a failing case ends.
 async function expectEventually(check: () => Promise<boolean>, inbox: Inbox, h: ApiHarness): Promise<void> {
   for (let tries = 1; !(await check()); tries++) {
     expect(tries).toBeLessThan(100);

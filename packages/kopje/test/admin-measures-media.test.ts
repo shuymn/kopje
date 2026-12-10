@@ -26,16 +26,13 @@ import { bearer, json, sql } from "./api-helpers";
 import { plannedRun } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
 
-// The measure instance_media_attachments (domain/admin-measures.ts; Mastodon 4.7.5's InstanceMediaAttachmentsMeasure):
-// the bytes Kopje's cache holds for a domain's accounts' attachments, what counts, its series, its caps and the
-// ledgers it refuses; and D12, which stored times a dated request needs, for this key and the existing ones.
+// The measure instance_media_attachments (domain/admin-measures.ts; Mastodon 4.7.5's InstanceMediaAttachmentsMeasure).
 
 const D = "d.example";
 const WALK = new RegExp(`LIMIT ${MEASURE_ROWS + 1}\\)`);
 const point = (date: string, value: string) => ({ date, value });
 const id = (n: number) => String(n).padStart(18, "0");
 const RANGE = { start_at: "2026-10-01", end_at: "2026-10-02" };
-// Instants reversed, dates as written ascending: no axis point, nonempty windows.
 const EMPTY_AXIS = { start_at: "2026-10-01T23:59:00-12:00", end_at: "2026-10-02T00:00:00+14:00" };
 
 const media = (domain: unknown, extra: Record<string, unknown> = {}, top: Record<string, unknown> = {}) => ({
@@ -44,7 +41,6 @@ const media = (domain: unknown, extra: Record<string, unknown> = {}, top: Record
   ...top,
 });
 
-// `n` new accounts on `domain`, their ids.
 async function accountsOn(w: World, n: number, domain: string): Promise<string[]> {
   const base = await remoteAccountsOn(w, n, domain);
   return Array.from({ length: n }, (_, i) => id(base + i + 1));
@@ -60,8 +56,6 @@ describe("the measure instance_media_attachments", () => {
     const w = await world();
     const [a, b] = await accountsOn(w, 2, D);
     const [other] = await accountsOn(w, 1, "other.example");
-    // Counted: an image with its animated still (one charge), its thumbnail, a video with a recorded still, and a
-    // video whose still is claimed (its STILL_OUTPUT_LIMIT reservation is not counted).
     const image = await cachedFile(w, a!, { charge: 5_000 });
     await cachedFile(w, a!, { kind: "thumbnail", charge: 700, attachment: image.attachment });
     await cachedFile(w, a!, { category: "video", charge: 30_000, still: { state: "stored", charge: 2_000 } });
@@ -70,8 +64,6 @@ describe("the measure instance_media_attachments", () => {
       charge: 11_000 + STILL_OUTPUT_LIMIT,
       still: { state: "queued", charge: STILL_OUTPUT_LIMIT, claims: 1 },
     });
-    // Not counted: an avatar and a header, each with a stored object; a pending slot its claim's reserved object
-    // names; a failed slot; a doomed object; another domain's file.
     await cachedFile(w, a!, { kind: "avatar", charge: 100_000 });
     await cachedFile(w, b!, { kind: "header", charge: 200_000 });
     const pending = await cachedFile(w, b!, { charge: 50_000 });
@@ -128,7 +120,6 @@ describe("the measure instance_media_attachments", () => {
       { severity: "suspend" },
     ]);
     expect((await only(w, media("e.example"))).total).toBe("3000");
-    // The same accounts' instance_accounts leaves the one being deleted out: the measure of bytes held does not.
     expect((await only(w, { keys: ["instance_accounts"], instance_accounts: { domain: "e.example" } })).total).toBe(
       "2",
     );
@@ -173,14 +164,12 @@ describe("the measure instance_media_attachments", () => {
       ...zero,
       data: [point("2026-10-01", "0"), point("2026-10-02", "0")],
     });
-    // An object without a domain (an empty one is params.require's 400), and an empty domain.
     for (const body of [
       { keys: ["instance_media_attachments"], instance_media_attachments: { include_subdomains: false } },
       media(""),
     ]) {
       expect(await only(w, body)).toEqual({ ...zero, data: [] });
     }
-    // The handler reads an absent or empty domain as null: the operation answers without a walk.
     const input = await measureInput(w, {
       key: "instance_media_attachments",
       domain: null,
@@ -246,15 +235,12 @@ describe("the stored times a dated request needs (D12)", () => {
 });
 
 describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
-  // Each fixture: one file on its own domain, made as the writers make it (`file`), then, with `change`, changed to the
-  // state no writer makes.
   type Fixture = {
     name: string;
     file: Parameters<typeof cachedFile>[2];
     change?: (w: World, file: CachedFile) => Promise<unknown>;
   };
   const update = (w: World, statement: string, ...params: SqlStorageValue[]) => sql(w.h.store, statement, ...params);
-  // A statement run past the tables' CHECKs, as an edited Store could hold its row.
   const pastChecks = async (w: World, statement: string, ...params: SqlStorageValue[]) => {
     await update(w, "PRAGMA ignore_check_constraints = 1");
     await update(w, statement, ...params);
@@ -319,7 +305,6 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
       },
     },
     {
-      // Past the table's CHECK (a queued still with an outcome holds no charge).
       name: "B7 a queued reservation with an outcome",
       file: {
         category: "video",
@@ -353,7 +338,6 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
     for (const [i, fixture] of fixtures.entries()) {
       const domain = `b${i}.example`;
       const [account] = await accountsOn(w, 1, domain);
-      // A readable file beside it: the domain answers until the fixture breaks its own.
       await cachedFile(w, account!, { charge: 10 });
       expect((await only(w, media(domain))).total, fixture.name).toBe("10");
       const file = await cachedFile(w, account!, fixture.file);
@@ -366,8 +350,6 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
   it("answer each kind's reservation exactly, and an unreadable time only with an axis point", async () => {
     const w = await world();
     const [a] = await accountsOn(w, 1, D);
-    // Each pair the cache takes at its reservation (MEDIA_FILES), and a video at its reservation with a recorded
-    // still at STILL_OUTPUT_LIMIT: the most one slot counts (MEDIA_CHARGE_MAX).
     let total = 0;
     for (const file of MEDIA_FILES) {
       await cachedFile(w, a!, { kind: file.kind, category: file.category, charge: file.max });
@@ -387,7 +369,6 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
     expect(MEDIA_CHARGE_MAX).toBe(44_040_191);
     total += MEDIA_CHARGE_MAX;
     expect((await only(w, media(D, {}, RANGE))).total).toBe(String(total));
-    // Without dates the time is not read; with an axis point it is.
     const [b] = await accountsOn(w, 1, "t.example");
     const late = await cachedFile(w, b!, { charge: 10 });
     await sql(w.h.store, "UPDATE media_attachments SET created_at = 'now' WHERE id = ?", late.attachment);
@@ -401,7 +382,6 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
     const [holder] = await accountsOn(w, 1, "b.example");
     await cachedFile(w, owner!, { charge: 100 });
     const moved = await cachedFile(w, holder!, { charge: 5_000 });
-    // A hand edit: b.example's slot names an attachment row of a.example's account (no Kopje writer does).
     await sql(w.h.store, "UPDATE media_attachments SET account_id = ? WHERE id = ?", owner!, moved.attachment);
     expect(await measure(w, media("b.example"))).toEqual(unreadable);
     // The attachment owner's domain does not reach the slot: the documented residual (mastodon-deviations.md).
@@ -410,7 +390,6 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
 });
 
 describe("the walk of instance_media_attachments (RES-7)", () => {
-  // Singleton statistics plan media_attachments by a scan without its pin (the plan audit's planning catches that).
   it("pins each index it reads by, and sums at most MEASURE_ROWS * MEDIA_CHARGE_MAX bytes", () => {
     for (const includeSubdomains of [false, true]) {
       const text = walkSql(walkOf("instance_media_attachments", includeSubdomains));
@@ -418,7 +397,6 @@ describe("the walk of instance_media_attachments (RES-7)", () => {
         expect(text, `${includeSubdomains} ${index}`).toMatch(new RegExp(`INDEXED BY ${index}\\s`));
       }
     }
-    // The SQL sum, the candidate past the cap included, stays a safe integer (humanSize's input).
     expect(MEASURE_ROWS * MEDIA_CHARGE_MAX).toBe(880_803_820_000);
     expect(Number.isSafeInteger((MEASURE_ROWS + 1) * MEDIA_CHARGE_MAX)).toBe(true);
   });
@@ -429,7 +407,6 @@ describe("the caps of instance_media_attachments", () => {
     const w = await world();
     const [both, header, pending, ...rest] = await accountsOn(w, MEASURE_ROWS - 1, D);
     expect(rest).toHaveLength(MEASURE_ROWS - 4);
-    // `both` holds an avatar and a counted attachment: two candidates; `header` one; `pending` one; the rest one each.
     await cachedFile(w, both!, { kind: "avatar", charge: 10 });
     await cachedFile(w, both!, { charge: 300 });
     await cachedFile(w, header!, { kind: "header", charge: 10 });

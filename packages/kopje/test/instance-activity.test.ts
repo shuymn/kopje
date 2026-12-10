@@ -36,8 +36,7 @@ import { appToken, DAY_MS, observedSql, plannedRun, rowsRead, scansOf, staleStat
 import { storeWith } from "./setup-helpers";
 import { community } from "./status-helpers";
 
-// GET /api/v1/instance/activity (domain/instance-activity.ts): Mastodon 4.5.21's 12 weeks of 7 UTC days, what the
-// counters and logins record, the day's kept answer, the retention prune, and the read's bounds (RES-3, RES-4, RES-7).
+// RES-3, RES-4, RES-7.
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const WEEK_MS = 7 * DAY_MS;
@@ -57,7 +56,6 @@ const statusCount = async (store: StoreStub) =>
 const keptRow = (store: StoreStub) =>
   sql<{ value: string }>(store, "SELECT value FROM kopje_state WHERE name = 'activity_answer'");
 
-// The weeks at `now` as stored, without the kept answer.
 const made = (store: StoreStub, now: number) =>
   runInDurableObject(store, (_instance, state) => activityWeeks(new Db(state.storage.sql), now));
 
@@ -76,8 +74,6 @@ async function posted(h: ApiHarness, token: string, body: Record<string, unknown
   return (await response.json<{ id: string }>()).id;
 }
 
-// The app's Store with `method` held at `held` (after it is called, before it reaches the Store), counting its calls;
-// with `first`, only the first that many calls are held.
 function holding(method: string, held: Promise<void>, first = Infinity) {
   const calls: unknown[] = [];
   const wrap = (store: StoreStub): StoreStub =>
@@ -122,7 +118,6 @@ describe("instance activity: the answer", () => {
       bodies.push(body);
     }
     expect(new Set(bodies.map((body) => JSON.stringify(body))).size).toBe(1);
-    // A public route: no token records a login.
     expect(await logins(h.store)).toEqual([]);
   });
 
@@ -136,7 +131,6 @@ describe("instance activity: the answer", () => {
         { now: NOW, credential: null },
       ),
     );
-    // The guarded branch ran: the setting was read, and nothing else.
     expect(lookup).toEqual({ status: "disabled" });
     expect(read).toHaveLength(1);
     expect(read[0]).toContain("name = 'activity_api_enabled'");
@@ -162,22 +156,17 @@ describe("instance activity: the answer", () => {
     const first = await answer(h);
     expect(first[0]).toMatchObject({ statuses: "1" });
     await posted(h, token, { status: "two", visibility: "public" });
-    // The same day, any time: the kept answer, so repeated reads do not time today's posts or logins.
     h.now.mockReturnValue(NOW + DAY_MS - 1);
     expect(await answer(h)).toEqual(first);
     expect((await made(h.store, NOW))[0]).toMatchObject({ statuses: "2" });
-    // The next UTC day makes it again at its own time.
     h.now.mockReturnValue(NOW + DAY_MS);
     const next = await answer(h);
     expect(next[0]).toMatchObject({ week: String((NOW + DAY_MS) / 1000), statuses: "0" });
-    // Yesterday is in week 1, whose 7 days end with it.
     expect(next[1]).toMatchObject({ statuses: "2" });
-    // The setting written through the admin path forgets the kept answer.
     h.now.mockReturnValue(NOW);
     await setAccess(h.store);
     await runInDurableObject(h.store, (_instance, state) => {
       for (const value of ["false", "true", null]) {
-        // The row is written, then removed (absent is on): each change forgets the kept answer.
         state.storage.sql.exec("INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('activity_answer', '{}')");
         expect(
           setInstanceSettings.run(state.storage.sql, {
@@ -219,12 +208,10 @@ describe("instance activity: the answer", () => {
       const answer = await target.instanceActivity(BUILD, { now: NOW, credential: null });
       return (JSON.parse(answer.status === "ok" ? answer.value! : "") as ActivityWeek[])[0];
     };
-    // The empty Store's answer is kept, then the import brings a count in.
     expect(await first()).toMatchObject({ registrations: "0" });
     expect(await keptRow(target)).toHaveLength(1);
     expect((await importViaRpc(target, text)).report).toMatchObject({ ok: true, problems: [] });
     expect(await first()).toMatchObject({ registrations: "1" });
-    // Published, the answer is made again (the count changed meanwhile, so the new answer shows it).
     await sql(target, "UPDATE activity_counts SET value = 2 WHERE kind = 'registrations'");
     expect(await first()).toMatchObject({ registrations: "1" });
     expect(await target.publish(BUILD, ACCESS)).toMatchObject({ ok: true });
@@ -235,7 +222,6 @@ describe("instance activity: the answer", () => {
     const held = deferred();
     const { calls, wrap } = holding("instanceActivity", held.promise, 1);
     const h = await community(["alice"], "read write", { wrapStore: wrap });
-    // Yesterday's request reaches the Store late.
     h.now.mockReturnValue(NOW - 1);
     const late = h.request(ACTIVITY);
     try {
@@ -247,7 +233,6 @@ describe("instance activity: the answer", () => {
       const response = await late;
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual(today);
-      // Today's answer stays the one first made: the post shows tomorrow.
       expect(today[0]).toMatchObject({ statuses: "0" });
       expect(await answer(h)).toEqual(today);
     } finally {
@@ -261,7 +246,6 @@ describe("instance activity: the answer", () => {
     const { calls, wrap } = holding("instanceActivity", held.promise, 1);
     const h = await community(["alice"], "read write", { wrapStore: wrap });
     await setAccess(h.store);
-    // A verified import waits for publication; yesterday's request reaches the Store late.
     await sql(h.store, "INSERT INTO kopje_state (name, value) VALUES ('unpublished', '{\"at\":1}')");
     h.now.mockReturnValue(NOW - 1);
     const late = h.request(ACTIVITY);
@@ -295,7 +279,6 @@ describe("instance activity: the answer", () => {
           if (!started.ok) throw new Error(started.message);
           cursor = started.cursor;
         }
-        // The lookup's answer arrives, then the dump begins or ends, before the next operation.
         const gated = {
           execute: kernel.execute.bind(kernel),
           executeProbing: async (...args: Parameters<typeof kernel.executeProbing>) => {
@@ -325,7 +308,6 @@ describe("instance activity: the answer", () => {
       });
       expect(await keptRow(h.store), change).toEqual([]);
     }
-    // The guarded path: with no dump, the answer is kept.
     expect((await answer(h))[0]).toMatchObject({ statuses: "1" });
     expect(await keptRow(h.store)).toHaveLength(1);
   });
@@ -354,7 +336,6 @@ describe("instance activity: the answer", () => {
     }
     await sql(h.store, "INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('activity_answer', X'00')");
     expect(await answer(h)).toHaveLength(ACTIVITY_WEEKS);
-    // The guarded branch: the same row with a body is served as kept.
     await sql(h.store, "INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('activity_answer', ?)", kept("[]"));
     expect(await answer(h)).toEqual([]);
   });
@@ -378,7 +359,6 @@ describe("instance activity: the weeks", () => {
     for (const now of [NOW, NOW + DAY_MS - 1]) {
       await sql(h.store, "DELETE FROM activity_counts");
       await sql(h.store, "DELETE FROM activity_logins");
-      // Day `ago` holds 2^k statuses and registrations for its k, and the login of its own account.
       const days = Array.from({ length: 93 }, (_, k) => k - 2);
       for (const [k, ago] of days.entries()) {
         for (const kind of ["statuses", "registrations"]) {
@@ -426,7 +406,6 @@ describe("instance activity: the weeks", () => {
       [NOW - 3 * DAY_MS, NOW - 2 * DAY_MS, NOW].map((at) => ({ day: day(at), account_id: h.users.alice.id })),
     );
     const weeks = await made(h.store, NOW + 3 * DAY_MS);
-    // Today + 3 is week 0; the three days are in week 1 (3 to 6 days before).
     expect(weeks.slice(0, 2).map((week) => week.logins)).toEqual(["0", "1"]);
   });
 });
@@ -442,15 +421,12 @@ describe("instance activity: what counts", () => {
     const own = await posted(h, token, { status: "private", visibility: "private" });
     await posted(h, token, { status: "@bob direct", visibility: "direct" });
     expect(await statusCount(h.store)).toBe(2);
-    // A quote of a private status is private (PostStatusService#preprocess_attributes!), whatever was asked.
     await posted(h, token, { status: "quoting", visibility: "public", quoted_status_id: own });
     expect(await statusCount(h.store)).toBe(2);
-    // An Idempotency-Key repeat answers with the first status.
     for (let i = 0; i < 2; i++) {
       expect((await post(h, token, { status: "keyed" }, { "idempotency-key": "k" })).status).toBe(200);
     }
     expect(await statusCount(h.store)).toBe(3);
-    // Boosts by their own visibility; a repeated boost answers with the first; an unboosted one boosts again.
     const reblog = (visibility?: string) =>
       h.request(`/api/v1/statuses/${original}/reblog`, bearer(bob, json(visibility ? { visibility } : {})));
     expect((await reblog()).status).toBe(200);
@@ -462,7 +438,6 @@ describe("instance activity: what counts", () => {
     expect((await h.request(`/api/v1/statuses/${original}/unreblog`, bearer(bob, json({})))).status).toBe(200);
     expect((await reblog("unlisted")).status).toBe(200);
     expect(await statusCount(h.store)).toBe(5);
-    // Edits, poll votes and deletions change nothing.
     const poll = await posted(h, token, { status: "poll", poll: { options: ["a", "b"], expires_in: 3600 } });
     expect(await statusCount(h.store)).toBe(6);
     const pollId = (await (await h.request(`/api/v1/statuses/${poll}`, bearer(bob))).json<{ poll: { id: string } }>())
@@ -474,7 +449,6 @@ describe("instance activity: what counts", () => {
     ).toBe(200);
     expect((await h.request(`/api/v1/statuses/${original}`, bearer(token, { method: "DELETE" }))).status).toBe(200);
     expect(await counts(h.store)).toEqual([{ kind: "statuses", day: day(NOW), value: 6 }]);
-    // limited is never distributable.
     await runInDurableObject(h.store, (_instance, state) => {
       countStatus(new Db(state.storage.sql), "limited", NOW);
     });
@@ -524,7 +498,6 @@ describe("instance activity: what counts", () => {
     );
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await publish(at);
-    // The round failed at the author's recount, after the status was counted: rolled back, nothing counted.
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ event: "kopje.scheduled.publish_failed" }));
     expect(await counts(h.store)).toEqual([]);
     expect(await sql(h.store, "SELECT id FROM scheduled_statuses")).toHaveLength(1);
@@ -558,7 +531,6 @@ describe("instance activity: what counts", () => {
     await h.store.noteActivity(BUILD, { tokenHash: await sha256Hex(h.users.carol.token), now: NOW });
     expect((await h.request("/api/v1/preferences", bearer(h.users.carol.token))).status).toBe(403);
     expect(await logins(h.store)).toEqual([]);
-    // The guarded branch: alice's token records.
     expect((await h.request("/api/v1/preferences", bearer(h.users.alice.token))).status).toBe(200);
     expect(await logins(h.store)).toEqual([{ day: day(NOW), account_id: h.users.alice.id }]);
   });
@@ -586,7 +558,6 @@ describe("instance activity: what counts", () => {
     await record(h.users.alice.id, 8.64e15 + 1);
     await record(h.users.alice.id, Date.parse("+010000-01-01T00:00:00.000Z"));
     expect(await logins(h.store)).toEqual([]);
-    // The guarded branch: the account's id at a time of the CHECK's years records.
     await record(h.users.alice.id, NOW);
     expect(await logins(h.store)).toEqual([{ day: day(NOW), account_id: h.users.alice.id }]);
   });
@@ -601,7 +572,6 @@ describe("instance activity: concurrency", () => {
     let posting: Promise<Response> | null = null;
     try {
       await vi.waitFor(() => expect(calls).toHaveLength(1));
-      // bob's post commits meanwhile (its own login call is held too).
       posting = post(h, h.users.bob.token, { status: "meanwhile", visibility: "public" });
       await vi.waitFor(() => expect(calls).toHaveLength(2));
       expect(await statusCount(h.store)).toBe(1);
@@ -617,7 +587,6 @@ describe("instance activity: concurrency", () => {
   });
 
   it("records no login when the account is suspended or the token expires while the call is held", async () => {
-    // 'none' is the guarded branch: the same held call records when nothing changes meanwhile.
     for (const change of ["none", "suspend", "expire"] as const) {
       const held = deferred();
       const { calls, wrap } = holding("noteActivity", held.promise);
@@ -688,7 +657,6 @@ describe("instance activity: concurrency", () => {
 describe("instance activity: retention", () => {
   it("keeps today, the 184 days before it and tomorrow, and the cutoff moves with the day", async () => {
     const h = await apiHarness();
-    // Days relative to today: the last kept on each side, and the first deleted.
     const edges = [ACTIVITY_RETENTION_DAYS + 1, ACTIVITY_RETENTION_DAYS, 0, -1, -2];
     for (const ago of edges) {
       const at = day(NOW - ago * DAY_MS);
@@ -706,7 +674,6 @@ describe("instance activity: retention", () => {
     expect(await h.store.pruneActivity(BUILD)).toEqual({ counts: 4, logins: 2 });
     expect(await days()).toEqual({ counts: kept([184, 0, -1]), logins: kept([184, 0, -1]) });
     expect(await h.store.pruneActivity(BUILD)).toEqual({ counts: 0, logins: 0 });
-    // A day later, the oldest kept day is past the cutoff.
     storeClock(NOW + DAY_MS);
     expect(await h.store.pruneActivity(BUILD)).toEqual({ counts: 2, logins: 1 });
     expect(await days()).toEqual({ counts: kept([0, -1]), logins: kept([0, -1]) });
@@ -772,7 +739,6 @@ describe("instance activity: dumps", () => {
     const weeks = await made(target, NOW);
     expect(weeks[0]).toMatchObject({ statuses: "7", logins: "0", registrations: "0" });
     expect(weeks[1]).toMatchObject({ statuses: "0", logins: "1", registrations: "1" });
-    // Once published, the cron's rounds clear the old and later rows, a round's worth at a time.
     expect(await target.publish(BUILD, ACCESS)).toMatchObject({ ok: true });
     storeClock(NOW);
     expect(await target.pruneActivity(BUILD)).toEqual({ counts: 2, logins: ACTIVITY_PRUNE_ROWS });
@@ -781,11 +747,7 @@ describe("instance activity: dumps", () => {
   }, 120_000);
 });
 
-// The worst case, every input the read and the prune take at its worst at once (RES-3, RES-4, RES-7): ACCOUNTS (past
-// the login cap of every window) logged in on every kept day, tomorrow and LATER_DAYS later days, both counters at
-// ACTIVITY_VALUE_MAX on each of those days, and an expired backlog past a prune round in both tables
-// (EXPIRED_COUNT_DAYS of each counter, EXPIRED_LOGIN_DAYS of logins); the statistics taken while the tables were
-// empty.
+// RES-3, RES-4, RES-7.
 const ACCOUNTS = 700;
 const LATER_DAYS = 9;
 const EXPIRED_COUNT_DAYS = 251;
@@ -816,8 +778,6 @@ async function worstCase(h: Pick<ApiHarness, "store">) {
 }
 
 describe("instance activity: bounds", () => {
-  // The largest answer, from the column maxima: `week` Unix seconds of a Date (at most 8.64e15 ms: 13 digits), each
-  // sum of 7 days at ACTIVITY_VALUE_MAX, and logins at most ACTIVITY_LOGIN_ROWS; all digits, so JSON escapes nothing.
   const MAX_WEEK = {
     week: "9".repeat(String(Math.floor(8.64e15 / 1000)).length),
     statuses: String(ACTIVITY_WINDOW_DAYS * ACTIVITY_VALUE_MAX),
@@ -827,14 +787,12 @@ describe("instance activity: bounds", () => {
   const MAX_ANSWER_BYTES = new TextEncoder().encode(
     JSON.stringify(Array.from({ length: ACTIVITY_WEEKS }, () => MAX_WEEK)),
   ).length;
-  // Each window: the login cap, and each sum's 7 days plus the row that ends its range.
   const WINDOW_ROWS = ACTIVITY_LOGIN_ROWS + 2 * (ACTIVITY_WINDOW_DAYS + 1);
 
   it("derives the largest answer from the column maxima", () => {
     expect(Number.isSafeInteger(ACTIVITY_WINDOW_DAYS * ACTIVITY_VALUE_MAX)).toBe(true);
     expect(MAX_WEEK.statuses).toHaveLength(13);
     expect(MAX_ANSWER_BYTES).toBe(1189);
-    // The figures the tests' names and docs/threat-model.md state.
     expect([WINDOW_ROWS, ACTIVITY_RETENTION_DAYS, ACTIVITY_PRUNE_ROWS]).toEqual([716, 184, 500]);
   });
 
@@ -856,7 +814,6 @@ describe("instance activity: bounds", () => {
       expect(scansOf(plan, ["activity_counts", "activity_logins"])).toEqual([]);
       expect(rows).toBeLessThanOrEqual(WINDOW_ROWS);
     }
-    // The login cap is reached in every window (the guard), and so is every sum's maximum.
     expect(plans.slice(1).every((plan) => plan.rows === WINDOW_ROWS)).toBe(true);
     const weeks = JSON.parse(result!) as ActivityWeek[];
     expect(weeks.map((week) => [week.statuses, week.logins, week.registrations])).toEqual(
@@ -866,12 +823,10 @@ describe("instance activity: bounds", () => {
       }),
     );
     expect(new TextEncoder().encode(result!).length).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
-    // The request's whole path: the lookup, then the read that keeps the answer.
     const lookup = await rowsRead(h, instanceActivity, { now: NOW, credential: null });
     const keep = await rowsRead(h, keepInstanceActivity, { now: NOW });
     expect(lookup).toBeLessThanOrEqual(4);
     expect(keep).toBeLessThanOrEqual(4 + ACTIVITY_WEEKS * WINDOW_ROWS);
-    // A day's answer is read again, not made: the lookup alone.
     expect(
       await runInDurableObject(h.store, (_i, state) =>
         instanceActivity.run(state.storage.sql, { now: NOW, credential: null }),
@@ -885,8 +840,6 @@ describe("instance activity: bounds", () => {
       capture: () => plannedRun(h, /activity_/, pruneActivity, { now: NOW }),
       grow: () => worstCase(h),
     });
-    // Rows outside the kept days: 251 expired and 9 later days of each counter, and 2,100 expired and 6,300 later
-    // login rows; each table's first round deletes its cap.
     const outside = {
       counts: 2 * (EXPIRED_COUNT_DAYS + LATER_DAYS),
       logins: (EXPIRED_LOGIN_DAYS + LATER_DAYS) * ACCOUNTS,
@@ -901,10 +854,8 @@ describe("instance activity: bounds", () => {
         expect.stringMatching(/^SEARCH activity_(counts|logins) USING PRIMARY KEY \((kind=\? AND )?day[<>]\?\)$/),
       ]);
     }
-    // Each row deleted is found by its key's range and deleted by its key: at most 6 rows read for it.
     const rows = after.plans.reduce((total, plan) => total + plan.rows, 0);
     expect(rows).toBeLessThanOrEqual(2 * 6 * ACTIVITY_PRUNE_ROWS);
-    // The next runs finish the backlog, a full round each until the last, then find nothing.
     const rounds = [];
     storeClock(NOW);
     for (;;) {
@@ -934,7 +885,6 @@ describe("instance activity: stored bounds", () => {
     const h = await apiHarness();
     await runInDurableObject(h.store, (_instance, state) => {
       const sql = state.storage.sql;
-      // Whether `run` passes the CHECKs; rolled back either way.
       const ROLLBACK = new Error("rollback");
       const accepted = (run: () => void) => {
         try {

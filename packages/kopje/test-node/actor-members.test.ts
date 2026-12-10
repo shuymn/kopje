@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { editOnce, guardFixtures, parse, type Source, sources, walk } from "./source-scan.js";
 
-// #1709: Fedify parses an actor document holding only the members of src/federation/remote-actor.ts FEDIFY_MEMBERS
+// Fedify parses an actor document holding only the members of src/federation/remote-actor.ts FEDIFY_MEMBERS
 // (fedifyActorView), so a property Kopje reads from Fedify's Actor object is the document's only if its member is
 // there. Every Actor property remote-actor.ts and inbound.ts read names an inventory member through ACCESSORS; a read
 // of any other Fedify Actor accessor, a computed key that is not a literal, or one whose member the inventory lacks,
@@ -265,12 +265,12 @@ describe("the members Fedify is handed (#1709)", () => {
           "const { outboxId } = loaded.actor;",
           `${INBOUND} outboxId: an accessor ACCESSORS does not map`,
         ],
-        // #1710: published is read from the JSON (json-shapes.ts railsTime), never from Fedify's object.
+        // published is read from the JSON (json-shapes.ts railsTime), never from Fedify's object.
         "a read of published": [
           "function f(actor: Actor) { return actor.published; }",
           `${INBOUND} published: reads published, which FEDIFY_MEMBERS lacks`,
         ],
-        // #1734: url is read from the JSON (remote-actor.ts profileUrl), never from Fedify's object.
+        // url is read from the JSON (remote-actor.ts profileUrl), never from Fedify's object.
         "a read of url": [
           "function f(actor: Actor) { return actor.url; }",
           `${INBOUND} url: reads url, which FEDIFY_MEMBERS lacks`,
@@ -280,7 +280,7 @@ describe("the members Fedify is handed (#1709)", () => {
           "function f(actor: Actor) { return actor.successorId; }",
           `${INBOUND} successorId: reads movedTo, which FEDIFY_MEMBERS lacks`,
         ],
-        // #1747: the flags are read from the JSON as Rails casts them (remote-actor.ts remoteActorInput), never from
+        // the flags are read from the JSON as Rails casts them (remote-actor.ts remoteActorInput), never from
         // Fedify's object.
         "a read of manuallyApprovesFollowers": [
           "function f(actor: Actor) { return actor.manuallyApprovesFollowers; }",

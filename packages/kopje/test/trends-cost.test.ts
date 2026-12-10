@@ -17,36 +17,24 @@ import { BUILD, migratedStore } from "./helpers";
 import { explainPlan, watchedCursor } from "./read-helpers";
 import { AT, DAY, HOUR, TODAY } from "./trend-helpers";
 
-// The round's cost at saturation (RES-6, RES-7): the rows it reads against its ceiling, flat however many statuses lie
-// outside its windows, and the plan of each of its production queries with statistics taken before the data grew.
+// RES-6, RES-7.
 
-// With every candidate's quote judged (the quoted author's availability walked too), both of each author's keys walked
-// under 100 suspend blocks, full review tables, the link part at saturation (saturateLinks), and the reads of the
-// round's own deletes, updates and inserts counted, the round measures 1,199,008 rows; the ceiling is 1,250,000
-// (docs/threat-model.md RES-7 quotes the figure).
+// RES-7.
 const ROUND_CEILING = 1_250_000;
 const idOf = (ms: number) => BigInt(ms) << 16n;
 
 type Saturation = { older: number; hidden: number; repeated: boolean };
 
-// The round's worst inputs: an instance with a suspend block (so every author's coverage walks its 8-label domain), the
-// window full of today's public originals (none yesterday) with 2 hashtags each and enough boosts and favourites to be
-// candidates, by 4,000 distinct authors or 40 authors × 100, one of them an imported status with 10,000 rejected
-// hashtag rows; 250 stored hashtags and 250 stored statuses; the link part's (saturateLinks); `older` public statuses
-// before the window and `hidden` unlisted ones inside it.
 async function saturate(store: StoreStub, { older, hidden, repeated }: Saturation) {
   await runInDurableObject(store, (_instance, state) => {
     const s = state.storage.sql;
     const at = "2026-10-01T00:00:00.000Z";
-    // 100 active suspend blocks, none covering an author, so each author's coverage walks both of its keys.
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99)
 			INSERT INTO instance_domain_blocks (domain, severity, created_at, updated_at)
 			SELECT 'blocked' || i || '.example', 'suspend', ?1, ?1 FROM n`,
       at,
     );
-    // 10,000 accounts (the first 4,000 the authors), each on its own eight-label domain with its actor id on another
-    // eight-label host.
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
 			INSERT INTO accounts (id, uri, username, domain, discoverable)
@@ -70,7 +58,6 @@ async function saturate(store: StoreStub, { older, hidden, repeated }: Saturatio
 			UNION ALL SELECT id, 't' || ((CAST(substr(uri, 19) AS INTEGER) + 1) % 500), 1 FROM statuses
 				WHERE uri GLOB 'https://w.example/*'`,
     );
-    // The imported status of 10,000 rejected rows, the newest of the window.
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
 			INSERT INTO status_tags (status_id, name, public)
@@ -87,7 +74,6 @@ async function saturate(store: StoreStub, { older, hidden, repeated }: Saturatio
 			SELECT id, account_id, 1 FROM (SELECT id, account_id, row_number() OVER (PARTITION BY account_id ORDER BY id) AS k
 				FROM statuses WHERE uri GLOB 'https://w.example/*') WHERE k <= 3 ORDER BY id LIMIT 250`,
     );
-    // Every window status quotes the next one (accepted), so each candidate's quote is judged.
     s.exec(
       `INSERT INTO quotes (status_id, quoted_uri, quoted_status_id, quoted_account_id, state, updated_at)
 			SELECT q.id, n.uri, n.id, n.account_id, 'accepted', ?1
@@ -95,8 +81,6 @@ async function saturate(store: StoreStub, { older, hidden, repeated }: Saturatio
 			WHERE q.uri GLOB 'https://w.example/*'`,
       at,
     );
-    // Each review table at 10,000: the tags' over the stored names and others, the statuses' over the window and
-    // older statuses, the accounts' over every account.
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
 			INSERT INTO tag_trend_reviews (name, trendable, reviewed_at)
@@ -136,22 +120,13 @@ async function saturate(store: StoreStub, { older, hidden, repeated }: Saturatio
   });
 }
 
-// The link part's worst inputs (RES-7): every window status a public copy of one of TREND_LINK_GROUPS links (status i
-// of link i mod 1,600), with 4,000 public boosts today (two or three per link, each original's by its own boosters), so
-// with distinct authors every link has 5 accounts today. Each link's copies, newest first: the window's (every card
-// check passed but the image, which is none), then 4 older originals' that pass every check but their author's
-// availability (cards recorded before their authors' domain was suspended: each walk reaches the instance block on the
-// nearest suffix of a nine-label domain), then one older qualifying original's by an available author on an
-// eight-label domain: 7 or 8 public copies, the qualifying one within the 8 read. Every URL's host has 127 labels (253
-// bytes), so each review walk seeks 126 suffixes, against 10,000 publisher and 10,000 link reviews that match none;
-// all 250 trend rows are stored and listed.
+// RES-7.
 const LINK_HOST = Array.from({ length: 127 }, () => "a").join(".");
 const linkOf = (k: string) => `'https://${LINK_HOST}/' || ${k}`;
 
 function saturateLinks(s: SqlStorage, today: bigint) {
   const at = "2026-10-01T00:00:00.000Z";
   const old = idOf(TODAY - 40 * DAY);
-  // Window copies: status i (the i-th of the window) shows link i % 1600, an article without an image.
   s.exec(
     `INSERT INTO status_cards (status_id, url, enqueued_at, generation, title, description, provider_name, language,
 			fetched_at, link_type, final_url, public)
@@ -159,7 +134,6 @@ function saturateLinks(s: SqlStorage, today: bigint) {
 			${linkOf("(CAST(substr(uri, 19) AS INTEGER) % 1600)")}, 1
 		FROM statuses WHERE uri GLOB 'https://w.example/*'`,
   );
-  // 4,000 boosts: b < 1,600 of window status b % 800, the others of window status 800 + (b - 1,600) % 800.
   s.exec(
     `WITH RECURSIVE n(b) AS (SELECT 0 UNION ALL SELECT b + 1 FROM n WHERE b < 3999)
 		INSERT INTO statuses (id, uri, account_id, reblog_of_id, visibility, content, published_at)
@@ -169,16 +143,12 @@ function saturateLinks(s: SqlStorage, today: bigint) {
     String(today),
     new Date(TODAY + 2 * HOUR).toISOString(),
   );
-  // Four authors on nine-label domains (and actor hosts) under the active suspend block of blocked0.example (100
-  // blocks are active): a longer walk than an eight-label one, whose first suffix is past the sought ones.
   s.exec(
     `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 3)
 		INSERT INTO accounts (id, uri, username, domain, discoverable)
 		SELECT CAST(500000000000000000 + 10000 + i AS TEXT), 'https://h.i.j.k.l.m.n' || i || '.blocked0.example/users/c' || i,
 			'c' || i, 'a.b.c.d.e.f.g' || i || '.blocked0.example', 1 FROM n`,
   );
-  // Older copies of each link k, newest first: 4 by those authors (ids 8k + 7 down to 8k + 4), then a qualifying
-  // original by an available author (8k + 3).
   s.exec(
     `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1600 * 5 - 1)
 		INSERT INTO statuses (id, uri, account_id, visibility, content, language, published_at)
@@ -223,7 +193,6 @@ function saturateLinks(s: SqlStorage, today: bigint) {
 
 class Rollback extends Error {}
 
-// The rows the round reads, in a transaction rolled back after it, so the Store is left as it was.
 async function roundRowsRead(store: StoreStub): Promise<{ read: number; plans: Record<string, string> }> {
   return runInDurableObject(store, (_instance, state) => {
     let read = 0;
@@ -259,7 +228,6 @@ async function timedRound(store: StoreStub): Promise<number> {
 }
 
 describe("rows-read accounting", () => {
-  // A write's reads (its subqueries and triggers) are counted once, as a read's are: Db.run reads only rowsWritten.
   it("counts the rows a mutation reads", async () => {
     const store = await migratedStore();
     await sql(
@@ -293,9 +261,6 @@ describe("rows-read accounting", () => {
 });
 
 describe("the round with longer keys (C9)", () => {
-  // A reduced fixture of the saturated round (no statuses outside its windows): with every author's domain and actor
-  // host 32 labels longer (40 for the eight-label ones), under the same active suspend blocks, the round reads the same
-  // rows; the full-size maxima stay at eight labels.
   it("reads the same rows when its authors' keys have 40 labels", async () => {
     const store = await migratedStore();
     await saturate(store, { older: 0, hidden: 0, repeated: false });
@@ -334,7 +299,6 @@ describe("the round at saturation (RES-6, RES-7)", () => {
       expect(tags).toMatch(/CORRELATED LIST SUBQUERY/);
       expect(tags).toMatch(/SEARCH x USING PRIMARY KEY \(status_id=\?\)/);
       expect(tags).not.toMatch(/SCAN s\b|SCAN t\b|SCAN x\b/);
-      // The review lookups are key seeks of full review tables.
       expect(tags).toMatch(/SEARCH v USING PRIMARY KEY \(name=\?\)/);
       const stored = plan(/FROM trend_tags t$/m);
       expect(stored).toMatch(/SEARCH r USING PRIMARY KEY \(name=\?\)/);
@@ -344,7 +308,6 @@ describe("the round at saturation (RES-6, RES-7)", () => {
       expect(candidates).toMatch(/SEARCH s_tq USING (?:COVERING )?INDEX sqlite_autoindex_quotes_1 \(status_id=\?\)/);
       expect(candidates).toMatch(/SEARCH statuses USING (?:COVERING )?INDEX statuses_public \(id>\?\)/);
       expect(candidates).not.toMatch(/SCAN statuses\b|SCAN s\b/);
-      // The link part: the window, the public copies and boosts by their partial indexes, key seeks otherwise.
       const links = plan(/ob AS MATERIALIZED/);
       expect(links).toMatch(/SEARCH s USING INDEX statuses_public \(id>\?\)/);
       expect(links).toMatch(/SEARCH c USING PRIMARY KEY \(status_id=\?\)/);
@@ -366,7 +329,6 @@ describe("the round at saturation (RES-6, RES-7)", () => {
         /SEARCH c2 USING INDEX status_cards_public_link \(final_url=\?\)/,
       );
       if (!repeated) {
-        // TREND_LINK_GROUPS groups of 5 accounts before the 400 cut: the production statement without its limit.
         const query = plans.find(([q]) => /ob AS MATERIALIZED/.test(q))![0];
         const groups = await runInDurableObject(big, (_instance, state) => {
           const since = String(BigInt(TODAY - DAY) << 16n);
@@ -383,8 +345,6 @@ describe("the round at saturation (RES-6, RES-7)", () => {
         });
         expect(groups).toHaveLength(TREND_LINK_GROUPS);
         expect(groups.every((g) => g.today === LINK_THRESHOLD)).toBe(true);
-        // Each link's copy is its oldest, the qualifying original: the newer ones failed at the image and at the
-        // author's availability, as the fixture means.
         const copy = await runInDurableObject(big, (_instance, state) =>
           state.storage.sql
             .exec(`SELECT ${trendCopySql("?1", "?2")} AS id`, `https://${LINK_HOST}/0`, TREND_LANGUAGES_JSON)

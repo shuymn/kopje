@@ -34,7 +34,6 @@ import { answerInOrder, bytes, columnsPng, recordRgba, TestCodec } from "./media
 import { animatedWebp } from "./remote-media-fixtures";
 import { encodeWebp, twoFrameWebp } from "./webp-fixtures";
 
-// The chunks of a PNG (type, data) and of a WebP, walked plainly to check the fixtures.
 function pngChunks(file: Uint8Array): { type: string; data: Uint8Array }[] {
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
   const chunks = [];
@@ -59,7 +58,6 @@ function webpChunks(file: Uint8Array): string[] {
   return chunks;
 }
 
-// The image descriptors of a GIF (GIF89a: header, logical screen descriptor, global colour table, then blocks).
 function gifFrames(file: Uint8Array): number {
   let i = 13 + ((file[10] ?? 0) & 0x80 ? 3 * 2 ** (((file[10] ?? 0) & 7) + 1) : 0);
   const subBlocks = () => {
@@ -87,7 +85,6 @@ function gifFrames(file: Uint8Array): number {
 
 type Recorded = { input: number; transforms: unknown[]; output: unknown[] };
 
-// An ImagesBinding that records what the adapter asks for and answers with `answer`, or fails with `fail`.
 function recordingBinding(answer: Uint8Array, fail?: { code: number; message: string }) {
   const recorded: Recorded = { input: 0, transforms: [], output: [] };
   const transformer = {
@@ -161,7 +158,6 @@ describe("animated fixtures", () => {
 describe("processImage of an animated upload", () => {
   it("encodes the preview as a still and reports which output is animated", async () => {
     const codec = new TestCodec();
-    // The full image stands in for Images keeping the frames; the preview comes from the local binding.
     codec.encodeResponder = (_options, index) => (index === 0 ? bytes(ANIMATED_WEBP) : null);
     const result = await processImage(codec, bytes(ANIMATED_WEBP));
     expect(codec.encodeCalls).toEqual([
@@ -191,10 +187,7 @@ describe("processImage of an animated upload", () => {
   });
 });
 
-// The preview's blurhash (platform/images.ts processImage, previewBlurhash): Images' RGBA output of the preview's own
-// input and transformation, read within 4 × w × h of its checked size; any failure keeps the image without one.
 describe("processImage, the preview blurhash", () => {
-  // The blurhash asked for, with its outer deadline a minute away by the real clock.
   const hashed = (): ProcessOptions => ({ blurhash: { end: Date.now() + 60_000, now: Date.now } });
 
   it("asks for the RGBA of the preview: its input and transformation, within 4 × w × h of its checked size", async () => {
@@ -207,7 +200,6 @@ describe("processImage, the preview blurhash", () => {
     const { small } = result.image;
     const [full, preview, rgba] = codec.outputs;
     expect(codec.outputs).toHaveLength(3);
-    // The full image's bytes, not the original's; the preview's transformation, not the full image's.
     expect(rgba?.input).toEqual(preview?.input);
     expect(rgba?.input).not.toEqual(bytes(WIDE_PNG));
     expect(rgba?.transforms).toEqual(preview?.transforms);
@@ -226,13 +218,11 @@ describe("processImage, the preview blurhash", () => {
   it("reads the RGBA within the preview's checked size, not the size it asked for", async () => {
     const codec = new TestCodec();
     const info = codec.info.bind(codec);
-    // The preview's info() (the third) answers half the asked size.
     codec.info = async (input: Uint8Array) =>
       codec.infoCalls === 2 ? (codec.infoCalls++, { format: "image/png", width: 320, height: 80 }) : info(input);
     const result = await processImage(codec, bytes(WIDE_PNG), hashed());
     expect(result.ok && result.image.small).toMatchObject({ width: 320, height: 80 });
     expect(codec.encodeCalls[2]).toMatchObject({ width: 640, height: 160, format: "rgba", limit: 4 * 320 * 80 });
-    // The output, of the asked size, is past that bound.
     expect(result.ok && result.image.blurhash).toBeNull();
   });
 
@@ -276,8 +266,6 @@ describe("processImage, the preview blurhash", () => {
     expect(result.ok && result.image.small.bytes.length).toBeGreaterThan(0);
   });
 
-  // processImage reads `now` only for the RGBA output, so a clock it is given fixes the time left after the preview
-  // whatever the preview took.
   const T = Date.parse("2026-10-12T00:00:00.000Z");
 
   it.each(["output", "read"] as const)(
@@ -285,8 +273,6 @@ describe("processImage, the preview blurhash", () => {
     async (stall) => {
       const codec = new TestCodec();
       codec.stallRgba = stall;
-      // RGBA_MIN_CALL_MS and 300 ms left at a stopped clock: the end comes before RGBA_CALL_MS, and the RGBA output
-      // is given up at it (measured in real time from the RGBA call, whatever the preview took).
       const encode = codec.encode.bind(codec);
       let rgbaAt = 0;
       codec.encode = (input: Uint8Array, options: EncodeOptions) => {
@@ -312,8 +298,6 @@ describe("processImage, the preview blurhash", () => {
       expect(RGBA_CALL_MS).toBeLessThan(10 * 60_000);
       const codec = new TestCodec();
       codec.stallRgba = stall;
-      // The clock's first readings are each RGBA_CALL_MS - 300 ms later: the skip check, the cap's start, then the
-      // guard, which has 300 ms of the cap left, where it stays; the end is ten minutes away.
       let reads = 0;
       const now = () => T + Math.min(reads++, 2) * (RGBA_CALL_MS - 300);
       const started = Date.now();
@@ -345,7 +329,6 @@ describe("processImage, the preview blurhash", () => {
 
 describe("stillEncodes's body read (r2 M6)", () => {
   it("ends at its guard's deadline when Images answers and then holds its body", async () => {
-    // Headers at once, then a body that never ends.
     const held = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(10));
@@ -357,14 +340,11 @@ describe("stillEncodes's body read (r2 M6)", () => {
       within(work, end, Date.now),
     );
     const late = new Promise<"still waiting">((resolve) => setTimeout(() => resolve("still waiting"), 500));
-    // The guard's give-up passes on (the probe's no-verdict `timeout`), at the deadline rather than never.
     const settled = await Promise.race([answer.catch((error: unknown) => error), late]);
     expect(settled).toBeInstanceOf(DeadlinePassed);
   });
 });
 
-// Each read of an output starts inside the guard, so one the guard refuses is never started (PR6-2 code review r1 M6):
-// the whole output (an upload's thumbnail) and one read within a limit (the RGBA output).
 describe("imagesCodec's guarded output reads (r1 M6)", () => {
   it.each([
     ["whole", { format: "image/png" }],
@@ -398,9 +378,8 @@ describe("imagesCodec's guarded output reads (r1 M6)", () => {
   });
 });
 
-// A profile image's full image takes its role's shape (platform/images.ts fullEdge, shapeProblem): an avatar a 400×400
-// cover, a header within Mastodon's 750,000-pixel box as a square; an animation Images leaves unshaped is made again
-// as a still of that shape, within the three outputs an upload is charged.
+// A profile image's full image takes its role's shape (platform/images.ts fullEdge): an avatar a 400×400 cover, a
+// header within Mastodon's 750,000-pixel box.
 describe("processImage of a profile image", () => {
   const hashed = (): ProcessOptions => ({ blurhash: { end: Date.now() + 60_000, now: Date.now } });
   const sizeOf = (image: { width: number; height: number }) => [image.width, image.height];
@@ -417,7 +396,6 @@ describe("processImage of a profile image", () => {
     const [full, preview, rgba] = codec.outputs;
     expect(full?.transforms).toEqual([{ width: 400, height: 400, fit: "cover" }]);
     expect(preview?.transforms).toEqual([{ width: 400, height: 400, fit: "scale-down" }]);
-    // The preview and its RGBA are made from the served full image.
     expect(preview?.input).toEqual(result.image.full.bytes);
     expect(rgba?.input).toEqual(result.image.full.bytes);
     expect([sizeOf(result.image.full), sizeOf(result.image.small)]).toEqual([
@@ -442,14 +420,12 @@ describe("processImage of a profile image", () => {
   });
 
   it.each([
-    // [input, the box asked for, the full image served]
     [[4000, 1000], 1732, [1732, 433]],
     [[1000, 750], null, [1000, 750]],
     [[1000, 751], 999, [999, 750]],
     [[8000, 200], 3840, [3840, 96]],
     [[896, 864], 882, [882, 851]],
     [[8000, 50], 3840, [3840, 24]],
-    // A square box, so a portrait is bounded on its long edge as a landscape is.
     [[1000, 4000], 1732, [433, 1732]],
   ] as const)("sizes a header's box from its long and short edges: %j in %j", async ([width, height], box, served) => {
     expect(HEADER_PIXELS).toBe(750_000);
@@ -472,7 +448,6 @@ describe("processImage of a profile image", () => {
     answerInOrder(codec, [await columnsPng(w, h)]);
     const result = await processImage(codec, await columnsPng(width, height), { ...hashed(), role });
     expect(result).toEqual({ ok: false, reason: "failed", detail: `output is not of the ${role}'s shape` });
-    // One full output started, and no other: a still input has no fallback.
     expect(codec.encodeCalls).toHaveLength(1);
   });
 
@@ -482,7 +457,6 @@ describe("processImage of a profile image", () => {
     ["an APNG", bytes(APNG)],
   ])("never falls back for %s", async (_name, input) => {
     const codec = new TestCodec();
-    // A still of the served type that is not 400×400.
     codec.encodeResponder = (options, index) =>
       index === 0 ? bytes(options.format === "image/png" ? PNG_PLAIN : WEBP_PLAIN) : null;
     const result = await processImage(codec, input, { ...hashed(), role: "avatar" });
@@ -492,13 +466,11 @@ describe("processImage of a profile image", () => {
 
   it("falls back to a still avatar for an animation Images left unshaped", async () => {
     const codec = new TestCodec();
-    // Images answers the animation at its own size: not a 400×400 avatar.
     answerInOrder(codec, [bytes(ANIMATED_WEBP)]);
     const result = await processImage(codec, bytes(ANIMATED_WEBP), { ...hashed(), role: "avatar" });
     if (!result.ok) {
       throw new Error(result.reason);
     }
-    // The animated full, the still full, and the RGBA of the still full: three outputs, no preview of its own.
     expect(codec.encodeCalls).toEqual([
       { width: 400, height: 400, fit: "cover", format: "image/webp" },
       { width: 400, height: 400, fit: "cover", format: "image/webp", still: true },
@@ -508,7 +480,6 @@ describe("processImage of a profile image", () => {
     expect([sizeOf(full), full.animated, isAnimated(full.bytes, "image/webp")]).toEqual([[400, 400], false, false]);
     expect(small).toBe(full);
     expect(blurhash).toMatch(/^U.{35}$/);
-    // The responder answered the first; the RGBA is the last output that reached the binding.
     expect(codec.outputs.at(-1)?.input).toEqual(full.bytes);
   });
 
@@ -519,7 +490,6 @@ describe("processImage of a profile image", () => {
     if (!result.ok) {
       throw new Error(result.reason);
     }
-    // The preview of the still full image, asked for in a 640 square as any header's.
     expect(codec.encodeCalls).toEqual([
       { width: 1225, height: 1225, format: "image/webp" },
       { width: 1225, height: 1225, format: "image/webp", still: true },
@@ -561,7 +531,6 @@ describe("processImage of a profile image", () => {
 
   it("boxes a header by its edges as info() reads them, and takes the rotated output Images serves", async () => {
     const codec = new TestCodec();
-    // info() reads a landscape 4000×1000 (the stored size); Images applies the orientation and serves a portrait.
     codec.infoResult = { format: "image/png", width: 4000, height: 1000 };
     const result = await processImage(codec, await columnsPng(1000, 4000), { role: "header" });
     expect(codec.outputs[0]?.transforms).toEqual([{ width: 1732, height: 1732, fit: "scale-down" }]);
@@ -593,7 +562,6 @@ describe("processImage of a profile image", () => {
     codec.encodeResponder = (options) => (options.format === "rgba" ? null : options.still === true ? wrong : full);
     const result = await processImage(codec, bytes(ANIMATED_WEBP), { ...hashed(), role: "avatar" });
     expect(result).toEqual({ ok: false, reason: "failed", detail: "preview is not of the avatar's shape" });
-    // No RGBA is asked for a refused preview.
     expect(codec.encodeCalls.map((call) => call.format)).toEqual(["image/webp", "image/webp"]);
   });
 

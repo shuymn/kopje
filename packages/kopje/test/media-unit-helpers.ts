@@ -9,16 +9,13 @@ import { TestCodec } from "./media-helpers";
 import { putInput, stillPng } from "./media-job-helpers";
 import { type AvWorld, clock, held, queued } from "./media-processing-helpers";
 
-// An upload's object (UploadUnit, media-processor.ts) on a platform of the test's own over the production Store and
-// the media bucket: it fires the armed alarm when it is due, runs one alarm() at a time, and, when an invocation is
-// killed (a step that never answers, its instance abandoned), keeps the fired alarm due unless D1 replaced it.
+// A platform of the test's own: it fires the armed alarm when due, runs one alarm() at a time, and keeps the fired
+// alarm due after a killed invocation unless D1 replaced it.
 
-// A Durable Object's storage: a record map and one alarm; a transaction commits its writes together at its end, or
-// none of them.
+// A transaction commits its writes together at its end, or none of them.
 export class Storage {
   map = new Map<string, unknown>();
   alarm: number | null = null;
-  // Work run once as the next get starts (a request the object takes while the handler is under way).
   onGet: (() => Promise<void>) | null = null;
   constructor(private readonly kill: (name: string) => Promise<never> | null) {}
   async get<T>(key: string): Promise<T | undefined> {
@@ -59,19 +56,14 @@ export class Storage {
   }
 }
 
-// A container as ctx.container presents it, answering as container/server/main.go does.
 function container(
   platform: {
     kill: (name: string) => Promise<never> | null;
     destroyFails: () => boolean;
-    // A destroy that never answers, the container left running; `destroying` is called as each one starts.
     destroyHeld: () => boolean;
     destroying: () => void;
-    // The /normalize answer never comes ("reply"), or stops after half its body ("body"), until the request is
-    // aborted; `hung` is called when it starts hanging.
     hang: () => "reply" | "body" | "still" | null;
     hung: () => void;
-    // Called when the hanging request's signal aborts.
     aborted: () => void;
   },
   output: {
@@ -166,10 +158,8 @@ function container(
 
 export type Platform = Awaited<ReturnType<typeof platformFor>>;
 
-// The platform of one upload's object, over the world's Store and the media bucket. `killAt` names the call at which
-// the next invocation dies: "before:<method>" (the call is never sent), "after:<method>" (it commits, its reply never
-// arrives), or "destroy", "commit:run" (inside D0's transaction), "committed:run" (just after it), "delete" (the
-// input's), "complete:<kind>" (before R2's complete) or "completed:<kind>" (after it).
+// `killAt`: "before:<method>" (never sent), "after:<method>" (committed, reply lost), "destroy", "commit:run" (inside
+// D0's transaction), "committed:run", "delete", "complete:<kind>" or "completed:<kind>".
 export async function platformFor(w: AvWorld) {
   const { bytes, durationMs } = await timedFixture("r1-silent.mp4");
   const state = { killAt: null as string | null, killed: null as PromiseWithResolvers<void> | null };
@@ -177,30 +167,22 @@ export async function platformFor(w: AvWorld) {
   let destroyHeld = false;
   let destroys = 0;
   let storeCalls: string[] = [];
-  // Work run once before a Store call is sent (an operator gate set at that moment).
   const before = new Map<string, () => Promise<void>>();
-  // Work run once after a Store call committed, before its reply arrives (a reply held across it).
   const after = new Map<string, () => Promise<void>>();
-  // Work run once before a final write starts ("original", "full", "small"), and the writes started.
   const beforeWrite = new Map<string, () => Promise<void>>();
   const writes: string[] = [];
-  // The multipart uploads aborted, by kind.
   const aborts: string[] = [];
   let maintenance = false;
-  // Bucket calls held until released ("get" of the input, "delete", "create:<kind>", "abort:<kind>"), and those
-  // reached.
-  // The calls held until `release`.
   const holds = new Map<string, PromiseWithResolvers<void>>();
   const held: string[] = [];
-  // The keys the bucket was asked to delete, and how many of the next deletes fail.
   const deletes: string[] = [];
   let failingDeletes = 0;
   let hang: "reply" | "body" | "still" | null = null;
   let hung = false;
-  // The faked time the hang began (vi.waitFor moves the faked Date on while a test waits for it).
+  // vi.waitFor moves the faked Date on while a test waits.
   let hungAt = 0;
   let requestAborted = false;
-  // The unit's waits (deps.wait), each due at its time on the faked clock; they resolve only when a test expires them.
+  // They resolve only when a test expires them.
   const waits: { due: number; resolve: () => void }[] = [];
   const writing = async (name: string) => {
     const hook = beforeWrite.get(name);
@@ -208,7 +190,6 @@ export async function platformFor(w: AvWorld) {
     await hook?.();
     writes.push(name);
   };
-  // The next invocation's death at `name`: a call that never answers.
   const kill = (name: string): Promise<never> | null => {
     if (state.killAt !== name) {
       return null;
@@ -360,9 +341,8 @@ export async function platformFor(w: AvWorld) {
     hung: () => hung,
     hungAt: () => hungAt,
     requestAborted: () => requestAborted,
-    // The latest wait's time, or null (a wait raced and won by its work stays pending, as a timer would).
+    // A wait raced and won by its work stays pending, as a timer would.
     lastWait: () => waits.at(-1)?.due ?? null,
-    // The clock set to `at`, and every wait due by then resolved.
     expire(at: number): void {
       clock(at);
       for (const wait of waits.filter((pending) => pending.due <= at)) {
@@ -370,8 +350,6 @@ export async function platformFor(w: AvWorld) {
         wait.resolve();
       }
     },
-    // Fires the armed alarm once, on a new instance, at its time: the alarm is consumed while it runs; an invocation
-    // that dies leaves it due again unless it set another.
     async fire(): Promise<"returned" | "killed"> {
       const due = storage.alarm;
       if (due === null) {
@@ -389,7 +367,6 @@ export async function platformFor(w: AvWorld) {
       }
       return ended;
     },
-    // The platform runs every alarm that comes due, at most `limit`.
     async settle(limit = 20): Promise<number> {
       let fired = 0;
       while (storage.alarm !== null && fired < limit) {

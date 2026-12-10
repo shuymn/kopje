@@ -5,12 +5,8 @@ import { retractionWrittenBound } from "../src/federation/ld-signed-body";
 import formsFixture from "./fixtures/ld-signed/forms.json";
 import { compactedAndPatched, jsonValues } from "./ld-compaction";
 
-// #1717, form 4: the bound mastodonCompacts holds an LD-signed retraction's compaction to (retractionWritten) is at
-// least the values jsonld.js's compaction under Mastodon's full_context writes, patched as patch_for_forwarding!
-// patches it, of any such body: an Undo of a block typed as absolute IRIs under the contexts the shape takes, holding
-// names of each kind of definition (typed @id, untyped, a datatype, a language map, a list, one full_context alone
-// defines, one it shadows, none) given values of each kind. inbox-signed-forms.test.ts holds it to Ruby's compaction
-// of each captured body.
+// The bound mastodonCompacts holds a retraction's compaction to is at least what jsonld.js writes under Mastodon's
+// full_context, patched as patch_for_forwarding! patches it; inbox-signed-forms.test.ts holds it to Ruby's compaction.
 
 type Json = Record<string, unknown>;
 type Entry = { name: string; received: Json; mastodon?: Json };
@@ -105,10 +101,6 @@ const body = fc
   .map(([context, members]) => undo(context, members));
 
 describe("the values of an LD-signed retraction's compaction (#1717, form 4)", () => {
-  // Each a member the compaction writes with more values than given: a scalar under a list, which it writes as a list;
-  // a scalar under a language map, which joins `content`; a name full_context shadows, which joins the name it writes;
-  // a name the body defines otherwise, whose value it writes as a value object; a one-element array, which the patch
-  // puts back.
   it.each([
     { member: "a scalar under a list", context: [AS, SECURITY], members: { orderedItems: ALICE } },
     { member: "a scalar under a language map", context: [AS, SECURITY], members: { content: "y", contentMap: "x" } },

@@ -29,14 +29,7 @@ import {
 } from "./read-helpers";
 import { community, remoteAccount } from "./status-helpers";
 
-// The account presenter's statements and their siblings that read accounts `a`, with their local rows `l`, by key
-// (accounts.ts ACCOUNT_FROM, LOCAL_ROW_JOIN), and the follow lists' window joins (followEdgeSql), with statistics taken
-// on a Store of two accounts and one follow (RES-7). What grows is accounts, local_accounts and follows only (300
-// remote accounts, 300 local ones with their local rows, 300 follows among them): the witness covers the access paths
-// to those tables (no scan of `a`, `l` or `f`, a key seek of `a` and `l`, a rowid seek of `f`), not the status, field
-// and cache tables the captured statements also read. Two pins change no plan here and no revert of them fails: the
-// `a INDEXED BY` of windowAccountIds and of the follow lists' window join, where the planner already seeks `a` as the
-// inner side of the CROSS JOIN; they keep the shape of their siblings.
+// RES-7: the account presenter's reads by key, with statistics taken on a Store of two accounts and one follow.
 
 const present = { origin: "https://kopje.test", viewerId: null };
 
@@ -54,7 +47,6 @@ describe("account presentation with stale statistics (RES-7)", () => {
     const tokenHash = await sha256Hex(alice.token);
     let bob = "";
     const settle = async () => {
-      // After ANALYZE: a pending request and an endorsement, so their lists have a row to show.
       bob = await remoteAccount(h.store, "bob");
       await sql(
         h.store,
@@ -78,7 +70,6 @@ describe("account presentation with stale statistics (RES-7)", () => {
           getAccounts.run(s, { ids: [alice.id, carol], present, credential: null }, transaction),
         );
         read("accountsOf", (s) => [...accountsOf(new Db(s), [alice.id, carol], present)]);
-        // To a viewer: feature_approval.current_user's read of the chunk (featureApprovalReads).
         read("featureApproval", (s) => [
           ...accountsOf(new Db(s), [alice.id, carol], { ...present, viewerId: alice.id }),
         ]);
@@ -124,7 +115,6 @@ describe("account presentation with stale statistics (RES-7)", () => {
       },
     });
     const shown = (name: string) => JSON.stringify(after[name]!.result);
-    // Each read reached its account rows: the lists show their one member.
     for (const [name, id] of [
       ["getAccount", carol],
       ["credentialAccount", alice.id],
@@ -148,7 +138,6 @@ describe("account presentation with stale statistics (RES-7)", () => {
         name,
         details.some((d) => /^SEARCH a USING (COVERING )?INDEX sqlite_autoindex_accounts_1 \(id=\?\)$/.test(d)),
       ]).toEqual([name, true]);
-      // Every read presents accounts with their local rows, so each seeks one by its key.
       expect([
         name,
         details.some((d) =>
@@ -160,7 +149,6 @@ describe("account presentation with stale statistics (RES-7)", () => {
         before[name]!.plans.map((statement) => statement.rows),
       ]);
     }
-    // The follow lists' window joins seek each follow by its rowid.
     for (const name of ["followers", "following", "followRequests"]) {
       expect([name, after[name]!.plans.flatMap((statement) => statement.plan)]).toEqual([
         name,
@@ -171,8 +159,6 @@ describe("account presentation with stale statistics (RES-7)", () => {
 });
 
 describe("the credential account's follow request count with stale statistics (RES-7)", () => {
-  // The requesters' keys have MAX_BLOCK_LABELS labels, the longest a walk reads, or 40, which it reads from their last
-  // MAX_BLOCK_LABELS (audience.ts ruledSql): the same rows.
   it("reads a window of the viewer's newest requests, flat past its cap, each requester's coverage walked to its end", async () => {
     const eight = await credentialReads(MAX_BLOCK_LABELS);
     const forty = await credentialReads(40);
@@ -180,7 +166,6 @@ describe("the credential account's follow request count with stale statistics (R
   }, 240_000);
 });
 
-// The credential account's read at its caps, with requesters' keys of `depth` labels: its rows.
 async function credentialReads(depth: number): Promise<number> {
   const h = await community(["alice", "bob"]);
   const { alice, bob } = h.users;
@@ -192,8 +177,6 @@ async function credentialReads(depth: number): Promise<number> {
     bob.id,
   );
   let next = 0;
-  // `n` new remote requesters of `target`, newest last, every one available: its domain of `depth` labels and its
-  // actor id on another host of as many, so that both keys are walked.
   const labels = numberedLabels(depth);
   expect(`${labels}.r1.example`.split(".")).toHaveLength(depth);
   const requests = async (n: number, target: string) => {
@@ -230,8 +213,6 @@ async function credentialReads(depth: number): Promise<number> {
     });
   const { before, after } = await staleStatistics(h, {
     settle: async () => {
-      // After ANALYZE: 130 requests, more than the window, and suspend blocks that match none of their keys, so the
-      // guard is on and every walk runs to its end.
       await requests(130, alice.id);
       await runInDurableObject(h.store, (_instance, state) => {
         for (let k = 0; k < 20; k++) {
@@ -240,7 +221,6 @@ async function credentialReads(depth: number): Promise<number> {
       });
     },
     capture,
-    // The viewer's own key grows to 1,000 requests, another account's beside it.
     grow: async () => {
       await requests(870, alice.id);
       await requests(500, bob.id);
@@ -252,26 +232,18 @@ async function credentialReads(depth: number): Promise<number> {
     alice.id,
   );
   expect(pending[0]!.n).toBe(1000);
-  // Every requester is available, so the window's 120 count and the answer is the cap.
   expect(readWindow(FOLLOW_REQUESTS_COUNT)).toBe(120);
   expect([before.count, after.count]).toEqual([FOLLOW_REQUESTS_COUNT, FOLLOW_REQUESTS_COUNT]);
   expect(before.plans).toHaveLength(1);
   expect(after.plans).toHaveLength(1);
   const { plan, rows } = after.plans[0]!;
-  // The read is flat past the window: 130 and 1,000 requests read the same rows.
   expect(rows).toBe(before.plans[0]!.rows);
-  // The ceiling, at its caps: the viewer's local row, then per candidate of the window its follow row, its account
-  // row and local row, and for each of its two keys the walk's and the match's seek of each suffix of 2 to
-  // MAX_BLOCK_LABELS labels; and the statement's one seek of the suspend blocks' index.
   const window = readWindow(FOLLOW_REQUESTS_COUNT);
   const ceiling = 1 + window * (1 + 2 + 2 * (MAX_BLOCK_LABELS - 1) * 2) + 1;
   // The figure docs/threat-model.md (RES-7) states.
   expect(ceiling).toBe(3722);
   expect(rows).toBeLessThanOrEqual(ceiling);
-  // The walks ran: past the window's row seeks, each candidate read a seek per suffix of both keys.
   expect(rows).toBeGreaterThanOrEqual(window * 2 * (MAX_BLOCK_LABELS - 1));
-  // follows by follows_target, accounts and local rows by key, the blocks by their domain index; no scan, automatic
-  // index or Bloom filter. The suspend blocks' guard reads its partial index, which holds the suspend blocks only.
   expect(plan).toContainEqual("SEARCH f USING INDEX follows_target (target_account_id=? AND state=?)");
   expect(plan).toContainEqual("SEARCH a USING INDEX sqlite_autoindex_accounts_1 (id=?)");
   expect(plan).toContainEqual(expect.stringMatching(/^SEARCH l USING INDEX sqlite_autoindex_local_accounts_1 /));

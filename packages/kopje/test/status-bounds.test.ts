@@ -186,10 +186,8 @@ import { heap } from "./status-row-fixtures";
 import { blurhashOf } from "./stored-bounds-fixtures";
 import { postsTab } from "./web-helpers";
 
-// RES-2: one presented status has a known size. Each column a remote server controls is bounded where it is stored
-// (the stored-bound triggers of 0048_stored_bounds), and identities, hashtag names and poll choices again as they are
-// read (status-bounds.ts), so a converted row leaves SQLite within them too. The maxima measured here are
-// docs/threat-model.md's table (RES-3), whose figures this file asserts from presented-maxima.ts.
+// RES-2: one presented status has a known size; the maxima measured here are docs/threat-model.md's table (RES-3),
+// whose figures this file asserts from presented-maxima.ts.
 
 const ORIGIN = "https://kopje.test";
 // A control character: one code point that JSON escapes to six bytes, the most any code point takes.
@@ -202,15 +200,10 @@ const nextId = () => String(sequence++);
 
 const atLimit = (prefix: string, limit: number) => prefix.padEnd(limit, "u");
 
-// How a fixture fills text at its bound: `escaped` with characters JSON escapes to six bytes (the most JSON for the
-// fewest bytes read); `derived`, the same with mentioned accounts that have no stored url, so their url is derived
-// from the host and the username; `raw` with what reads the most bytes from SQLite for each bound: ASCII where the
-// bound is in bytes, and four-byte characters (W) where it is in characters. Emoji snapshots: at their presented
-// bounds (escaped and derived), padded to their stored bounds (raw). `emoji-poll` is escaped with every poll's choices
-// referencing the status's emoji in the fewest characters (statusShortNames), so each poll shows them all: the
-// escaped poll, untouched, keeps the row bounds, and the conservative JSON (conservativeJson) both. `emoji-cache` is
-// escaped with every remote snapshot at the most entries its bound holds (mostEmojis), each cached (cachedEmojis):
-// the most cached emoji every row reads.
+// How a fixture fills text at its bound: `escaped`, characters JSON escapes to six bytes; `derived`, the same with
+// mentioned accounts whose url is derived; `raw`, what reads the most bytes from SQLite (ASCII for a byte bound,
+// four-byte characters for a character bound); `emoji-poll`, escaped with every poll's choices referencing every
+// emoji (statusShortNames); `emoji-cache`, escaped with every remote snapshot at its most entries, each cached.
 
 // The most entries a snapshot within `bytes` holds: one-character-name entries of the shortest URLs, up to MAX_EMOJIS.
 function mostEmojis(bytes: number): string {
@@ -223,7 +216,6 @@ function mostEmojis(bytes: number): string {
   return JSON.stringify(entries(n));
 }
 
-// The emoji snapshots of a fill: a status's (its boost's own row too) and an account's.
 const statusEmojis = (fill: Fill) =>
   fill === "raw"
     ? STATUS_EMOJIS_FULL
@@ -269,19 +261,13 @@ const RAW_BIO = `<p>${"x".repeat(REMOTE_BIO_BYTES - 9)}</p>`;
 // JSON bytes), or of four bytes (raw: 600 bytes read, PROFILE_DESCRIPTION_BYTES).
 const profileDescription = (fill: Fill) => (fill === "raw" ? W : C).repeat(PROFILE_DESCRIPTION_LIMIT);
 
-// The longest feature_approval an account presents (accounts.ts): each half at every key Mastodon's
-// InteractionPolicy::SubPolicy#as_keys gives, which a remote account's stored policy may hold (#1589 PR 4), and the
-// longest answer.
+// The longest feature_approval an account presents: each half at every key InteractionPolicy::SubPolicy#as_keys gives.
 const FEATURE_POLICY_KEYS = ["unsupported_policy", "public", "followers", "following", "disabled"];
 const FEATURE_APPROVAL_MAX = { automatic: FEATURE_POLICY_KEYS, manual: FEATURE_POLICY_KEYS, current_user: "automatic" };
 const FEATURE_APPROVAL_JSON_MAX = utf8Length(JSON.stringify(FEATURE_APPROVAL_MAX));
 
-// The most JSON a nested moved-to account presents (accounts.ts presentMovedAccount), from its decoded limits at worst
-// escaping: characters of six JSON bytes at each text limit, URLs and uri at MOVED_URL_LIMIT (JSON-measured), counts
-// of 20 characters (any int64; presentedCountSql shows at most MAX_ACCOUNT_COUNT, 16), emojis of MOVED_EMOJIS_BYTES
-// (a string of that many JSON bytes stands for them), and every key at once, a local account's (noindex, roles) and
-// an unavailable one's (suspended) included, and the longest feature_approval; its image descriptions '' (not read)
-// and its display settings false.
+// The most JSON a nested moved-to account presents (accounts.ts presentMovedAccount), from its decoded limits at
+// worst escaping, with every key at once and the longest feature_approval.
 const MOVED_ACCOUNT_JSON_MAX = utf8Length(
   JSON.stringify({
     id: "9".repeat(18),
@@ -322,11 +308,8 @@ const MOVED_ACCOUNT_JSON_MAX = utf8Length(
 // What a moved-to account's row reads at most: SQLite bytes (profile-fixtures.ts MOVED_ROW_SQLITE_MAX) and heap.
 const MOVED_ROW_HEAP_MAX = MOVED_ACCOUNT_COLUMNS.rowHeap;
 
-// What presenting a nested account's emojis holds besides what it admits (custom-emojis.ts referencedEmojis), at
-// three times its bytes: one entry at a time, its two literals as stored (a 128-character name and a 512-byte url,
-// each character escaped to six bytes), their decoded strings, and the larger of the entry presented from them and a
-// candidate href that normalization makes before rejecting it (each url character percent-encoded to three bytes).
-// One presentation runs at a time, so an answer holds one.
+// What presenting a nested account's emojis holds besides what it admits (custom-emojis.ts referencedEmojis): one
+// entry's literals, decoded strings and presented form at worst escaping; one presentation runs at a time.
 const MOVED_EMOJI_LITERALS = 6 * EMOJI_SHORTCODE_LIMIT + 2 + (6 * EMOJI_URL_LIMIT + 2);
 const MOVED_EMOJI_DECODED = EMOJI_SHORTCODE_LIMIT + EMOJI_URL_LIMIT;
 const MOVED_EMOJI_CANDIDATE = Math.max(
@@ -335,7 +318,6 @@ const MOVED_EMOJI_CANDIDATE = Math.max(
 );
 const MOVED_EMOJI_SCRATCH = 3 * (MOVED_EMOJI_LITERALS + MOVED_EMOJI_DECODED + MOVED_EMOJI_CANDIDATE);
 
-// The nested moved-to accounts a presented value shows (each `moved` that is an account).
 function movedAccounts(value: unknown): unknown[] {
   if (Array.isArray(value)) {
     return value.flatMap(movedAccounts);
@@ -348,12 +330,7 @@ function movedAccounts(value: unknown): unknown[] {
   );
 }
 
-// The account a fill's presented account moved to (Account#moved, MOVED_ACCOUNT_COLUMNS), each column at its nested
-// cap: escaped (and derived, emoji-poll), characters JSON escapes to six bytes at each decoded limit, URLs at
-// MOVED_URL_LIMIT, counts at MAX_ACCOUNT_COUNT (the most presentedCountSql shows) and a display name that references
-// emojis whose JSON fills MOVED_EMOJIS_BYTES; raw, four-byte characters where a limit is in characters and every
-// column at its byte cap, the emoji snapshot at its stored bound; its display settings off (false, the longer JSON).
-// Its last status gives last_status_at.
+// The account a fill's presented account moved to, each column at its nested cap (MOVED_ACCOUNT_COLUMNS).
 const MOVED_REFERENCED = 3;
 // The longest url of MOVED_REFERENCED one-character entries whose presented JSON fits MOVED_EMOJIS_BYTES.
 const MOVED_EMOJI_URL = Math.floor(((MOVED_EMOJIS_BYTES - 1) / MOVED_REFERENCED - EMOJI_ENTRY_BYTES - 1) / 2);
@@ -363,9 +340,8 @@ const MOVED_EMOJIS = Array.from({ length: MOVED_REFERENCED }, (_, i) => [
 ]);
 const MOVED_REFERENCES = MOVED_EMOJIS.map(([name]) => `:${name}:`).join("");
 
-// The account's cached avatar and header (remote-media.ts), each at the packed cap: a 64-character token and four-letter
-// extensions, for the URLs it shows now. Only the raw fill (the most bytes read from SQLite) has them: a cached image
-// adds its row to what is read but shows a shorter URL, so the other fills keep the remote URLs at their bounds.
+// Only the raw fill has cached avatar and header: a cached image adds its row to what is read but shows a shorter
+// URL, so the other fills keep the remote URLs at their bounds.
 async function cachedProfile(t: Setup, id: string, host: string): Promise<void> {
   await sql(
     t.store,
@@ -416,10 +392,7 @@ async function movedTarget(t: Setup, fill: Fill): Promise<string> {
   return id;
 }
 
-// A remote account with every profile column at its bound, its image descriptions at PROFILE_DESCRIPTION_LIMIT
-// (profileDescription) and its display settings off (false, the longer JSON); `light`: only what a mention reads is at
-// its bound. Its counts, light or not, at MAX_ACCOUNT_COUNT, the most a remote account learns. One that is not light
-// moved to an account of its own at the nested caps (movedTarget).
+// A remote account with every profile column at its bound; `light`: only what a mention reads.
 async function maximalAccount(t: Setup, light = false, fill: Fill = "escaped"): Promise<string> {
   const id = nextId();
   const username = `${"u".repeat(USERNAME_LIMIT - 18)}${id}`;
@@ -575,15 +548,9 @@ async function storedStatus(t: Setup, author: string, parts: Parts): Promise<str
 const padded = (base: Record<string, unknown>) =>
   JSON.stringify({ ...base, x: "x".repeat(MEDIA_META_BYTES - JSON.stringify({ ...base, x: "" }).length) });
 
-// The longest dimensions presentMedia shows (an image's: any positive finite numbers, status-presenter.ts isSize), as
-// their size and aspect too: a width of 24 characters (17 significant digits below 1e-5), a height of 23 (with an
-// exponent) and so an aspect of 23 (code review r2 M2). A playable file's are whole pixels (isEdgeSize, or a remote
-// one's by isDocumentDimension), shorter, and its facts (a frame rate, a bitrate) add less than these take, so the
-// REST maxima's media have an image's geometry: of type 'unknown' (an import keeps it; its name is two bytes past
-// 'image', the most JSON), remote and without a file token, so their original also shows the longest duration a
-// remote attachment presents (LONGEST_DURATION, #1896); but in the raw fill videos with a file token and a thumbnail,
-// which read the most from SQLite (RawMedia). "the REST maxima's media dominate every row kind" compares each other
-// kind at equal focus.
+// The longest dimensions presentMedia shows (an image's, status-presenter.ts isSize): a width of 24 characters, a
+// height of 23 and an aspect of 23. A playable file's are shorter, so the REST maxima's media have an image's
+// geometry; the raw fill's are videos with a file token and a thumbnail (RawMedia).
 const LONGEST_SIZE = { width: 0.0000012345678901234567, height: 1.2345678901234567e100 };
 const mediaSizeOf = ({ width, height }: { width: number; height: number }) => ({
   width,
@@ -600,18 +567,13 @@ const LONGEST_FACTS = {
   frame_rate: `${Number.MAX_SAFE_INTEGER}/${Number.MAX_SAFE_INTEGER}`,
   bitrate: Number.MAX_SAFE_INTEGER,
 };
-// The meta of the most nodes a remote playable file without a file token presents: the meta's every node an 'unknown'
-// file's MAX_META shows, and its frame rate, a string MAX_META cannot show (#1896). Edges a Document declares, a
-// stored still's whole pixels, the longest duration and facts. The emoji-cache fill's media, whose nodes the table
-// states, hold it as videos.
+// The meta of the most nodes a remote playable file without a file token presents (the emoji-cache fill's videos).
 const MAX_PLAYABLE_META = padded({
   original: { width: DOCUMENT_DIMENSION_MAX, height: 99_991, duration: LONGEST_DURATION, ...LONGEST_FACTS },
   small: { width: 10_000, height: 65_535 },
 });
 
-// The most a Document carries of its meta (status-presenter.ts documentFacts, which reads nothing else of it): width
-// and height at DOCUMENT_DIMENSION_MAX and the longest duration it writes, to the millisecond within the verifier's
-// range (below AUDIO_DURATION_LIMIT's 1,200 s). The Note's maxima's media are these.
+// The most a Document carries of its meta (status-presenter.ts documentFacts); the Note's maxima's media are these.
 const MAX_NOTE_META = padded({
   original: { width: DOCUMENT_DIMENSION_MAX, height: DOCUMENT_DIMENSION_MAX, duration: 1199.999 },
 });
@@ -627,7 +589,6 @@ const escapingUrl = (prefix: string) => prefix.padEnd(MEDIA_URL_LIMIT, "\\");
 const BLURHASH_JSON_MAX = BLURHASH_BYTES + 2;
 const MEDIA_STRINGS = ["url", "preview_url", "remote_url", "preview_remote_url", "blurhash"] as const;
 
-// The attachments a presented value shows (each object with a preview_remote_url, which only a MediaAttachment has).
 function presentedMedia(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) {
     return value.flatMap(presentedMedia);
@@ -639,7 +600,6 @@ function presentedMedia(value: unknown): Record<string, unknown>[] {
   return [...own, ...Object.values(value).flatMap(presentedMedia)];
 }
 
-// What an attachment's URLs and blurhash lack of their maxima in its JSON (each of them is a string or null).
 function mediaDeficit(media: Record<string, unknown>): number {
   return MEDIA_STRINGS.reduce(
     (sum, key) => sum + (key === "blurhash" ? BLURHASH_JSON_MAX : MEDIA_URL_JSON_BYTES) - jsonBytes(media[key]),
@@ -650,11 +610,7 @@ function mediaDeficit(media: Record<string, unknown>): number {
 // A tag name of MAX_TAG_LENGTH code points of four bytes each: the longest URL encodeURIComponent makes of one.
 const maxTag = (i: number) => `${String.fromCodePoint(0x20000 + i)}${"𠀀".repeat(MAX_TAG_LENGTH - 1)}`;
 
-// A status with every part at its bound: content and source text of STATUS_CONTENT_BYTES and a warning of
-// SPOILER_BYTES as JSON strings (each the largest value its stored-bound trigger accepts), MAX_STATUS_MEDIA
-// attachments at theirs, MAX_STATUS_MENTION_ROWS mentions of accounts at theirs, MAX_STATUS_TAGS tags and a poll of
-// MAX_REMOTE_OPTIONS choices of MAX_REMOTE_OPTION_LENGTH escaping characters. The raw fill's REST attachments are as
-// `media` gives.
+// A status with every part at its bound (each the largest value its stored-bound trigger accepts).
 async function maximalParts(
   t: Setup,
   fill: Fill,
@@ -671,11 +627,6 @@ async function maximalParts(
     content,
     source: content,
     spoiler: fill === "raw" ? "x".repeat(SPOILER_BYTES - 2) : C.repeat(Math.floor((SPOILER_BYTES - 2) / 6)),
-    // Files of an image's geometry at the longest presented meta (MAX_META: 'unknown', or videos in the raw fill), in
-    // the emoji-cache fill videos at the most meta nodes (MAX_PLAYABLE_META), or for a Note MP4 videos with their facts
-    // (MAX_NOTE_META: the cutover may keep four in one status, and the Document writes its mediaType), each with the
-    // longest focus, URLs at their byte bound, of ASCII (raw) or of backslashes JSON escapes (the others); a 5x5
-    // blurhash.
     media: Array.from({ length: MAX_STATUS_MEDIA }, (_, i) => ({
       type: kind === "note" || fill === "raw" || fill === "emoji-cache" ? "video" : "unknown",
       contentType: kind === "note" ? "video/mp4" : null,
@@ -687,9 +638,7 @@ async function maximalParts(
       meta: kind === "note" ? MAX_NOTE_META : fill === "emoji-cache" ? MAX_PLAYABLE_META : MAX_META,
       focus: [LONGEST_FOCUS, LONGEST_FOCUS, 1] as [number, number, 1],
       blurhash: blurhashOf(5, 5, "~"),
-      // A Note's videos, and the raw fill's unless cached, each have a thumbnail at its bounds (#1828 PR6), which the
-      // Document writes as its icon and REST shows as the preview: a local upload's, as only an import seeds beside
-      // remote parts.
+      // A thumbnail at its bounds, which the Document writes as its icon and REST shows as the preview.
       ...(kind === "note" || (fill === "raw" && media === "thumbnails")
         ? {
             thumbnail: {
@@ -715,9 +664,8 @@ async function maximalParts(
   };
 }
 
-// The heap of the rows one read returns under the model of "Heap at 8 MiB per answer" (docs/threat-model.md), by query
-// (its SQL) and column: each query's rows (64 B each for the object), and for each column its values' heap summed and
-// its largest value's (32 B and twice its UTF-8 bytes, which is at least RowMeter's twice its UTF-16 code units).
+// The heap of a read's rows under the model of "Heap at 8 MiB per answer" (docs/threat-model.md): 64 B a row, and
+// for each value 32 B and twice its UTF-8 bytes (at least RowMeter's twice its UTF-16 code units).
 type ColumnHeap = { total: number; largest: number };
 type Heaps = Map<string, { rows: number; columns: Map<string, ColumnHeap> }>;
 
@@ -730,8 +678,6 @@ type Measure = {
   heaps: Heaps;
 };
 
-// Runs a read over a SqlStorage that measures what leaves SQLite: the rows, the UTF-8 bytes of their values (eight per
-// number), the longest value's bytes, and their heap by query and column.
 async function measured<I>(t: Setup, operation: StoreOperation<I, unknown>, input: I): Promise<Measure> {
   return runInDurableObject(t.store, (_instance, state) => {
     let rows = 0;
@@ -771,7 +717,6 @@ const credential = async (t: Setup) => ({ tokenHash: await sha256Hex(t.tokens.al
 const read = async (t: Setup, operation: StoreOperation<never, unknown>, id: string) =>
   measured(t, operation, { credential: await credential(t), now: NOW, id, present: { origin: ORIGIN } } as never);
 
-// The objects, arrays and strings a presented value holds.
 function nodes(value: unknown): number {
   if (Array.isArray(value)) {
     return 1 + value.reduce((sum: number, item) => sum + nodes(item), 0);
@@ -885,7 +830,6 @@ describe("a local status is written within its bounds (RES-2)", () => {
     });
     expect(response.status).toBe(422);
     expect(await sql(h.store, "SELECT id FROM statuses")).toEqual([]);
-    // Fewer mentions fit, and are rendered whole.
     const posted = await post(h, h.users.alice, { status: "@a@remote.example ".repeat(40) });
     expect(jsonStringBytes(posted.content!)).toBeLessThanOrEqual(STATUS_CONTENT_BYTES);
     expect(posted.mentions).toHaveLength(1);
@@ -906,7 +850,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     for (let i = 0; i < MAX_STATUS_MENTION_ROWS + 50; i++) {
       mentions.push(await maximalAccount(t, true));
     }
-    // A converted username of 64 KiB and an actor id past its bound, with no stored url.
     await sql(
       t.store,
       "UPDATE accounts SET username = ?, url = NULL, uri = ? WHERE id = ?",
@@ -967,8 +910,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     expect(status.poll!.options.map((o) => o.title)).toEqual(
       Array.from({ length: MAX_REMOTE_OPTIONS }, () => "x".repeat(MAX_REMOTE_OPTION_LENGTH)),
     );
-    // The longest value that left SQLite is the poll's choices as a JSON array, within their bound: the 64 KiB
-    // username, the actor ids and the 600 KB of stored choices stayed.
     expect(longest).toBeLessThanOrEqual(MAX_REMOTE_OPTIONS * (6 * MAX_REMOTE_OPTION_LENGTH + 3) + 1);
   });
 
@@ -991,7 +932,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
       id,
       JSON.stringify(Array.from({ length: 10 }, (_, i) => snapshot(i))),
       new Date(NOW).toISOString(),
-      // A small snapshot whose single fields are past their bounds: a long URL, description and meta.
       JSON.stringify([
         "not an attachment",
         ...Array.from({ length: 6 }, (_, i) => ({
@@ -1013,7 +953,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     }[];
     // Past EDIT_MEDIA_BYTES, a snapshot reads as no media.
     expect(first!.media_attachments).toEqual([]);
-    // The first MAX_STATUS_MEDIA entries (the string among them left out), each rebuilt within the column bounds.
     expect(second!.media_attachments).toEqual(
       Array.from({ length: MAX_STATUS_MEDIA - 1 }, (_, i) => ({
         id: `m${i}`,
@@ -1032,10 +971,7 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     expect(longest).toBeLessThanOrEqual(STATUS_CONTENT_BYTES);
   });
 
-  // The most JSON one snapshot entry holds as editMediaSql projects it, at the worst escaping: an id and a type of
-  // SNAPSHOT_KEY_LIMIT escaping code points, four URLs at MEDIA_URL_JSON_BYTES, a meta of MEDIA_META_BYTES, a
-  // description of MAX_MEDIA_DESCRIPTION_LENGTH escaping units and a blurhash at BLURHASH_JSON_MAX. EDIT_MEDIA_BYTES is
-  // the smallest MAX_STATUS_MEDIA times a whole KiB that holds MAX_STATUS_MEDIA of them as a JSON array.
+  // EDIT_MEDIA_BYTES is the smallest MAX_STATUS_MEDIA times a whole KiB that holds MAX_STATUS_MEDIA such entries.
   it("derives the snapshot bound from the caps of one entry", () => {
     const url = "\\".repeat(MEDIA_URL_LIMIT);
     const entry = {
@@ -1061,8 +997,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     expect(EDIT_MEDIA_BYTES).toBe(MAX_STATUS_MEDIA * kib * 1024);
   });
 
-  // Regression witness: a snapshot past the earlier bound (72 KiB an entry), within EDIT_MEDIA_BYTES, reads its
-  // media.
   it("reads a snapshot of four entries of escaped descriptions and URLs", async () => {
     const t = await setup();
     const id = await storedStatus(t, await maximalAccount(t, true), {
@@ -1100,9 +1034,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     expect((answer as { media_attachments: unknown[] }[])[0]!.media_attachments).toEqual(entries);
   });
 
-  // Regression witness: the shared media URL rule judges the decoded value before normalization, so neither a value
-  // past the byte bound that normalization shrinks, nor a NUL, control or malformed byte in a path or query that
-  // normalization would percent-encode, is shown.
   it("judges a media URL as decoded, then as normalized", () => {
     const shrinking = `https://ok.example/${"x/../".repeat(420)}a`;
     expect([utf8Length(shrinking), new URL(shrinking).href]).toEqual([2_120, "https://ok.example/a"]);
@@ -1132,8 +1063,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     }
   });
 
-  // Regression witness: a stored meta that is not an object of dimensions shows no size,
-  // and the attachment is still presented; so is a live URL whose path or query holds a NUL or a control.
   it("presents stored media whose meta or URLs are malformed", async () => {
     const t = await setup();
     const metas = ["null", '{"original":null}', '{"original":{"width":0,"height":1},"small":"x"}', "[1]"];
@@ -1160,8 +1089,6 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     ]);
   });
 
-  // Regression witness: each URL of an imported snapshot passes the presented-URL rule as decoded (presentedMediaUrl),
-  // and its blurhash storedBlurhash's, as live media do; editMediaSql bounds their bytes only.
   it("judges an imported snapshot's URLs and blurhash as live media", async () => {
     const t = await setup();
     const id = await storedStatus(t, await maximalAccount(t, true), {
@@ -1235,7 +1162,6 @@ describe("each per-status cap reads a bounded number of rows (RES-7)", () => {
       poll: null,
     });
     const many = 10_000;
-    // Rejected rows that sort before the presented ones: over-long tag names, hidden media and silent mentions.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
@@ -1272,10 +1198,7 @@ describe("each per-status cap reads a bounded number of rows (RES-7)", () => {
     const rows = (ids: string[]) =>
       rowsRead(t, getStatuses as never, { credential: credentialOf, now: NOW, ids, present: { origin: ORIGIN } });
     const once = await rows([id]);
-    // The status, its account, at most MAX_STATUS_MENTION_ROWS mentions, MAX_PRESENTED_TAGS tags and MAX_STATUS_MEDIA
-    // media, and a constant number of other rows; never the 30,000 rejected ones.
     expect(once).toBeLessThan(MAX_STATUS_MENTION_ROWS + MAX_PRESENTED_TAGS + MAX_STATUS_MEDIA + 200);
-    // Repeating the id adds only the rows of reading the repeated ids, not another status's worth.
     expect(await rows([id, id, id, id])).toBeLessThanOrEqual(once + 8);
     const { answer } = await read(t, getStatus, id);
     expect(answer).toMatchObject({ media_attachments: [], mentions: [], tags: [] });
@@ -1311,8 +1234,6 @@ describe("a conversation presents its first participants (RES-3)", () => {
         present: { origin: ORIGIN },
       } as never,
     );
-    // The stored list is 105,000 bytes; what leaves SQLite is the last status with its author and URLs (about 15 KB)
-    // and 12 ids of the list.
     expect(listed.sqliteBytes).toBeLessThan(30_000);
   });
 });
@@ -1341,7 +1262,6 @@ describe("an ordinary status keeps its mentions and hashtags (RES-2)", () => {
       headers: { authorization: `Bearer ${h.users.alice.token}` },
     });
     const shown = await response.json<{ mentions: { id: string }[] }>();
-    // The silent rows sort before the current mention.
     expect(bob > String(100_000_000_000_000_000n + BigInt(MAX_STATUS_MENTION_ROWS + 50))).toBe(true);
     expect(shown.mentions.map((m) => m.id)).toEqual([bob]);
   });
@@ -1355,7 +1275,6 @@ describe("an ordinary status keeps its mentions and hashtags (RES-2)", () => {
     expect(
       await sql(h.store, "SELECT name FROM status_tags WHERE status_id = ? AND name = ?", posted.id, long),
     ).toEqual([{ name: long }]);
-    // It sorts before the others, takes one of the MAX_PRESENTED_TAGS rows read, and is left out: 69 are presented.
     expect(posted.tags.map((tag) => `#${tag.name}`).toSorted()).toEqual(
       cjk.toSorted().slice(0, MAX_PRESENTED_TAGS - 1),
     );
@@ -1447,9 +1366,6 @@ describe("realistic content is never cut (RES-2)", () => {
   });
 });
 
-// The viewer's own filters at their bounds (filters.ts): MAX_FILTERS of them in every context, each with a title of
-// MAX_FILTER_TITLE characters and a keyword of MAX_FILTER_KEYWORD that the statuses' text holds, and each naming the
-// given statuses, so every presented status carries every filter with a keyword match and its status matches.
 async function maximalFilters(t: Setup, fill: Fill, statuses: readonly string[]): Promise<void> {
   // The first keyword is what the statuses hold, so it matches; the rest fill the filter's keywords.
   const matching = (fill === "raw" ? "x" : C).repeat(MAX_FILTER_KEYWORD);
@@ -1486,13 +1402,8 @@ async function maximalFilters(t: Setup, fill: Fill, statuses: readonly string[])
   }
 }
 
-// A quote of a status and a boost of the quote, each part of every status at its bound and each account at its
-// bounds, filled as `fill`, with alice's profile and filters at their bounds, the filters naming all three, her votes
-// in every choice of both polls shown, and every flag of hers on each. The boost's own row holds every part its CHECK
-// and triggers accept (all but content), and attachments, mentions, hashtags and a poll of its own, which the presenter
-// neither reads nor shows. Each original tags four remote collections at their maxima (maximalCollections), in the
-// raw fill as a restored dump may hold them, malformed at their stored byte bounds, which a tag reads and leaves out.
-// The raw fill's attachments are as `media` gives (RawMedia).
+// A quote of a status and a boost of the quote, every part and account at its bounds; the boost's own row holds
+// parts the presenter neither reads nor shows. Each original tags four remote collections at their maxima.
 async function maximalStatuses(fill: Fill, media: RawMedia = "thumbnails") {
   const t = await setup();
   await sql(
@@ -1553,14 +1464,7 @@ async function maximalStatuses(fill: Fill, media: RawMedia = "thumbnails") {
   return { t, quoted, quote, boost };
 }
 
-// A status's card at its stored bounds for the fill (migrations 0067_status_cards and 0069_card_embeds): each text at
-// its JSON bound in characters JSON escapes to six bytes (its rest in ASCII), or, in the raw fill, at its raw bound in
-// ASCII (the bounds are in bytes); its URLs at their bounds in ASCII; a video of CARD_DIMENSION_MAX by
-// CARD_DIMENSION_MAX whose iframe src is at its raw bound in ASCII (the raw fill) or at its escaped bound with as many
-// & as fit (the others), and its iframe dimensions at CARD_DIMENSION_MAX; and (0070_card_images) a stored image of a
-// 64-byte token at CARD_IMAGE_EDGE_MAX by CARD_IMAGE_EDGE_MAX with a blurhash at BLURHASH_BYTES, its source URL at its
-// bound and its alt text at its JSON bound; and (0098_card_attribution) an unverified author at its stored bound (18
-// digits), an account other than the viewer's (ALICE), so its missing_attribution is false.
+// A status's card at its stored bounds for the fill, with a stored image and an unverified author.
 async function maximalCard(t: Setup, statusId: string, fill: Fill): Promise<void> {
   const text = (bytes: number) =>
     fill === "raw" ? "a".repeat(bytes - 2) : C.repeat(Math.floor((bytes - 2) / 6)) + "a".repeat((bytes - 2) % 6);
@@ -1609,8 +1513,6 @@ async function maximalCard(t: Setup, statusId: string, fill: Fill): Promise<void
   );
 }
 
-// What each fill measures: the table of maxima, and for each item of the heap model its rows by query and column (its
-// JSON is the table's). Measured once per fill, by whichever test asks first.
 type FillMeasure = {
   shapes: Record<string, Shape>;
   heaps: Record<string, Heaps>;
@@ -1653,10 +1555,7 @@ function measureFill(fill: Fill): Promise<FillMeasure> {
   return measure;
 }
 
-// The emoji-cache fill's cached copies (remote-media.ts): an emoji slot at the packed cap (a 64-character token and
-// four-letter extensions) for every entry of every remote snapshot, under its account's domain. The fixtures' domains
-// pass the slot's stored bound (an emoji slot's domain is a link domain), which nothing read here depends on, so the
-// slot's insert trigger is dropped for this fixture's Store.
+// The fixtures' domains pass an emoji slot's stored bound; its trigger is dropped for this Store.
 async function cachedEmojis(t: Setup, fill: Fill): Promise<void> {
   if (fill !== "emoji-cache") {
     return;
@@ -1674,27 +1573,17 @@ async function cachedEmojis(t: Setup, fill: Fill): Promise<void> {
   );
 }
 
-// The raw fill's attachments, each a video of the same parts: "thumbnails", the fill the table states, imports with a
-// file token and a thumbnail (maximalParts); or "cached", remote without a file token, each with its file and icon
-// cached (cachedMedia). A row holds a thumbnail or cached copies, never both: a thumbnail needs a file token
-// (media-thumbnails.ts thumbnailOfSql), a cached copy its absence (stored-bounds.ts mediaSlotOwnsSql). The thumbnails
-// read more from SQLite ("reads more from SQLite with thumbnails than with cached attachments"), so the raw fill's
-// SQLite column is theirs; the cached arrangement is measured too for the heap model's per-column maxima (peaks), so
-// that they count an attachment's cached file and icon beside its thumbnail.
+// The raw fill's attachments: imports with a file token and a thumbnail (the table's), or remote and cached; a row
+// holds one or the other, and the thumbnails read more from SQLite.
 type RawMedia = "thumbnails" | "cached";
 let rawCached: Promise<FillMeasure> | undefined;
 function measureRawCached(): Promise<FillMeasure> {
   rawCached ??= measureShapes("raw", "cached");
   return rawCached;
 }
-// Every fill's measure, and the raw fill's cached arrangement: what the heap model takes its maxima per column from.
 const heapMeasures = () => Promise.all([...FILLS.map(measureFill), measureRawCached()]);
 
-// The cached arrangement's copies (remote-media.ts): each remote attachment's file and icon cached at the packed cap,
-// for its current URLs and category, each file with a named still and a blurhash of BLURHASH_BYTES holding ':' (the
-// packed file at CACHED_MEDIA_BYTES). As cachedEmojis, the slot's insert trigger is dropped for this fixture's Store
-// (the fixtures' URLs pass the slot's stored bounds, which nothing read here depends on). It caches all four of the
-// MAX_STATUS_MEDIA attachments of each of maximalStatuses' three statuses, and asserts so.
+// As cachedEmojis, the slot's insert trigger is dropped for this fixture's Store.
 // A blurhash of 5 × 5 components, BLURHASH_BYTES long, of ':' after its size flag and quantization.
 const STILL_BLURHASH = `e0${":".repeat(52)}`;
 
@@ -1739,11 +1628,9 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
   });
   const one = await read(t, getStatus, quoted);
   const pair = await read(t, getStatus, boost);
-  // Every part at its bound is shown, and every filter with its match.
   const shown = one.answer as Presented & { filtered: { keyword_matches: string[]; status_matches: string[] }[] };
   expect(shown.media_attachments).toHaveLength(MAX_STATUS_MEDIA);
   if (fill === "raw") {
-    // Each attachment shows its thumbnail as its preview, or its cached file and icon from the origin.
     const urls = shown.media_attachments.map((m) => m as { url: string; preview_url: string });
     expect(
       urls.map(({ url, preview_url }, i) =>
@@ -1760,8 +1647,6 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
   expect(shown.filtered[0]!.keyword_matches).toHaveLength(1);
   expect(shown.filtered[0]!.status_matches).toEqual([quoted]);
   expect((pair.answer as { reblog: { quote: { quoted_status: unknown } } }).reblog.quote.quoted_status).not.toBeNull();
-  // A conversation of alice's with more participants than presented, each at its bounds, whose last status is the
-  // quote, read end to end.
   const participants: string[] = [];
   for (let i = 0; i < MAX_PRESENTED_PARTICIPANTS + 8; i++) {
     participants.push(await maximalAccount(t, false, fill));
@@ -1786,8 +1671,6 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
   const [talk] = (listed.answer as { items: { accounts: { id: string }[]; last_status: unknown }[] }).items;
   expect(talk!.accounts.map((a) => a.id)).toEqual(participants.toSorted().slice(0, MAX_PRESENTED_PARTICIPANTS));
   expect(talk!.last_status).not.toBeNull();
-  // A favourite group of alice's with its 8 sample accounts at their bounds, its status the quote, read as a page of
-  // one group.
   for (let i = 0; i < 8; i++) {
     await sql(
       t.store,
@@ -1815,9 +1698,6 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
   );
   const { next: _next, prev: _prev, ...group } = grouped.answer as Record<string, unknown> & { accounts: unknown[] };
   expect(group.accounts).toHaveLength(8);
-  // A report of the quoter naming the quote (its first status, past REPORT_STATUS_BYTES alone), by a remote reporter at
-  // its bounds (an inbound Flag's, migration 0054_remote_reports) with the comment at its stored bound for the fill
-  // (REPORT_COMMENTS), assigned to and resolved by alice (local accounts only), read by alice as the OAuth admin.
   await sql(t.store, "UPDATE local_accounts SET email = 'alice@kopje.test' WHERE account_id = ?", ALICE);
   await setSetting(t.store, "admin_email", "alice@kopje.test");
   const adminToken = "admin-token";
@@ -1845,7 +1725,6 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
     ALICE,
     ALICE,
   );
-  // Its admin.report, as the OAuth admin's list of notifications presents it (the report as its reporter's entity).
   await sql(
     t.store,
     `INSERT INTO notifications (account_id, type, from_account_id, report_id, created_at)
@@ -1882,12 +1761,7 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
   );
   const shownReport = (reported.answer as { report: { statuses: { id: string }[] } }).report;
   expect(shownReport.statuses.map((status) => status.id)).toEqual([quote]);
-  // A moderation_warning of a local account at its bounds (the fill's maximal account made local: without the moved-to
-  // account, actor document and fetch a local row may not hold, with MAX_FIELDS local fields at their limits: names
-  // in the fill's character, values in it in the raw fill and otherwise linked URLs of '&', which linkHtml escapes
-  // twice (localLinkValue), each verified; verified_links padded to its stored bound), its text at its stored bound
-  // for the fill (WARNING_TEXTS) and status_ids of 100 ids, read by the target in v1 and v2: the account twice, as the
-  // sender and as the warning's target_account.
+  // A moderation_warning of a local account at its bounds, read by the target in v1 and v2.
   const target = await maximalAccount(t, false, fill);
   await sql(
     t.store,
@@ -1974,8 +1848,7 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
     } as never,
   );
   const { next: _warnedNext, prev: _warnedPrev, ...warningGroup } = warnedGroup.answer as Record<string, unknown>;
-  // A favourite of the quote alice's policy filtered, by an account at its bounds, as include_filtered lists it: the
-  // largest v1 notification of a status, and the only one presented with `filtered`.
+  // The largest v1 notification of a status, and the only one presented with `filtered`.
   await sql(
     t.store,
     `INSERT INTO notifications (account_id, type, from_account_id, status_id, created_at, filtered)
@@ -2024,10 +1897,7 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
     [one, grouped, notified, warned, warnedGroup, filteredList].map((m) => filteredReads(m)),
     fill,
   ).toEqual([0, 10, 1, 1, 1, 9]);
-  // The escaped fill's streamed witnesses of the turn's hard bound (stream-hub.ts): a conversation of alice's with the
-  // table's participants whose last status is the quote (it shows no boost: conversationStream), and a favourite
-  // notification of alice's whose status is the boost of the quote, each presented as a stream unit presents it
-  // (unfiltered, as R33 reads it).
+  // Streamed witnesses of the turn's hard bound, presented unfiltered as R33 reads them.
   let streamed: FillMeasure["streamed"];
   if (fill === "escaped") {
     const [conversation] = await sql<{ id: string }>(
@@ -2070,8 +1940,7 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
     ]);
   }
   const { fallback: _streamed, ...streamedWarning } = warningNotification as { fallback?: unknown };
-  // RES-6: the hub's measure of a stream payload (encodedTwiceBytes) is the twice-encoded JSON's UTF-8 bytes on every
-  // maximal shape of the fill, a streamed one or not.
+  // RES-6: encodedTwiceBytes is the twice-encoded JSON's UTF-8 bytes on every maximal shape.
   for (const [name, answer] of Object.entries({ ...answers, streamedWarning })) {
     expect(encodedTwiceBytes(answer), `${fill} ${name}`).toBe(utf8Length(JSON.stringify(JSON.stringify(answer))));
   }
@@ -2218,13 +2087,8 @@ async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promis
 const STATIC_COLUMNS = new Set(["avatar_static_url", "header_static_url"]);
 const STATIC_COLUMN_HEAP = VALUE_BYTES + 2 * STATIC_URL_LIMIT;
 
-// A remote account's verification times (migration 0068_remote_field_verification, account-columns.ts
-// REMOTE_VERIFIED_SQL): the writer's maximum of remote_field_links.links (REMOTE_VERIFIED_SHOWN entries [index, href,
-// time, checked] at the largest index, an href of REMOTE_FIELD_LINK_BYTES no character of which JSON escapes, and a
-// time), the projection's maximum ([index, time] of each), and the column's heap on every account row whatever the
-// fills hold (theirs hold no row); and the most JSON a remote account's fields present: REMOTE_FIELDS_BYTES of names
-// and values (counted as presented, a verified value's link included), each of MAX_REMOTE_FIELDS fields' keys,
-// REMOTE_VERIFIED_SHOWN of them with a time and the rest null, and the array's separators.
+// A remote account's verification times (account-columns.ts REMOTE_VERIFIED_SQL) at the writer's maximum, and the
+// most JSON a remote account's fields present.
 const ISO_TIME = new Date(NOW).toISOString();
 const REMOTE_LINKS_WRITER_MAX = jsonBytes(
   Array.from({ length: REMOTE_VERIFIED_SHOWN }, () => [
@@ -2246,8 +2110,6 @@ const REMOTE_FIELDS_JSON_MAX =
   2 +
   (MAX_REMOTE_FIELDS - 1);
 
-// The remote accounts a presented value shows (Account objects whose acct names a domain), not descending into a
-// nested moved-to account (counted at MOVED_ACCOUNT_JSON_MAX).
 function remoteAccounts(value: unknown): { fields: unknown }[] {
   if (Array.isArray(value)) {
     return value.flatMap(remoteAccounts);
@@ -2263,9 +2125,7 @@ function remoteAccounts(value: unknown): { fields: unknown }[] {
   return [...own, ...Object.entries(record).flatMap(([key, child]) => (key === "moved" ? [] : remoteAccounts(child)))];
 }
 
-// A status's app (migration 0064_status_applications), each column at its raw projection bound (stored-bounds.ts
-// appNameSql, appWebsiteSql) on every status row whatever the fills hold: their statuses are remote, which show none,
-// and every local original may name one.
+// A status's app at its raw projection bound on every status row (stored-bounds.ts appNameSql, appWebsiteSql).
 const APPLICATION_COLUMN_HEAP: Readonly<Record<string, number>> = {
   application_name: VALUE_BYTES + 2 * APP_NAME_BYTES,
   application_website: VALUE_BYTES + 2 * APP_WEBSITE_LIMIT,
@@ -2278,12 +2138,10 @@ const APPLICATION_ROW_HEAP = Object.values(APPLICATION_COLUMN_HEAP).reduce((sum,
 const APPLICATION_JSON_MAX =
   jsonBytes({ application: { name: C.repeat(APP_NAME_LIMIT), website: "u".repeat(APP_WEBSITE_LIMIT) } }) - 1;
 
-// What a presented status's `application` entry takes in its JSON, its separator included (0 when it has none).
 function applicationJson(status: Record<string, unknown>): number {
   return "application" in status ? jsonBytes({ application: status.application }) - 1 : 0;
 }
 
-// The presented fields with a verification time: a local account's verified fields.
 function verifiedFields(value: unknown): { value: string; verified_at: string }[] {
   if (Array.isArray(value)) {
     return value.flatMap(verifiedFields);
@@ -2298,9 +2156,6 @@ function verifiedFields(value: unknown): { value: string; verified_at: string }[
   return [...own, ...Object.values(value).flatMap(verifiedFields)];
 }
 
-// The fallbacks a shape presents (notification-fallback.ts).
-// The feature_approval of every account a value shows but the nested moved-to ones (counted at
-// MOVED_ACCOUNT_JSON_MAX).
 function presentedApprovals(value: unknown): unknown[] {
   if (Array.isArray(value)) {
     return value.flatMap(presentedApprovals);
@@ -2336,11 +2191,8 @@ function presentedStatuses(value: unknown): Record<string, unknown>[] {
   return [...own, ...Object.values(value).flatMap(presentedStatuses)];
 }
 
-// An item's rows at their per-column maxima: for each query and column, the most any measure read (heapMeasures: each
-// fill puts a column at the bound in the unit that reads the most heap for it or the most JSON), summed, so a
-// combination of columns no single fill holds is counted (an attachment's thumbnail and its cached copies among them);
-// a static image column at STATIC_COLUMN_HEAP and an app column at its APPLICATION_COLUMN_HEAP on every row. Returns
-// their heap and the largest single row such a combination makes.
+// An item's rows at their per-column maxima (the most any measure read), summed, so a combination of columns no
+// single fill holds is counted. Returns their heap and the largest single row such a combination makes.
 function perColumn(measures: readonly Heaps[]): { heap: number; largestRow: number } {
   const queries = new Map<string, { rows: number; columns: Map<string, ColumnHeap> }>();
   for (const heaps of measures) {
@@ -2399,20 +2251,9 @@ const TAGGED_COLLECTIONS_JSON_MAX = MAX_TAGGED_COLLECTIONS * (COLLECTION_JSON_MA
 const LOCAL_ACCOUNT_KEYS_JSON =
   jsonBytes({ noindex: false, roles: [{ id: OWNER_ROLE.id, name: OWNER_ROLE.name, color: OWNER_ROLE.color }] }) - 1;
 
-// The conservative JSON of each shape: the escaped fill's, whose status and account emoji arrays are at their bounds,
-// plus a poll's emoji array at its bound for each poll shown. No one fill holds both: the references a poll's choices
-// need displace escaped characters (the emoji-poll fill), so this bounds every combination from above. The account
-// occurrence adds a local account's keys, and what a local account's fields at LOCAL_FIELDS_JSON_MAX present past the
-// remote one's, so it bounds a local account as well as the remote one measured. Each
-// nested moved-to account counts at MOVED_ACCOUNT_JSON_MAX, what its caps allow at once, each status shown with an
-// `application` at APPLICATION_JSON_MAX, as a local one may show it, and with a card at CARD_JSON_MAX unless it is a
-// boost or a quoted status, and each attachment's four URLs at
-// MEDIA_URL_JSON_BYTES and its blurhash at BLURHASH_JSON_MAX, and each verified local field's value at
-// LOCAL_FIELD_VALUE_JSON_MAX. Every remote account shown but the account occurrence counts its fields at
-// REMOTE_FIELDS_JSON_MAX (verified remote fields); the account occurrence keeps the larger of the local and remote
-// fields' maxima. Each notification's or group's fallback counts at FALLBACK_JSON_MAX, each account's
-// feature_approval at FEATURE_APPROVAL_JSON_MAX, and each status's tagged_collections, but a boost's, at
-// TAGGED_COLLECTIONS_JSON_MAX.
+// The conservative JSON of each shape: the escaped fill's plus each part no one fill holds at once at its maximum (a
+// poll's emoji array, a local account's keys and fields, MOVED_ACCOUNT_JSON_MAX, APPLICATION_JSON_MAX, CARD_JSON_MAX,
+// media URLs and blurhash, fallbacks, feature_approval and tagged_collections).
 async function conservativeJson(): Promise<Record<string, number>> {
   const {
     shapes,
@@ -2448,11 +2289,7 @@ async function conservativeJson(): Promise<Record<string, number>> {
   );
 }
 
-// The most JSON each streamed kind presents (stream-hub.ts, RES-6): `update` and `status.update` a status, at most a
-// boost of a quote; `conversation` its participants and a last status, at most a quote (conversationStream shows no
-// boost); `notification` its account, its status and a report and a warning together (their conservative figures
-// count a fallback each, which a streamed notification does not carry); an announcement, at its derived maximum
-// (test/announcement-bounds.test.ts).
+// The most JSON each streamed kind presents (stream-hub.ts, RES-6).
 async function streamedKinds(): Promise<Record<"status" | "conversation" | "notification" | "announcement", number>> {
   const c = await conservativeJson();
   return {
@@ -2463,10 +2300,7 @@ async function streamedKinds(): Promise<Record<"status" | "conversation" | "noti
   };
 }
 
-// The peaks of "Heap at 8 MiB per answer" (docs/threat-model.md, its model and terms) for answers whose largest item
-// is one of `items`, with that item's rows and largest row at their per-column maxima, and its rejected item's JSON at
-// its conservative bound. A single item is read alone, in no chunk. Each is an answer that presents statuses, admitted
-// within STATUS_ANSWER_BYTES.
+// The peaks of "Heap at 8 MiB per answer" (docs/threat-model.md) for answers whose largest item is one of `items`.
 async function peaks(items: readonly string[], chunks: ChunkPlan, state: number): Promise<Peaks> {
   const measures = await heapMeasures();
   const each = items.map((item) => perColumn(measures.map((m) => m.heaps[item]!)));
@@ -2485,9 +2319,7 @@ async function peaks(items: readonly string[], chunks: ChunkPlan, state: number)
   };
 }
 
-// The nested moved-to account (Account#moved): its row and JSON maxima follow from its caps (MOVED_ACCOUNT_COLUMNS), so
-// any target reads and presents within them: one at the caps (movedTarget), a full account at every profile bound, or
-// an unavailable one.
+// The nested moved-to account's row and JSON maxima follow from its caps (MOVED_ACCOUNT_COLUMNS).
 describe("the moved-to account (RES-3)", () => {
   it("derives its maxima from its caps", () => {
     expect(MOVED_EMOJI_SCRATCH).toBe(18_060);
@@ -2536,10 +2368,7 @@ describe("the moved-to account (RES-3)", () => {
   );
 });
 
-// A local target's static images at their stored bound (migration 0061_account_static_images, STATIC_URL_LIMIT): a
-// plain one, and one that serializes within PROFILE_URL_LIMIT but whose JSON passes it (192 malformed bytes, each
-// %EF%BF%BD, and 309 backslashes, which JSON doubles). Each reads and presents within the nested account's caps, and
-// the full account shows each within PROFILE_URL_LIMIT as JSON.
+// A local target's static images at STATIC_URL_LIMIT: a plain one, and one whose JSON passes PROFILE_URL_LIMIT.
 describe("static images (RES-2, RES-3)", () => {
   const PLAIN = `https://kopje.test/media/${"s".repeat(STATIC_URL_LIMIT - "https://kopje.test/media/".length)}`;
   const WITNESS = ESCAPED_STATIC_WITNESS;
@@ -2589,12 +2418,7 @@ describe("static images (RES-2, RES-3)", () => {
   );
 });
 
-// A local original and a local quote of it, each posted through an app at the bounds a status reads and presents it
-// within (migration 0064_status_applications): escaped, names of APP_NAME_LIMIT characters JSON escapes to six bytes;
-// raw, the most bytes read (APP_NAME_LIMIT four-byte characters, and APP_NAME_BYTES of ASCII, read whole and shown as
-// null); malformed, imported bytes (0xFF, no UTF-8 lead byte) that decode to U+FFFD, three bytes each. The fills'
-// statuses are remote, which name none, so these are the witnesses of the app columns' caps (APPLICATION_COLUMN_HEAP,
-// in RowMeter's unit: a malformed byte decodes to one code unit) and of APPLICATION_JSON_MAX.
+// Local statuses posted through an app at the bounds a status reads and presents it within: escaped, raw, malformed.
 describe("status applications (RES-2, RES-3)", () => {
   it("derives their maxima from the caps", () => {
     expect({ row: APPLICATION_ROW_HEAP, json: APPLICATION_JSON_MAX }).toEqual({ row: 4_544, json: 2_399 });
@@ -2669,7 +2493,6 @@ describe("status applications (RES-2, RES-3)", () => {
       expect(
         await sql(t.store, "SELECT max(length(CAST(name AS BLOB))) AS n FROM oauth_clients WHERE id LIKE ?", "app-%"),
       ).toEqual([{ n: Math.max(...[original, quoting].map((app) => utf8Bytes(app.name))) }]);
-      // The rows of the statuses query, each app column in RowMeter's unit.
       const { answer, largest } = await runInDurableObject(t.store, async (_instance, state) => {
         const most: Record<string, number> = {};
         const counting = observedSql(state.storage.sql, (rows) => {
@@ -2708,8 +2531,7 @@ describe("status applications (RES-2, RES-3)", () => {
   );
 });
 
-// Remote fields' verification (migration 0068_remote_field_verification): the column's and the fields' maxima follow
-// from the constants; an account at the bounds with an imported row of four verified links presents within them.
+// Remote fields' verification: the column's and the fields' maxima follow from the constants.
 describe("remote field verification (RES-3)", () => {
   it("derives its maxima from the constants", async () => {
     const { accountFields } = await measureFill("escaped");
@@ -2780,18 +2602,13 @@ describe("remote field verification (RES-3)", () => {
   }, 120_000);
 });
 
-// An Account whose imported display name and note hold malformed UTF-8 that passes 0048's triggers (D14 of RES-3).
-// measured counts the UTF-8 of decoded values, which triples such a byte (the projected name re-encodes to 24,576
-// bytes, the note to 196,602), so this is a check of its own, not a fill, in the three units the bounds are in: the
-// stored bytes read (SQL octet_length of each projected value), the heap (rowHeapBytes of the decoded row against
-// rowHeapSql of the same row) and the presented JSON (UTF-8 of the answer).
+// Malformed UTF-8 that passes 0048's triggers is tripled when decoded, so this is a check of its own in the three
+// units the bounds are in: the stored bytes read, the heap and the presented JSON.
 describe("an account of malformed imported text (RES-3)", () => {
   it("reads and presents within the fills' maxima", async () => {
     const t = await setup();
-    // A conversation of MAX_PRESENTED_PARTICIPANTS accounts of the raw fill, each display name 0xFF and 1,048,575
-    // continuation bytes (one character to 0048's cut), each note 65,534 continuation bytes (within noteSql's bound,
-    // as json_quote copies them) and each image description 0xFF and 599 continuation bytes (one character to 0097's
-    // trigger); its last status is by an account of the raw fill as it is, the reference.
+    // Display names of 0xFF and 1,048,575 continuation bytes, notes of 65,534, descriptions of 0xFF and 599 (one
+    // character to each bound); its last status is by an account of the raw fill as it is, the reference.
     const participants: string[] = [];
     for (let i = 0; i < MAX_PRESENTED_PARTICIPANTS; i++) {
       participants.push(await maximalAccount(t, false, "raw"));
@@ -2883,9 +2700,6 @@ describe("an account of malformed imported text (RES-3)", () => {
       expect(row.decoded).toBeLessThanOrEqual(row.heap);
       expect(row.heap).toBeLessThanOrEqual(own.heap);
     }
-    // Presented: each account within the escaped fill's account occurrence, its display name within the escaped
-    // fill's (2,048 code points of six JSON bytes), its note within BIO_JSON_BYTES, and each description within the
-    // escaped fill's (PROFILE_DESCRIPTION_LIMIT code points of six JSON bytes).
     const listed = await measured(
       t,
       listConversations as never,
@@ -2917,10 +2731,8 @@ describe("an account of malformed imported text (RES-3)", () => {
 
 describe("a status of malformed imported text (RES-3)", () => {
   it("reads and presents within the fills' maxima", async () => {
-    // The raw fill's statuses. The quoted one takes content and source text of 0xFF and 131,069 continuation bytes
-    // (the raw fill's 131,070 bytes; json_quote's 131,072, within contentSql's bound) and a warning of 0xFF and
-    // 1,048,575 continuation bytes (one character to spoilerSql's cut), and two versions of the same; the quote, of the
-    // raw fill as it is, with a version of its own text, is the reference.
+    // The quoted status's content of 0xFF and 131,069 continuation bytes and warning of 0xFF and 1,048,575; the quote,
+    // of the raw fill as it is, is the reference.
     const { t, quoted, quote, boost } = await maximalStatuses("raw");
     const text = new Uint8Array(STATUS_CONTENT_BYTES - 2).fill(0x80);
     text[0] = 0xff;
@@ -2991,8 +2803,6 @@ describe("a status of malformed imported text (RES-3)", () => {
     });
     expect(own!.decoded).toBeLessThanOrEqual(own!.heap);
     expect(own!.heap).toBeLessThanOrEqual(reference!.heap);
-    // What the three statuses and the quoted one's history read of each text column (decoded, in code units): within
-    // the raw fill's bytes, the versions' warnings too.
     const viewer = { ...(await credential(t)), scope: "read" as const };
     const longest = new Map<string, number>();
     const [items, history] = await runInDurableObject(t.store, (_instance, state) => {
@@ -3026,9 +2836,6 @@ describe("a status of malformed imported text (RES-3)", () => {
       content: STATUS_CONTENT_BYTES - 2,
       source_text: STATUS_CONTENT_BYTES - 2,
     });
-    // Presented: each status within the escaped fill's occurrence of its shape, and the quoted one's text, as a status,
-    // as the quote's and the boost's, and in both versions of its history, within its bounds: content '' and the
-    // warning 2,730 U+FFFD (8,192 JSON bytes).
     expect(items.map((item) => item.id)).toEqual([quoted, quote, boost]);
     const shapes = [FILL_SHAPES.escaped.status, FILL_SHAPES.escaped.quote, FILL_SHAPES.escaped.boostOfQuote];
     for (const [i, item] of items.entries()) {
@@ -3047,12 +2854,8 @@ describe("a status of malformed imported text (RES-3)", () => {
   }, 300_000);
 });
 
-// A status of alice's whose four attachments hold imported descriptions of malformed UTF-8 at 0105's stored bound:
-// 0xFF and continuation bytes to MEDIA_DESCRIPTION_BYTES, one character to SQLite, which decode to 40,000 U+FFFD.
-// Every presenter shows MAX_MEDIA_DESCRIPTION_LENGTH of them (presentedMediaDescription), within the escaped fill's
-// description (that many code points of six JSON bytes): REST, the stream unit of its edit, the edit history (a
-// snapshot an edit recorded, and an imported one past the byte bound), the Note's attachment names, the legacy
-// Image's name and the filter text; and the rows its read takes stay within R.
+// Imported attachment descriptions of malformed UTF-8 at 0105's stored bound, each decoding to 40,000 U+FFFD: every
+// presenter shows MAX_MEDIA_DESCRIPTION_LENGTH of them, and the read's rows stay within R.
 // 0xFF and continuation bytes to `bytes` in all, then `tail`: one character to SQLite's length and substr.
 function malformedRun(bytes: number, tail = ""): ArrayBuffer {
   const run = new Uint8Array(bytes).fill(0x80);
@@ -3060,8 +2863,6 @@ function malformedRun(bytes: number, tail = ""): ArrayBuffer {
   return new Uint8Array([...run, ...new TextEncoder().encode(tail)]).buffer;
 }
 
-// A status of alice's (content "<p>described</p>") whose MAX_STATUS_MEDIA attachments hold descriptions of malformed
-// UTF-8 at their stored bound, MEDIA_DESCRIPTION_BYTES, as only an import stores them.
 async function malformedAttachments(t: Setup): Promise<string> {
   const id = await storedStatus(t, ALICE, {
     content: "<p>described</p>",
@@ -3189,7 +2990,6 @@ describe("an attachment of malformed imported text (RES-3)", () => {
     expect(rows.bytes).toBeLessThanOrEqual(rows.bound);
   }, 120_000);
 
-  // A keyword past the 10,000th code point of a description as decoded is not in the filter text, as it is not shown.
   it("leaves a description's text past MAX_MEDIA_DESCRIPTION_LENGTH code points out of the filter text", async () => {
     const t = await setup();
     const id = await storedStatus(t, ALICE, {
@@ -3215,20 +3015,12 @@ describe("an attachment of malformed imported text (RES-3)", () => {
 });
 
 describe("the table of maxima (RES-3)", () => {
-  // docs/threat-model.md "Maxima of presented units" states these. An answer admits a whole item, so every atomic
-  // shape stays within SHAPE_CEILING_PERCENT of ANSWER_BYTES (8 MiB) with filters included, measured and conservative
-  // alike.
+  // docs/threat-model.md "Maxima of presented units": every atomic shape within SHAPE_CEILING_PERCENT of ANSWER_BYTES.
   const ceiling = (percent: number) => Math.floor((ANSWER_BYTES * percent) / 100);
   const LIMIT = ceiling(SHAPE_CEILING_PERCENT);
 
-  // The escaped, derived and emoji-poll fills' attachments (maximalParts: remote, 'unknown', MAX_META, the longest
-  // focus; the raw fill's are videos with a file token and a thumbnail) present the most type and meta JSON of every row
-  // kind at the same focus, withheld or not (#1896): a local playable file's own facts at their longest, with an
-  // imported thumbnail's small at LONGEST_SIZE, a remote playable file's declared facts at theirs, and a remote row with
-  // a file token (an import's, shown as a local one) with a thumbnail. No row is shown by the Document rules with a
-  // thumbnail overlay: a thumbnail needs a file token (media-thumbnails.ts thumbnailOfSql), and a remote row with one is
-  // shown as a local one. The emoji-cache fill's attachments, videos without a file token at MAX_PLAYABLE_META, present
-  // the most type and meta nodes of them all, a playable file's frame rate included (#1896).
+  // The fills' attachments present the most type and meta JSON of every row kind at the same focus; the emoji-cache
+  // fill's videos present the most type and meta nodes.
   it("the REST maxima's media dominate every row kind", () => {
     const row = (over: Partial<MediaRow>): MediaRow => ({
       id: "100000000000000001",
@@ -3351,11 +3143,7 @@ describe("the table of maxima (RES-3)", () => {
     300_000,
   );
 
-  // The raw fill's two arrangements of its attachments (RawMedia): each attachment a shape shows reads its thumbnail's
-  // preview URL, meta and blurhash with a thumbnail, and its packed file and icon (CACHED_MEDIA_BYTES and
-  // CACHED_IMAGE_BYTES) when cached, the other arrangement's columns NULL (8 bytes each, as measured counts a value
-  // that is not text), and nothing else differs; so the thumbnails' SQLite bytes are the raw fill's. The cached
-  // arrangement presents within each shape's conservative JSON.
+  // Each arrangement's columns are the other's NULL (8 bytes each), so the thumbnails' SQLite bytes are the raw fill's.
   it("reads more from SQLite with thumbnails than with cached attachments", async () => {
     const [raw, cached, conservative] = await Promise.all([measureFill("raw"), measureRawCached(), conservativeJson()]);
     const thumbnail = MEDIA_URL_LIMIT + MEDIA_META_BYTES + blurhashOf(5, 5, "~").length + 2 * 8;
@@ -3370,10 +3158,7 @@ describe("the table of maxima (RES-3)", () => {
     expect(raw.media.boostOfQuote!.count).toBeGreaterThan(0);
   }, 300_000);
 
-  // An invalidated handle (accounts.ts shownHandle) shows the 18-digit id as username and `<id>@handle.invalid` (33
-  // bytes) as acct, where the occurrence shows a username and an acct at their bounds, and its url (the stored one, else
-  // the actor id) through the same href bound: an account with every other column at its bound stays within the
-  // occurrence measured for its fill.
+  // An invalidated handle shows the 18-digit id and `<id>@handle.invalid` (33 bytes), within the fill's occurrence.
   it.each<Fill>(["escaped", "raw"])(
     "presents an invalidated account at its bounds within the %s account occurrence",
     async (fill) => {
@@ -3393,8 +3178,7 @@ describe("the table of maxima (RES-3)", () => {
     120_000,
   );
 
-  // The conservative JSON of every shape is within the ceiling too, and bounds the emoji-poll fill, whose polls each
-  // show the most emoji JSON less what their references displace (37 escaped characters: 185 bytes).
+  // A poll's references displace 37 escaped characters (185 bytes).
   it("keeps the conservative JSON of every shape within the ceiling, above every fill", async () => {
     const conservative = await conservativeJson();
     // Every presented account but the viewer's own shows a moved-to account, counted at MOVED_ACCOUNT_JSON_MAX.
@@ -3413,8 +3197,6 @@ describe("the table of maxima (RES-3)", () => {
         filteredNotification: 3,
       });
     }
-    // Each attachment shown counts its four URLs at MEDIA_URL_JSON_BYTES and its blurhash at BLURHASH_JSON_MAX; the
-    // escaped fill's witnesses (backslash queries at the byte bound) come within the URL host and path of them.
     const { media } = await measureFill("escaped");
     console.info(`Media shown and their JSON deficit: ${JSON.stringify(media)}`);
     for (const { count, deficit } of Object.values(media)) {
@@ -3431,25 +3213,18 @@ describe("the table of maxima (RES-3)", () => {
         (POLLS_SHOWN[name] ?? 0) * (POLL_EMOJIS_JSON - displaced),
       );
     }
-    // The conversation's spare under the ceiling (one card in that shape): at least SPARE_FLOOR (#1142), and
-    // SHAPE_CEILING_PERCENT is the least whole percent that keeps it.
+    // At least SPARE_FLOOR; SHAPE_CEILING_PERCENT is the least whole percent that keeps it.
     const spare = LIMIT - conservative.conversation!;
     expect(spare).toBe(69_038);
     expect(spare).toBeGreaterThanOrEqual(SPARE_FLOOR);
     expect(ceiling(SHAPE_CEILING_PERCENT - 1) - conservative.conversation!).toBeLessThan(SPARE_FLOOR);
     expect(conservative).toEqual(CONSERVATIVE_JSON);
-    // Every atomic item of an answer that presents statuses fits STATUS_ANSWER_BYTES with its array's brackets, so such
-    // an answer always admits its first item.
     const { account: _account, ...statusShapes } = conservative;
     expect(Math.max(...Object.values(statusShapes)) + 1).toBeLessThanOrEqual(STATUS_ARRAY_ANSWER_BYTES);
   }, 600_000);
 
-  // A moderation_warning is streamed as its notification's JSON encoded again as a string (stream-hub.ts), which
-  // escapes each backslash and quote once more. The conservative payload is the escaped fill's plus twice its
-  // notification's conservative JSON over its measured, as encoding again at most doubles a byte. The fills whose
-  // warned account has its fields and texts at their limits pass the hub's payload limit, so such a warning is skipped
-  // on the stream and shown by the notifications list (docs/mastodon-deviations.md, "Streaming."); the raw fill's is
-  // within it.
+  // The conservative payload is the escaped fill's plus twice its notification's conservative JSON over its measured;
+  // fills past the hub's payload limit are skipped on the stream (docs/mastodon-deviations.md, "Streaming.").
   it("measures the moderation_warning stream payload against the hub’s limit", async () => {
     const payloads = Object.fromEntries(
       await Promise.all(FILLS.map(async (fill) => [fill, (await measureFill(fill)).warningPayload] as const)),
@@ -3468,14 +3243,11 @@ describe("the table of maxima (RES-3)", () => {
     });
     expect(payloads.raw).toBeLessThanOrEqual(STREAM_LIMITS.payloadBytes);
     expect(payloads.escaped).toBeGreaterThan(STREAM_LIMITS.payloadBytes);
-    // The derived bounds of a local field value and of a local account's fields, and the fill's linked value.
     expect({
       value: LOCAL_FIELD_VALUE_JSON_MAX,
       fields: LOCAL_FIELDS_JSON_MAX,
       linked: jsonBytes(renderFieldValue(localLinkValue(0))),
     }).toEqual({ value: 7_822, fields: 37_677, linked: 2_594 });
-    // Imported fields past the writer's limits present within the derived figures (fieldSources keeps the first
-    // MAX_FIELDS entries within the code point limits): over-long values of many links, and five entries.
     const presented = (stored: unknown) =>
       fieldSources(JSON.stringify(stored)).map((field) => ({
         name: field.name,
@@ -3498,12 +3270,8 @@ describe("the table of maxima (RES-3)", () => {
     expect(witnesses.map((stored) => presented(stored).length)).toEqual([0, 4, 4]);
   }, 600_000);
 
-  // The most a stream turn presents (stream-hub.ts, RES-6): a turn starts a unit while UNIT_WORST is left of
-  // TURN_BUDGET, and charges it whole once presented, so the unit that crosses it presents at most 2S + 2 bytes
-  // (encoding the JSON again at most doubles a byte, plus two quotes), S the most JSON a streamed subject presents
-  // (streamedKinds): the quote conversation's, since a conversation shows no boost as its last status. The streamed
-  // witnesses, a conversation whose last status is the quote and a notification whose status is the boost of the
-  // quote, present within their kinds.
+  // A turn starts a unit while UNIT_WORST is left of TURN_BUDGET and charges it once presented, so the unit that
+  // crosses it presents at most 2S + 2 bytes, S the most JSON a streamed subject presents (streamedKinds).
   it("bounds what a stream turn presents by the most a streamed subject presents", async () => {
     const kinds = await streamedKinds();
     const most = Math.max(...Object.values(kinds));
@@ -3522,9 +3290,6 @@ describe("the table of maxima (RES-3)", () => {
     expect(streamed!.notification).toBeLessThanOrEqual(kinds.notification);
   }, 600_000);
 
-  // What an answer of many accounts reads past its budget (one chunk of accounts.ts ANSWER_CHUNK, 50, each with its
-  // static images and its verification times at their bounds and its moved-to account) and what a page of 80 accounts
-  // serializes to at most, from the account occurrence.
   it("bounds a chunk of accounts read past an answer and a page of 80, from the account occurrence", async () => {
     const { shapes } = await measureFill("raw");
     const conservative = await conservativeJson();
@@ -3534,23 +3299,18 @@ describe("the table of maxima (RES-3)", () => {
     }).toEqual({ chunk: 6_906_600, page: 12_034_240 });
   }, 600_000);
 
-  // Within HALF: a timeline's largest item is a status, a quote or a boost of a quote; groups and reports keep the
-  // presentation's state besides (10.1 and 12.5 MB, docs/threat-model.md) and pass half, below the whole (the RES-3
-  // gap).
+  // Groups and reports keep the presentation's state besides and pass half, below the whole (the RES-3 gap).
   it("keeps the peaks of the heap model within their bounds, from the maxima per column", async () => {
     const timelines = await peaks(["status", "quote", "boostOfQuote"], PAGE_CHUNKS, 0);
     const groups = await peaks(["group"], LARGE_ITEM_CHUNKS, 10_100_000);
     const reports = await peaks(["report"], LARGE_ITEM_CHUNKS, 12_500_000);
-    // The peaks follow from the fills and the constants, which are pinned, so they are pinned too, as the document's
-    // heap tables state them.
     expect({ timelines, groups, reports }).toEqual(HEAP_PEAKS);
     expect(timelines.normal).toBeLessThanOrEqual(HALF);
     expect(timelines.backstop).toBeLessThanOrEqual(HALF);
     // The spare a later change may spend: below SPARE_FLOOR, it stops for a review.
     expect(HALF - timelines.backstop).toBeGreaterThanOrEqual(SPARE_FLOOR);
-    // With PAGE_CHUNKS at 392 KiB, STATUS_ANSWER_BYTES is the largest budget in steps of 8 KiB that keeps it: every
-    // peak grows by 3 bytes a byte of the budget (the admitted answer, its RPC copy and its JSON), and a status's
-    // tagged_collections at their maxima (#1589's D26) would pass it at ANSWER_BYTES.
+    // At PAGE_CHUNKS 392 KiB, STATUS_ANSWER_BYTES is the largest budget in steps of 8 KiB that keeps it: each peak
+    // grows by 3 bytes a byte of the budget.
     expect(PAGE_CHUNKS.cap).toBe(TIMELINE_CHUNK_BYTES);
     expect(LARGE_ITEM_CHUNKS.cap).toBe(LARGE_ITEM_CHUNK_BYTES);
     expect(STATUS_ANSWER_BYTES % CAP_STEP).toBe(0);
@@ -3561,19 +3321,8 @@ describe("the table of maxima (RES-3)", () => {
     }
   }, 900_000);
 
-  // A stream unit's isolate peak (stream-hub.ts, RES-6): a unit presents one subject for one viewer, measures its
-  // payload from the presented object (encodedTwiceBytes) and, within payloadBytes, encodes it and sends one stream's
-  // envelope at a time. Under the heap model ("Heap at 8 MiB per answer"), each streamed kind takes its rows with 25%
-  // headroom at their per-column maxima (a status the largest timeline item's; a conversation its read's; a
-  // notification its status's, a report notification's and a warning's together; an announcement its list's and one
-  // presentation's, ANNOUNCEMENT_ROW_CAPS), three times its conservative JSON (the presented object), four times
-  // MESSAGE_MAX (the payload encoded once and twice, then the twice-encoded payload and one envelope, at two bytes a
-  // code unit), and its presentation's scratch (a moved-to account's emoji; an announcement's rendering:
-  // test/announcement-bounds.test.ts). MESSAGE_MAX is the largest frame: payloadBytes, the envelope's keys, the
-  // longest event and the longest stream, `["hashtag:local", tag]` with a tag of tagBytes bytes escaped to six each.
-  // Imported text of malformed UTF-8 stays within the fills ("an account of malformed imported text", "a status of
-  // malformed imported text"), an attachment's too: its description values read within the fills' largest, at its
-  // stored bound, and each description it presents within the escaped fill's.
+  // RES-6: a stream unit presents one subject for one viewer; under the heap model each streamed kind takes its rows
+  // with 25% headroom, three times its conservative JSON, four times MESSAGE_MAX and its presentation's scratch.
   it("bounds a stream unit's isolate peak by the most a subject presents", async () => {
     const envelopeKeys = jsonBytes({ stream: 0, event: 0, payload: 0 }) - 3;
     const longestEvent = Math.max(...STREAM_EVENT_NAMES.map((name) => jsonBytes(name)));
@@ -3610,10 +3359,6 @@ describe("the table of maxima (RES-3)", () => {
     for (const peak of Object.values(peaks)) {
       expect(peak.peak).toBeLessThanOrEqual(HALF);
     }
-    // The attachment witness: four descriptions of malformed UTF-8 at MEDIA_DESCRIPTION_BYTES, each decoded to 40,000
-    // U+FFFD. As for the account witness, RowMeter's count of a value (two bytes a code unit) is the model's of its
-    // stored bytes (two a byte), the raw fill's largest description; the status's rows stay within the fills', and
-    // each description is presented within the escaped fill's.
     const t = await setup();
     const id = await malformedAttachments(t);
     const input = { credential: await credential(t), now: NOW, id, present: { origin: ORIGIN } };
@@ -3654,8 +3399,6 @@ describe("the table of maxima (RES-3)", () => {
     }
   }, 900_000);
 
-  // R (status-rows.ts), which statusStream plans its chunks by, is at least the heap RowMeter counts of the rows each
-  // shape reads, with every part at its bound (maximalStatuses).
   it("bounds the rows each shape reads by R", async () => {
     const { t, quoted, quote, boost } = await maximalStatuses("raw");
     const measuredShapes = await runInDurableObject(t.store, (_instance, state) => {
@@ -3685,9 +3428,7 @@ describe("the table of maxima (RES-3)", () => {
     );
   }, 300_000);
 
-  // The largest atomic items through the real Store RPC (32 MiB per return): the boost of a quote alone, and an
-  // answer of the boost, the quote and the quoted status, which admits the boost and stops at the quote. Raw fill is
-  // the most serialized bytes (four-byte characters), escaped fill the most JSON.
+  // Raw fill is the most serialized bytes (four-byte characters), escaped fill the most JSON.
   it.each<[string, Fill]>([
     ["escaped", "escaped"],
     ["raw", "raw"],
@@ -3713,9 +3454,8 @@ describe("the table of maxima (RES-3)", () => {
     120_000,
   );
 
-  // #1560, VIS-30: the maximal fixture's authors sit on a domain past the DNS bound, which no block rules, so they are
-  // moved to one a reject_media block rules. Each withheld attachment's media_proxy URLs are built from its id alone,
-  // so every media string stays within its JSON bound and the answer within the one presented before the block.
+  // VIS-30: the authors are moved to a domain a reject_media block rules; each withheld attachment's media_proxy URLs
+  // are built from its id alone.
   it.each<[string, Fill]>([
     ["escaped", "escaped"],
     ["raw", "raw"],
@@ -3756,14 +3496,7 @@ describe("the table of maxima (RES-3)", () => {
 });
 
 describe("ActivityPub Notes of a local status at its bounds (RES-3)", () => {
-  // A converted local status with every part at its bound, an attached card on it (an imported row beside its media)
-  // whose url (CARD_URL_LIMIT bytes of ASCII, which JSON does not escape) and title (CARD_TEXTS.title less its quotes,
-  // in ASCII: the most bytes its projection reads) are at their bounds,
-  // built as statusFacts and noteOf build the object endpoint's Note, the outbox's Create and the featured
-  // collection's Notes; each status tags four valid remote collections whose ids are COLLECTION_URI_BYTES of characters
-  // JSON escapes (maximalCollections). Each fill of the status's parts (maximalParts) is measured, as the table of
-  // maxima's shapes are, and docs/threat-model.md "Maxima of presented units" states each column's most of them
-  // (NOTE_MAXIMA); the featured collection is measured in the escaped fill, the most JSON.
+  // Each fill of the status's parts is measured; docs/threat-model.md states each column's most of them (NOTE_MAXIMA).
   it.each(FILLS)(
     "measures the Note and the Create in the %s fill, within OUTBOX_BYTES, and five Notes of the featured collection",
     async (fill) => {
@@ -3785,8 +3518,7 @@ describe("ActivityPub Notes of a local status at its bounds (RES-3)", () => {
         HOST,
       );
       parts.mentions = [...parts.mentions, ...Array.from({ length: more }, (_, i) => String(base + BigInt(i + 1)))];
-      // A local emoji snapshot at exactly STATUS_EMOJIS_BYTES presented bytes, every entry resolved to an Emoji tag
-      // (custom-emojis.ts localEmojiTags), with as many entries as fit (local-emoji-helpers.ts localSnapshotAtCap).
+      // A local emoji snapshot at exactly STATUS_EMOJIS_BYTES presented bytes (localSnapshotAtCap).
       parts.emojis = await localSnapshotAtCap(t.store, ALICE, STATUS_EMOJIS_BYTES);
       expect(presentedEmojiBytes(JSON.parse(parts.emojis) as [string, string][])).toBe(STATUS_EMOJIS_BYTES);
       const ids: string[] = [];
@@ -3821,9 +3553,7 @@ describe("ActivityPub Notes of a local status at its bounds (RES-3)", () => {
           longest: Math.max(...facts.tags.map((tag) => [...tag.name].length)),
           mentions: facts.mentions.length,
           media: facts.media.length,
-          // Each video's thumbnail, as its Document's icon.
           icons: (note.attachment as { icon?: unknown }[]).filter((a) => a.icon !== undefined).length,
-          // Each video's focus and dimensions as stored, and the focalPoint term once.
           focused: (note.attachment as Record<string, unknown>[]).filter(
             (a) =>
               JSON.stringify(a.focalPoint) === JSON.stringify([LONGEST_FOCUS, LONGEST_FOCUS]) &&
@@ -3866,8 +3596,6 @@ describe("ActivityPub Notes of a local status at its bounds (RES-3)", () => {
       expect(whole).toBeGreaterThan(0);
       expect(whole).toBeLessThan(PIN_LIMIT);
       expect(pins).toHaveLength(PIN_LIMIT);
-      // Three hashtags far past their bound, as a converted row may hold them, are left out, as the Status entity leaves
-      // them out.
       const long = await storedStatus(t, ALICE, {
         ...parts,
         mentions: [],
@@ -3911,18 +3639,8 @@ const NOTE_COUNTS = {
 };
 
 describe("the public pages at the maxima (RES-3)", () => {
-  // Every input the page reads at its cap at once, in the emoji-poll fill (the largest quote payloads of the fills:
-  // the escaped fill with each poll's choices showing every emoji): the profile's account (a local account made from
-  // maximalAccount: its display name, bio, URLs and emoji at their bounds, a username of USERNAME_LIMIT on a
-  // 2,000-character host, MAX_FIELDS local fields at their limits, verified); each post at the unit maximum of the
-  // quote shape (a local status with maximalParts quoting a remote one with maximalParts, each with a card at its
-  // bounds), posted through an app whose name and website are at their bounds; each post after the first a reply to
-  // the one before (its parent link: a local URL on that host, the author's acct); and the status page's post a reply
-  // to a remote parent whose url is at 4,096 bytes and whose author has a username at its bound on that host, with its
-  // thread's caps filled (more ancestors than the walk visits, more replies than a window holds, each at the quote
-  // shape's maximum). The embed is the status page's read without its thread. The pages are held to what the
-  // conservative JSON of the account and the quote shape (conservativeJson, the derivation the table of maxima uses)
-  // allows with the page's own frame and links.
+  // Every input the pages read at its cap at once, in the emoji-poll fill; the pages are held to what the conservative
+  // JSON of the account and the quote shape allows with the page's own frame and links.
   it("keeps the profile feed within WEB_PAGE_BYTES, and the status page and the embed within ANSWER_BYTES", async () => {
     const t = await setup();
     const fill: Fill = "emoji-poll";
@@ -3952,7 +3670,6 @@ describe("the public pages at the maxima (RES-3)", () => {
     )) as [{ username: string }];
     const parts = await maximalParts(t, fill);
     const quotedAuthor = await maximalAccount(t, false, fill);
-    // A post at the quote shape's maximum, its quoted status by quotedAuthor; a local one's through the app.
     const quotePost = async (by = author) => {
       const quoted = await storedStatus(t, quotedAuthor, parts);
       const id = await storedStatus(t, by, parts);
@@ -3993,10 +3710,7 @@ describe("the public pages at the maxima (RES-3)", () => {
     });
     const focal = await quotePost();
     await replyTo(focal, parent, parentAuthor);
-    // The status page's thread with its caps filled: above the remote parent a chain of more ancestors than the walk
-    // visits (CONTEXT_LIMITS, 40 for an anonymous viewer), and more direct replies than the replies' window holds
-    // (readWindow(20), 60), each at the quote shape's maximum, by the remote parent's author (so the feeds below
-    // list none of them).
+    // More ancestors than the walk visits and more direct replies than the replies' window holds, each at the maximum.
     const chain: string[] = [];
     for (let i = 0; i < 40; i++) {
       const id = await quotePost(parentAuthor);
@@ -4013,9 +3727,6 @@ describe("the public pages at the maxima (RES-3)", () => {
       replies.push(id);
     }
 
-    // The profile feed, walked to its end: a post at the quote shape's maximum does not fit beside
-    // the account within WEB_PAGE_BYTES, so each page is the account and the post's stub, within WEB_PAGE_BYTES, and
-    // the walk reaches every post once.
     const sizes: number[] = [];
     const { seen, pages: feedPages } = await walkProfile(async (maxId) => {
       const page = await t.store.webProfilePage(BUILD, postsTab(username, maxId, NOW));
@@ -4026,12 +3737,9 @@ describe("the public pages at the maxima (RES-3)", () => {
       return page;
     }, 5);
     expect(seen).toEqual(posts.toReversed());
-    // A stub a page, then the empty page past the last.
     expect(feedPages).toEqual([...posts.map(() => ({ shown: 0, stub: true })), { shown: 0, stub: false }]);
     expect(sizes.every((size) => size <= WEB_PAGE_BYTES)).toBe(true);
 
-    // The status page and the embed: the post and its remote parent's link at their bounds. The head passes
-    // WEB_PAGE_BYTES, so its thread holds no ancestor and its first reply's stub; the next page starts past it.
     const statusRead = (cursor: PageCursor) =>
       t.store.webStatusPage(BUILD, { handle: username, id: focal, now: NOW, tab: { kind: "replies", cursor } });
     const statusPage = await statusRead(null);
@@ -4062,16 +3770,9 @@ describe("the public pages at the maxima (RES-3)", () => {
       name: C.repeat(APP_NAME_LIMIT),
       website: "https://kopje.test/".padEnd(APP_WEBSITE_LIMIT, "u"),
     });
-    // The derivation: a profile page with the account and one post at their conservative JSON, the post's parent link
-    // and the frame (budget.ts) fits ANSWER_BYTES, the ceiling of an answer whose head passes WEB_PAGE_BYTES; a
-    // status page with the post and its parent link at theirs, its head whatever the page budget, does too. Each page
-    // measured here is within it.
     const conservative = await conservativeJson();
     const frame = profileFrameBytes({ domain: "kopje.test", documents: { privacyPolicy: true, termsOfService: true } });
     const profileBound = frame + conservative.account! + conservative.quote! + 1 + PARENT_ENTRY_BYTES;
-    // The parent link counts at its bounds (its strings' quotes counted twice, which only adds); the thread's frame
-    // holds the longest stub and paging ends, and the history's the longest count of versions left out (the embed's
-    // holds neither, and this post has no history).
     const statusFrame = (thread: unknown) =>
       jsonBytes({
         status: "ok",
@@ -4090,8 +3791,6 @@ describe("the public pages at the maxima (RES-3)", () => {
       paging: { newest: "9".repeat(19), oldest: "9".repeat(19), more: true },
     });
     const embedBound = statusFrame(null);
-    // The other tabs' ceilings: the Quotes tab's frame holds a stub as the Replies tab's does, and the Boosts and
-    // Favourites tabs' frames none, their first account admitted whole beside the head (budget.ts accountList).
     const paging = { newest: "9".repeat(19), oldest: "9".repeat(19), more: true };
     const quotesBound = statusFrame({
       ancestors: [],
@@ -4113,10 +3812,6 @@ describe("the public pages at the maxima (RES-3)", () => {
       `Public pages at the maxima: feed ${JSON.stringify(sizes)}, status ${jsonBytes(statusPage)}, embed ${jsonBytes(embedPage)}; derived profile ${profileBound}, status ${statusBound}, quotes ${quotesBound}, accounts ${accountsBound}, embed ${embedBound}`,
     );
 
-    // With PIN_LIMIT pins, each a post at the quote shape's maximum (two of them replies, one to the remote parent at
-    // its bounds), and the author's boost of one of them (its original at that maximum): the Posts tab's pins come
-    // first, strictly (none of them fits beside the account within WEB_PAGE_BYTES), then the list, its first item
-    // stubbed when it does not fit; every page within WEB_PAGE_BYTES and the walk reaching every post once, in order.
     const pinned = [...posts, focal, await quotePost(), await quotePost()];
     expect(pinned).toHaveLength(PIN_LIMIT);
     await pinStatuses(t.store, author, pinned);
@@ -4145,18 +3840,10 @@ describe("the public pages at the maxima (RES-3)", () => {
     }, 20);
     // The pins that fit, newest pin first: a prefix of them, never one after one left out.
     expect(pinned.toReversed().slice(0, pinsShown.length)).toEqual(pinsShown);
-    // The list: the boost, then the posts newest first, less the focal post (a reply to another account).
     expect(walked).toEqual(["999999999999999990", ...pinned.slice(3).toReversed(), ...posts.toReversed()]);
     console.info(`Profile with pins and a boost at the maxima: ${JSON.stringify(pinSizes)}, pins ${pinsShown.length}`);
 
-    // The hashtag page (/tags/:name), every input at its cap at once: the name at the bound of the hashtags Kopje
-    // lists (maxTag(0), 256 code points of four UTF-8 bytes, which JSON does not escape), carried by every post here
-    // among its 100 hashtags at their bound; the posts the five above by the maximal local author, each at the quote
-    // shape's maximum (two of them replies, one to the remote parent at its link bounds); more of them than one answer
-    // holds, so pages are filled to their byte capacity. Their quoted statuses (by a remote author) and the boost
-    // carry no place on a local hashtag's page. The derivation: the frame with the name, one post at its conservative
-    // JSON and its parent link fit ANSWER_BYTES; within WEB_PAGE_BYTES each post is its page's stub,
-    // every page is within WEB_PAGE_BYTES and the walk reaches every post once, newest first.
+    // The hashtag page, every input at its cap at once: the name at maxTag(0), more posts than one answer holds.
     const tag = maxTag(0);
     const tagBound =
       tagFrameBytes(tag, { domain: "kopje.test", documents: { privacyPolicy: true, termsOfService: true } }) +
@@ -4178,7 +3865,6 @@ describe("the public pages at the maxima (RES-3)", () => {
       return page;
     }, 20);
     expect(tagSeen).toEqual(pinned.toReversed());
-    // One post a page, as its stub, which links no parent, then the empty page past the last.
     expect(tagPages).toEqual([...pinned.map(() => ({ shown: 0, stub: true })), { shown: 0, stub: false }]);
     expect(tagSizes.every((size) => size <= WEB_PAGE_BYTES)).toBe(true);
     expect(tagParents).toEqual([]);

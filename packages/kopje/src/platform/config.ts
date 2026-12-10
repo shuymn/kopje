@@ -3,15 +3,15 @@ import * as v from "valibot";
 import { MAINTENANCE_MODES } from "./maintenance";
 import { vapidPrivateJwk, vapidPublicKey } from "./vapid";
 
-// The least positive REMOTE_MEDIA_CACHE_BYTES: 256 MiB, above the cache's reclamation headroom (96 MiB,
-// domain/remote-media.ts LANE1_HEADROOM, which test/remote-media.test.ts compares).
+// The least positive REMOTE_MEDIA_CACHE_BYTES, above the cache's reclamation headroom (domain/remote-media.ts
+// LANE1_HEADROOM; a test compares them).
 export const REMOTE_MEDIA_CACHE_MIN_BYTES = 256 * 1024 * 1024;
 // MEDIA_CACHE_RETENTION_DAYS when unset: Mastodon's media_cache_retention_period default.
 export const MEDIA_CACHE_RETENTION_DEFAULT_DAYS = 14;
 export const MEDIA_CACHE_RETENTION_MAX_DAYS = 36_500;
 
 // Issues name the field and the problem, never the value, which valibot's default messages quote: each check carries
-// its own message, worded as the issues read when config was parsed with zod.
+// its own message.
 function typeName(value: unknown): string {
   if (typeof value === "number") {
     return Number.isFinite(value) ? "number" : String(value);
@@ -90,29 +90,25 @@ const configSchema = v.object(
     // The KEK the local keys were wrapped with before USER_KEK changed, read only by `kopje-admin keys rewrap`
     // (app/key-rewrap.ts). Unset reads as the empty string, like USER_KEK; removed once the rewrap has passed.
     USER_KEK_PREVIOUS: v.optional(text()),
-    // Images transformations uploads may reserve per UTC month (TRANSFORMS_PER_UPLOAD, three, per upload or profile
-    // image; a custom emoji or rebuilt media row as domain/media.ts says). The default stays under the 5,000 the
-    // Images free plan includes; an operator with paid transformations raises it in the dashboard.
+    // Images transformations uploads may reserve per UTC month (TRANSFORMS_PER_UPLOAD per upload or profile image).
+    // The default stays under the 5,000 the Images free plan includes.
     IMAGES_MONTHLY_TRANSFORMS: v.optional(integer(0), 4000),
     // Each local account's share of it per month, so one account cannot lock the others out. Unset: a tenth of
     // IMAGES_MONTHLY_TRANSFORMS (accountMonthlyTransforms).
     IMAGES_ACCOUNT_MONTHLY_TRANSFORMS: v.optional(integer(0)),
-    // Images transformations link card images may start per UTC month (up to two each, apart from
-    // IMAGES_MONTHLY_TRANSFORMS; federation/card-images.ts). 0, the default, fetches and re-encodes none; the sum with
-    // IMAGES_MONTHLY_TRANSFORMS is what the account's Images allowance must cover (docs/setup.md).
+    // Images transformations link card images may start per UTC month, apart from IMAGES_MONTHLY_TRANSFORMS. 0, the
+    // default, fetches and re-encodes none (docs/setup.md).
     IMAGES_CARD_MONTHLY_TRANSFORMS: v.optional(integer(0), 0),
-    // Media processor jobs uploads may start per UTC month (#1828, domain/media.ts chargeUploadJob). 0, the default,
-    // starts none. This release spends it only on the stills `kopje-admin media-rebuild` makes for video rows.
+    // Media processor jobs per UTC month for video and audio uploads and the stills `kopje-admin media-rebuild` makes
+    // for video rows. 0, the default, starts none.
     MEDIA_UPLOAD_MONTHLY_JOBS: v.optional(integer(0), 0),
-    // Media processor jobs remote video stills may start per UTC month (#1828, domain/remote-media-stills.ts
-    // claimRemoteStill): one a claim, covering its container and its at most two Images transformations and one
-    // metadata call, which IMAGES_MONTHLY_TRANSFORMS does not count. 0, the default, makes none
-    // (docs/media-processor.md, "Remote stills").
+    // Media processor jobs remote video stills may start per UTC month: one a claim, covering its container, its at
+    // most two Images transformations and one metadata call, which IMAGES_MONTHLY_TRANSFORMS does not count. 0, the
+    // default, makes none (docs/media-processor.md, "Remote stills").
     MEDIA_STILL_MONTHLY_JOBS: v.optional(integer(0), 0),
-    // The bytes the cache of remote media (domain/remote-media.ts, MEDIA-7) may charge in the media bucket under
-    // remote/, reservations and files awaiting deletion included; reclamation keeps it below. 4 GiB by default; 0 turns
-    // caching off; a positive value below REMOTE_MEDIA_CACHE_MIN_BYTES, which leaves reclamation no room above its
-    // headroom, is a configuration error (requests answer 503 and the cron does nothing, as for any invalid variable).
+    // The bytes the remote media cache (MEDIA-7) may charge in the media bucket under remote/, reservations and files
+    // awaiting deletion included. 0 turns caching off; a positive value below REMOTE_MEDIA_CACHE_MIN_BYTES is a
+    // configuration error (requests answer 503 and the cron does nothing, as for any invalid variable).
     REMOTE_MEDIA_CACHE_BYTES: v.optional(
       v.pipe(
         integer(0),
@@ -133,7 +129,7 @@ const configSchema = v.object(
     // Rolling a cutover back (docs/cutover-runbook.md): 'journal' makes the Queue consumer keep every spooled inbox
     // request in the Store's rollback journal, for `kopje-admin cutover drain` to hand to the legacy instance.
     CUTOVER_ROLLBACK: v.optional(v.picklist(["journal"], 'Invalid input: expected "journal"')),
-    // Lower quotas for the rollback journal than the Store's own maxima (platform/store-admin.ts).
+    // Lower quotas for the rollback journal than the Store's own maxima.
     CUTOVER_JOURNAL_MAX_ENTRIES: v.optional(integer(1)),
     CUTOVER_JOURNAL_MAX_BYTES: v.optional(integer(1)),
     // For that drain only: the legacy instance's VAPID_JWK, which its inbox messages carry.

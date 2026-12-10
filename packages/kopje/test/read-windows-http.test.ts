@@ -7,12 +7,8 @@ import { accountMatches, seedConditionWorld, tagMatches } from "./condition-walk
 import { appToken } from "./read-helpers";
 import { community, post, type User } from "./status-helpers";
 
-// Candidate windows through the routes (src/domain/windows.ts, docs/visibility.md "Read bounds"): an empty page cut at
-// its window still answers the Link that moves on, so a client following Link reaches the visible rows behind a hidden
-// range. The world: alice and one status of hers; 30 older remote accounts, `hidden` accounts alice and bob mute (bob
-// reads alice's followers and following, which she sees whole), and 5 newer
-// accounts, each in that order following alice, followed by her, favouriting and boosting her status, and notifying her
-// of a follow.
+// Candidate windows through the routes (docs/visibility.md "Read bounds"): an empty page cut at its window still
+// answers the Link that moves on.
 
 const OLDER = 30;
 const NEWER = 5;
@@ -85,7 +81,6 @@ function linkOf(response: Response, rel: "next" | "prev"): string | null {
   return url.pathname + url.search;
 }
 
-// Every page from `path`, following the `rel` link, with the account ids each page shows in the order it shows them.
 async function follow(
   h: ApiHarness,
   token: string,
@@ -131,7 +126,6 @@ describe("routes answer the Link of a page cut at its window", () => {
     ] as const) {
       const { pages, empty } = await follow(h, reader.token, path, "next", accounts);
       expect([path, pages.flat()]).toEqual([path, expected]);
-      // Pages inside the muted range were empty, and their next link still led on.
       expect([path, empty > 0]).toEqual([path, true]);
     }
   }, 120_000);
@@ -144,7 +138,6 @@ describe("routes answer the Link of a page cut at its window", () => {
       ...ids(OLDER_BASE, OLDER).toReversed(),
     ]);
     expect(older.empty).toBeGreaterThan(0);
-    // Walking up from just above the older notifications: the hidden range, then the newer ones.
     const lastOlder = (
       await runInDurableObject(h.store, (_instance, state) =>
         state.storage.sql
@@ -160,8 +153,6 @@ describe("routes answer the Link of a page cut at its window", () => {
     expect(newer.empty).toBeGreaterThan(0);
   }, 120_000);
 
-  // Request conditions (walkedWindow, CONDITION_WALK): 5,000 rejected rows lie between the older and the newer matches
-  // (test/condition-walk-helpers.ts), more than a page's walk charges.
   it("pages account statuses and hashtag timelines with conditions through 5,000 rejected rows, both ways", async () => {
     const h = await community(["alice", "bea"]);
     const { alice, bea } = h.users;
@@ -195,7 +186,6 @@ describe("a group keeps the notification its walk found behind its hidden newest
     const status = (await post(h, alice, { status: "hello" })).id;
     await runInDurableObject(h.store, (_instance, state) => {
       const sql = state.storage.sql;
-      // A's senders: 400 alice mutes (600 to 999) and one she does not (599); B's sender (1000).
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 402 - 1)
 				INSERT INTO accounts (id, uri, username, domain)
@@ -241,9 +231,7 @@ describe("a group keeps the notification its walk found behind its hidden newest
   }, 60_000);
 });
 
-// The quotes list (R35) as an outsider reads it: a remote status quoted by 5 public statuses, then by 60 private, 60
-// direct and 60 limited ones, newer, that the reader may not see. Neither a user token nor an app token learns their
-// ids, in the body or the Link header, and following next reaches the public quotes.
+// R35: the quotes list as an outsider reads it.
 describe("the quotes list never answers an id of a quote the reader may not see", () => {
   it("keeps private, direct and limited quotes out of the body and the Link, for a user token and an app token", async () => {
     const h = await community(["alice"]);
@@ -334,8 +322,6 @@ describe("the quotes list never answers an id of a quote the reader may not see"
   }, 60_000);
 });
 
-// alice's status favourited in the one group `group`: first by the account HIDDEN_BASE, whose favourite is shown, then
-// by `hidden` newer accounts (usernames from `prefix`) that she mutes.
 async function mutedGroup(hidden: number, group: string, prefix: string): Promise<{ h: ApiHarness; alice: User }> {
   const h = await community(["alice"]);
   const { alice } = h.users;
@@ -382,8 +368,6 @@ describe("a group the list shows is found on its own", () => {
   }, 60_000);
 });
 
-// limit=0 answers a list the viewer keeps whole (up to its answer cap), however many of its entries are unavailable:
-// 5 available accounts below 3,000 being deleted, as members of alice's list and as her endorsements.
 describe("limit=0 answers the whole of a list the viewer keeps", () => {
   it("lists the available members and endorsements below 3,000 unavailable ones", async () => {
     const h = await community(["alice"]);
@@ -437,7 +421,6 @@ describe("a group the list shows on a later page is found on its own", () => {
   it("answers the group behind 2,500 newer notifications of it from muted senders", async () => {
     const GROUP = "favourite-deep";
     const { h, alice } = await mutedGroup(2_500, GROUP, "d");
-    // The list reaches the group past its walk's first 2,000, on a later page.
     const { pages } = await follow(h, alice.token, "/api/v2/notifications", "next", grouped);
     expect(pages.flat()).toEqual([String(HIDDEN_BASE)]);
     const one = await h.request(`/api/v2/notifications/${GROUP}`, bearer(alice.token));

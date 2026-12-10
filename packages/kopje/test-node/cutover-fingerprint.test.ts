@@ -18,10 +18,8 @@ import {
 import { convert, workspace, writeExport } from "./cutover-helpers.js";
 import { buildLegacyFixture, exportDatabase } from "./legacy-fixture.js";
 
-// Cutover step 5: two exports of the legacy D1, taken some time apart, must have equal fingerprints. Every row is
-// hashed whole (its table, every column and value with its type), so any change to a row, a value moved between rows
-// and a row added or removed change it, and sqlite_sequence pins the notification counter. DATA-16: the fingerprint and
-// the comparison carry table names, counts and digests only.
+// docs/cutover-runbook.md, step 5. DATA-16: the fingerprint and the comparison carry table names, counts and digests
+// only.
 
 const space = workspace();
 
@@ -29,7 +27,6 @@ async function live() {
   const fixture = await buildLegacyFixture({ level: 39, live: true });
   const db = fixture.database!;
   let n = 0;
-  // An export of the live database as it is now, and its fingerprint.
   const take = async (): Promise<{ path: string; fingerprint: Fingerprint }> => {
     const path = await writeExport(space.dir, exportDatabase(db, { sequence: true }), `export-${++n}`);
     return { path, fingerprint: fingerprintExport(path) };

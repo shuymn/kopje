@@ -9,8 +9,7 @@ import { BUILD } from "./helpers";
 import { ACCESS, accessAdminStore } from "./ops-helpers";
 import { AT, author, authors, HOUR, linkPosts, round, storedLink, trendStatus } from "./trend-helpers";
 
-// The Access admin's trends reviews (domain/trends.ts, app/admin.ts /admin/trends): Access only (AUTH-5), logged
-// (VIS-29), immediate, and capped at MAX_TREND_REVIEWS new keys per table (RES-4).
+// The Access admin's trends reviews (domain/trends.ts): AUTH-5, VIS-29, RES-4.
 
 const ORIGIN = "https://kopje.test";
 
@@ -93,7 +92,6 @@ describe("trends reviews", () => {
 describe("link and publisher reviews (0071_link_trends)", () => {
   const LINK = "https://a.news.example/story";
 
-  // A public post with a qualifying copy of LINK, and LINK stored with a score.
   async function linked(store: StoreStub) {
     const [a] = await authors(store, 1);
     const [id] = await linkPosts(store, [a!], LINK, AT - HOUR);
@@ -136,7 +134,6 @@ describe("link and publisher reviews (0071_link_trends)", () => {
         url.slice(0, 40),
       ).toMatchObject({ ok: false, code: "invalid-link" });
     }
-    // Its twin is found; an unlisted copy is no public post's.
     expect(
       await store.reviewTrendLink(BUILD, { authority: ACCESS, url: LINK, trendable: true, publisher: false }),
     ).toMatchObject({ ok: true, link: { url: LINK, trendable: true, requires_review: false, score: 3 } });
@@ -161,7 +158,6 @@ describe("link and publisher reviews (0071_link_trends)", () => {
     const link = (publisher: boolean, trendable: boolean) =>
       store.reviewTrendLink(BUILD, { authority: ACCESS, url: LINK, trendable, publisher });
     expect(await link(false, true)).toMatchObject({ ok: true, link: { trendable: true, publisher: null } });
-    // No publisher review yet: one for the link's own domain; the link's review is dropped.
     expect(await link(true, false)).toMatchObject({
       ok: true,
       link: {
@@ -173,7 +169,6 @@ describe("link and publisher reviews (0071_link_trends)", () => {
       },
     });
     expect(await sql(store, "SELECT count(*) AS n FROM link_trend_reviews")).toEqual([{ n: 0 }]);
-    // With a nearer review on news.example only, publisher reviews that one.
     await sql(store, "DELETE FROM link_provider_reviews WHERE domain = 'a.news.example'");
     await store.reviewTrendPublisher(BUILD, { authority: ACCESS, domain: "news.example", trendable: false });
     expect(await link(true, true)).toMatchObject({

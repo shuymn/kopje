@@ -14,22 +14,20 @@ import { mediaWorld } from "./remote-media-helpers";
 import { auditPlans, type Recorded, statements } from "./sql-depth-setup";
 import { community, post } from "./status-helpers";
 
-// The claims the plan audit (test/plan-audit.ts) rests on, in workerd's SQLite, and the audit catching a removed pin.
+// The claims the plan audit (test/plan-audit.ts) rests on, in workerd's SQLite.
 
-// localActorOf's join (src/domain/actors.ts LOCAL_BY_USERNAME) unpinned, and pinned as RES-7 asks.
+// RES-7.
 const UNPINNED = `SELECT a.id, l.pubkey FROM accounts a JOIN local_accounts l ON l.account_id = a.id
 	WHERE a.domain IS NULL AND lower(a.username) = lower(?)`;
 const PINNED = `SELECT a.id, l.pubkey FROM accounts a INDEXED BY accounts_local_username
 	CROSS JOIN local_accounts l INDEXED BY sqlite_autoindex_local_accounts_1 ON l.account_id = a.id
 	WHERE a.domain IS NULL AND lower(a.username) = lower(?)`;
 
-// The audit's failures (auditPlans): its advice on listed scans a suite did not show never fails it.
 const failuresOf = async (recorded: ReadonlyMap<string, Recorded>) => (await auditPlans(recorded)).failures;
 
 const details = (sql: SqlStorage, query: string, ...params: SqlStorageValue[]) =>
   queryPlan(sql, query, params).map((row) => row.detail);
 
-// A community of two local accounts among 1,000 remote ones.
 async function populated() {
   const h = await community(["alice", "bob"]);
   await post(h, h.users.alice, { status: "@bob hi" });
@@ -44,8 +42,7 @@ async function populated() {
 }
 
 describe("plan audit", () => {
-  // C1: the planner reads no per-value samples, so a plan depends on the schema and sqlite_stat1, and on a bound value
-  // only through a LIKE or GLOB pattern (bindsPattern).
+  // A bound value changes a plan only through a LIKE or GLOB pattern (bindsPattern).
   it("plans without STAT4", async () => {
     const h = await populated();
     const result = await runInDurableObject(h.store, (_instance, state) => {
@@ -74,8 +71,6 @@ describe("plan audit", () => {
     expect(result.rows).toBeGreaterThan(1000);
   });
 
-  // C2: singleton statistics, written into sqlite_stat1 and reloaded, turn an unpinned join into scans; the pinned one
-  // keeps its seeks. With no statistics, or with those of the populated Store, both seek.
   it("the singleton profile turns an unpinned join into a scan", async () => {
     const h = await populated();
     const plans = await runInDurableObject(h.store, (_instance, state) => {
@@ -103,8 +98,6 @@ describe("plan audit", () => {
     expect(plans.stat).toBe(0);
   });
 
-  // C4: a statement plans on the audit Store as on a Store the tests ran under the same statistics; and a statement
-  // the Store prepared before the statistics changed is planned again, as it runs.
   it("plans as the Store it audits", async () => {
     const h = await populated();
     const audit = await auditStore();
@@ -142,11 +135,7 @@ describe("plan audit", () => {
     expect(tested.reloaded).toBeGreaterThan(1000);
   });
 
-  // C8: the audit alone catches a removed pin: cachedImagesOf (src/domain/remote-media.ts, witnessed under stale
-  // statistics by test/remote-media-presenter.test.ts) with its slots' join unpinned. A removed pin that leaves a prefix
-  // walk is not one it sees (test/plan-audit-1468.ts, tagStatus).
-  // dueDeletions (src/domain/remote-media.ts): each of its two seeks, the retried deletions and the ones never tried,
-  // joins a doomed object's still by the stills' primary key, under the audit's singleton statistics.
+  // A removed pin that leaves a prefix walk is not one the audit sees (test/plan-audit-1468.ts, tagStatus).
   it("plans both of dueDeletions' joins to the stills as a primary-key seek", async () => {
     const w = await mediaWorld();
     const plans = await runInDurableObject(w.t.store, (_instance, state) => {
@@ -168,7 +157,6 @@ describe("plan audit", () => {
         plan.join("\n"),
       ).toEqual([]);
     }
-    // Each group's own partial index bounds the rows the join reads (its LIMIT is the co-routine o).
     expect(plans.map(({ plan }) => plan.find((d) => d.startsWith("SEARCH remote_media_objects")))).toEqual([
       "SEARCH remote_media_objects USING INDEX remote_media_objects_retry (due_at<?)",
       "SEARCH remote_media_objects USING COVERING INDEX remote_media_objects_due (due_at<?)",
@@ -198,8 +186,7 @@ describe("plan audit", () => {
   const recorded = (sql: string, ...samples: SqlStorageValue[][]) =>
     new Map<string, Recorded>([[sql, { samples, production: true, measured: true, sites: ["src/domain/x.ts:1 r"] }]]);
 
-  // A bound value decides whether a partial index serves a statement (accounts_directory_active is the discoverable
-  // accounts' that have not moved), so each sample of its parameters is planned and their violations united.
+  // accounts_directory_active is the discoverable accounts' that have not moved.
   it("plans each sample of a statement's parameters", async () => {
     const query = `SELECT id FROM accounts WHERE discoverable = ? AND moved_to_account_id IS NULL AND last_status_id > ?
 			ORDER BY last_status_id LIMIT 1`;
@@ -217,8 +204,6 @@ describe("plan audit", () => {
     expect(failures).toEqual([expect.stringMatching(/offending lines:\n {4}accounts: SCAN accounts/)]);
   });
 
-  // The audit plans the samples the suites gave, so a LIKE or GLOB pattern, whose bound value can change a plan, is
-  // never a parameter of the domain code's SQL.
   it("refuses a LIKE or GLOB pattern the domain code binds", async () => {
     const refused = "plan audit: a LIKE or GLOB pattern takes a parameter";
     for (const query of [
@@ -232,11 +217,7 @@ describe("plan audit", () => {
     expect(await failuresOf(recorded(literal, ["1", 1]))).toEqual([]);
   });
 
-  // The suspend blocks' allowance (PLAN_AUDIT_ALLOWANCES) on the planner's own plans: each occurrence of
-  // SUSPEND_BLOCKS_SQL plans as one line of its scan, and a walk of the same index by other SQL stays in the plan of
-  // the statement without the fragment.
-  // A statement of 50 rows, each `x`; and, in `sql`, a query's distinct values and rows read, the rows of `perRow` (such
-  // a statement) less those of the same 50 rows with a constant, so what remains is the fragment's own reads.
+  // The fragment's own reads: a statement of 50 rows less the same 50 rows with a constant.
   const fiftyRows = (x: string) => `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
 				SELECT ${x} AS x FROM n`;
   function fragmentReads(sql: SqlStorage, perRow: string) {
@@ -266,7 +247,7 @@ describe("plan audit", () => {
 
     it("passes a statement's scan of the fragment, once for each time it contains it", async () => {
       const once = `SELECT ${SUSPEND_BLOCKS_SQL} AS x`;
-      // As guardedSql (src/domain/audience.ts) puts it in an account's columns.
+      // As guardedSql (src/domain/audience.ts) puts it.
       const twice = `SELECT id, CASE WHEN ${SUSPEND_BLOCKS_SQL} THEN 1 ELSE 0 END AS a,
 				CASE WHEN ${SUSPEND_BLOCKS_SQL} THEN 2 ELSE 0 END AS b FROM accounts WHERE id = ?`;
       const store = await migratedStore();
@@ -284,7 +265,6 @@ describe("plan audit", () => {
       for (const query of [
         `SELECT ${SUSPEND_BLOCKS_SQL} AS x, ${walk} AS n`,
         `SELECT ${walk} AS n`,
-        // The fragment's text as a name is no occurrence of it.
         `SELECT ${walk} AS "${SUSPEND_BLOCKS_SQL}"`,
         `SELECT 1 FROM main.instance_domain_blocks INDEXED BY instance_domain_blocks_suspend WHERE severity = 'suspend'`,
       ]) {
@@ -294,10 +274,8 @@ describe("plan audit", () => {
       }
     });
 
-    // The fragment's line can drop out of the plan (an unused column of a flattened subquery) while another walk of
-    // the same index prints exactly its detail, as often as the statement contains the fragment: the plan of the
-    // statement without the fragment still shows that walk, an aggregate or a correlated one. A walk the fragment
-    // guards (`CASE WHEN fragment THEN walk`) stays in that plan too, since its stand-in does not fold.
+    // The fragment's line can drop out of the plan (an unused column of a flattened subquery) while another walk of the
+    // same index prints exactly its detail.
     it("fails a walk of the index that prints as the fragment's scan", async () => {
       const correlated = `(SELECT count(*) FROM main.instance_domain_blocks INDEXED BY instance_domain_blocks_suspend
 				WHERE severity = 'suspend' AND id + 0 <> length(a.username))`;
@@ -315,7 +293,6 @@ describe("plan audit", () => {
         return cases.map(([query, params]) => details(state.storage.sql, query, ...params));
       });
       for (const [n, [query, params, occurrences]] of cases.entries()) {
-        // Each prints the allowed detail exactly as often as the statement contains the fragment.
         expect(fragmentCount(query, SUSPEND_BLOCKS_SQL), query).toBe(occurrences);
         expect(plans[n]!.filter((detail) => detail === SUSPEND_SCAN).length, query).toBe(occurrences);
         expect(await failuresOf(recorded(query, params)), query).toEqual([
@@ -324,10 +301,7 @@ describe("plan audit", () => {
       }
     });
 
-    // RES-7: the fragment reads one entry of the partial index of the suspend blocks, once in a statement however
-    // many rows test it, and however many suspend blocks (and noop blocks) the Store holds: statistics are taken on a
-    // Store of one suspend block, as singleton statistics or by ANALYZE, before 4,000 suspend blocks and as many noop
-    // ones are added. A statement of 50 rows reads one row more with the fragment than with a constant in its place.
+    // RES-7.
     it.each(STATISTICS)("reads one suspend block however many there are, with %s statistics", async (statistics) => {
       const probe = `SELECT ${SUSPEND_BLOCKS_SQL} AS x`;
       const perRow = fiftyRows(SUSPEND_BLOCKS_SQL);
@@ -365,8 +339,6 @@ describe("plan audit", () => {
       }
     });
   });
-  // The reject_media blocks' allowance, as the suspend blocks': REJECT_MEDIA_BLOCKS_SQL guards the reject_media rule
-  // (audience.ts mediaRejectedSql, presentedMediaRejectedSql) as SUSPEND_BLOCKS_SQL guards coverage.
   describe("the reject_media blocks' allowance", () => {
     const REJECT_SCAN = "SCAN main.instance_domain_blocks USING COVERING INDEX instance_domain_blocks_reject_media";
 
@@ -380,11 +352,7 @@ describe("plan audit", () => {
       ]);
     });
 
-    // RES-7: the fragment reads one entry of the partial index of the reject_media blocks, once in a statement however
-    // many rows test it, and however many blocks the Store holds: statistics are taken on a Store of one unflagged and
-    // one flagged block, as singleton statistics or by ANALYZE; then the flagged one is deleted, 8,000 unflagged blocks
-    // are added and one flagged block after them, so a read of the table in its order would pass the 8,000 first. Each
-    // statement's plan shows the scan of the partial index once for each time it holds the fragment.
+    // RES-7: a read of the table in its order would pass the 8,000 unflagged blocks first.
     it.each(STATISTICS)(
       "reads one reject_media block however many there are, with %s statistics",
       async (statistics) => {
@@ -431,9 +399,7 @@ describe("plan audit", () => {
       },
     );
 
-    // The INDEXED BY is what holds the plan: statistics that overstate the partial index (taken when every block had
-    // reject_media, and then hand-scaled) would otherwise have the planner read the blocks' table, which the flagged
-    // block ends.
+    // Statistics that overstate the partial index would otherwise have the planner read the blocks' table.
     it("reads the partial index under statistics that overstate it", async () => {
       const store = await migratedStore();
       const measured = await runInDurableObject(store, (_instance, state) => {

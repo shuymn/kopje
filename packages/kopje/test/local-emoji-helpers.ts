@@ -11,9 +11,6 @@ import { BUILD, completeSetup, migratedStore } from "./helpers";
 import { crc32, TestCodec } from "./media-helpers";
 import { ACCESS, ADMIN_EMAIL, setAccess } from "./ops-helpers";
 
-// Local custom emoji fixtures (migration 0055_local_custom_emojis, domain/local-emojis.ts): PNGs of exact edges and
-// bytes, a Store with Access and an OAuth admin, and the production upload path.
-
 function adler32(bytes: Uint8Array): number {
   let a = 1;
   let b = 0;
@@ -56,7 +53,6 @@ function ihdr(width: number, height: number, colorType: number): Uint8Array {
   return chunk("IHDR", data);
 }
 
-// A zlib stream of `raw` in stored (uncompressed) deflate blocks: `blocks` of them at least, the extra ones empty.
 function storedZlib(raw: Uint8Array, blocks: number): Uint8Array {
   const parts: Uint8Array[] = [new Uint8Array([0x78, 0x01])];
   const needed = Math.max(1, Math.ceil(raw.length / STORED_BLOCK));
@@ -74,8 +70,7 @@ function storedZlib(raw: Uint8Array, blocks: number): Uint8Array {
   return concat(parts);
 }
 
-// A valid RGBA PNG of `width` x `height` pixels (all transparent) of exactly `bytes` bytes: stored deflate blocks, the
-// extra ones empty (5 bytes each), the stream split over up to five IDAT chunks (12 bytes each) to reach the length.
+// Stored deflate blocks, the extra ones empty (5 bytes each), over up to five IDAT chunks (12 bytes each).
 export function pngOfBytes(bytes: number, width: number, height: number): Uint8Array {
   const raw = new Uint8Array(height * (1 + 4 * width));
   const needed = Math.max(1, Math.ceil(raw.length / STORED_BLOCK));
@@ -97,7 +92,6 @@ export function pngOfBytes(bytes: number, width: number, height: number): Uint8A
   throw new Error(`no ${width}x${height} PNG of ${bytes} bytes`);
 }
 
-// A small, compressed grayscale PNG of `width` x `height` pixels (all black).
 export async function pngOf(width: number, height: number): Promise<Uint8Array> {
   const raw = new Uint8Array(height * (1 + width));
   const deflated = new Uint8Array(
@@ -114,7 +108,6 @@ export function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-// A migrated, set-up Store whose Access admin is ACCESS and whose OAuth admin is the local account `admin` (adminId).
 export async function emojiStore(existing?: StoreStub): Promise<{ store: StoreStub; adminId: string }> {
   const store = existing ?? (await migratedStore());
   await setAccess(store);
@@ -125,8 +118,6 @@ export async function emojiStore(existing?: StoreStub): Promise<{ store: StoreSt
 
 export const MONTHLY_TRANSFORMS = 5000;
 
-// One emoji upload through the production path (mastodon/emoji-upload.ts), with the given codec (a TestCodec over the
-// local Images binding by default) and body fields.
 export async function addEmoji(
   store: StoreStub,
   shortcode: string,
@@ -156,7 +147,6 @@ export async function addEmoji(
   );
 }
 
-// The emoji of an upload that must succeed.
 export async function added(store: StoreStub, shortcode: string, options: Parameters<typeof addEmoji>[2] = {}) {
   const result = await addEmoji(store, shortcode, options);
   if (!result.ok) {
@@ -165,8 +155,6 @@ export async function added(store: StoreStub, shortcode: string, options: Parame
   return result.emoji;
 }
 
-// An emoji row inserted as an import would write it (no API): a kept local PNG upload of `owner` with the given meta,
-// and its custom_emojis row. Returns the media id and token.
 export async function seedEmojiRow(
   store: StoreStub,
   options: {
@@ -177,7 +165,6 @@ export async function seedEmojiRow(
     category?: string | null;
     disabled?: boolean;
     createdAt?: string;
-    // The stored token and full url (default: a fresh token's url on https://kopje.test).
     token?: string;
     url?: string;
   },
@@ -210,10 +197,8 @@ export async function seedEmojiRow(
   return { id: options.id, token };
 }
 
-// The most Emoji tags a local status's snapshot resolves to within STATUS_EMOJIS_BYTES (RES-3): every entry's url at
-// its shortest (a file token of 32 characters, as an import may hold) and every name at its shortest, so as many
-// entries as fit, padded to exactly `bytes` presented bytes by lengthening names. Inserted as an import writes them
-// (owner's kept PNG uploads and their emoji rows); the snapshot, as stored.
+// RES-3: every url and name at its shortest (a 32-character file token, as an import may hold), padded to exactly
+// `bytes` by lengthening names.
 export async function localSnapshotAtCap(
   store: StoreStub,
   owner: string,

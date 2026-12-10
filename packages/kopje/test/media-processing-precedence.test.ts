@@ -45,13 +45,8 @@ import {
   imageCompletion,
 } from "./media-processing-helpers";
 
-// Table 1.2 of the PR4 plan (spec/media-upload/MediaUploadStore.tla, S1-S13 under K1, K3 and K4), one case per cell,
-// each run through the Store's methods against migration 0121's schema. An upload is built to its phase (the columns),
-// the clock set, and the operation (the rows) called once: its answer and what the Store then holds of the upload are
-// compared with the cell. The sections below are the table at a time before every staged_until and deadline_at (v2),
-// the staging column past staged_until, the pending and running columns at deadline_at (K4, v2 and v1), in
-// maintenance (K1), and with the reservation at or before the restore marker and after it (K3); then the cells the
-// table names by finding.
+// Table 1.2 of spec/media-upload/MediaUploadStore.tla (S1-S13 under K1, K3 and K4), one case per cell, run through the
+// Store's methods.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -60,7 +55,6 @@ afterEach(() => {
 type Phase = "staging" | "pending" | "running" | "failed" | "completed" | "none";
 const PHASES: readonly Phase[] = ["staging", "pending", "running", "failed", "completed", "none"];
 
-// The upload an operation is called on, as far as its phase made it.
 type Ctx = Up & { stagedAt: number; teardownId: string; startId: string; invocation: string; v1: boolean };
 
 async function build(w: AvWorld, phase: Phase, v1 = false): Promise<Ctx> {
@@ -101,8 +95,6 @@ const OPS = {
 } as const;
 type Op = keyof typeof OPS;
 
-// What the Store holds, in the cells' terms: the row's state (failed with its cause), the slot (granted or not), the
-// attachment (res, done, doomed).
 type Shown = { row: string | null; slot: "staging" | "processing" | "granted" | null; att: "res" | "done" | "doomed" };
 
 function shown(h: Held): Shown {
@@ -119,7 +111,6 @@ function shown(h: Held): Shown {
   };
 }
 
-// The record of each phase before the operation.
 const BEFORE: Record<Phase, Shown> = {
   staging: { row: "staging", slot: "staging", att: "res" },
   pending: { row: "pending", slot: "processing", att: "res" },
@@ -129,8 +120,6 @@ const BEFORE: Record<Phase, Shown> = {
   none: { row: null, slot: null, att: "res" },
 };
 
-// A cell: the answer (matched as a subset, or a function of the upload), and what the Store holds after it (only what
-// changed from BEFORE).
 type Cell = { answer: object | ((c: Ctx) => object); after?: Partial<Shown> };
 const same = (answer: Cell["answer"]): Cell => ({ answer });
 
@@ -339,7 +328,6 @@ describe("the staging column at and past staged_until", () => {
   });
 });
 
-// K4: at deadline_at a pending or running v2 row fails `deadline`; a v1 one is doomed. Then the operation's own rule.
 describe("the pending and running columns at deadline_at (K4)", () => {
   const V2: Record<Op, Cell> = {
     S1: { answer: { status: "gone" } },
@@ -374,12 +362,8 @@ describe("the pending and running columns at deadline_at (K4)", () => {
     const c = await build(w, phase, endpoint === "v1");
     const { row } = await held(w.store, c.id);
     clock(row!.deadline_at!);
-    // K4's own effect, whatever the operation's rule then does.
     const k4: Partial<Shown> = endpoint === "v1" ? { row: null, att: "doomed" } : { row: "failed deadline" };
-    // S8 is the processor's confirmation of the stop: a pending row's slot is released once K4 failed it.
     const cell = (endpoint === "v1" ? V1 : V2)[op];
-    // S9 is a read: it answers as K4 would leave the row and writes nothing. S12 also deletes a pending row's slot,
-    // which was never granted and stopped counting at its held_until, deadline_at.
     const after =
       op === "S9" ? {} : { ...k4, ...cell.after, ...(op === "S12" && phase === "pending" ? { slot: null } : {}) };
     await runCell(w, c, op, { ...cell, after }, BEFORE[phase]);
@@ -394,8 +378,6 @@ describe("the pending and running columns at deadline_at (K4)", () => {
   });
 });
 
-// K1: every write answers `maintenance` and changes nothing; S9 is a read; S10 answers 200 for a completed upload
-// before its gc_at and `maintenance` otherwise, dooming nothing.
 describe("in maintenance (K1)", () => {
   const MAINT: Record<Op, (phase: Phase) => unknown> = {
     S1: () => ({ status: "maintenance" }),
@@ -408,7 +390,6 @@ describe("in maintenance (K1)", () => {
     S7: () => ({ status: "maintenance" }),
     S8: () => ({ status: "maintenance" }),
     S8other: () => ({ status: "maintenance" }),
-    // Past deadline_at a pending or running row reads as K4 would leave it.
     S9: (phase) => ({ status: phase === "staging" ? "processing" : phase === "completed" ? "done" : "ended" }),
     S10: (phase) => (phase === "completed" ? { status: 200 } : { status: "maintenance" }),
     S11: () => ({ status: "maintenance" }),
@@ -417,7 +398,6 @@ describe("in maintenance (K1)", () => {
   it.each(CASES)("%s on %s", async (op, phase) => {
     const w = await avWorld();
     const c = await build(w, phase);
-    // Past every deadline, so that K3 or K4 would change the row if the gate let anything through.
     const { row } = await held(w.store, c.id);
     clock((row?.deadline_at ?? T0 + 10 * SECOND) + DISPATCH_MS);
     await gate(w.store, "maintenance", true);
@@ -428,8 +408,6 @@ describe("in maintenance (K1)", () => {
   });
 });
 
-// K3: the reservation made at or before the restore marker. A staging row and its slot are deleted; a pending or
-// running row fails `restored`, its slot kept. Then the operation's own rule.
 describe("with the reservation at or before the restore marker (K3)", () => {
   const RESTORED: Record<"staging" | "pending" | "running", Partial<Record<Op, Cell>>> = {
     staging: {
@@ -480,11 +458,9 @@ describe("with the reservation at or before the restore marker (K3)", () => {
   it.each(cases)("%s: %s", async (phase, op) => {
     const w = await avWorld();
     const c = await build(w, phase);
-    // A bookmark taken in this phase, and a restore to it after the reservation.
     await restore(w.store, await bookmark(w.store), T0 + 5 * SECOND);
     clock(T0 + 10 * SECOND);
     const cell = RESTORED[phase][op]!;
-    // S9 is a read: it answers as K3 would leave the row and writes nothing.
     await runCell(w, c, op, { ...cell, after: op === "S9" ? {} : { ...K3[phase], ...cell.after } }, BEFORE[phase]);
   });
 
@@ -509,7 +485,6 @@ describe("with the reservation at or before the restore marker (K3)", () => {
   });
 });
 
-// The cells the plan names by finding.
 describe("named cells", () => {
   it("M4, S7 first: S7 timeout before deadline_at, then S10 answers 500", async () => {
     const w = await avWorld();
@@ -696,8 +671,6 @@ describe("named cells", () => {
     const w = await avWorld();
     const c = await started(w);
     clock(T0 + 10 * SECOND);
-    // A status cannot hold an unfinished upload (CHECK status_id IS NULL OR processed = 1); a scheduled one is held
-    // only by the application's rules, so the Store's DELETE checks it.
     const [owner] = await sql<{ account_id: string }>(
       w.store,
       "SELECT account_id FROM media_attachments WHERE id = ?",
@@ -743,7 +716,6 @@ describe("named cells", () => {
     const w = await avWorld();
     const c = await queued(w);
     clock(T0 + 5 * SECOND);
-    // What abandonMedia left before the paths were exclusive: the processing row kept, the attachment abandoned.
     const gcAt = new Date(T0 + 5 * SECOND).toISOString();
     await sql(w.store, "UPDATE media_attachments SET processed = 1, gc_at = ? WHERE id = ?", gcAt, c.id);
     expect(await w.store.deleteAvUpload(BUILD, { credential: w.alice, id: c.id })).toEqual({
@@ -761,8 +733,6 @@ describe("named cells", () => {
     const { id: statusId } = await posted.json<{ id: string }>();
     vi.useFakeTimers({ toFake: ["Date"] });
     clock(T0 + 5 * SECOND);
-    // What completeMedia left before the paths were exclusive: the processing row kept, the upload completed and then
-    // attached.
     await sql(
       w.store,
       "UPDATE media_attachments SET processed = 1, url = 'https://kopje.test/media/x', gc_at = NULL, status_id = ? WHERE id = ?",
@@ -802,7 +772,6 @@ describe("named cells", () => {
     const w = await avWorld();
     const c = await queued(w, { v1: true });
     const { row } = await held(w.store, c.id);
-    // The start's fixed parts (start, input, probe, still, preview, commit) are 22 s at this input's size.
     const fixed = 22 * SECOND;
     clock(row!.deadline_at! - fixed - T_MIN_ENCODE + 1);
     expect(await OPS.S4(w, { ...c, startId: "", invocation: "inv-late" })).toEqual({
@@ -849,7 +818,6 @@ describe("named cells", () => {
       expect(await OPS.S8(w, c)).toEqual({ status: "maintenance" });
       expect((await held(w.store, c.id)).slot).toMatchObject({ granted_at: T0 + 3 * SECOND });
       await gate(w.store, name, false);
-      // Both granted slots count: a third upload is busy.
       expect(MAX_AV_INFLIGHT).toBe(2);
       const third = await reserve(w, T0 + 10 * SECOND);
       expect(
@@ -857,7 +825,6 @@ describe("named cells", () => {
       ).toEqual({
         status: "busy",
       });
-      // Once confirmed, the slot is free again.
       expect(await OPS.S8(w, c)).toEqual({ status: "released" });
       expect(
         await OPS.S1(w, { ...third, stagedAt: 0, teardownId: "", startId: "", invocation: "", v1: false }),
@@ -944,7 +911,6 @@ describe("S1's own rule", () => {
     await restore(w.store, await bookmark(w.store), T0 + SECOND);
     clock(T0 + 2 * SECOND);
     expect(await OPS.S1(w, ctx(up))).toEqual({ status: "gone" });
-    // The same reservation after a marker before it stages.
     await restore(w.store, await bookmark(w.store), T0 - 1);
     expect(await OPS.S1(w, ctx(up))).toMatchObject({ status: "taken" });
   });
@@ -1015,14 +981,12 @@ describe("S1's own rule", () => {
   });
 });
 
-// W2: a restore brings back slots, which count until S8, their held_until (not granted) or granted_at + HARD_HOLD_MS.
 describe("W2: restored slots", () => {
   it("count until S8 confirms, and a granted one at most until granted_at + HARD_HOLD_MS", async () => {
     const w = await avWorld();
     const a = await started(w);
     const b = await started(w);
     const taken = await bookmark(w.store);
-    // Both completed and confirmed after the bookmark; then the restore brings both running rows and slots back.
     clock(T0 + 10 * SECOND);
     for (const up of [a, b]) {
       await w.store.completeAvUpload(BUILD, { id: up.id, token: up.token, startId: up.startId, facts: VIDEO });
@@ -1033,7 +997,6 @@ describe("W2: restored slots", () => {
     const take = () =>
       w.store.takeAvSlot(BUILD, { id: up.id, token: up.token, kind: "audio", v1Left: null, activation: ACTIVE });
     expect(await take()).toEqual({ status: "busy" });
-    // S8 of one restored run frees its slot.
     clock(T0 + 40 * SECOND);
     expect(await w.store.releaseAvSlot(BUILD, { id: a.id, teardownId: a.teardownId })).toEqual({ status: "released" });
     expect(await take()).toMatchObject({ status: "taken" });

@@ -3,18 +3,11 @@ import { expect, it } from "vitest";
 import { type PageScan, SCAN_LIMITS, scanHtml } from "../../src/platform/html-scan";
 import { fill, MiB, REGION_FLOODS } from "../region-floods";
 
-// The web-page scan benchmark (src/platform/html-scan.ts, NET-3): workerd's HTMLRewriter over 1 MiB pages, a realistic
-// one and hostile ones, each scanned RUNS times; the median wall time is printed with what the scan collected, and each
-// run asserts that it scanned the whole page and collected what the page holds, so a figure cannot come from a scan
-// that stopped early or failed. Local wall time stands in for CPU time; it varies with the machine's load.
-//
-//   pnpm --filter kopje bench:scan          (vitest.scan-bench.config.ts; not part of the migration benchmark)
+// The web-page scan benchmark (src/platform/html-scan.ts, NET-3): workerd's HTMLRewriter over 1 MiB pages.
 
 const RUNS = 5;
 const UTF8 = { label: "utf-8", bomLength: 0 };
 
-// A blog page: a head with the card metadata, a header with rel=me links, then articles of paragraphs, links and
-// inline SVG icons up to 1 MiB.
 function realistic(): string {
   const metas = Array.from({ length: 20 }, (_, i) => `<meta property="og:p${i}" content="Value &amp; ${i}">`).join("");
   const head =
@@ -69,7 +62,6 @@ const CASES: Record<string, Case> = {
     },
   },
   "10k attributes on one tag": {
-    // Within the rewriter's shared attribute budget (test/html-rewriter-facts.test.ts), the rest of the MiB text.
     page: fill("x", `<a rel=me href=x${" a=b".repeat(10_000)}>`),
     check: (scan) => expect(scan.relMe).toEqual(["x"]),
   },
@@ -87,7 +79,6 @@ it("scans 1 MiB pages and reports the median time of each", { timeout: 600_000 }
   const report: Record<string, { bytes: number; medianMs: number; elements: number; textChunks: number }> = {};
   for (const [name, { page, check }] of Object.entries(CASES)) {
     const bytes = new TextEncoder().encode(page);
-    // Within one repeated unit of 1 MiB.
     expect(bytes.byteLength).toBeGreaterThan(MiB - 1024);
     expect(bytes.byteLength).toBeLessThanOrEqual(MiB);
     const times: number[] = [];

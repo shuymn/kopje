@@ -42,64 +42,33 @@ import {
   webPageUrlRefusal,
 } from "./web-page";
 
-// The Worker's part of status cards (domain/link-cards.ts; Mastodon's LinkCrawlWorker and FetchLinkCardService,
-// v4.5.11), a caller of the web-page sink (federation/web-page.ts, NET-3). The cron runs one round per tick,
-// outside the env's maintenance, on its own (jobs/scheduled.ts scheduledLinkCards); nothing else fetches a card. A
-// round:
-//   1. claims at most CARD_ROUND_CLAIMS due rows (claimCards), each with its host's cached oEmbed template, within the
-//      fetches' deadline;
-//   2. fetches the claims, CARD_CONCURRENCY at a time, each in at most CARD_CHAINS GET chains through the sink (the
-//      transitions below), then records the outcome under the claim's fence (recordCard), with the endpoint a cold
-//      claim discovered, within the deadline, or an unattempted one within the round's end. A lost fence or an error
-//      ends that claim alone;
-//   3. releases the claims it did not start, one by one (unattempted), within the round's end.
-// A page GET: Accept text/html, Accept-Language CARD_ACCEPT_LANGUAGE, the User-Agent Kopje/<version>
-// (+https://<domain>/) Bot, at most 3 redirects, 200 text/html or application/xhtml+xml only, a 1 MiB prefix, scanned
-// with CARD_SCAN; its OpenGraph fields (link-details.ts) are the card unless the title is blank. An endpoint GET: the
-// sink's JSON mode (fetchWebJson: the same User-Agent and nothing else, any content type, a whole body of at most
-// WEB_JSON_BODY_LIMIT bytes), its document mapped by card-oembed.ts oembedCard.
-// The transitions, in order (T0-T20; Mastodon's attempt_oembed then attempt_opengraph,
-// fetch_link_card_service.rb:39-43, 108-163; deviations in docs/mastodon-deviations.md, "Link previews"):
-//   T0   a claim URL the sink refuses (webPageUrlRefusal: a port, an IP literal) is no card, before any network step;
-//   T1   a cached template whose expansion passes (card-oembed.ts expandTemplate) makes the cached path: chain 1 the
-//        endpoint, chain 2 the page for OpenGraph only, no further endpoint even if the page declares one (T16:
-//        Mastodon fetches the cached endpoint again);
-//   T2   any other cached row is ignored: the cold path, chain 1 the page, chain 2 the endpoint it declares (T18:
-//        card-oembed.ts discoverOembed), if any;
-//   T3-T15  an endpoint's answer: a card (oembedCard); a fallback to the page's OpenGraph for a non-200 (T4), an
-//        unsupported encoding, invalid UTF-8 or JSON or an empty body (T5), a null root (T6), past the JSON caps (T8),
-//        an invalid version or a blank type (T9), rich, a photo without a url or a blank title (T13); no card for
-//        another root (T7), a body past WEB_JSON_BODY_LIMIT (T10), a transport failure (T11: network, a timeout before
-//        the deadline, redirects, a refused or blocked hop), an unknown or non-string type (T14, T15);
+// The Worker's part of status cards (domain/link-cards.ts; Mastodon 4.5.11's LinkCrawlWorker and FetchLinkCardService),
+// through the web-page sink (NET-3), RES-6. Logs carry the event, the chain, the sink's failure kind and reason, and
+// the hostname only. The transitions, which the code and tests cite (Mastodon's attempt_oembed then
+// attempt_opengraph, fetch_link_card_service.rb:39-43, 108-163; departures in docs/mastodon-deviations.md, "Link
+// previews"):
+//   T0   a claim URL the sink refuses is no card, before any network step;
+//   T1   a cached template whose expansion passes makes the cached path: chain 1 the endpoint, chain 2 the page for
+//        OpenGraph only, no further endpoint even if the page declares one (T16: Mastodon fetches it again);
+//   T2   any other cached row is ignored: the cold path, chain 1 the page, chain 2 the endpoint it declares (T18);
+//   T3-T15  an endpoint's answer: a card; a fallback to the page's OpenGraph for a non-200 (T4), an unsupported
+//        encoding, invalid UTF-8 or JSON or an empty body (T5), a null root (T6), past the JSON caps (T8), an invalid
+//        version or a blank type (T9), rich, a photo without a url or a blank title (T13); no card for another root
+//        (T7), a body past WEB_JSON_BODY_LIMIT (T10), a transport failure (T11), an unknown or non-string type (T14,
+//        T15);
 //   T12  the shared budget, the deadline or a policy RPC error in either chain makes the claim unattempted;
-//   T17  a page's outcomes: a card, none (no 200, not HTML, unparsable, a blank title (T19), a refused
-//        host), or unattempted;
-//   T20  a cold claim's endpoint, when URL_REGEX makes a template of it, is cached under the page's final host with
-//        any held outcome; the cached path never writes.
-// The page's scan is dropped once its fields (cut to their stored bounds), the endpoint and its template are taken,
-// before chain 2; an endpoint's buffers are dropped before the cached path's page chain.
-// Every hop's domain policy is admitted as a Store write before and after its DNS check (web-page.ts admittedHops,
-// once per claim across both chains), so no redirect, DNS check or request starts once maintenance is entered.
-// A policy RPC that fails at either point marks the claim: it is released unattempted, while a host the policy
-// refuses is no card.
-// Bounds (RES-6): the whole round ends within CARD_ROUND_MS, its fetches within CARD_FETCHES_MS (at most
-// ceil(CARD_ROUND_CLAIMS / CARD_CONCURRENCY) × CARD_CHAINS sink calls of WEB_PAGE_TIMEOUT_MS each, checked below);
-// the claims share CARD_SUBREQUESTS DNS and HTTP subrequests and CARD_STORE_CALLS pre-DNS policy reads, charged by
-// the sink, and make at most CARD_ADMISSIONS post-DNS admissions (one per hop, at most WEB_PAGE_MAX_REDIRECTS + 1 per
-// chain); the round's own Store calls are one claim and at most CARD_ROUND_CLAIMS records or releases
-// (CARD_OWN_STORE_CALLS); memory, test/link-card-rounds.test.ts. Logs carry the event, the chain, the sink's failure
-// kind and reason, and the hostname only.
+//   T17  a page's outcomes: a card, none (a blank title is T19), or unattempted;
+//   T20  a cold claim's endpoint, when URL_REGEX makes a template of it, is cached under the page's final host; the
+//        cached path never writes.
 
 export const CARD_ROUND_MS = 60_000;
 const CARD_FINISH_MS = 10_000;
 export const CARD_FETCHES_MS = CARD_ROUND_MS - CARD_FINISH_MS;
 export const CARD_CONCURRENCY = 3;
 export const CARD_CHAINS = 2;
-// A claim must outlast the round that holds it: twice its worst case.
 if (CARD_HOLD_MS < 2 * CARD_ROUND_MS) {
   throw new Error("CARD_HOLD_MS must be at least twice a link card round");
 }
-// Every claim's chains, CARD_CONCURRENCY at a time, fit the fetches' window at the sink's timeout.
 if (Math.ceil(CARD_ROUND_CLAIMS / CARD_CONCURRENCY) * CARD_CHAINS * WEB_PAGE_TIMEOUT_MS > CARD_FETCHES_MS) {
   throw new Error("a link card round's chains must fit CARD_FETCHES_MS");
 }
@@ -108,11 +77,10 @@ export const CARD_STORE_CALLS = CARD_ROUND_CLAIMS * CARD_CHAINS * WEB_PAGE_MAX_S
 export const CARD_ADMISSIONS = CARD_ROUND_CLAIMS * CARD_CHAINS * (WEB_PAGE_MAX_REDIRECTS + 1);
 export const CARD_OWN_STORE_CALLS = 1 + CARD_ROUND_CLAIMS;
 export const CARD_OEMBED_BODY_LIMIT = WEB_JSON_BODY_LIMIT;
-// Mastodon's "#{I18n.default_locale}, *;q=0.5" (fetch_link_card_service.rb:48-52), at its default locale.
+// Mastodon's "#{I18n.default_locale}, *;q=0.5" (fetch_link_card_service.rb:48-52).
 export const CARD_ACCEPT_LANGUAGE = "en, *;q=0.5";
 
 export type LinkCardsDeps = InboxDeps & {
-  // Tests only: the sink's GETs (federation/web-page.ts createWebPageSink, fetchWebJson).
   fetchWebPage?: typeof fetchWebPage;
   fetchWebJson?: typeof fetchWebJson;
 };
@@ -126,7 +94,6 @@ export type LinkCardsRound = {
   lost: number;
 };
 
-// One claim's outcome, the failure and chain that decided it, and the endpoint a cold claim discovered.
 type Fetched = {
   outcome: CardOutcome;
   failure?: WebPageFailure;
@@ -134,14 +101,12 @@ type Fetched = {
   endpoint?: CardEndpoint | undefined;
 };
 
-// Whether a failed chain leaves the claim unattempted (T12): a policy RPC error, the shared budget, or a timeout once
-// the fetches' deadline has passed.
+// T12.
 function unattempted(failure: WebPageFailure, admissionFailed: boolean, spent: boolean): boolean {
   return admissionFailed || failure.kind === "budget" || (failure.kind === "timeout" && spent);
 }
 
-// The card's fields as the Store keeps them (domain/link-cards.ts recordCard applies the same cuts): what a cold claim
-// retains of its page while its endpoint is fetched; a creator past CARD_CREATOR_CHARS is none.
+// domain/link-cards.ts recordCard applies the same cuts.
 export function storedFields(fields: CardFields): CardFields {
   const url = (value: string) => (value.length <= CARD_OPTIONAL_URL_LIMIT ? value : "");
   return {
@@ -159,7 +124,7 @@ export function storedFields(fields: CardFields): CardFields {
   };
 }
 
-// A page chain's outcome (T17, T19).
+// T17, T19.
 function pageOutcome(page: WebPage | WebPageFailure, admissionFailed: boolean, spent: boolean): Fetched {
   if (!page.ok) {
     const kind = unattempted(page, admissionFailed, spent) ? "unattempted" : "none";
@@ -169,13 +134,10 @@ function pageOutcome(page: WebPage | WebPageFailure, admissionFailed: boolean, s
   return { outcome: railsBlank(fields.title) ? { kind: "none" } : { kind: "card", fields }, chain: "page" };
 }
 
-// The sink's failures of an endpoint chain that fall back to the page (T4, T5, T8); the others are no card (T10, T11)
-// or unattempted (T12).
+// T4, T5, T8; the others are no card (T10, T11) or unattempted (T12).
 const FALLBACK_FAILURES = new Set<WebPageFailure["kind"]>(["status", "encoding", "unparsable"]);
 
-// An endpoint chain's outcome (T3-T15), or null for a fallback to the page's OpenGraph. A card's final URL is
-// `finalUrl` (its trend identity, migration 0071_link_trends): the cold path's page after redirects, or the claim URL
-// on the cached path, which fetched no page.
+// T3-T15; null falls back to the page's OpenGraph. `finalUrl` is the card's trend identity.
 function endpointOutcome(
   answer: WebJson | WebPageFailure,
   endpoint: string,
@@ -199,7 +161,6 @@ function endpointOutcome(
   };
 }
 
-// One round (above). Returns what it did, for the logs and tests.
 export async function linkCardsRound(env: Env, deps: LinkCardsDeps): Promise<LinkCardsRound> {
   const build = deps.build(env);
   const rpc = storeRpc(deps.store, env);
@@ -242,7 +203,7 @@ export async function linkCardsRound(env: Env, deps: LinkCardsDeps): Promise<Lin
     );
 
   const fetchCard = async (claim: CardClaim): Promise<Fetched> => {
-    // T0: before any network or cache work.
+    // T0.
     if (webPageUrlRefusal(claim.url) !== null) {
       return { outcome: { kind: "none" } };
     }
@@ -258,8 +219,7 @@ export async function linkCardsRound(env: Env, deps: LinkCardsDeps): Promise<Lin
       );
     const endpointChain = async (endpoint: string, finalUrl: string) =>
       endpointOutcome(await getJson(endpoint, web, { budget }), endpoint, finalUrl, admission.failed(), spent());
-    // Chain 1 of the cold path: the page's outcome, the endpoint it declares (T18) and what the cache keeps of it
-    // (T20); the scan is not retained.
+    // Chain 1 of the cold path (T18, T20); the scan is not retained.
     const coldPage = async (): Promise<{
       fetched: Fetched;
       endpoint: string | null;
@@ -277,12 +237,12 @@ export async function linkCardsRound(env: Env, deps: LinkCardsDeps): Promise<Lin
       const record = host === null || template === null ? undefined : { host, template };
       return { fetched, endpoint, finalUrl: answer.finalUrl, record };
     };
-    // T1: the cached path, the endpoint first, then the page for OpenGraph only (T16).
+    // T1, T16.
     const cached = claim.oembed === null ? null : expandTemplate(claim.oembed, claim.url);
     if (cached !== null) {
       return (await endpointChain(cached, claim.url)) ?? (await page());
     }
-    // T2: the cold path, chain 2 only once chain 1's page is dropped.
+    // T2: chain 2 only once chain 1's page is dropped.
     const cold = await coldPage();
     if (cold.endpoint === null) {
       return cold.fetched;
@@ -309,8 +269,6 @@ export async function linkCardsRound(env: Env, deps: LinkCardsDeps): Promise<Lin
             host: failure.host,
           });
         }
-        // An unattempted claim (the deadline or the budget ran out during its fetch) is released within the finish
-        // window, as the unstarted ones are; a fetched outcome only before the fetches' deadline.
         const recorded = await record(claim, outcome, outcome.kind === "unattempted" ? end : deadline, endpoint);
         if (!recorded.held) {
           round.lost++;
@@ -318,7 +276,7 @@ export async function linkCardsRound(env: Env, deps: LinkCardsDeps): Promise<Lin
           round[outcome.kind === "card" ? "attached" : outcome.kind]++;
         }
       } catch (error) {
-        // The claim stays open and is claimed again after its hold; the others go on.
+        // The claim stays open and is claimed again after its hold.
         round.lost++;
         if (!(error instanceof DeadlinePassed)) {
           console.error({ event: "kopje.link_cards.claim_failed", ...errorFields(error) });

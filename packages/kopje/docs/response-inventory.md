@@ -7,22 +7,15 @@ operation returns and adds nothing to it.
 Mechanisms:
 
 - **Budget**: the answer's JSON is at most `ANSWER_BYTES` (8 MiB, `src/domain/answer-bytes.ts`), containers
-  included. Items are admitted whole in traversal order, each presented and measured when it is reached, its rows read
-  in small chunks (statuses in chunks planned by the bound of their rows, "Heap at 8 MiB per answer" in
-  `threat-model.md`; 2 notifications, one conversation or report, 50 accounts with their static images and the accounts
-  they moved to, at most 6.77 MB read past the budget), the first whatever its size
-  (`admit`, `presentStatusesWithin`, `presentAccountsWithin`, `admitAccounts`). An atomic item counts with everything
-  it embeds: a notification with its account, status and report; a group with the accounts and statuses it adds; a
-  conversation with its participants and last status; a report with its accounts and statuses.
+  included. Items are admitted whole in traversal order, each presented and measured when it is reached, the first
+  whatever its size; rows are read in small chunks, at most 6.77 MB past the budget ("Heap at 8 MiB per answer" in
+  `threat-model.md`). An atomic item counts with everything it embeds: a notification with its account, status and
+  report; a group with the accounts and statuses it adds; a conversation with its participants and last status; a
+  report with its accounts and statuses.
 - **Status budget**: an answer that presents statuses is within `STATUS_ANSWER_BYTES` (7,815,168 bytes, 8 MiB less
-  560 KiB) instead, admitted as Budget: the timelines, `accountStatuses` (pinned too), `bookmarksList`,
-  `favouritesList`, `statusQuotes`, `statusContext`, `getStatuses`, `trendingStatuses`, `listConversations`,
-  `adminReports`, `listNotifications`, `listGroupedNotifications`, `listNotificationRequests` and `annualReports`, and
-  `search` from its first admission when its types include statuses. `statusHistory` (status edits) and the answers
-  of accounts keep `ANSWER_BYTES`, and the public pages their page budget. The heap model holds each admitted byte
-  three times, so this lower budget keeps a timeline's peak within half of the Store isolate with a status's
-  `tagged_collections` at their maxima ("Heap at 8 MiB per answer" in `threat-model.md`). Every atomic status item
-  fits it, and a page it cuts continues as its operation's continuation says.
+  560 KiB) instead, admitted as Budget, so a timeline's peak stays within half of the Store isolate with a status's
+  `tagged_collections` at their maxima ("Heap at 8 MiB per answer" in `threat-model.md`). `statusHistory` and the
+  answers of accounts keep `ANSWER_BYTES`, and the public pages their page budget.
 - **Unit**: one presented unit, at most its maximum ("Maxima of presented units" in `threat-model.md`).
 - **Count**: a fixed number of units whose maxima together stay within `ANSWER_BYTES`.
 
@@ -35,8 +28,8 @@ Continuations:
   notification the walk found it by), never from a group's member range; see "Notifications" below.
 - **More**: the admin lists end a cut page at its last admitted item and set `more`, which links the next page.
 - **Offset**: the answer holds fewer results. A client that advances its offset by the number received (Tusky,
-  Ivory) continues after them. Mastodon's web client takes a short answer for the last one and shows no more. This
-  happens only past the answer's budget, which realistic content does not reach.
+  Ivory) continues after them; Mastodon's web client takes a short answer for the last one. This happens only past the
+  answer's budget.
 - **None**: the answer has no paging; what is left out is a Kopje bound. Pinned statuses are one: a status-id cursor
   cannot follow pin order.
 
@@ -76,94 +69,45 @@ boundary.
 | `adminReport`, `updateAdminReport`, `actOnReport`                           | Unit: a report's statuses in its order within 2 MiB, the first always         |              |
 
 The public pages' reads (`src/domain/web-pages/`) share one page budget (`budget.ts`): `WEB_PAGE_BYTES` (1 MiB, not the
-API's `ANSWER_BYTES`, as the page renders all of it) less the answer's frame (its shape with empty lists, the cursor or
-both paging ends at 19 digits (`LONGEST_PAGING`), the site facts and one stub at its longest).
+API's `ANSWER_BYTES`, as the page renders all of it) less the answer's frame (its shape with empty lists, both paging
+ends at their longest, the site facts and one stub at its longest).
 
 - **The head** comes first and is charged its measured bytes whatever the page budget leaves, so a status at its caps
   is still its page; only a head past `ANSWER_BYTES` is refused, and a page whose head passes `WEB_PAGE_BYTES` holds
   the head and at most a stub.
-- **A list's first item** is admitted if it fits what the head leaves of the page budget, or else becomes a stub
-  (`{ id, url, acct, created_at }`, a boost's by its original) that the frame reserved, and the list ends there with
-  its continuation past the stub, so a walk always advances. A stub's url and acct are within the link bounds
-  (`LINK_URL_JSON_BYTES`, `LINK_ACCT_JSON_BYTES`) and its time is re-serialized from the date it parses as; a field
-  past them is left out. The stub is measured, and what it takes past its reservation is charged too. The rest of the
-  list is admitted strictly, never past what remains.
-- **Parent links**: each admitted reply reserves its parent link's entry at its longest (`PARENT_ENTRY_BYTES`); the
-  links come from one batched rule check after admission (`parents.ts`), bounded as a stub's, each entry measured and
-  kept only within its reservation, and what they do not use goes back to the budget.
-- **The Posts tab's first page** admits the account's pins (at most `PIN_LIMIT`) strictly before its list: the pins
-  that fit, in pin order, and none after the first that does not; its list's first item is then admitted or stubbed
-  as above.
-- **The hashtag page's frame** holds the normalized name itself, within the bound of the hashtags Kopje lists
+- **A list's first item** is admitted if it fits what the head leaves, or else becomes a stub
+  (`{ id, url, acct, created_at }`, within the link bounds) that the frame reserved, and the list ends there with its
+  continuation past the stub, so a walk always advances. The rest of the list is admitted strictly.
+- **Parent links**: each admitted reply reserves its parent link's entry at its longest (`PARENT_ENTRY_BYTES`).
+- **The Posts tab's first page** admits the account's pins (at most `PIN_LIMIT`) strictly before its list: in pin
+  order, none after the first that does not fit.
+- **The hashtag page's frame** holds the normalized name, within the bound of the hashtags Kopje lists
   (`withinTagNameBound`); a longer name is not found.
-- **A follow list** admits its members (at most `FOLLOWS_PAGE_SIZE`, 40) strictly after the account, with no stub: the
-  frame, the account and one member, each at the account maximum of "Maxima of presented units", fit
-  `WEB_PAGE_BYTES`, so every page admits its first member and a page cut by bytes continues from its last. The
-  ceiling is that sum (`test/web-follow-lists.test.ts`, "fit a member at the account maximum beside the account"); the
-  pages read through the Store RPC, their members at their profile caps but not every column at its bound, are a
-  measurement beside it.
-- **The Featured tab's head** is the account and its featured hashtags, at most `MAX_FEATURED_TAGS` (10, the first by
-  id through `featured_tags_account_id`, passing over the imported keys that are exactly `.` or `..`, as TEXT or as a
-  BLOB, which no list shows; a page returns at most `MAX_FEATURED_TAGS` and its index seek visits at most
-  `MAX_FEATURED_TAGS + 4` candidates, whatever an import holds; each
-  count and time read within its bound, RES-2); its endorsed accounts (at most `ENDORSEMENTS_PAGE_SIZE`, 40) are
-  admitted strictly after them, with no stub, by the same ceiling: the frame, the account, ten hashtags at their
-  derived maximum and one account at the account maximum fit `WEB_PAGE_BYTES` (`test/web-featured-page.test.ts`, "fits
-  ten hashtags and an account at their maxima beside the account").
-- **The status page's thread** (none in the embed) follows its head, the status and its parent link: its first direct
-  reply admitted or stubbed as a list's first item, then its ancestors (at most 40, the walk's cap), nearest first,
-  strictly within half of what remains, so the farthest are left out first, then the rest of the replies (at most
-  `REPLIES_PAGE_SIZE`, 20) strictly. Neither part shows or reserves parent links, a presentation choice: a reply's
-  parent is the page's status, and an ancestor's is usually the post above it, though not always (a hidden ancestor, or
-  the farthest ones trimmed, leave a gap), and the page draws no reply-to line across a gap.
-  `test/status-bounds.test.ts` fills its caps (41 ancestors and 61 replies, each at the quote shape's maximum): the head
-  passes `WEB_PAGE_BYTES`, so the page is the head, the first reply's stub and the frame, within the derived bound;
-  `test/web-page-maxima.test.ts` fills it with compact posts until the page size stops it (40 ancestors and 20 replies).
-- **The status page's other tabs** take the Replies tab's place in that order, each read by the API's body for the same
-  list: the Quotes tab's quotes (at most `QUOTES_PAGE_SIZE`, 20) as a list's first item, admitted or stubbed, and the
-  rest strictly, each reserving its parent link; the Boosts and Favourites tabs' accounts (at most
-  `INTERACTORS_PAGE_SIZE`, 40), the first admitted whole whatever the head leaves, held only to the ceiling as a head
-  is, and the rest strictly. An account needs no stub: it is at most the account maximum of "Maxima of presented units",
-  of a stub's order, so a page whose head passes `WEB_PAGE_BYTES` holds the head and one account, and moves on past it.
-  `test/status-bounds.test.ts` derives both tabs' ceilings beside the head at its bound (the frame, the head and a stub,
-  or the frame, the head and an account at their conservative JSON, within `ANSWER_BYTES`);
-  `test/web-interaction-tabs.test.ts` ("walk to both ends through byte cuts and stubs", "admit the first account beside
-  a head past the page budget") walks them through cuts, and `test/web-page-maxima.test.ts` ("bound the interaction tabs
-  by the HTML ceiling and their budget") renders them at their stored bounds.
-- **The status page's edit history** comes last: its recorded versions newest first, each admitted whole while it fits
-  the lesser of what the page budget leaves and `WEB_HISTORY_BYTES` (512 KiB), and none after the first that does not;
-  the frame reserves the count of versions left out at its longest, and the page says how many there are. The embed
-  reads none. The versions are walked 16 ids at a time below the last through `status_edits_status`, and counted through
-  the same index, so a converted history (which `MAX_STATUS_EDITS` does not bound) costs the count its index entries and
-  the walk one chunk past what it admits (`test/web-edit-history.test.ts`, "reads one chunk of ids past what it admits
-  from a long imported history"). `test/web-page-maxima.test.ts` ("the edit history at the maxima") holds the share with
-  `MAX_STATUS_EDITS` versions at their content bound (three fit), with versions at every bound (each alone is about 1
-  MB, so none fits and all are counted), beside a status at its bounds with its quote (what the page budget leaves
-  admits one), and beside a head past `WEB_PAGE_BYTES` (none is admitted).
-
-`test/status-bounds.test.ts` ("keeps the profile feed within WEB_PAGE_BYTES, and the status page and the embed within
-ANSWER_BYTES") reads the feeds and the status page with every input at its cap: a post at the quote shape's maximum
-is its page's stub on the feeds, and the status page's head at about 4.9 MB is within `ANSWER_BYTES`.
+- **A follow list** and **the Featured tab** admit their members (at most `FOLLOWS_PAGE_SIZE` and
+  `ENDORSEMENTS_PAGE_SIZE`, 40) strictly after their head, with no stub: the frame, the head (with at most
+  `MAX_FEATURED_TAGS` hashtags) and one account at the account maximum fit `WEB_PAGE_BYTES`, so every page admits its
+  first member.
+- **The status page's thread** (none in the embed) follows the status and its parent link: its first direct reply as a
+  list's first item, then its ancestors (at most 40), nearest first, strictly within half of what remains, then the
+  rest of the replies (at most `REPLIES_PAGE_SIZE`, 20) strictly. Neither part shows parent links, so the page draws
+  no reply-to line across a gap.
+- **The status page's other tabs** take the Replies tab's place: the Quotes tab (at most `QUOTES_PAGE_SIZE`, 20) as a
+  list, and the Boosts and Favourites tabs (at most `INTERACTORS_PAGE_SIZE`, 40) with the first account admitted
+  whatever the head leaves and the rest strictly.
+- **The status page's edit history** comes last: versions newest first, each admitted whole while it fits the lesser
+  of what the page budget leaves and `WEB_HISTORY_BYTES` (512 KiB), and none after the first that does not; the page
+  says how many there are. A converted history,
+  which `MAX_STATUS_EDITS` does not bound, costs one chunk of ids past what it admits.
 
 A page renders its read and nothing else, and its HTML is at most 5 × the read's counted bytes + the emoji allowance
-(332,800 bytes) + 512 KiB: a guard on the Worker's memory and the response's size, not a weight target. A read counts
-its JSON and the one text a page renders twice, an image's description (its `alt` and its ALT badge's popover,
-`altCopyBytes` in `src/domain/web-pages/budget.ts`), within `WEB_PAGE_BYTES`.
-Within `WEB_PAGE_BYTES` that is at most about 5.8 MiB; only a status page whose head passes it is larger, and its
-rendered parts are those of one post and its quote. No rendered byte of the read grows past five as HTML (an
-ampersand, escaped), and custom emoji images, the one markup a page adds per reference, are held to their allowance
-(`src/web/view/emoji.ts`: 64 images a field, 512 a page and 332,800 bytes of their markup, attributes escaped, in
-document order). A content warning is held to 200 code points in the page's head. `test/web-page-maxima.test.ts`
-holds the bound on the status page and the embed, every rendered part of the post and its nested quote at its stored
-bound, and on the profile and the hashtag page filled two ways: posts at those bounds until the page budget stops
-admission, and a full page of compact posts (media of each played type, 100-choice polls, nested quotes) stopped by
-the page size. Text of ampersands takes a page to about 2.3 times its JSON (2.0 MB of HTML at most there); emoji
-references stay within 1.5 times plus 512 KiB.
+(332,800 bytes) + 512 KiB, about 5.8 MiB within `WEB_PAGE_BYTES`: a guard on the Worker's memory and the response's
+size, not a weight target. No rendered byte grows past five as HTML (an escaped ampersand), an image's description,
+rendered twice, is counted twice (`altCopyBytes`), and custom emoji images are held to their allowance
+(`src/web/view/emoji.ts`: 64 a field, 512 a page). A content warning is held to 200 code points in the page's head.
+`test/web-page-maxima.test.ts` holds the bound.
 
 A report keeps all its statuses; the admin sees those that fit `REPORT_STATUS_BYTES` (2 MiB), the first whatever its
-size (a first that uses it up ends them without reading the next), and a page of reports stops at
-`ADMIN_REPORT_STATUS_BUDGET` statuses, which bounds the statuses it reads. See `src/domain/reports.ts`
-(`REPORT_STATUS_BYTES`, `ADMIN_REPORT_STATUS_BUDGET`, `adminReportStream`).
+size, and a page of reports stops at `ADMIN_REPORT_STATUS_BUDGET` statuses (`src/domain/reports.ts`).
 
 ## Scheduled statuses
 
@@ -189,11 +133,9 @@ A scheduled status shows at most `MAX_STATUS_MEDIA` held media; its maximum is i
 | `claimPushes`, `confirmPush`                    | Count: 16 pushes, each one notification's title, body and icon |                    |
 | Streaming events and catch-up (`stream-hub.ts`) | Unit per event; an event over 254 KiB is skipped whole         |                    |
 
-Grouped notifications admit whole groups in discovery order; for the cut page's range and cursors, readmission (at
-most four passes), the work budget its passes share (RES-7) and `partial_avatars` (partial accounts read from their own
-columns only), see `src/domain/notification-groups.ts` (`admitGroups`, `listGroupedNotifications`,
-`MAX_READMISSIONS`, `GROUP_ADMISSION_CANDIDATES`). A group may appear again on the next page with its notifications
-below the cursor. Unread counts and markers are not read by admission.
+Grouped notifications admit whole groups in discovery order, with at most `MAX_READMISSIONS` passes sharing one work
+budget (RES-7; `src/domain/notification-groups.ts`). A group may appear again on the next page with its notifications
+below the cursor.
 
 ## Accounts
 

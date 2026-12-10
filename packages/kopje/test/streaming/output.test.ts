@@ -11,11 +11,8 @@ import { community, follow, post, type User } from "../status-helpers";
 import { describedMedia, encodedTwice, FILLS, payloadBytes, writeFilled } from "./payload-fills";
 import { connect, Inbox, keepWriting, settled, type StreamMessage, upgrade } from "./stream-helpers";
 
-// Held stream output (RES-6, src/stream-output.ts): every frame the hub hands a socket is charged to it until the socket
-// leaves getWebSockets(), and a unit, an error reply or an upgrade past a cap closes the socket (1013) or answers 503.
-// The caps are lowered where a case says (STREAM_OUTPUT). Sockets subscribe through the upgrade's `?stream=` or with
-// their subscriptions waited for on the Store, never with an echo, whose error reply would be charged too. A client
-// that must stay listed never accepts its end, so it reads nothing and never answers the Close.
+// Held stream output (RES-6, src/stream-output.ts): every frame handed a socket is charged until it leaves
+// getWebSockets(). A client that must stay listed never accepts its end, so it reads nothing and never answers Close.
 //
 // Each charge is worked out here from the inventory, not computed by src/stream-output.ts. A(x) = 2^⌈log₂ x⌉ + 16:
 // - a frame of b bytes is A(b + 1) + 2 × A(1,024) = A(b + 1) + 2,080: of 1,024 to 2,047 bytes 2,064 + 2,080 = 4,144, of
@@ -50,7 +47,6 @@ afterEach(() => {
 type Out = [charged: number, frames: number];
 type Server = { accountId: string; subs: string[]; out: Out; readyState: number; closed: number | undefined };
 
-// The listed sockets as the Store holds them, in the order it lists them (of one account when given).
 function servers(h: { store: DurableObjectStub }, accountId?: string): Promise<Server[]> {
   return runInDurableObject(h.store as never, (_instance, state: DurableObjectState) =>
     state.getWebSockets(accountId === undefined ? undefined : `a:${accountId}`).map((ws) => {
@@ -60,7 +56,6 @@ function servers(h: { store: DurableObjectStub }, accountId?: string): Promise<S
   );
 }
 
-// Waits, without a fixed time, until `test` holds of the listed sockets.
 async function until(h: { store: DurableObjectStub }, test: (listed: Server[]) => boolean): Promise<Server[]> {
   for (let i = 0; i < 500; i++) {
     const listed = await servers(h);
@@ -71,8 +66,6 @@ async function until(h: { store: DurableObjectStub }, test: (listed: Server[]) =
   throw new Error("the listed sockets never matched");
 }
 
-// A reading socket of `user` subscribed to `streams`: the first by the upgrade, the rest by messages, waited for on the
-// Store (the attachment holds them once the registry does).
 async function opened(h: Parameters<typeof connect>[0] & { store: DurableObjectStub }, user: User, streams: string[]) {
   const before = (await servers(h, user.id)).length;
   const [first, ...rest] = streams;
@@ -113,7 +106,6 @@ async function halfOpen(h: Parameters<typeof upgrade>[0], user: User, stream: st
   return inbox;
 }
 
-// Rewrites the attachment of the listed socket of `tag`, for a case that gives it a state the hub leaves.
 async function attach(
   h: { store: DurableObjectStub },
   tag: string,
@@ -125,7 +117,6 @@ async function attach(
   });
 }
 
-// The output log entries written so far, by event.
 function outputLogs(...spies: { mock: { calls: unknown[][] } }[]): Record<string, Record<string, unknown>[]> {
   const entries = spies.flatMap((spy) => spy.mock.calls.map(([entry]) => entry as Record<string, unknown>));
   const by: Record<string, Record<string, unknown>[]> = {};
@@ -147,7 +138,6 @@ function spyLogs() {
 
 const updates = (inbox: Inbox) => inbox.messages.filter((m) => m.event === "update");
 const frameOf = (m: StreamMessage) => utf8Length(JSON.stringify(m));
-// A frame's charge by its received UTF-8 bytes, worked out above for the sizes these cases send.
 const chargeOf = (bytes: number) => {
   if (bytes >= 1_024 && bytes <= 2_047) {
     return FRAME_1K;
@@ -244,7 +234,6 @@ describe("a fresh socket (RES-6)", () => {
     const tags = ["t1", "t2", "t3", "t4", "t5"];
     const text = [...tags, long].map((tag) => `#${tag}`).join(" ");
     const fill = { ...FILLS.plain, text, spoiler: "" };
-    // The probe status, written before bob subscribes, gives the payload with ASCII descriptions.
     const ascii = Array.from({ length: MAX_STATUS_MEDIA }, () => "a".repeat(MAX_MEDIA_DESCRIPTION_LENGTH));
     const probe = await writeFilled(h, alice, fill, await describedMedia(h, alice, ascii));
     await drain(h);
@@ -305,7 +294,6 @@ describe("a fresh socket (RES-6)", () => {
     }
     expect(inbox.isClosed).toBe(false);
     expect((await servers(h, bob.id))[0]!.out).toEqual([16 * 264_240, 16]);
-    // Past three quarters of socketBytes, which logs output_near, and closes nothing.
     expect(outputLogs(logs.log, logs.warn)).toEqual({
       "kopje.stream.output_near": [
         {
@@ -412,6 +400,22 @@ describe("the instance's cap (RES-6)", () => {
     expect(accepted.status).toBe(101);
     accepted.webSocket!.accept();
     expect(await servers(h)).toHaveLength(2);
+  });
+
+  // bob's socket listed (79,104), carol's upgrade raises the instance's charge to 158,208 with no turn after it. Her
+  // error reply (2,160) passes a cap of 158,208 + 2,159, so it closes her socket unsent: the cached charge never
+  // understates.
+  it("charges an upgrade before its first reply", async () => {
+    const h = await community(["bob", "carol"]);
+    const logs = spyLogs();
+    await opened(h, h.users.bob, ["public:local"]);
+    STREAM_OUTPUT.instanceBytes = 2 * FRESH + REPLY - 1;
+    const inbox = await connect(h, h.users.carol.token);
+    inbox.send({ type: "subscribe", stream: "kopje-unknown" });
+    await expect(inbox.next()).rejects.toThrow("the socket closed (1013)");
+    expect(outputLogs(logs.log, logs.warn)["kopje.stream.output_closed"]).toMatchObject([
+      { scope: "instance", frames: 0, charged: 0, need: REPLY, instance: 2 * FRESH },
+    ]);
   });
 
   // At the derived caps, unlowered: instanceBytes, 16 MiB (16,777,216), holds 212 fresh sockets (16,770,048), fewer than
@@ -536,7 +540,6 @@ describe("charges across hibernation (RES-6)", () => {
     await c.next((m) => m.event === "update");
     await drain(h);
     expect(updates(b)).toHaveLength(1);
-    // A message bob's client sends now is not handled: his subscriptions stay as they were, and no reply is sent.
     await runInDurableObject(
       h.store,
       async (instance: { webSocketMessage: (ws: WebSocket, m: string) => Promise<void> }, state) => {
@@ -885,7 +888,6 @@ describe("unknown charges (RES-6)", () => {
       { scope: "unknown", frames: 0, charged: 0, need: REPLY },
     ]);
     expect(logged["kopje.stream.output_refused"]).toMatchObject([{ scope: "unknown", unknown: 1 }]);
-    // The transition's close marks the attachment, which held nothing readable, with its code alone.
     expect(
       await runInDurableObject(
         h.store,

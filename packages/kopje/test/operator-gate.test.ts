@@ -11,10 +11,8 @@ import { copyConfig, dumpViaRpc, ensureAdmin, ACCESS, splitDump } from "./ops-he
 import { queryPlan } from "./plan-audit-store";
 import { observedSql, type SqlRow } from "./read-helpers";
 
-// Admission reads the operator gate (store-flags.ts readGate), not the operator records (readFlags).
-
-// The decision admission made over the full records: store-flags.ts flagRefusal, activeDump and rebuildLeaseLive as
-// they read OperatorFlags before the gate, kept literally as the baseline the gate is compared with.
+// store-flags.ts flagRefusal, activeDump and rebuildLeaseLive as they read OperatorFlags before the gate, kept
+// literally as the baseline.
 function recordsActiveDump(flags: OperatorFlags, now: number) {
   return flags.dump !== null && now < flags.dump.leaseUntil ? flags.dump : null;
 }
@@ -45,22 +43,17 @@ function recordsRefusal(flags: OperatorFlags, kind: OperationKind, now: number):
 
 const KINDS: readonly OperationKind[] = ["read", "session", "write", "media-delete", "media-rebuild"];
 
-// A stored value: JSON text, other text, or a BLOB; undefined is an absent row.
 type Stored = string | Uint8Array | undefined;
 
 // JSON.parse reads nesting of any depth; SQLite's JSON functions refuse more than 1,000 levels.
 const DEEP = "[".repeat(1001) + "]".repeat(1001);
 
-// Values JSON.parse refuses: text that is not JSON, JSON5 (which SQLite's JSON functions accept), JSON followed by a
-// NUL, a raw control character in a string, and a BLOB holding JSON bytes.
+// JSON5, which SQLite's JSON functions accept, is among them.
 const NOT_JSON: readonly Stored[] = ["{", "{mode: 'readonly'}", "{}\u0000", '"a\tb"', new TextEncoder().encode("{}")];
 
-// Values every flag can hold, well-formed or not: absent, a JSON null, JSON of the wrong shape or too deep for SQLite,
-// and NOT_JSON.
 const MALFORMED: readonly Stored[] = [undefined, " null ", "1", DEEP, ...NOT_JSON];
 
-// A lease end (`field` of dump and media_rebuild_lease) live, ended, missing, of every other JSON type, spelled twice,
-// and in records SQLite's JSON functions read otherwise than JSON.parse.
+// Including records SQLite's JSON functions read otherwise than JSON.parse.
 function leases(field: string): Stored[] {
   const at = (value: string) => `{"id":"d","${field}":${value}}`;
   const escaped = `${field.slice(0, -1)}\\u${field
@@ -98,7 +91,6 @@ const VALUES: Record<"maintenance" | "import" | "unpublished" | "dump" | "media_
   media_rebuild_lease: leases("until"),
 };
 
-// What one operation kind meets: admitted, refused for a reason, or a thrown error.
 type Outcome = MaintenanceReason | "admitted" | "threw";
 
 function outcomes<F>(read: () => F, refusal: (flags: F, kind: OperationKind) => MaintenanceReason | null): Outcome[] {
@@ -122,8 +114,6 @@ type State = Partial<Record<Name, Stored>>;
 
 const NAMES = Object.keys(VALUES) as Name[];
 
-// What the names a state does not vary hold: absent, a well-formed record (a live lease), or an edge (a JSON null; an
-// ended lease, as a completed dump's receipt holds it).
 const REST: readonly ((name: Name) => Stored)[] = [
   () => undefined,
   (name) => VALUES[name][0],
@@ -131,7 +121,6 @@ const REST: readonly ((name: Name) => Stored)[] = [
 ];
 const LEASE_FIELD = { dump: "leaseUntil", media_rebuild_lease: "until" } as const;
 
-// Whole states that were counterexamples to a gate reading the leases or the import in SQL.
 const COUNTEREXAMPLES: readonly State[] = [
   { import: '{"id":"i"}', dump: '{"leaseUntil":{"toString":null}}' },
   { import: `{"id":"i","header":{"source":{"extra":${DEEP}}}}` },
@@ -140,8 +129,7 @@ const COUNTEREXAMPLES: readonly State[] = [
   { maintenance: "{}", unpublished: "{}", dump: `{"leaseUntil":0,"leaseUntil":${NOW + 1}}` },
 ];
 
-// A covering design rather than the full product: every pair of names with each of their values crossed, the other
-// names at each REST value, then COUNTEREXAMPLES.
+// A covering design rather than the full product: every pair of names with each of their values crossed.
 function* states(): Generator<State> {
   for (const [i, a] of NAMES.entries()) {
     for (const b of NAMES.slice(i + 1)) {
@@ -165,7 +153,6 @@ function* states(): Generator<State> {
 
 const textBytes = new TextEncoder();
 
-// The bytes of the values `rows` hand to the caller: a string's UTF-8 length, a BLOB's length, 8 for a number.
 function bytesOf(rows: readonly SqlRow[]): number {
   let total = 0;
   for (const row of rows) {
@@ -182,7 +169,6 @@ function bytesOf(rows: readonly SqlRow[]): number {
   return total;
 }
 
-// A DurableObjectState whose SQL handle adds the bytes each statement over kopje_state returns to `read.bytes`.
 function observedState(state: DurableObjectState, read: { bytes: number }): DurableObjectState {
   const sql = observedSql(state.storage.sql, (rows, query) => {
     if (/\bkopje_state\b/.test(query)) {
@@ -210,7 +196,6 @@ const look = readOperation<string, unknown>((db, name) =>
   db.first("SELECT value FROM instance_settings WHERE name = ?", name),
 );
 
-// The bytes of kopje_state one execution of `operation` reads in the kernel (admission and the kernel's own state).
 async function admissionBytes<I>(state: DurableObjectState, operation: StoreOperation<I, unknown>, input: I) {
   const read = { bytes: 0 };
   await testKernel(observedState(state, read)).execute(BUILD, operation, input);
@@ -218,8 +203,8 @@ async function admissionBytes<I>(state: DurableObjectState, operation: StoreOper
 }
 
 describe("operator gate", () => {
-  // The gate decides as the records do for each operation kind, except that an import record JSON.parse refuses
-  // refuses every operation as an import in progress, where reading the records threw.
+  // Except that an import record JSON.parse refuses refuses every operation as an import in progress, where reading the
+  // records threw.
   it("decides admission as the full records do, for every flag state, malformed values included", async () => {
     const store = await migratedStore();
     const differences = await runInDurableObject(store, (_instance, state) => {
@@ -227,7 +212,6 @@ describe("operator gate", () => {
       const out: { stored: State; records: Outcome[]; gate: Outcome[] }[] = [];
       let compared = 0;
       let refusedWhereThrew = 0;
-      // Each state rewrites only the rows that differ from the previous one.
       const current = new Map<string, Stored>();
       for (const stored of states()) {
         for (const name of NAMES) {
@@ -334,7 +318,6 @@ describe("operator gate", () => {
     }
     const finished = await store.dumpFinish(BUILD, cursor);
     expect(finished).toMatchObject({ ok: true, aborted: false });
-    // The receipt is kept, and is what a full read of the records would hand every operation.
     const receipt = await runInDurableObject(store, (_instance, state) =>
       bytesOf(state.storage.sql.exec("SELECT value FROM kopje_state WHERE name = 'dump'").toArray()),
     );

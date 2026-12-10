@@ -48,10 +48,8 @@ import {
 } from "./media-processing-helpers";
 import { ACCESS, setAccess } from "./ops-helpers";
 
-// One media clock and one path per reservation (#1828 plan section 3, "PR4-1"): every comparison with a time stored on
-// media_attachments is made at the Store's time, and a reservation made as an AV candidate takes exactly one path, the
-// image path (startTransforms sets `image`) or the AV path (S1 sets the provisional AV type), chosen by the first of
-// the two; each refuses a reservation the other chose, a doomed one and a finished one, and nothing revives a doom.
+// One media clock and one path per reservation: every comparison with a time stored on media_attachments is made at
+// the Store's time, and an AV candidate takes exactly one path, the image path or the AV path, chosen by the first.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -110,7 +108,6 @@ type Op =
   | "expiredMedia/purgeMedia"
   | "dueOrphans";
 
-// An upload in a state, with what the AV operations need of it.
 type Built = Up & { stagedAt: number; startId: string };
 
 // Each state built at the Store's times T0 (the reservation) to T0 + 4 s; every operation then runs at AT.
@@ -137,7 +134,6 @@ async function build(w: AvWorld, state: State): Promise<Built> {
     case "AV staging":
       return { ...(await staged(w)), startId: "none" };
     case "AV released": {
-      // S1 took it, and S2 released its staging (the route refused the input after the sniff).
       const up = await staged(w);
       clock(T0 + 2 * SECOND);
       expect(await w.store.releaseStaging(BUILD, { id: up.id, token: up.token, stagedAt: up.stagedAt })).toEqual({
@@ -161,8 +157,7 @@ async function build(w: AvWorld, state: State): Promise<Built> {
       return { ...up, ...none };
     }
     case "doomed image": {
-      // An image-path reservation doomed before it completed: no operation leaves one (S10 and S11 leave the image path
-      // to its own rules), so it is written as a restore or an import might leave it.
+      // No operation leaves this state, so it is written as a restore or an import might leave it.
       const up = await reserve(w, T0);
       clock(T0 + SECOND);
       expect(await startImage(w, up.id)).toEqual({ status: "ok", value: { status: "ok" } });
@@ -183,8 +178,6 @@ async function build(w: AvWorld, state: State): Promise<Built> {
   }
 }
 
-// An emoji's reservation (reserveEmoji, marked EMOJI_RESERVATION_META) at the Store's time `at`, made with alice as
-// the OAuth admin, so it is alice's row as the other states' are; the Access admin is then the usual one again.
 async function reserveEmojiAs(w: AvWorld, at: number): Promise<Up> {
   clock(at);
   await setAccess(w.store, { admin_email: "alice@example.com" });
@@ -206,7 +199,6 @@ async function reserveEmojiAs(w: AvWorld, at: number): Promise<Up> {
 
 const DOOMED = new Date(0).toISOString();
 
-// A duration as hours, minutes, seconds and milliseconds ("24h5s"), "0" for none.
 function span(ms: number): string {
   if (ms === 0) {
     return "0";
@@ -228,9 +220,8 @@ function span(ms: number): string {
   return out;
 }
 
-// What the Store holds of an upload, in one line: the attachment's type, processed and gc_at (DOOMED_AT as `doomed`,
-// a time as its distance from T0, `-` for NULL), its processing row's state, its slot's phase, and the tombstone that
-// names it (its delete_after from T0), each `-` when there is none.
+// The attachment's type, processed and gc_at (DOOMED_AT as `doomed`, a time as its distance from T0), its processing
+// row's state, its slot's phase, and the tombstone that names it (delete_after from T0), each `-` when there is none.
 async function stateOf(w: AvWorld, id: string): Promise<string> {
   const { att, row, slot } = await held(w.store, id);
   const [tomb] = await sql<{ delete_after: string }>(
@@ -258,7 +249,6 @@ const EMOJI = {
   small: { width: 16, height: 16 },
 };
 
-// What each operation answers, reduced to what the table compares.
 const OPS: Record<Op, (w: AvWorld, b: Built) => Promise<unknown>> = {
   startTransforms: async (w, b) => ((await startImage(w, b.id)) as { value: { status: string } }).value.status,
   completeMedia: async (w, b) => {
@@ -319,8 +309,7 @@ const OPS: Record<Op, (w: AvWorld, b: Built) => Promise<unknown>> = {
   },
 };
 
-// A candidate's own write window: an `unknown` reservation that is purged unfinished keeps the image window, one S1
-// took the AV window (media.ts writeDeadline), each from the reservation at T0, past AT.
+// An unknown reservation purged unfinished keeps the image window, one S1 took the AV window (media.ts writeDeadline).
 const IMAGE_TOMBSTONE = { due: WRITE_WINDOW_MS + ORPHAN_GRACE_MS, before: false, at: true };
 const NOT_SWEPT = { selected: false, purged: 0 };
 const SWEPT = { selected: true, purged: 1 };
@@ -329,7 +318,6 @@ const SWEPT = { selected: true, purged: 1 };
 const SAME = Symbol("same");
 type Cell = [unknown, string | typeof SAME];
 
-// What the Store holds of each state as it is built, at AT.
 const BEFORE: Record<State, string> = {
   unknown: "unknown 0 1h | - | - | -",
   "image started": "image 0 1h | - | - | -",
@@ -564,8 +552,6 @@ const TABLE: Record<State, Record<Op, Cell>> = {
   },
 };
 
-// What a refusing cell must leave as it was beside the row's state: its meta (an emoji reservation's marker), the
-// Images and upload counters, and the moderation log.
 async function untouched(w: AvWorld, id: string): Promise<unknown> {
   return {
     meta: await sql(w.store, "SELECT meta FROM media_attachments WHERE id = ?", id),
@@ -603,8 +589,6 @@ describe("one path per reservation: every (path state × operation)", () => {
 
 // ---- The interleavings
 
-// The media bucket, its deletes held after they settle: `deleted` resolves once the sweep's R2 deletion is done, and
-// the sweep waits there, before its purge, until `release`.
 function heldBucket() {
   const deleted = deferred();
   const purge = deferred();
@@ -628,7 +612,6 @@ describe("the interleavings, each actor held at an explicit await", () => {
   it("S11 before the image start: the candidate is doomed, and the image start and completion, held until after the sweep's deletion, are refused", async () => {
     const w = await avWorld();
     const up = await reserve(w, T0);
-    // The image route has read the body and is held before its start.
     const route = deferred();
     const imageRoute = (async () => {
       await route.promise;
@@ -643,7 +626,6 @@ describe("the interleavings, each actor held at an explicit await", () => {
         status: "ok",
         value: "deleted",
       });
-      // The sweep selects the doomed row and deletes its keys; it is held before its purge.
       const sweep = sweepMedia({ ...env, MEDIA: bucket }, sweepDeps(w));
       await deleted;
       clock(T0 + 2 * SECOND);
@@ -666,7 +648,6 @@ describe("the interleavings, each actor held at an explicit await", () => {
     const up = await reserve(w, T0);
     clock(T0 + SECOND);
     expect(await startImage(w, up.id)).toEqual({ status: "ok", value: { status: "ok" } });
-    // The image route has written its files and is held before its completion.
     const route = deferred();
     const completion = (async () => {
       await route.promise;
@@ -723,7 +704,6 @@ describe("the interleavings, each actor held at an explicit await", () => {
     clock(T0 + 2 * SECOND);
     const queuedAnswer = await queue(w, up, taken.stagedAt);
     expect(queuedAnswer).toMatchObject({ status: "queued" });
-    // The AV route holds before its next step (the processor's start).
     const route = deferred();
     const av = (async () => {
       await route.promise;
@@ -783,8 +763,6 @@ describe("the interleavings, each actor held at an explicit await", () => {
     try {
       const sweep = sweepMedia({ ...env, MEDIA: bucket }, sweepDeps(w));
       await deleted;
-      // The sweep has deleted the upload's files and is held before its purge; a post made with a Worker clock behind
-      // the gc_at arrives now.
       w.h.now.mockReturnValue(gcAt - SECOND);
       const posted = await post(w, id);
       expect([posted.status, await posted.json()]).toEqual([
@@ -818,7 +796,6 @@ describe("an abandoned candidate", () => {
   });
 });
 
-// An image upload of alice's, reserved without avCandidate and completed at the Store's `at`.
 async function completedImage(w: AvWorld, at: number): Promise<string> {
   clock(at);
   const reserved = await w.store.reserveMedia(BUILD, {
@@ -852,7 +829,6 @@ describe("one media clock beyond the upload: every write and check of a stored m
     expect(await sql(w.store, "SELECT created_at FROM media_attachments WHERE id = ?", reserved.value.id)).toEqual([
       { created_at: new Date(T0).toISOString() },
     ]);
-    // The answer's deadline is the request's own reading plus the window.
     expect(reserved.value.deadline).toBe(T0 + 3 * SECOND + WRITE_WINDOW_MS);
   });
 
@@ -936,7 +912,6 @@ describe("one media clock beyond the upload: every write and check of a stored m
         });
       clock(gcAt + SECOND);
       expect(await update()).toEqual({ status: "ok", value: { status: "upload_gone" } });
-      // The control: before its gc_at on the Store's clock, the same request applies it.
       clock(gcAt - SECOND);
       expect(await update()).toMatchObject({ status: "ok", value: { status: "ok" } });
     },
@@ -980,8 +955,6 @@ describe("an emoji upload acts on an emoji's reservation only", () => {
       }
       clock(AT);
       const before = await stateOf(w, built.id);
-      // The Store's reservation answers that row (as only a broken caller could), past its deadline, so the upload
-      // abandons it before writing anything.
       const store = new Proxy(w.store, {
         get(target, property) {
           if (property === "reserveEmoji") {
@@ -1037,7 +1010,6 @@ describe("the restore fence on the image path of a candidate", () => {
     expect(await w.store.confirmAvWrite(BUILD, { id: up.id, startId: run.startId, write: "full" })).toMatchObject({
       status: "grant",
     });
-    // The processor's full put is in flight, held across the restore; its completion comes after.
     const put = deferred();
     const av = (async () => {
       await put.promise;
@@ -1126,7 +1098,6 @@ describe("the Worker's clock off the Store's: each write and check of a stored m
     expect(await stateOf(w, id)).toBe("image 1 24h | - | - | -");
   });
 
-  // A scheduled status holding a completed upload, due at T0 + 2 h, scheduled at T0 + 1 s.
   async function scheduledWith(w: AvWorld, fields: Record<string, unknown> = {}) {
     const id = await completedImage(w, T0);
     clock(T0 + SECOND);
@@ -1190,8 +1161,7 @@ describe("the Worker's clock off the Store's: each write and check of a stored m
 });
 
 describe("the restore marker read only for a candidate's image start", () => {
-  // An unknown marker refuses what K3 decides as transient, retryable, leaving the reservation as it was
-  // (platform/restore-marker.ts restoreTime, code review r3).
+  // An unknown marker refuses the start as transient, retryable (platform/restore-marker.ts restoreTime).
   it("refuses a candidate's image start as transient when the marker cannot be read, changing nothing", async () => {
     const w = await avWorld();
     const up = await reserve(w, T0);
@@ -1257,7 +1227,6 @@ describe("publication judges its held media at the Store's time", () => {
 });
 
 describe("the image start's two passes (store.ts markedRun)", () => {
-  // Runs the image start through markedRun on the Store's own kernel with an after-commit hook that counts, and a marker read that counts.
   async function startCounted(w: AvWorld, id: string) {
     const counted = { commits: 0, reads: 0 };
     const answer = await runInDurableObject(w.store, (_instance, state) =>
@@ -1318,8 +1287,7 @@ describe("the image start's two passes (store.ts markedRun)", () => {
   });
 });
 
-// #1843 item 3 (MEDIA-2, MEDIA-5): the emoji operations act only on an emoji's reservation (media.ts
-// reservationShapeSql, marked EMOJI_RESERVATION_META), judged shape first, then the marker, then the doom.
+// MEDIA-2, MEDIA-5: the emoji operations act only on an emoji's reservation, judged shape, then marker, then doom.
 describe("the emoji reservation marker on imported and legacy rows (T13, T14, T17)", () => {
   const completeEmojiOf = async (w: AvWorld, up: Up) => {
     await setAccess(w.store);
@@ -1329,7 +1297,6 @@ describe("the emoji reservation marker on imported and legacy rows (T13, T14, T1
   const abandonEmojiOf = (w: AvWorld, up: Up) =>
     w.store.abandonEmoji(BUILD, { authority: ACCESS, id: up.id, token: up.token });
 
-  // A row as an import may hold it, marked, alice's, with its files in R2.
   async function imported(
     w: AvWorld,
     id: string,
@@ -1385,7 +1352,6 @@ describe("the emoji reservation marker on imported and legacy rows (T13, T14, T1
         gc_at: null,
       }),
     ];
-    // The retired child's original is held by a copying backup run, as the sweep's hold would keep it.
     await sql(
       w.store,
       "INSERT INTO kopje_state (name, value) VALUES ('backup', ?)",
@@ -1409,7 +1375,6 @@ describe("the emoji reservation marker on imported and legacy rows (T13, T14, T1
       }
     }
     expect(await sql(w.store, "SELECT id FROM custom_emojis")).toEqual([]);
-    // The guarded branch: a marked abandoned reservation is the emoji's, answered abandoned, and again.
     const abandoned = await imported(w, "300000000000000005", { type: "image", url: "", processed: 1, gc_at: DOOMED });
     expect([await abandonEmojiOf(w, abandoned), await abandonEmojiOf(w, abandoned)]).toEqual([
       "abandoned",

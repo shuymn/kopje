@@ -48,7 +48,6 @@ describe("GET /api/v2/search", () => {
         .toReversed(),
     );
     expect(await statusIds("library")).not.toContain(elsewhere.id);
-    // AND terms, exclusion, and NFKC and kana variants.
     expect(await statusIds("library -boosted -favourited -bookmarked -mentioned")).toEqual([own.id]);
     const kana = await post(h, alice, { status: "ＡＢＣ　ねこのサーバー" });
     expect(await statusIds("abc ネコ")).toEqual([kana.id]);
@@ -58,7 +57,6 @@ describe("GET /api/v2/search", () => {
   it("never returns a status the viewer may not see, even from the library (VIS-1, private status in search)", async () => {
     const { h, statusIds } = await fixture();
     const { alice, bob, carol } = h.users;
-    // A direct status between bob and carol, and a private one of bob's, that alice has rows for anyway.
     const direct = await seedStatus(h.store, {
       accountId: bob.id,
       visibility: "direct",
@@ -75,13 +73,9 @@ describe("GET /api/v2/search", () => {
       await sql(h.store, "INSERT INTO bookmarks (account_id, status_id) VALUES (?, ?)", alice.id, id);
     }
     expect(await statusIds("secret")).toEqual([]);
-    // carol, mentioned, finds the direct status.
     expect(await statusIds("secret", "", carol.token)).toEqual([direct]);
-    // A follower sees the private one once it is in their library.
     await follow(h, alice, bob.id);
     expect(await statusIds("secret")).toEqual([priv]);
-    // account_id searches that account's statuses carol may search, still under the rule: the direct one she is
-    // mentioned in, and its public ones once it is indexable.
     const open = await post(h, bob, { status: "secret public" });
     expect(await statusIds("secret", `&account_id=${bob.id}`, carol.token)).toEqual([direct]);
     await sql(h.store, "UPDATE accounts SET indexable = 1 WHERE id = ?", bob.id);
@@ -143,7 +137,6 @@ describe("GET /api/v2/search", () => {
       following: false,
       featuring: false,
     });
-    // carol may see it; it enters her windows once she saves it (mentions are not a hashtag window source).
     await sql(h.store, "INSERT INTO bookmarks (account_id, status_id) VALUES (?, ?)", carol.id, secret);
     expect((await search("cat", "&type=hashtags", carol.token)).hashtags.map((t) => t.name)).toContain("catsecret");
     expect((await search("ＣＡＴ", "&type=hashtags&limit=1&offset=1")).hashtags.map((t) => t.name)).toEqual(["cats"]);
@@ -153,7 +146,6 @@ describe("GET /api/v2/search", () => {
   it("lists only reviewed hashtags and the exact match with exclude_unreviewed (Tag.search_for)", async () => {
     const { h, search } = await fixture();
     await post(h, h.users.bob, { status: "#catnip #catalog #cats" });
-    // Either decision is a review (Reviewable#reviewed?: reviewed_at is set by an approve and a reject).
     await sql(
       h.store,
       `INSERT INTO tag_trend_reviews (name, trendable, reviewed_at)
@@ -165,7 +157,6 @@ describe("GET /api/v2/search", () => {
     expect(await names("cat", "&exclude_unreviewed=true")).toEqual(["catnip", "catalog"]);
     expect(await names("cats", "&exclude_unreviewed=true")).toEqual(["cats"]);
     expect(await names("cat", "&exclude_unreviewed=false")).toEqual(["cats", "catnip", "catalog"]);
-    // The filter comes before the page: the offset skips over reviewed tags only.
     expect(await names("cat", "&exclude_unreviewed=true&offset=1")).toEqual(["catalog"]);
     expect(await names("cat", "&exclude_unreviewed=true&limit=1")).toEqual(["catnip"]);
   });
@@ -203,7 +194,6 @@ describe("GET /api/v2/search", () => {
     }
     expect(await search("https://kopje.test/collections/999999999999999999", "&resolve=true")).toEqual(nothing);
     expect(await search("collections", "&type=collections")).toEqual(nothing);
-    // An owner who blocks the viewer: not shown, so not found.
     await block(h.store, bob.id, alice.id);
     expect(await search(collection.url, "&resolve=true")).toEqual(nothing);
   });
@@ -225,7 +215,6 @@ describe("GET /api/v2/search", () => {
     expect(await ids("&offset=1")).toEqual([id]);
     expect(await ids("&offset=1&type=")).toEqual([id]);
     expect(await ids("&offset=1&type=collections")).toEqual([]);
-    // A negative limit is refused (Api::V2::SearchController#require_valid_pagination_options!).
     const refused = await h.request(
       `/api/v2/search?q=${encodeURIComponent(url)}&resolve=true&limit=-1&type=collections`,
       bearer(h.users.alice.token),
@@ -233,16 +222,12 @@ describe("GET /api/v2/search", () => {
     expect(refused.status).toBe(400);
   });
 
-  // SearchService#call (search_service.rb:11, :17) with limit_param (api/base_controller.rb:33-37): a limit of 0
-  // answers nothing, and the offset counts only with a type. The answer with a URL and resolve=true:
-  // test/search-resolution-store-calls.test.ts.
   it("reads the limit and the offset as SearchService#call does", async () => {
     const { h, search, statusIds } = await fixture();
     const older = await post(h, h.users.alice, { status: "paged older #pagedtag" });
     const newer = await post(h, h.users.alice, { status: "paged newer" });
     const both = [newer.id, older.id];
     const statuses = async (extra: string) => (await search("paged", extra)).statuses.map((s) => s.id);
-    // The guarded branches: the same queries find both statuses without the parameter.
     expect(await statuses("")).toEqual(both);
     expect(await search("paged", "&limit=0")).toEqual({ accounts: [], statuses: [], hashtags: [], collections: [] });
     expect(await statusIds("paged", "&limit=0")).toEqual([]);
@@ -252,15 +237,13 @@ describe("GET /api/v2/search", () => {
     }
     expect(await statusIds("paged", "&offset=1")).toEqual([older.id]);
     expect(await statusIds("paged", "&offset=20000")).toEqual([]);
-    // A plain query's type=hashtags searches hashtags, with resolve=true too: only a URL lookup is answered by nothing.
     expect((await search("#pagedtag", "&type=hashtags&resolve=true")).hashtags.map((t) => t.name)).toEqual([
       "pagedtag",
     ]);
   });
 
-  // Api::V2::SearchController (Mastodon 4.7.5): params.require(:q) first, then require_valid_pagination_options!
-  // (api/pagination.rb: a limit or offset whose to_i is negative), after the token is judged. The account search has no
-  // such check: its limit_param reads a negative limit as its absolute value.
+  // Api::V2::SearchController (Mastodon 4.7.5): params.require(:q), then require_valid_pagination_options!, after the
+  // token is judged.
   it("refuses a negative limit or offset with 400, after a missing q and an invalid token", async () => {
     const { h } = await fixture();
     const token = h.users.alice.token;
@@ -278,13 +261,11 @@ describe("GET /api/v2/search", () => {
       "q=refused&offset=-0d5&type=statuses",
       "q=refused&limit=5&offset=-1",
       "q=refused&limit=-1&resolve=true",
-      // Rails' last value of each.
       "q=refused&limit=5&limit=-1",
       "q=refused&offset=0&offset=-1&type=statuses",
     ]) {
       expect(await answer(query)).toEqual([query, 400, PAGINATION]);
     }
-    // Not negative as Ruby reads them: searched.
     for (const query of [
       "q=refused&limit=-0",
       "q=refused&limit=-_1",
@@ -306,7 +287,6 @@ describe("GET /api/v2/search", () => {
   });
 
   it("answers resolve=true from local data when the query is neither a URL nor an address", async () => {
-    // Remote resolution of URLs and addresses: test/inbox-statuses.test.ts ("search with resolve=true").
     const { h, search } = await fixture();
     await post(h, h.users.alice, { status: "resolve me" });
     expect((await search("resolve", "&resolve=true")).statuses).toHaveLength(1);
@@ -336,8 +316,8 @@ describe("GET /api/v2/search", () => {
     expect(await accounts.json()).toEqual([]);
   });
 
-  // Mastodon's searchable_by (search_concern.rb, v4.7.5): the local accounts that voted in the status's poll, and those
-  // actively mentioned in it (Status#active_mentions) (#1888).
+  // Mastodon's searchable_by (search_concern.rb, v4.7.5): the local accounts that voted in the status's poll or are
+  // actively mentioned in it.
   it("finds the statuses the viewer voted in and is actively mentioned in, never one only silently addressed to them", async () => {
     const { h, statusIds } = await fixture();
     const { alice, bob, carol } = h.users;
@@ -349,12 +329,10 @@ describe("GET /api/v2/search", () => {
     for (const { id } of [voted, reset, removed, others]) {
       await voteInPoll(h, carol, id);
     }
-    // carol's vote of a past generation; alice's vote of the current one in the same poll.
     for (const { id } of [reset, others]) {
       await sql(h.store, "UPDATE polls SET generation = generation + 1 WHERE status_id = ?", id);
     }
     await voteInPoll(h, alice, others.id);
-    // A removed poll that keeps carol's generation (an edit sets removed and bumps the generation together).
     await sql(h.store, "UPDATE polls SET removed = 1 WHERE status_id = ?", removed.id);
     const mentioned = await post(h, bob, { status: "@carol ballot mentioned" });
     const silent = (content: string) =>
@@ -368,7 +346,6 @@ describe("GET /api/v2/search", () => {
     const saved = await silent("ballot addressed saved");
     await act(h, carol, `/api/v1/statuses/${saved}/favourite`);
     expect(await statusIds("ballot", "", carol.token)).toEqual(descending([voted.id, mentioned.id, saved]));
-    // The guarded branches ran: every status left out matches, and carol may see it.
     for (const id of [reset.id, removed.id, others.id, addressed]) {
       expect(await statusIds("ballot", "", bob.token)).toContain(id);
       expect((await h.request(`/api/v1/statuses/${id}`, bearer(carol.token))).status).toBe(200);
@@ -396,16 +373,14 @@ describe("GET /api/v2/search", () => {
     const { h, statusIds } = await fixture();
     const { alice } = h.users;
     const old = await post(h, alice, { status: "window oldest" });
-    // Newer library rows than the window holds push the oldest out of a search without max_id.
     await fillerStatuses(h, alice.id, LIBRARY_SOURCE_LIMIT, 900000000000000001n);
     expect(await statusIds("window")).toEqual([]);
     expect(await statusIds("window", "&max_id=900000000000000000")).toEqual([old.id]);
   });
 });
 
-// A status text search with account_id of another account (#1564): what Mastodon's search finds of it, its public
-// statuses when it is indexable (PublicStatusesIndex) and the statuses whose searchable_by holds the viewer
-// (search_concern.rb: kept boosts, favourites, bookmarks, active mentions, votes), each still under listableSql.
+// What Mastodon's search finds with account_id of another account: its public statuses when it is indexable, and those
+// whose searchable_by holds the viewer.
 describe("GET /api/v2/search with account_id", () => {
   it("returns only the account's statuses the viewer interacted with while it is not indexable (P6.1)", async () => {
     const { h, statusIds } = await fixture();
@@ -439,26 +414,19 @@ describe("GET /api/v2/search with account_id", () => {
     for (const id of [voted.id, reset.id]) {
       await voteInPoll(h, carol, id);
     }
-    // The poll reset after carol's vote: her vote is of a past generation.
     await sql(h.store, "UPDATE polls SET generation = generation + 1 WHERE status_id = ?", reset.id);
     const control = await post(h, bob, { status: "scoped control" });
-    // Another author's status carol favourited: an interaction, but not bob's.
     const elsewhere = await post(h, h.users.alice, { status: "scoped elsewhere" });
     await act(h, carol, `/api/v1/statuses/${elsewhere.id}/favourite`);
-    // Private statuses carol may see while she follows bob: one she favourited, one she did not.
     await follow(h, carol, bob.id);
     const kept = await post(h, bob, { status: "scoped private kept", visibility: "private" });
     await act(h, carol, `/api/v1/statuses/${kept.id}/favourite`);
     const unsaved = await post(h, bob, { status: "scoped private unsaved", visibility: "private" });
     const found = descending([boosted.id, favourited.id, bookmarked.id, tagged.id, voted.id, kept.id]);
-    // indexable NULL (never set), then 0.
     expect(await sql(h.store, "SELECT indexable FROM accounts WHERE id = ?", bob.id)).toEqual([{ indexable: null }]);
     expect(await scoped()).toEqual(found);
     await sql(h.store, "UPDATE accounts SET indexable = 0 WHERE id = ?", bob.id);
     expect(await scoped()).toEqual(found);
-    // The guarded branches ran: every status left out matches and is one carol may see, and bob finds them all.
-    // Without account_id, the library is the same interactions with any author: the other author's favourite as well,
-    // and still not the status carol is only addressed in (#1888).
     expect(await statusIds("scoped", "", carol.token)).toEqual(descending([...found, elsewhere.id]));
     for (const id of [withdrawn.id, addressed, reset.id, control.id, unsaved.id]) {
       expect(await statusIds("scoped", `&account_id=${bob.id}`, bob.token)).toContain(id);
@@ -474,8 +442,6 @@ describe("GET /api/v2/search with account_id", () => {
     const { alice, bob, carol } = h.users;
     const old = await post(h, bob, { status: "probed favourite" });
     await act(h, carol, `/api/v1/statuses/${old.id}/favourite`);
-    // LIBRARY_SOURCE_LIMIT newer favourites of carol's, of alice's statuses: bob's status is outside her favourites'
-    // window, and within bob's newest originals.
     await fillerStatuses(h, alice.id, LIBRARY_SOURCE_LIMIT, 900000000000000001n);
     await sql(
       h.store,
@@ -493,7 +459,6 @@ describe("GET /api/v2/search with account_id", () => {
     const open = await post(h, bob, { status: "listed public" });
     const quiet = await post(h, bob, { status: "listed unlisted", visibility: "unlisted" });
     const closed = await post(h, bob, { status: "listed private", visibility: "private" });
-    // A direct status carol is only addressed in: she may see it, and it is not one she may search.
     const addressed = await seedStatus(h.store, {
       accountId: bob.id,
       visibility: "direct",
@@ -504,7 +469,6 @@ describe("GET /api/v2/search with account_id", () => {
     expect(await scoped()).toEqual([]);
     await sql(h.store, "UPDATE accounts SET indexable = 1 WHERE id = ?", bob.id);
     expect(await scoped()).toEqual([open.id]);
-    // carol, a follower, may see the unlisted and the private one: both are in her timeline's reach.
     expect(await statusIds("listed", `&account_id=${bob.id}`, bob.token)).toEqual([
       addressed,
       closed.id,
@@ -577,24 +541,19 @@ describe("GET /api/v2/search with account_id", () => {
     expect(await scoped()).toEqual([]);
   });
 
-  // Candidacy is not eligibility (A10): a status a window nominates is returned when it is eligible by any rule.
   it("returns an indexable account's public status past its window that an old vote or a silent mention names", async () => {
     const { h, statusIds } = await fixture();
     const { bob, carol } = h.users;
     const target = await post(h, bob, { status: "nominated public", poll: { options: ["a", "b"], expires_in: 3600 } });
-    // LIBRARY_SOURCE_LIMIT newer originals of bob's, none matching: the status is past bob's window.
     await fillerStatuses(h, bob.id, LIBRARY_SOURCE_LIMIT, 900000000000000001n);
     await sql(h.store, "UPDATE accounts SET indexable = 1 WHERE id = ?", bob.id);
     const scoped = () => statusIds("nominated", `&account_id=${bob.id}`, carol.token);
-    // Nothing names it: not a candidate.
     expect(await scoped()).toEqual([]);
-    // A vote of a past generation names it; it is eligible as public and indexable.
     await voteInPoll(h, carol, target.id);
     await sql(h.store, "UPDATE polls SET generation = generation + 1 WHERE status_id = ?", target.id);
     expect(await scoped()).toEqual([target.id]);
     await sql(h.store, "UPDATE accounts SET indexable = 0 WHERE id = ?", bob.id);
     expect(await scoped()).toEqual([]);
-    // A silent mention names it in place of the vote.
     await sql(h.store, "DELETE FROM poll_votes WHERE poll_id = ?", target.id);
     await sql(
       h.store,

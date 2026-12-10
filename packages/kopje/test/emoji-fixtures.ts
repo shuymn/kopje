@@ -11,12 +11,10 @@ import {
 
 export type Pairs = [string, string][];
 
-// The CustomEmoji entity a test expects for a shortcode and its url, as REST::CustomEmojiSerializer shows it.
 export function customEmoji(shortcode: string, url: string): CustomEmoji {
   return { shortcode, url, static_url: url, visible_in_picker: true };
 }
 
-// An http url of exactly `bytes` bytes, distinct by `key`.
 export function emojiUrl(bytes: number, key = ""): string {
   const prefix = `http://a/${key}`;
   if (prefix.length > bytes) {
@@ -25,7 +23,6 @@ export function emojiUrl(bytes: number, key = ""): string {
   return prefix.padEnd(bytes, "x");
 }
 
-// A shortcode of exactly `length` characters, distinct by `i` (its base-36 digits in front).
 export function shortcode(length: number, i: number): string {
   const key = i.toString(36);
   if (key.length > length) {
@@ -57,8 +54,7 @@ export function accountAtCap(over = false): Pairs {
 }
 
 // Exactly STATUS_EMOJIS_BYTES presented with the shortest names: 11 one-character names at 512-byte urls and one
-// two-character name at a 103-byte url (1 + 11 × 1,092 + 275); `over`: a three-character one. The names a poll's
-// choices can reference with the fewest characters (the emoji-poll fill of test/status-bounds.test.ts).
+// two-character name at a 103-byte url (1 + 11 × 1,092 + 275); `over`: a three-character one.
 export function statusShortNames(over = false): Pairs {
   return [
     ...Array.from({ length: 11 }, (_, i): [string, string] => ["abcdefghijk"[i]!, emojiUrl(EMOJI_URL_LIMIT, `${i}/`)]),
@@ -66,7 +62,6 @@ export function statusShortNames(over = false): Pairs {
   ];
 }
 
-// `pairs` as stored, padded with trailing JSON whitespace to exactly `bytes` UTF-8 bytes.
 export function padded(pairs: Pairs, bytes: number): string {
   const text = JSON.stringify(pairs);
   if (text.length > bytes) {
@@ -75,7 +70,6 @@ export function padded(pairs: Pairs, bytes: number): string {
   return text.padEnd(bytes, " ");
 }
 
-// `pairs` as stored, each name's characters written as \u escapes, then padded to exactly `bytes`.
 export function escaped(pairs: Pairs, bytes: number): string {
   const text = `[${pairs
     .map(
@@ -89,6 +83,5 @@ export function escaped(pairs: Pairs, bytes: number): string {
   return text.padEnd(bytes, " ");
 }
 
-// The stored values at the full cap of each column: what reads the most bytes from SQLite (a valid snapshot padded).
 export const STATUS_EMOJIS_FULL = padded(statusAtCap(), STATUS_EMOJIS_BYTES);
 export const ACCOUNT_EMOJIS_FULL = padded(accountAtCap(), ACCOUNT_EMOJIS_BYTES);

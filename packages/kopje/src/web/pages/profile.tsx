@@ -24,12 +24,9 @@ import { accountTarget } from "../view/remote";
 export type ProfileView = {
   account: Account;
   tab: ProfileTab;
-  // The Posts tab's first page: the pinned posts, shown before the list.
   pins: Status[];
   statuses: Status[];
-  // The first post when it was too large to show here.
   stub: StatusStub | null;
-  // The parents the anonymous viewer may see, by id.
   parents: Record<string, ParentLink>;
   cursor: PageCursor;
   paging: Paging;
@@ -39,7 +36,6 @@ export type ProfileView = {
   shell: boolean;
 };
 
-// The cursor-less path of a profile tab.
 function tabPath(username: string, tab: ProfileTab): string {
   const profile = `/@${username}`;
   switch (tab.kind) {
@@ -54,14 +50,12 @@ function tabPath(username: string, tab: ProfileTab): string {
   }
 }
 
-// The path of a local account's Featured tab.
 export function featuredPath(username: string): string {
   return `/@${username}/featured`;
 }
 
 type TabName = Exclude<ProfileTab["kind"], "tagged"> | "featured";
 
-// The profile's tabs, `current` marked; a hashtag's posts are none of them.
 export function profileTabs(username: string, current: TabName | null, m: Messages) {
   const text: Record<TabName, string> = {
     posts: m.profile.posts,
@@ -76,7 +70,6 @@ export function profileTabs(username: string, current: TabName | null, m: Messag
   }));
 }
 
-// /@username and its tabs: the profile card, the tabs, then the posts newest first, paged both ways.
 export const ProfilePage: FC<ProfileView> = ({
   account,
   tab,
@@ -93,20 +86,16 @@ export const ProfilePage: FC<ProfileView> = ({
   const { m } = useUi();
   const { domain } = site;
   const base = tabPath(account.username, tab);
-  // A page with a cursor names its cursor-less page as canonical.
   const canonical = `https://${domain}${base}`;
-  // The page's emoji allowance, spent in document order: the profile card, then the posts.
   const allowance = emojiAllowance();
   const view = accountView(account, domain, allowance);
-  // The follow dialog's title, charged after the card and before the posts, as the page orders them.
   const followTarget = accountTarget(account, domain, allowance);
   const title = m.profile.title(displayName(account), view.address);
   const description = plainText(account.note);
   const pager = newestFirstPager(base, cursor, paging);
   const tabs = profileTabs(account.username, tab.kind === "tagged" ? null : tab.kind, m);
   const card = (status: Status, label?: { icon: "pin" | "boost"; text: string }) => {
-    // A boost shows its original under the booster's label (VIS-6: the read admits it only with its original), the
-    // booster's name with its emoji, charged to the allowance before the post it labels.
+    // VIS-6: the read admits a boost only with its original.
     const shown = status.reblog ?? status;
     const booster =
       status.reblog === null ? null : emojiField(status.account.emojis, allowance).text(displayName(status.account));

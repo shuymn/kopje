@@ -21,11 +21,6 @@ import {
   SlowBody,
 } from "./media-route-helpers";
 
-// PUT and PATCH /api/v1/media/:id with a video's or audio file's custom thumbnail (#1828 PR6 plan, "PUT order", T14,
-// T17, T18, T19): the token before a multipart body, the body's bounds, the lookup, the description and the thumbnail
-// judged before anything is charged, then the thumbnail made by Images as an image upload and linked by the Store; a
-// removal by JSON null or a bare key, sent once.
-
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -50,7 +45,6 @@ function send(w: RouteWorld, method: Method, id: string, body: Body, query = "",
 
 const jsonBody = (value: unknown): Body => ({ body: JSON.stringify(value), contentType: "application/json" });
 
-// The counts a refusal must leave unchanged: alice's upload attempts and the Images charges (instance and account).
 async function counters(w: RouteWorld): Promise<{ attempts: number; transforms: string[] }> {
   const [row] = await sql<{ value: string }>(
     w.store,
@@ -66,7 +60,6 @@ async function counters(w: RouteWorld): Promise<{ attempts: number; transforms: 
 
 const charge = (n: number) => [String(n), String(n)];
 
-// The parent's current thumbnail (id and file token), or undefined.
 async function current(w: RouteWorld, parent: string): Promise<Up | undefined> {
   const [row] = await sql<{ id: string; file_token: string }>(
     w.store,
@@ -84,7 +77,6 @@ async function has(key: string): Promise<boolean> {
   return (await env.MEDIA.head(key)) !== null;
 }
 
-// A video of alice's whose own still differs from any thumbnail (VIDEO.preview).
 const STILL = { width: 640, height: 360, size: "640x360", aspect: 640 / 360 };
 
 async function scheduledParent(w: RouteWorld): Promise<string> {
@@ -127,7 +119,6 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a video's or
     const after = await counters(w);
     expect(after.attempts).toBe(before.attempts + 2);
     expect(after.transforms).toEqual(charge(2 * TRANSFORMS_PER_UPLOAD));
-    // No unit of the upload budget, no container.
     expect(w.runs).toEqual([]);
   });
 
@@ -189,7 +180,6 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a video's or
       status: 400,
       body: { error: "Malformed request body" },
     });
-    // Within the bound, a parse refused past the parameters' path budget keeps its own 413 (r3).
     const deep = (n: number) => `n${n}${"x".repeat(40_000)}${"[a]".repeat(30)}`;
     const paths = multipartBody([0, 1, 2].map((n) => ({ name: deep(n), data: "v" })));
     expect(paths.body.byteLength).toBeLessThan(1024 * 1024);
@@ -229,7 +219,6 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a video's or
         422,
         "Validation failed: Thumbnail content type is invalid",
       ],
-      // Its bytes are the thumbnail's allowance, not the rest of the body's.
       [
         "2 MiB, no image",
         video,
@@ -308,7 +297,6 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a video's or
     const after = await counters(w);
     expect(after.attempts).toBe(before.attempts + 1);
     expect(after.transforms).toEqual(charge(TRANSFORMS_PER_UPLOAD));
-    // Discarded (doomed) and taken by the sweep the PUT ran after its response.
     expect(await imageRows(w)).toEqual([]);
     expect(await has(originalKey(child?.id ?? ""))).toBe(false);
     expect(await has(fileKey(child?.file_token ?? "", "small"))).toBe(false);
@@ -431,7 +419,6 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a video's or
     }
     expect((await response).status).toBe(403);
     expect(w.gate.calls).toContain("abandonMedia");
-    // The sweep is run after the response too (its first Store call), whatever the refused discard left for it.
     expect(w.gate.calls).toContain("expiredMedia");
   });
 
@@ -498,7 +485,6 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a video's or
     const b = await current(w, parent.id);
     expect(b?.id).not.toBe(a?.id);
     expect(replaced.body["preview_url"]).toContain(`/media/${b?.token}/small.`);
-    // Released by the sweep the PUT ran after its response.
     for (const variant of ["small.png", "full.png"]) {
       expect((await w.h.request(`/media/${a?.token}/${variant}`)).status).toBe(404);
     }
@@ -513,7 +499,6 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a video's or
     const a = await current(w, parent.id);
     expect((await w.h.request(`/media/${a?.token}/small.png`)).status).toBe(200);
     expect((await send(w, method, parent.id, jsonBody({ thumbnail: null }))).status).toBe(200);
-    // Released by the sweep the PUT ran after its response.
     for (const variant of ["small.png", "full.png"]) {
       expect((await w.h.request(`/media/${a?.token}/${variant}`)).status).toBe(404);
     }
@@ -638,8 +623,6 @@ describe("PUT /api/v1/media/:id with a thumbnail and no media processor bound (f
   });
 });
 
-// An image upload of alice's through the image pipeline, as before #1828 (uploads active, so a candidate reservation
-// that the image path takes).
 async function imageUpload(w: RouteWorld): Promise<string> {
   const response = await postMedia(
     w,

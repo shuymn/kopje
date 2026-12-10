@@ -2,18 +2,13 @@ import { railsBlank } from "../platform/rails-blank";
 import { rubyStrip } from "../platform/strip";
 import { isObject } from "./json-shapes";
 
-// A natural-language property that may come as an xsd:string or an rdf:langString, in any compacted form, read as
-// Mastodon reads a remote attachment's description (MediaAttachmentParser#description,
-// app/lib/activitypub/parser/media_attachment_parser.rb:31-35, v4.7.5, `mastodon#39590`): selection, then presence,
-// then strip. A status's content, content warning and a converted title are read otherwise (StatusParser: `present?`,
-// then the map; remote-status.ts languageString).
+// Read as Mastodon 4.7.5 reads a remote attachment's description (MediaAttachmentParser#description,
+// media_attachment_parser.rb:31-35): selection, then presence, then strip.
 
 type Json = Record<string, unknown>;
 
-// JsonLdHelper#first_lang_string (app/helpers/json_ld_helper.rb:25-34): when object[key] is truthy in Ruby (anything
-// but absent, null and false, so "", 0 and [] included), its first element if it is an array, returned if a string,
-// its @value if an object, without reading the map; otherwise the first value of `${key}Map`. A value that is not a
-// string where Mastodon would go on to raise (a numeric @value or map value) reads as null.
+// JsonLdHelper#first_lang_string (json_ld_helper.rb:25-34): Ruby truthiness ("", 0 and [] included) decides between
+// the value and `${key}Map`. A non-string where Mastodon would raise reads as null.
 export function firstLangString(object: Json, key: string): string | null {
   const value = object[key];
   if (value !== undefined && value !== null && value !== false) {
@@ -28,8 +23,7 @@ export function firstLangString(object: Json, key: string): string | null {
   return typeof entry === "string" ? entry : null;
 }
 
-// The summary's first_lang_string when present (Rails' presence: railsBlank), else the name's, stripped as Ruby
-// strips, else ''. The caller cuts it to its stored bound.
+// Rails' presence (railsBlank), stripped as Ruby strips.
 export function remoteDescription(object: Json): string {
   for (const key of ["summary", "name"]) {
     const value = firstLangString(object, key);

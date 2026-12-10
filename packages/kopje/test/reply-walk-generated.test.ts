@@ -17,29 +17,11 @@ import {
 } from "./reply-thread-helpers";
 import { type RefDoc, referenceWalk, RefWorld } from "./reply-walk-reference";
 
-// Generated threads walked again and again (#1607 D12, the design's section 9): threads of up to 400 statuses at most 6
-// links deep, each link listed by its parent's collection (the child stored or not) or only scanned (a stored reply its
-// parent's collection does not list), chains of either kind and alternating; a status listed again, at random, by
-// another status's collection, before or after the rest; collections of up to 450 entries in pages of 1 to 450, their
-// first page embedded in the status, in a collection document or fetched, or a chain of up to 3 embedded pages, entries
-// that are no ids mixed in; up to 400 local stored replies a node. The walks run T alone, or T alternating with up to 3
-// of its stored descendants as roots (each with its own debts, the cursors shared); between walks, a stored status with
-// at most 100 stored replies is moved under another stored node, its replies linked to it (as a 404's removal and a
-// later Create leave it). The fake fetch serves every document.
-//
-// Oracle 1, the rules: the reference of reply-walk-reference.ts, written from the designs' text and not from src/,
-// walks the same thread after each of the Store's walks, the ids the Store drew taken as its own, and gives the status
-// steps the walk handed out, in order, the statuses stored with their parents, every root's debts in key order (status,
-// kind, place, depth, key) and the scan cursors, which the Store's must equal.
-//
-// Oracle 2, on the Store alone: in every walk, the debt heading the walking root's queue at its start is applied or
-// dropped in it: gone after the walk, or a collection debt placed behind (the walk's epoch) with its place advanced;
-// after every walk and every move, no status is named by two debts of one depth, none by more than WALK_STATUSES, and
-// the debts number at most WALK_STATUSES × S.
-//
-// Oracle 3, discovery: every status of the thread is fetched by some walk, T's or another root's, by the walk at which
-// the reference has first fetched them all, a deadline the reference finds; a thread the reference does not finish
-// within 40 walks of all roots fails (the reference or the generator is wrong).
+// Generated threads walked again and again, against three oracles:
+// 1. the reference (reply-walk-reference.ts, written from the designs' text, not from src/) gives the same steps,
+//    statuses, debts and cursors;
+// 2. the walking root's head debt is applied or dropped in each walk, and the debts stay within WALK_STATUSES;
+// 3. every status is fetched by the walk at which the reference has fetched them all, within 40 walks.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -65,14 +47,12 @@ function random(seed: number): () => number {
 const pick = <T>(r: () => number, items: readonly T[]): T => items[Math.floor(r() * items.length)]!;
 const NOT_IDS: readonly unknown[] = [42, { type: "Note" }, "data:text/plain,x", "not a uri", null, { id: 7 }];
 
-// Index 0 is T, 1 to n the statuses below it, each after its parent.
 type Thread = {
   parent: number[];
   depth: number[];
   stored: boolean[];
-  // Listed by its parent's collection; else only scanned (stored).
+  // Else only scanned (stored).
   listed: boolean[];
-  // Extra listings: status `target` listed by `by`'s collection too, before or after its other entries.
   also: { target: number; by: number; first: boolean }[];
   notIds: number[];
   shape: Shape[];
@@ -93,7 +73,7 @@ function generate(r: () => number): Thread {
     page: [],
     local: [],
   };
-  // A few hubs take many children: collections past a step's 200 entries and the walk's 200 nodes.
+  // Collections past a step's 200 entries and the walk's 200 nodes.
   const hubs = [0, ...Array.from({ length: 3 }, () => Math.floor(r() * 20))];
   for (let i = 1; i <= n; i++) {
     const hub = pick(r, hubs);
@@ -101,7 +81,7 @@ function generate(r: () => number): Thread {
     const p = r() < 0.4 && hub < i && t.depth[hub]! < 6 ? hub : pick(r, open);
     t.parent.push(p);
     t.depth.push(t.depth[p]! + 1);
-    // A stored status's parent is stored (its link is its stored row's).
+    // A stored status's parent is stored.
     const stored = t.stored[p]! && r() < 0.6;
     t.stored.push(stored);
     t.listed.push(!stored || r() < 0.5);
@@ -121,8 +101,6 @@ function generate(r: () => number): Thread {
   return t;
 }
 
-// The entries of status i's collection: the extra listings first or last, its listed children, and entries that are no
-// ids at places drawn from `r`.
 function entriesOf(t: Thread, i: number, uris: readonly string[], r: () => number): unknown[] {
   const children = t.parent.flatMap((p, c) => (c > 0 && p === i && t.listed[c]! ? [uris[c]!] : []));
   const also = (first: boolean) => t.also.filter((a) => a.by === i && a.first === first).map((a) => uris[a.target]!);
@@ -133,7 +111,6 @@ function entriesOf(t: Thread, i: number, uris: readonly string[], r: () => numbe
   return entries;
 }
 
-// The chain shape's page size, so that its entries take at most 3 pages.
 const pageOf = (t: Thread, i: number, entries: number) =>
   t.shape[i] === "chain" ? Math.max(Math.ceil(entries / (1 + (t.page[i]! % 3))), 1) : t.page[i]!;
 
@@ -141,8 +118,6 @@ const SEEDS = Array.from({ length: 25 }, (_, k) => 0x1607_0000 + k);
 
 type Snapshot = { ids: Map<string, string>; stored: string[]; debts: string[]; cursors: string[] };
 
-// What oracle 1 compares, read from the Store: its remote statuses with their parents, every root's debts in key order
-// and the scan cursors, by URI; and the ids it drew, which the reference takes.
 async function snapshot(t: Awaited<ReturnType<typeof threadWorld>>["t"]): Promise<Snapshot> {
   const rows = await sql<{ id: string; uri: string; parent: string | null; local: number }>(
     t.store,
@@ -173,7 +148,6 @@ async function snapshot(t: Awaited<ReturnType<typeof threadWorld>>["t"]): Promis
   };
 }
 
-// The same of the reference's world.
 function referenceSnapshot(world: RefWorld): Omit<Snapshot, "ids"> {
   const uriOf = (id: string) => world.byId.get(id)!.uri;
   const debts = [...world.debts]
@@ -235,7 +209,6 @@ describe("generated threads (D12, section 9)", () => {
           await localReplies(t, ids[i]!, uris[i]!, thread.local[i]!, 200_000 + i * 1000);
         }
       }
-      // Oracle 1's world: the served documents, and the statuses as stored now.
       const world = new RefWorld(docs);
       const rows = await sql<{ id: string; uri: string; parent: string | null; local: number }>(
         t.store,
@@ -245,7 +218,6 @@ describe("generated threads (D12, section 9)", () => {
       for (const row of rows) {
         world.store({ id: row.id, uri: row.uri, parentId: row.parent, local: row.local === 1 });
       }
-      // The roots: T alone, or T and up to 3 stored descendants in turn.
       const descendants = ids.flatMap((id, i) => (i > 0 && id !== "" ? [i] : []));
       const others = r() < 0.5 ? [] : Array.from({ length: 1 + Math.floor(r() * 3) }, () => pick(r, descendants));
       const roots = [0, ...new Set(others.filter((i) => i !== undefined))];
@@ -267,10 +239,10 @@ describe("generated threads (D12, section 9)", () => {
       const wanted = new Set(uris.slice(1));
       const found = new Set<string>();
       const referenceFound = new Set<string>();
-      // Oracle 3's deadline: the walk by which the reference has fetched every status; two walks more run past it.
+      // Two walks more run past the deadline.
       let deadline: number | undefined;
       for (let walk = 0; walk < 40 && (deadline === undefined || walk <= deadline + 2); walk++) {
-        // A move between walks: a stored status with at most 100 stored replies, under a stored node outside it.
+        // As a 404's removal and a later Create leave it.
         if (walk > 0 && r() < 0.15) {
           const movable = descendants.filter((i) => thread.parent.filter((p) => p === i).length <= 100);
           const moved = movable.length === 0 ? undefined : pick(r, movable);
@@ -301,7 +273,7 @@ describe("generated threads (D12, section 9)", () => {
           found.add(uri);
         }
         const when = `seed ${seed}, walk ${walk} of root ${rootIndex}`;
-        // Oracle 1: the reference's walk, its ids the Store's.
+        // Oracle 1.
         const store = await snapshot(t);
         const expected = referenceWalk(world, uris[rootIndex]!, (uri) => store.ids.get(uri) ?? `~${uri}`);
         for (const uri of expected) {
@@ -314,7 +286,7 @@ describe("generated threads (D12, section 9)", () => {
         expect(store.cursors, `${when}: the cursors`).toEqual(reference.cursors);
         if (deadline === undefined && [...wanted].every((uri) => referenceFound.has(uri))) {
           deadline = walk;
-          // Oracle 3: every status fetched by then, by some walk.
+          // Oracle 3.
           expect(
             [...wanted].filter((uri) => !found.has(uri)),
             `seed ${seed}: statuses not fetched by walk ${walk}`,
@@ -336,8 +308,7 @@ describe("generated threads (D12, section 9)", () => {
         }
         await totals(when);
       }
-      // Oracle 3: a thread the reference does not finish within 40 walks fails (the reference or the generator is
-      // wrong).
+      // Oracle 3: the reference or the generator is wrong.
       expect(deadline, `seed ${seed}: the reference did not fetch every status within 40 walks`).toBeDefined();
     },
   );

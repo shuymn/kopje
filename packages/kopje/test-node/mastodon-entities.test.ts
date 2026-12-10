@@ -408,7 +408,7 @@ describe(`entity fields match Mastodon v${mastodon.mastodon}`, () => {
   });
 });
 
-// A playable file's meta.original (#1828 P16): every fact Mastodon writes of a video or audio file beyond its
+// A playable file's meta.original: every fact Mastodon writes of a video or audio file beyond its
 // dimensions (Mastodon's "30/1" frame rate among them, test/fixtures/mastodon-5.0.0-av-meta.json) is a property of
 // Kopje's PlayableFacts, typed as the fixture's value is. The values the presenter shows are checked in workerd
 // (test/status-presenter.test.ts), from the same fixture.

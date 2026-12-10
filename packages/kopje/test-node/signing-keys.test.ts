@@ -4,9 +4,6 @@ import { describe, expect, it } from "vitest";
 import { signingKeys } from "../lint/signing-keys.js";
 import { lintProbe } from "./lint-probe.js";
 
-// The kopje/signing-keys rule (lint/signing-keys.js): a fetch signs as a local account only with a key loaded while the
-// account is available; the unchecked localKey is read only by federation.ts publishedKeyPair, which returns a bare key
-// pair (never a Signer) for Fedify's key-pairs dispatcher.
 RuleTester.describe = describe;
 RuleTester.it = it;
 
@@ -38,7 +35,6 @@ new RuleTester().run("signing-keys", signingKeys, {
   ],
 });
 
-// The root .oxlintrc.json registers the plugin and turns the rule on for packages/kopje/src alone.
 describe("signing keys in the lint config", () => {
   it("flags the unchecked key in packages/kopje/src and nowhere else", () => {
     const flagged = lintProbe({

@@ -17,14 +17,8 @@ import {
   type Status,
 } from "./status-helpers";
 
-// Negative tests for every read path: a private, direct or limited status never reaches a viewer who may not see it
-// (Mastodon's StatusPolicy#show?), and statuses of accounts the viewer blocks or mutes stay out of lists
-// (StatusFilter, FeedManager#filter_from_home). The cast:
-//   alice  posts public, private and direct (to dave) statuses, all tagged #secret
-//   bob    follows alice and rem; addressed by nothing
-//   carol  a stranger to alice; follows rem; a silent recipient of rem's limited status
-//   dave   follows alice and rem; mentioned by alice's direct status and addressed by rem's limited status
-//   rem    a remote account whose limited status (Misskey specified) addresses dave and, silently, carol
+// Negative tests for every read path (Mastodon's StatusPolicy#show?, StatusFilter, FeedManager#filter_from_home);
+// rem's limited status (Misskey specified) addresses dave and, silently, carol.
 async function world() {
   const h = await community(["alice", "bob", "carol", "dave"]);
   const { alice, bob, carol, dave } = h.users;
@@ -132,13 +126,11 @@ describe("visibility on every read path", () => {
   it("notifications: none for what the recipient may not see, and none for a silent recipient", async () => {
     const w = await world();
     const { h, alice, bob, carol } = w;
-    // A boost of a private status is refused, so it cannot notify; a mention in a direct status reaches dave only.
     expect((await act(h, bob, `/api/v1/statuses/${w.priv}/reblog`)).status).toBe(403);
     expect((await getJson<unknown[]>(h, "/api/v1/notifications", carol.token)).body).toEqual([]);
     expect(
       (await getJson<{ type: string }[]>(h, "/api/v1/notifications", w.dave.token)).body.map((n) => n.type),
     ).toEqual(["mention"]);
-    // carol is mentioned in a private status, then the author blocks her: the notification goes away.
     await post(h, alice, { status: "@carol psst", visibility: "private" });
     expect((await getJson<unknown[]>(h, "/api/v1/notifications", carol.token)).body).toHaveLength(1);
     await block(h.store, alice.id, carol.id);
@@ -155,7 +147,6 @@ describe("visibility on every read path", () => {
     await act(h, bob, `/api/v1/accounts/${alice.id}/unfollow`);
     expect(await ids(h, "/api/v1/bookmarks", bob.token)).toEqual([]);
     expect(await ids(h, "/api/v1/favourites", bob.token)).toEqual([]);
-    // Nor can it be bookmarked or favourited now.
     expect((await act(h, bob, `/api/v1/statuses/${w.priv}/bookmark`)).status).toBe(404);
     expect((await act(h, bob, `/api/v1/statuses/${w.dm}/favourite`)).status).toBe(404);
   });
@@ -219,7 +210,6 @@ describe("blocked and muted accounts stay out of lists", () => {
     const fromMuted = await post(h, muted, { status: "muted #t" });
     const fromBlocked = await post(h, blocked, { status: "blocked #t" });
     const fromFriend = await post(h, friend, { status: "friend #t" });
-    // friend boosts both; the boosts must be filtered too.
     await act(h, friend, `/api/v1/statuses/${fromMuted.id}/reblog`);
     await act(h, friend, `/api/v1/statuses/${fromBlocked.id}/reblog`);
     await act(h, viewer, `/api/v1/statuses/${fromMuted.id}/bookmark`);
@@ -253,7 +243,6 @@ describe("blocked and muted accounts stay out of lists", () => {
     expect(await ids(s.h, `/api/v1/statuses/${s.fromFriend.id}/favourited_by`, token)).toEqual([s.friend.id]);
     expect(await ids(s.h, "/api/v1/notifications", token)).toEqual([]);
     expect(await ids(s.h, "/api/v1/bookmarks", token)).toEqual([]);
-    // Anonymous readers have no filters.
     expect(await ids(s.h, `/api/v1/statuses/${s.fromFriend.id}/favourited_by`)).toHaveLength(3);
   });
 

@@ -1,5 +1,5 @@
-// Fake DOM nodes for the local-time rewrite (src/client/local-time.ts), shared by test-node/local-time.test.ts and the
-// browser job's Node twin of the bundle: just what the rewrite may touch, and a record of what it did.
+// Fake DOM nodes for the local-time rewrite (src/client/local-time.ts): just what the rewrite may touch, and a record
+// of what it did.
 
 // An element the rewrite creates: its attributes and its text, which it may set only through setAttribute and
 // textContent.

@@ -14,8 +14,7 @@ import { atStoreTime, bytes, clocksAt, mediaForm, TestCodec, upload, uploaded } 
 import { ACCESS, setAccess } from "./ops-helpers";
 import { community, getJson, post } from "./status-helpers";
 
-// Media reconciliation: R2 objects with no row are reconciled away; a reservation is revalidated, and its
-// transformations charged, right before Images runs; completion is fenced in the Store; field caps cover the query.
+// Media reconciliation (MEDIA-5).
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -31,7 +30,6 @@ async function users(options: { codec?: TestCodec; wrapStore?: (store: StoreStub
 
 const png = () => mediaForm(bytes(PNG_PLAIN), {}, "a.png", "image/png");
 
-// A Store stub whose `method` runs `after` once it answered.
 function after(method: "reserveMedia" | "startTransforms", then: () => void | Promise<void>) {
   return (store: StoreStub) =>
     new Proxy(store, {
@@ -40,7 +38,6 @@ function after(method: "reserveMedia" | "startTransforms", then: () => void | Pr
           return Reflect.get(target, property) as unknown;
         }
         return async (...args: Parameters<StoreStub[typeof method]>) => {
-          // Called on the stub itself: an RPC method detached from its stub does not reach the Store.
           const result: unknown = await (target[method] as (...a: unknown[]) => Promise<unknown>)(...args);
           await then();
           return result;
@@ -49,9 +46,6 @@ function after(method: "reserveMedia" | "startTransforms", then: () => void | Pr
     });
 }
 
-// A harness whose clock moves to `at()` once the reservation is answered (as a slow body read would).
-// The Store's clock starts at the harness's NOW, as the Worker's does: uploads are stamped, and their gc_at and
-// tombstones judged, at the Store's time (media.ts liveMediaSql).
 beforeEach(() => {
   storeClock(NOW);
 });
@@ -60,7 +54,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// A harness whose clocks, the Worker's and the Store's, both move to `at()` once the reservation is made.
 async function afterReserve(at: () => number) {
   const clock = { move: () => {} };
   const h = await users({ wrapStore: after("reserveMedia", () => clock.move()) });
@@ -144,7 +137,6 @@ describe("reconciliation deletes only recorded tombstones", () => {
     const token = row?.file_token ?? "";
     expect(await atStoreTime(NOW, () => sweepMedia(env, deps(h)))).toBe(1);
     expect(await sql(h.store, "SELECT file_token FROM media_orphans")).toEqual([{ file_token: token }]);
-    // A put that was still in flight lands after the sweep.
     await env.MEDIA.put(`files/${token}/full`, "late");
     const due = Date.parse(row?.created_at ?? "") + 15 * MINUTE + 24 * HOUR;
     expect(await atStoreTime(due - 1, () => reconcileMedia(env, deps(h)))).toBe(0);
@@ -196,8 +188,6 @@ describe("the reservation is revalidated before Images runs (RES-6)", () => {
     ]);
   });
 
-  // An upload asks Images for three outputs (TRANSFORMS_PER_UPLOAD), so two left refuse it, at the reservation and at
-  // the start of its transformations.
   const month = new Date(NOW).toISOString().slice(0, 7);
   const counters = (h: { users: { alice: { id: string } } }) => ({
     account: { name: `images_account_transforms:${month}:${h.users.alice.id}`, limit: 400 },
@@ -218,7 +208,6 @@ describe("the reservation is revalidated before Images runs (RES-6)", () => {
     });
     const { name, limit } = counters(h)[scope];
     await sql(h.store, "INSERT INTO kopje_state (name, value) VALUES (?, ?)", name, String(limit - 2));
-    // The form as a stream that records whether anything read it (no pull before a read: highWaterMark 0).
     const form = new Response(png());
     const payload = new Uint8Array(await form.arrayBuffer());
     const body = { pulled: false };
@@ -243,7 +232,6 @@ describe("the reservation is revalidated before Images runs (RES-6)", () => {
     );
     expect(refused.status).toBe(429);
     expect(await refused.json()).toEqual({ error: REFUSALS[scope] });
-    // Refused by the reservation: no body read, no row, no attempt counted, no start, no transformation.
     expect(body.pulled).toBe(false);
     expect(await sql(h.store, "SELECT id FROM media_attachments")).toEqual([]);
     expect(await sql(h.store, "SELECT name FROM kopje_state WHERE name LIKE 'media\\_attempts:%' ESCAPE '\\'")).toEqual(
@@ -254,7 +242,6 @@ describe("the reservation is revalidated before Images runs (RES-6)", () => {
     expect(await sql(h.store, "SELECT value FROM kopje_state WHERE name = ?", name)).toEqual([
       { value: String(limit - 2) },
     ]);
-    // One more left admits it, through the start.
     await sql(h.store, "UPDATE kopje_state SET value = ? WHERE name = ?", String(limit - 3), name);
     expect((await upload(h, h.users.alice, png())).status).toBe(200);
     expect(starts.count).toBe(1);
@@ -279,7 +266,6 @@ describe("the reservation is revalidated before Images runs (RES-6)", () => {
       expect(refused.status).toBe(429);
       expect(await refused.json()).toEqual({ error: REFUSALS[scope] });
       expect(h.codec.calls).toBe(0);
-      // The reservation was made (the attempt counted) and the start refused.
       expect(await sql(h.store, "SELECT processed FROM media_attachments")).toEqual([{ processed: 1 }]);
     },
   );
@@ -297,7 +283,6 @@ describe("the reservation is revalidated before Images runs (RES-6)", () => {
 describe("completion fence", () => {
   it("refuses completion at the writer deadline, judged in the Store with the time taken right before the call", async () => {
     const clock = { at: (_ms: number) => {} };
-    // The Worker's own check before writing passes; the writes take until the deadline.
     const bucket = {
       put: async (key: string, value: Uint8Array, options?: R2PutOptions) => {
         const result = await env.MEDIA.put(key, value, options);
@@ -315,7 +300,6 @@ describe("completion fence", () => {
     const response = await upload(h, h.users.alice, png());
     expect(response.status).toBe(422);
     expect(await sql(h.store, "SELECT processed, url FROM media_attachments")).toEqual([{ processed: 1, url: "" }]);
-    // A put of the refused upload that lands after the sweep is cleaned up by its tombstone.
     const [row] = await sql<{ file_token: string }>(h.store, "SELECT file_token FROM media_attachments");
     const deps = { build: () => env.CF_VERSION_METADATA.id, store: () => h.store };
     await atStoreTime(NOW + 15 * MINUTE, () => sweepMedia(env, deps));
@@ -345,8 +329,6 @@ describe("completion fence", () => {
     );
     expect(row?.processed).toBe(1);
     expect(row?.url).not.toBe("");
-    // Kept as an ordinary unattached upload: its grace period runs from the completion, and a sweep before it ends
-    // leaves the row and its files.
     expect(row?.gc_at).toBe(new Date(NOW + DETACHED_GRACE_MS).toISOString());
     const deps = { build: () => env.CF_VERSION_METADATA.id, store: () => h.store };
     expect(await atStoreTime(NOW + HOUR, () => sweepMedia(env, deps))).toBe(0);
@@ -368,7 +350,6 @@ describe("field bounds cover the query string (RES-1)", () => {
     expect(h.codec.calls).toBe(0);
   });
 
-  // MAX_FIELD_LENGTH is the longest valid description in UTF-16 code units, so every valid one passes.
   it(`allows 16 fields of ${MAX_FIELD_LENGTH} code units and refuses a 17th field or one code unit more`, async () => {
     const h = await users();
     const fields = (count: number, length: number) =>
@@ -384,7 +365,6 @@ describe("field bounds cover the query string (RES-1)", () => {
     expect(h.codec.calls).toBe(calls);
   });
 
-  // Each field counts as sent (params.ts Params#sent), also one a later one of its name replaced, whatever it nested.
   it("counts a field a later one of its name replaced, plain or nested", async () => {
     const h = await users();
     const send = (fields: [string, string][]) => {
@@ -394,7 +374,6 @@ describe("field bounds cover the query string (RES-1)", () => {
       }
       return upload(h, h.users.alice, form);
     };
-    // `count` fields, the first `first`: of one plain name, or nested under it before the plain name replaces them.
     const plain = (count: number, first: string) =>
       Array.from({ length: count }, (_, i): [string, string] => ["f", i === 0 ? first : "x"]);
     const nested = (count: number, first: string) => [
@@ -411,7 +390,6 @@ describe("field bounds cover the query string (RES-1)", () => {
     expect(h.codec.calls).toBe(calls);
   });
 
-  // The upload reads its form and its query with readParams' parsers (params.ts parseBody, readQuery).
   it("refuses a shape Rack refuses, in the form or the query, before processing", async () => {
     const h = await users();
     const form = mediaForm(bytes(PNG_PLAIN), {}, "a.png", "image/png");
@@ -438,7 +416,6 @@ describe("duplicate media attributes", () => {
     const h = await users();
     const { alice } = h.users;
     const media = await uploaded(h, alice, png());
-    // A focus of 0,0 given, so the edit's last value, 0,0, leaves the attachment as it is.
     expect(
       (await h.request(`/api/v1/media/${media.id}`, bearer(alice.token, json({ focus: "0,0" }, { method: "PUT" }))))
         .status,
@@ -466,15 +443,13 @@ describe("duplicate media attributes", () => {
   });
 });
 
-// MEDIA-5: a custom emoji's image is never deleted, disabled or not, and never reached through the media API, whatever
-// the sweep and reconciliation do to the uploads around it (the positive controls, which they must still clean up).
+// MEDIA-5.
 describe("custom emoji images after every grace period", () => {
   const DAY = 24 * HOUR;
 
   it("keeps both emoji and their files while an expired upload and a due tombstone are cleaned up", async () => {
     const h = await users();
     const admin = h.users.alice;
-    // alice is the OAuth admin (admin_email), so the emoji images are hers.
     await setAccess(h.store, { admin_email: "alice@example.com" });
     const authority = { ...ACCESS, email: "alice@example.com" };
     const enabled = await added(h.store, "kept", { authority });
@@ -484,7 +459,6 @@ describe("custom emoji images after every grace period", () => {
       id: emoji.id,
       token: new URL(emoji.url).pathname.split("/")[2]!,
     }));
-    // Positive controls: an ordinary completed, unattached upload, and a failed one whose tombstone falls due.
     const ordinary = await uploaded(h, admin, png());
     const [control] = await sql<{ file_token: string }>(
       h.store,
@@ -498,7 +472,6 @@ describe("custom emoji images after every grace period", () => {
       h.store,
       "SELECT id, file_token FROM media_attachments WHERE url = ''",
     );
-    // Both clocks move on: the sweep and reconciliation take a row only once the Store's clock has passed too.
     const later = Math.max(NOW, Date.now()) + 3 * DAY + HOUR;
     const deps = { build: () => env.CF_VERSION_METADATA.id, store: () => h.store, now: () => Date.now() };
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -507,9 +480,7 @@ describe("custom emoji images after every grace period", () => {
       while ((await sweepMedia(env, deps)) > 0) {
         // One bounded batch per run.
       }
-      // A late write of the failed upload, which reconciliation deletes once its tombstone is due.
       await env.MEDIA.put(`files/${failed!.file_token}/full`, "late");
-      // The tombstone falls due ORPHAN_GRACE_MS after the sweep that left it.
       vi.setSystemTime(later + DAY);
       expect(await reconcileMedia(env, deps)).toBe(1);
     } finally {
@@ -526,7 +497,6 @@ describe("custom emoji images after every grace period", () => {
     ]) {
       expect(await env.MEDIA.head(key)).toBeNull();
     }
-    // Both emoji are kept: their rows with no gc_at, and every object, served.
     for (const { id, token } of emojiRows) {
       expect(await sql(h.store, "SELECT gc_at, processed FROM media_attachments WHERE id = ?", id)).toEqual([
         { gc_at: null, processed: 1 },
@@ -536,7 +506,6 @@ describe("custom emoji images after every grace period", () => {
       }
       expect((await h.request(`/media/${token}/full.png`)).status).toBe(200);
     }
-    // The OAuth admin cannot reach them through the media API, a post, a scheduled post or a profile image.
     for (const { id } of emojiRows) {
       expect((await h.request(`/api/v1/media/${id}`, bearer(admin.token))).status).toBe(404);
       expect(
@@ -569,7 +538,6 @@ describe("custom emoji images after every grace period", () => {
         value: { status: "upload_gone" },
       });
     }
-    // A raw delete of an emoji's image fails on the foreign key.
     await expect(sql(h.store, "DELETE FROM media_attachments WHERE id = ?", enabled.id)).rejects.toThrow(
       /FOREIGN KEY constraint failed/,
     );

@@ -55,26 +55,10 @@ import { NOTIFICATION_TYPES, PolicyModel, type Viewer } from "./policy-model";
 import { accountId, listId, runs, statusId, statusPublished, type World, worldArb, writeWorld } from "./policy-world";
 import { linkPageProblems } from "./trend-helpers";
 
-// The endpoint oracle (docs/visibility.md, "The oracle and the bounds harness"): the status read endpoints, the
-// follower and following lists, account search, the profile directory, suggestions and search resolution run on
-// generated worlds (test/policy-world.ts) for every available local viewer and, where the endpoint allows it, the
-// anonymous one. No endpoint may show a status (or a boosted original) or an account the model of its rule
-// (test/policy-model.ts) does not allow the viewer. The lists (home with exclusive lists, a list's timeline, public,
-// tag, account statuses and the profile page's tabs, favourites, bookmarks, followers, following and their pages,
-// endorsements and the Featured tab, account search, the profile directory, suggestions) must also show exactly what
-// the model allows of their members, in order, page after page; search resolution must answer an account exactly when
-// account search finds it, and a status exactly when the single-status read shows it, unless the viewer blocks its
-// author's domain.
-
-// Cases per property: each writes a world and runs every endpoint for every viewer.
 const CASES = 60;
-// A small page, so the lists are read over several pages.
 const LIMIT = 3;
 const PRESENT = { origin: "https://kopje.test" };
 
-// What a world adds for the endpoints: favourites (by any account), bookmarks (by local accounts) and notifications
-// (to local accounts, some of them filtered by the recipient's notification policy), all of originals, by index into
-// the world; and media attached to originals, shown or only an earlier version's (media_attachments.shown 0).
 type Edges = {
   media: { status: number; shown: boolean }[];
   favourites: { account: number; status: number }[];
@@ -88,16 +72,10 @@ type Edges = {
   }[];
 };
 
-// Each account's accounts.discoverable, by index (an account past the list's end is not discoverable).
 type Case = { world: World; edges: Edges; discoverable: (0 | 1 | null)[] };
 
 const pick = <T>(items: readonly T[], n: number): T | undefined => items[n % Math.max(items.length, 1)];
 
-// The notifications a case seeds of generated ones, by index into the world: each to a local account, of an original
-// or of none, and once by the key the Store holds unique. A collection notification names no status, as notify writes
-// it, and its key is the sender's item for the recipient (added_to_collection) or the sender's collection and the
-// recipient (collection_update, collectionKeysOf): one a recipient, type and sender, by 0107's unique indexes. Any
-// other is one a recipient, type, sender and status.
 function seededNotifications(world: World, generated: Edges["notifications"]): Edges["notifications"] {
   const locals = world.accounts.flatMap((account, x) => (account.local ? [x] : []));
   const originals = world.statuses.flatMap((status, s) => (status.reblogOf === null ? [s] : []));
@@ -166,8 +144,6 @@ const tokenOf = (x: number) => `policy-endpoints-${x}`;
 
 type SeededNotification = Edges["notifications"][number];
 
-// The group notify gives a seeded notification, all in one hour: a favourite or boost by status, a follow; none to a
-// filtered one.
 function groupKeyOf(n: SeededNotification): string | null {
   if (n.filtered) {
     return null;
@@ -180,8 +156,6 @@ function groupKeyOf(n: SeededNotification): string | null {
     : null;
 }
 
-// The collection keys of a seeded notification of a collection type: the sender's collection (one per account), and
-// for an added_to_collection the recipient's item in it, each written once; none for another type.
 function collectionKeysOf(
   sql: SqlStorage,
   world: Case["world"],
@@ -219,13 +193,12 @@ function collectionKeysOf(
   return { item, collection: null };
 }
 
-// Writes the case and returns the notifications it seeded, by id.
 function writeCase(sql: SqlStorage, { world, edges, discoverable }: Case): Map<string, SeededNotification> {
   sql.exec("DELETE FROM oauth_tokens");
   sql.exec("DELETE FROM media_attachments");
   writeWorld(sql, world);
-  // Each local account endorses every account it follows (an endorsement needs the accepted follow), so the
-  // endorsement lists hold the world's accounts in every state R28 judges.
+  // An endorsement needs the accepted follow, so the endorsement lists hold the world's accounts in every state R28
+  // judges.
   sql.exec(
     `INSERT INTO account_pins (account_id, target_account_id)
 		SELECT f.account_id, f.target_account_id FROM follows f JOIN local_accounts l ON l.account_id = f.account_id
@@ -253,7 +226,6 @@ function writeCase(sql: SqlStorage, { world, edges, discoverable }: Case): Map<s
       statusId(m.status),
     );
   });
-  // Inserted in order, so the edge ids follow the order of the lists.
   for (const f of edges.favourites) {
     sql.exec("INSERT INTO favourites (account_id, status_id) VALUES (?, ?)", accountId(f.account), statusId(f.status));
   }
@@ -280,7 +252,6 @@ function writeCase(sql: SqlStorage, { world, edges, discoverable }: Case): Map<s
       .one();
     notifications.set(id, n);
   }
-  // The conversations of the world's direct statuses and the mentions seeded, as migration 0009 makes them.
   backfillConversations({ exec: (query: string) => sql.exec(query) });
   return notifications;
 }
@@ -295,13 +266,11 @@ function ok<T>(result: unknown, what: string): T {
   return authorized.value as T;
 }
 
-// The ok value of a Viewed result, or null for not_found.
 function found<T>(result: unknown, what: string): T | null {
   const viewed = ok<{ status: string; value?: T }>(result, what);
   return viewed.status === "ok" ? (viewed.value as T) : null;
 }
 
-// The endpoints that showed something, over every case, so a property cannot pass by showing nothing.
 const shown = new Set<string>();
 
 describe("the status read endpoints agree with the model of their rules", () => {
@@ -388,9 +357,6 @@ describe("the status read endpoints agree with the model of their rules", () => 
     // as on workerd 1.20261023.
   }, 120_000);
 
-  // Generated collection notifications to one recipient from one sender that differ only by a status they do not name
-  // seed one of each type (a run of seed 20261018 wrote two such collection_update rows), and the endpoints agree with
-  // the model on them.
   it("seeds one collection notification a recipient, type and sender, whatever status was generated", async () => {
     const world = fc.sample(worldArb, { seed: 20261018, numRuns: 1 })[0]!;
     const generated = (["collection_update", "added_to_collection"] as const).flatMap((type) =>
@@ -410,9 +376,6 @@ describe("the status read endpoints agree with the model of their rules", () => 
     expect(problems).toEqual([]);
   });
 
-  // A fixed case in which an account some viewer would be suggested and the author of a post some link timeline would
-  // list have moved, so the moved branch of the suggestions and of the link timeline runs whatever the generator drew:
-  // the first case of a fixed seed that has both.
   it("leaves out a moved account's suggestion and link post, as the model does", async () => {
     const found = firstBaseline((c) => {
       const m = new PolicyModel(c.world);
@@ -457,9 +420,7 @@ describe("the status read endpoints agree with the model of their rules", () => 
     expect(problems).toEqual([]);
   }, 120_000);
 
-  // A fixed case in which a remote account some local viewer's directory page lists and account search finds has
-  // moved, so the moved branch of the directory, the search and search resolution runs whatever the generator drew:
-  // the directory and the search leave it out, and its uri still resolves to it (R14 has no move term).
+  // R14.
   it("leaves a moved account out of the directory and the search, and still resolves it, as the model does", async () => {
     const pageOf = (m: PolicyModel, c: Case, viewer: number) =>
       c.world.accounts
@@ -540,14 +501,10 @@ describe("the status read endpoints agree with the model of their rules", () => 
     expect(problems).toEqual([]);
   }, 120_000);
 
-  // A fixed case in which an account some viewer would be suggested has its move being resolved
-  // (accounts.move_pending), so the pending branch of the suggestions runs whatever the generator drew: the first case
-  // of a fixed seed that has one.
   it("leaves out a suggestion whose move is being resolved, as the model does", async () => {
     const found = firstBaseline((c) => {
       const m = new PolicyModel(c.world);
       const discoverable = (x: number) => c.discoverable[x] === 1;
-      // A viewer check() reads suggestions for: a local account that is not suspended.
       const suggested = c.world.accounts
         .flatMap((account, viewer) =>
           account.local && !account.suspended ? m.suggestions(viewer, discoverable, SUGGESTION_WINDOWS) : [],
@@ -576,8 +533,6 @@ describe("the status read endpoints agree with the model of their rules", () => 
   }, 120_000);
 });
 
-// What `pick` finds in the first of the fixed seed's cases it finds anything in, each read with no move and no move
-// being resolved, so a witness adds the ones it needs.
 function firstBaseline<T>(pick: (c: Case) => T | undefined): T | undefined {
   for (const sample of fc.sample(caseArb, { seed: 1561, numRuns: 400 })) {
     const found = pick({ ...sample, world: { ...sample.world, moves: [], pending: [] } });
@@ -588,7 +543,6 @@ function firstBaseline<T>(pick: (c: Case) => T | undefined): T | undefined {
   return undefined;
 }
 
-// The Store's suggestion windows (suggestions.ts), as the model takes them.
 const SUGGESTION_WINDOWS = {
   sources: SUGGESTION_SOURCES,
   edgesPerSource: SUGGESTION_EDGES_PER_SOURCE,
@@ -596,20 +550,16 @@ const SUGGESTION_WINDOWS = {
   kept: SUGGESTIONS_KEPT,
 };
 
-// The link check() records a card of on each status, the three links with their trend scores, and those approved,
-// which have a timeline.
 const linkOf = (s: number) => `https://link${s % 3}.example/`;
 const LINKS = [0, 1, 2].map((i) => ({ url: linkOf(i), score: 3 - i }));
 const APPROVED_LINKS = new Set(LINKS.filter((_l, i) => i !== 1).map((l) => l.url));
 
-// The public copies of the links check() records: each public status's.
 function publicCopies(world: World): Map<number, string> {
   return new Map(
     world.statuses.flatMap((status, s) => (status.visibility === "public" ? [[s, linkOf(s)] as const] : [])),
   );
 }
 
-// Runs every endpoint for every viewer of the case and returns what disagrees with the model.
 function check(sql: SqlStorage, c: Case): string[] {
   const seeded = writeCase(sql, c);
   const { world, edges } = c;
@@ -624,8 +574,6 @@ function check(sql: SqlStorage, c: Case): string[] {
   const credentialOf = (viewer: number) => ({ tokenHash: tokenOf(viewer), scope: "read", now }) as const;
   const optional = (viewer: Viewer) => ({ credential: viewer === null ? null : credentialOf(viewer), now });
 
-  // A shown status: the model allows it to the viewer by the endpoint's rule, and a boost shows its own original,
-  // which the viewer may see (a read never shows a boost without it).
   const status = (endpoint: string, viewer: Viewer, value: Status, allowed: (s: number) => boolean): number => {
     shown.add(endpoint);
     const s = indexOf.get(value.id);
@@ -644,10 +592,8 @@ function check(sql: SqlStorage, c: Case): string[] {
     return s;
   };
 
-  // Every page of a local account's profile tab as an anonymous visitor reads it (public pages, VIS-4), each older
-  // page by the cursor the page offers, and the first page's pins; or why there is no page.
+  // VIS-4.
   const site = { domain: "kopje.test", documents: { privacyPolicy: false, termsOfService: false } };
-  // The owner's accepted followers or followings, in follow order.
   const acceptedMembers = (owner: number, direction: "followers" | "following") =>
     world.follows
       .filter((f) => f.accepted && (direction === "followers" ? f.to : f.from) === owner)
@@ -673,7 +619,6 @@ function check(sql: SqlStorage, c: Case): string[] {
     return { items, pins };
   };
 
-  // Every page of a list, LIMIT at a time, older pages by the oldest cursor.
   const pages = <T>(read: (page: PageQuery) => Page<T> | null): T[] => {
     const items: T[] = [];
     let maxId: string | undefined;
@@ -688,7 +633,6 @@ function check(sql: SqlStorage, c: Case): string[] {
     return items;
   };
 
-  // A list shows exactly `expected`, in order.
   const equal = (endpoint: string, viewer: Viewer, actual: number[], expected: number[]) => {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       problems.push(
@@ -698,9 +642,6 @@ function check(sql: SqlStorage, c: Case): string[] {
   };
 
   const newestFirst = (statuses: number[]) => [...statuses].toSorted((a, b) => b - a);
-  // A timeline paged every way (home, a list's): older pages by max_id, LIMIT at a time, and newer pages by min_id
-  // from the oldest, two at a time, each page exactly the next of `expected` (newest first), so no page comes back
-  // short while statuses remain; and the newest page (since_id) and the next page (min_id) above the middle status.
   const paged = (
     endpoint: string,
     label: string,
@@ -767,7 +708,6 @@ function check(sql: SqlStorage, c: Case): string[] {
   for (const viewer of viewers) {
     const user = viewer === null ? null : { credential: credentialOf(viewer) };
 
-    // Single status, context and who favourited or boosted it: only what the viewer may view.
     for (const s of all) {
       const id = statusId(s);
       const single = found<Status>(run(getStatus, { ...optional(viewer), id, present: PRESENT }), "status");
@@ -819,7 +759,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     }
 
-    // Public and tag feeds, and every account's statuses: exactly what the model allows of their members.
     const feed = (endpoint: string, operation: StoreOperation<never, unknown>, input: object) =>
       pages((page) => ok<Page<Status>>(run(operation, { ...optional(viewer), ...input, page }), endpoint)).map(
         (value) => status(endpoint, viewer, value, () => true),
@@ -841,8 +780,6 @@ function check(sql: SqlStorage, c: Case): string[] {
         }),
       ),
     );
-    // The hashtag's web page (/tags/cats), as an anonymous visitor reads it page after page by its older cursor: the
-    // tag feed's members by local authors only.
     if (viewer === null) {
       const items: Status[] = [];
       let cursor: PageCursor = null;
@@ -877,9 +814,7 @@ function check(sql: SqlStorage, c: Case): string[] {
         ),
       );
     }
-    // Every status's page as an anonymous visitor reads it (VIS-4): a local public or unlisted original the model
-    // lets the anonymous viewer see, with its thread: the ancestors the model shows, oldest first, and every page of
-    // its replies by the later cursor, oldest first.
+    // VIS-4.
     if (viewer === null) {
       for (const s of all) {
         const { author, visibility, reblogOf } = m.status(s);
@@ -916,8 +851,6 @@ function check(sql: SqlStorage, c: Case): string[] {
           }
           cursor = { minId: later };
         }
-        // Its other tabs: who boosted it, who favourited it (each favourite, newest first, of an account the list rule
-        // passes) and its quotes, every page by the older cursor.
         for (const kind of pageShows ? (["reblogs", "favourites", "quotes"] as const) : []) {
           const endpoint = `status page ${kind}`;
           const listed: number[] = [];
@@ -983,8 +916,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     }
     world.accounts.forEach((_, a) => {
-      // Status.permitted_for: visible, the viewer does not block the account, and a boost's original is visible
-      // and its author not filtered.
       const permitted = all.filter((s) => {
         const { author, reblogOf } = m.status(s);
         return (
@@ -994,7 +925,6 @@ function check(sql: SqlStorage, c: Case): string[] {
           (reblogOf === null || (m.visible(reblogOf, viewer) && !m.filteredFor(m.status(reblogOf).author, viewer)))
         );
       });
-      // The account's pins among `listed`, newest pin first.
       const pinsOf = (listed: number[]) =>
         world.pins.flatMap((p) => (p.account === a && listed.includes(p.status) ? [p.status] : [])).toReversed();
       // exclude_direct=true keeps the list-eligible ones (AccountStatusesFilter, mastodon#37763), pinned or not.
@@ -1015,8 +945,6 @@ function check(sql: SqlStorage, c: Case): string[] {
           ok<Page<Status> | null>(run(accountStatuses, { ...input, page, pinned: false }), `account statuses${suffix}`),
         ).map((value) => status(`account statuses${suffix}`, viewer, value, () => true));
         equal(`account statuses${suffix} of ${world.accounts[a]?.name}`, viewer, actual, newestFirst(expected));
-        // pinned=true: of those, the account's pins, newest pin first (a pin is of an original, so the boost terms
-        // never apply).
         const pinned = (
           ok<Page<Status> | null>(
             run(accountStatuses, { ...input, page: { limit: 40 }, pinned: true }),
@@ -1025,10 +953,7 @@ function check(sql: SqlStorage, c: Case): string[] {
         ).map((value) => status(`pinned statuses${suffix}`, viewer, value, () => true));
         equal(`pinned statuses${suffix} of ${world.accounts[a]?.name}`, viewer, pinned, pinsOf(expected));
       }
-      // The profile page's tabs, for a local account: its Posts tab is these statuses less replies to others (a
-      // reply whose partner is not the author), boosts included (VIS-6), its first page led by the pins; Posts and
-      // replies, its media tab (the posts with media they show) and a hashtag's tab list replies and no boosts. A
-      // suspended account's page is gone.
+      // VIS-6.
       if (viewer === null && world.accounts[a]?.local === true) {
         const name = world.accounts[a]?.name;
         const tabs: [string, ProfileTab, (s: number) => boolean][] = [
@@ -1070,8 +995,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     });
 
-    // Statuses by id, MAX_STATUSES_BY_ID at a time, newest first: exactly those the list rule allows (R8), in the
-    // order asked.
+    // R8.
     const asked = newestFirst(all);
     for (let i = 0; i < asked.length; i += MAX_STATUSES_BY_ID) {
       const chunk = asked.slice(i, i + MAX_STATUSES_BY_ID);
@@ -1087,8 +1011,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       );
     }
 
-    // Followers and following of every account: exactly the accepted follows the list rule (R13) shows the viewer,
-    // newest follow first.
+    // R13.
     world.accounts.forEach((_, owner) => {
       for (const direction of ["followers", "following"] as const) {
         const actual = pages((page) =>
@@ -1112,10 +1035,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     });
 
-    // The endorsements of every account (R28), as the API lists them to this viewer by its own pages, and as the
-    // Featured tab of a local account lists them to an anonymous visitor (public pages, VIS-4), each older page by
-    // the cursor the page offers: the available accounts a local account endorses, by account id, newest first,
-    // while the owner is available, whoever asks; a suspended owner's page is gone.
+    // R28, VIS-4.
     world.accounts.forEach((account, owner) => {
       const expected = m.endorsementsShown(owner)
         ? acceptedMembers(owner, "following")
@@ -1171,9 +1091,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     });
 
-    // The follow lists' pages of every local account, to an anonymous visitor (public pages, VIS-4): what R13 lists
-    // anonymously (every accepted member), of available members only, newest follow first, each older page by the
-    // cursor the page offers; nothing when the account hides its network; a suspended account's pages are gone.
+    // VIS-4, R13.
     world.accounts.forEach((account, owner) => {
       if (viewer !== null || !account.local) {
         return;
@@ -1224,7 +1142,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       continue;
     }
 
-    // Favourites and bookmarks: the viewer's, newest edge first, that the list rule allows.
     for (const [endpoint, operation, list] of [
       ["favourites", favourites, edges.favourites],
       ["bookmarks", bookmarks, edges.bookmarks],
@@ -1239,7 +1156,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       equal(endpoint, viewer, actual, expected);
     }
 
-    // Home: exactly what the home rule allows the viewer, newest first.
     paged(
       "home",
       "home",
@@ -1247,14 +1163,10 @@ function check(sql: SqlStorage, c: Case): string[] {
       (page) => ok<Page<Status>>(run(homeTimeline, { ...user, page, present: PRESENT }), "home"),
       newestFirst(all.filter((s) => m.home(s, viewer))),
     );
-    // The hashtag path is exercised: some case's home holds a status only a followed hashtag brings (checked above with
-    // the rest of home), so the model's followed hashtags cannot pass by bringing nothing.
     if (all.some((s) => m.byFollowedTag(s, viewer) && !m.homeByFollow(s, viewer))) {
       shown.add("home through a followed hashtag only");
     }
 
-    // Each list's timeline: exactly what the model allows of the list's members to its owner, newest first; another
-    // account's list is not found.
     world.lists.forEach((list, l) => {
       const read = (page: PageQuery) =>
         ok<Page<Status> | null>(run(listTimeline, { ...user, id: listId(l), page, present: PRESENT }), "list");
@@ -1267,9 +1179,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       paged("list", `list ${l}`, viewer, read, newestFirst(all.filter((s) => m.listTimeline(l, s))));
     });
 
-    // The hashtag's history (VIS-12): the same for every viewer, whatever they block or mute; a single hashtag counts
-    // its whole range, a list (followed hashtags, hashtag search, featured hashtag suggestions) its newest
-    // LISTED_HISTORY_ROWS uses.
+    // VIS-12.
     const times = (s: number) => ({
       received: Number(BigInt(statusId(s)) >> 16n),
       published: statusPublished(world, s),
@@ -1317,7 +1227,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       history("featured tag suggestion history", named(suggested), LISTED_HISTORY_ROWS);
     }
 
-    // Status search over the viewer's library: only what the list rule allows.
     const results = ok<{ statuses: Status[] }>(
       run(search, {
         ...user,
@@ -1335,8 +1244,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       status("status search", viewer, value, (s) => m.listable(s, viewer));
     }
 
-    // Account search (every account's search text matches, and the query is no account's exact address): exactly the
-    // accounts the viewer may find among its results (R14), a moved one left out.
+    // R14.
     const searched = ok<{ accounts: Account[] }>(
       run(search, {
         ...user,
@@ -1363,10 +1271,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       );
     }
 
-    // The profile directory, every order, all or local accounts, page by page from each offset: of the directory's
-    // entries (discoverable, not moved) in the order's sequence (the newest public, unlisted or private status,
-    // accounts without one last, then the newest account; or the newest account), each page reads a window of twice
-    // offset plus limit and lists the accounts R12 lists to the viewer there, from the offset.
+    // R12.
     const lastStatus = (x: number) =>
       world.statuses.reduce(
         (last, status, s) => (status.author === x && !["direct", "limited"].includes(status.visibility) ? s : last),
@@ -1436,9 +1341,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     }
 
-    // Search resolution of what is stored, by its uri (storeResolved's fallback: an account after no answer, a status
-    // after a 404): an account exactly when the viewer may find it (R14), a moved one included, a status exactly when
-    // the single-status read shows it (R3) and the viewer does not block its author's domain, and never a boost.
+    // R3, R14.
     const resolve = (query: string, last: number | null) =>
       ok<{ accounts: Account[]; statuses: Status[] }>(
         run(resolveSearch, {
@@ -1480,8 +1383,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     }
 
-    // Notifications: only the viewer's, as seeded, that the notification rule shows, with statuses the viewer may
-    // view.
     const notifications = pages((page) =>
       ok<Page<{ id: string; type: NotificationType; group_key: string; account: Account; status?: Status }>>(
         run(listNotifications, { ...user, page, types: [], excludeTypes: [], accountId: null, present: PRESENT }),
@@ -1512,14 +1413,11 @@ function check(sql: SqlStorage, c: Case): string[] {
       if (from === undefined || !m.shown(viewer, notification.type, from, s, null, collection)) {
         problems.push(`notifications ${nameOf(viewer)}: ${notification.type} from ${notification.account.id}`);
       }
-      // A filtered notification is shown only when asked for (include_filtered, account_id).
       if (row?.filtered === true) {
         problems.push(`notifications ${nameOf(viewer)}: ${notification.id} is filtered`);
       }
     }
 
-    // Grouped notifications: the groups of exactly the notifications v1 shows (checked above), newest first by each
-    // group's newest, each counting and sampling its own (newest first); the unread counts count them.
     const expectedGroups: { key: string; count: number; samples: string[] }[] = [];
     for (const notification of notifications) {
       const group = expectedGroups.find((g) => g.key === notification.group_key);
@@ -1569,9 +1467,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       problems.push(`unread counts ${nameOf(viewer)}: ${JSON.stringify(unread)}`);
     }
 
-    // Conversations: exactly the viewer's the model makes of the world's direct statuses and the mentions seeded, by
-    // newest last status, each with the viewer's own account when nobody else is in it, and its last status only if
-    // the viewer may see it (R2); page by page both ways. Another account's conversation is not found.
+    // R2.
     const seededMention = (r: number, s: number) =>
       edges.notifications.some((n) => n.recipient === r && n.type === "mention" && n.status === s);
     const expected = m
@@ -1627,9 +1523,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     }
   }
-  // R41: the trending statuses, from rows and reviews seeded as an import writes them (every status in English, none
-  // sensitive), against the model's list for every viewer, page by page by the links' rule; the anonymous list is
-  // within the anonymous public timeline. The first trendable status is an approved control at the top score.
+  // R41.
   sql.exec("UPDATE statuses SET language = 'en'");
   const discoverable = (x: number) => c.discoverable[x] === 1;
   const control = all.find((s) => m.trendable(s, discoverable));
@@ -1706,11 +1600,7 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
     }
   }
-  // R41: the trending links, from copies, rows and reviews seeded as a recorded card and an import write them: a copy
-  // of one of three links on every status, whatever it may hold now (a card recorded before its author became
-  // unavailable, an imported card on a boost; public only for a public status, as the triggers hold it), its title
-  // naming its status; the list against the model's, with each link's copy (the fallback past a copy the live checks
-  // refuse) and history, page by page, for every viewer alike.
+  // R41.
   const copies = publicCopies(world);
   for (const s of all) {
     const url = linkOf(s);
@@ -1786,8 +1676,7 @@ function check(sql: SqlStorage, c: Case): string[] {
     if (JSON.stringify(listed) !== JSON.stringify(expectedLinks)) {
       problems.push(`trend links ${nameOf(viewer)}: ${JSON.stringify(listed)} is not ${JSON.stringify(expectedLinks)}`);
     }
-    // R8 on the link timeline of each link: the rejected one has none; the others page every way, items and the
-    // cursors each page returns against the model's.
+    // R8.
     for (const link of links) {
       const read = (page: PageQuery) =>
         ok<Page<Status> | null>(
@@ -1802,7 +1691,6 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
       const expected = m.linkTimeline(link.url, copies, discoverable, viewer);
       paged("link", `link ${link.url}`, viewer, read, expected);
-      // Walked by the cursors each page returns, which must bound exactly what it consumed.
       for (const problem of linkPageProblems(read, expected.map(statusId), LIMIT)) {
         problems.push(`link ${link.url} ${nameOf(viewer)}: ${problem}`);
       }

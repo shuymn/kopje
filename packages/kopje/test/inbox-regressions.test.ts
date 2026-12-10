@@ -35,9 +35,7 @@ import { announce, mastodonNote, OTHER, type Setup as StatusSetup, statuses } fr
 import { staleAuthorWorld } from "./stale-author-helpers";
 import { community } from "./status-helpers";
 
-// Regressions in inbound actor and relationship handling: durable purges, key rotation and key ownership (ID-1),
-// Follow generations, Block against a replayed Follow, Move progress and replays (ID-4, ID-7), transient JSON-LD
-// contexts, the per-request fetch budget (RES-6), and deletion independent of the retraction cap (ID-7, RES-4).
+// ID-1, ID-4, ID-7, RES-4, RES-6.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const ALICE = "111111111111111111";
@@ -143,7 +141,6 @@ describe("durable purge of a deleted actor (OPS-1, RES-6)", () => {
     expect(await t.post(bob, deleteSelf(bob))).toBe(202);
     expect(await accountId(t.store, bob.uri)).toBeUndefined();
 
-    // The tombstone has expired but its row is not swept yet: older expired jobs fill the sweeps of the next requests.
     await sql(t.store, "UPDATE inbound_jobs SET expires_at = ? WHERE kind = 'purge' AND key = ?", NOW - 1, bob.uri);
     await sql(
       t.store,
@@ -163,7 +160,6 @@ describe("durable purge of a deleted actor (OPS-1, RES-6)", () => {
     await runScheduledJobs(env(t), t.deps);
     expect(await accountId(t.store, bob.uri)).toBeUndefined();
     expect(await count(t.store, "SELECT 1 FROM statuses")).toBe(0);
-    // The tombstone is renewed: the actor is not stored again by its next activity.
     expect(
       await sql(t.store, "SELECT done_at, expires_at FROM inbound_jobs WHERE kind = 'purge' AND key = ?", bob.uri),
     ).toEqual([{ done_at: NOW, expires_at: NOW + 30 * DAY }]);
@@ -226,7 +222,6 @@ describe("ID-1: stored keys, rotation and ownership", () => {
 
     t.web.fail(uri, 410);
     t.web.fail(keyId, 410);
-    // Any cached copy of the documents has expired by the time the actor is deleted.
     await sql(t.store, "DELETE FROM fedify_kv");
     expect(await t.post(gts, deleteSelf(gts), { keyId })).toBe(202);
     expect(await accountId(t.store, uri)).toBeUndefined();
@@ -288,7 +283,6 @@ describe("ID-1: stored keys, rotation and ownership", () => {
     expect(await t.post(bob, follow(bob), { privateKey: next.privateKey })).toBe(202);
     expect(await sql(t.store, "SELECT pem FROM remote_keys")).toEqual([{ pem: next.pem }]);
 
-    // The old key is refused once its document is stale, even though its id is still listed.
     await sql(t.store, "UPDATE remote_keys SET pem = ?, fetched_at = ?", bob.pem, NOW - DAY - 1);
     expect(await t.post(bob, follow(bob, nextId(bob), DAVE_URI + "x"))).toBe(401);
   });
@@ -325,7 +319,6 @@ describe("Follow generations (ID-6, ID-7)", () => {
     const f1 = follow(bob);
     const f2 = follow(bob);
     await t.post(bob, f1);
-    // The first Accept is claimed (exposed), so the second Follow leaves it (cancelFollowAnswers).
     expect((await t.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "first" })).deliveries).toHaveLength(1);
     await t.post(bob, f2);
     const ids = (
@@ -394,7 +387,6 @@ describe("Block against a replayed Follow (ID-7)", () => {
     expect(await t.post(bob, f)).toBe(202);
     expect(await edges(t.store)).toEqual([]);
     expect(await count(t.store, "SELECT 1 FROM notifications")).toBe(0);
-    // The Accept of f, and the Reject that withdraws it.
     expect(await count(t.store, "SELECT 1 FROM outbound_activities")).toBe(2);
   });
 });
@@ -488,7 +480,6 @@ describe("Move progress and replays (ID-4, ID-7, RES-6)", () => {
       ALICE,
       t.bobId,
     );
-    // The response to the first delivery was lost: the Move comes again while its job is unfinished.
     expect(await t.post(t.bob, t.move)).toBe(202);
     await t.queue.deliver((batch) => handleQueue(batch, { ...t.env, MAINTENANCE: "off" } as Env, t.deps));
     expect(await t.moved()).toBe(101);
@@ -511,7 +502,6 @@ describe("Move progress and replays (ID-4, ID-7, RES-6)", () => {
     }
     expect(await t.moved()).toBe(0);
     expect(await accountId(t.store, t.bob2.uri)).toBeUndefined();
-    // The follower the Move had not reached still follows the source.
     expect(await count(t.store, "SELECT 1 FROM follows WHERE target_account_id = ?", t.bobId)).toBe(1);
   });
 
@@ -570,9 +560,6 @@ describe("the retraction cap does not stop a deletion (ID-7, RES-4)", () => {
   });
 });
 
-// `document` served at `url` behind `hops` same-origin redirects (`url`, `url-1`, …): the URLs fetched, hops + 1. An
-// actor's or a key's document is read by its projection, which loads no context (remote-actor.ts actorProjection), so
-// the budget is spent here by documents and their redirects alone, each load within MAX_REDIRECTS.
 function behind(web: RemoteWeb, url: string, hops: number, document: unknown): string[] {
   const urls = Array.from({ length: hops + 1 }, (_, i) => (i === 0 ? url : `${url}-${i}`));
   for (let i = 0; i < hops; i++) {
@@ -587,7 +574,6 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, follow(bob));
-    // The key is verified from the Store; an Update naming the actor by reference fetches its document.
     t.web.fail(bob.uri, 503);
     const update = { "@context": AS, id: nextId(bob), type: "Update", actor: bob.uri, object: bob.uri };
     t.web.fetched.length = 0;
@@ -600,8 +586,6 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     ]);
   });
 
-  // erin's original boosted by bob (followed by alice), with erin stored by a first boost and aged a day.
-  // The note behind 4 redirects (5 fetches) and its author behind 3 (4 fetches): the ninth fetch is refused.
   function countWorld(t: StatusSetup, author: TestActor) {
     const note = mastodonNote(author);
     const notes = behind(t.web, note.id, 4, { "@context": AS, ...note });
@@ -617,11 +601,9 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     const before = await statuses(t.store);
     const logged = await loggedRefusals(() => t.post(bob, announce(bob, note.id)));
     expect(logged.status).toBe(503);
-    // Every fetch but the ninth was made; the ninth was refused by the budget before it was sent.
     expect(t.web.fetched).toEqual(fetches.slice(0, REQUEST_MAX_FETCHES));
     expect(await statuses(t.store)).toEqual(before);
     expect(await sql(t.store, "SELECT 1 AS x FROM accounts WHERE uri = ?", frank.uri)).toEqual([]);
-    // The same loads within one request's budget: the author's last hop is refused by the budget itself.
     t.web.fetched.length = 0;
     const l = (await remoteLoaders(t.web))();
     await l.document(note.id);
@@ -629,7 +611,6 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     expect(t.web.fetched).toEqual(fetches.slice(0, REQUEST_MAX_FETCHES));
   });
 
-  // The stale author's refetch is optional, so whatever exhausts its share of the budget falls back to the stored row.
   describe("the optional refetch of a stale author (VIS-6, NET-4)", () => {
     const stamp = async (t: StatusSetup, uri: string) =>
       (
@@ -640,7 +621,6 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
         )
       )[0];
 
-    // Each exhaustion serves the note and the author, and answers the URLs fetched in order.
     type Exhaustion = [
       string,
       (t: StatusSetup, bob: TestActor, erin: TestActor) => Promise<{ note: string; fetches: string[] }>,
@@ -665,7 +645,6 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
       [
         "the bytes, on documents each under the document cap and together over the request’s",
         async (t, bob, erin) => {
-          // bob's key is not stored, so his document is fetched and charged with the note and erin's.
           await sql(t.store, "DELETE FROM remote_keys WHERE key_id = ?", bob.keyId);
           const each = Math.floor(DOCUMENT_BODY_LIMIT * 0.8);
           const note = mastodonNote(erin);
@@ -694,10 +673,8 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
       const { t, bob, erin } = await staleAuthorWorld();
       const { note, fetches } = await exhaustions[2]![1](t, bob, erin);
       expect(await t.post(bob, announce(bob, note))).toBe(202);
-      // Every document was requested, the last one past the request's bytes, within the fetch count.
       expect(t.web.fetched).toEqual(fetches);
       expect(t.web.fetched.length).toBeLessThan(REQUEST_MAX_FETCHES);
-      // The same loads within one request's budget: the third is refused by the byte budget itself.
       const l = (await remoteLoaders(t.web))();
       await l.document(fetches[0]!);
       await l.document(fetches[1]!);
@@ -718,8 +695,6 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     });
   });
 
-  // The mover's key is stale, so the inbox reads the mover's document (behind 4 redirects, 5 fetches) before the
-  // target's (behind 3, 4 fetches): the target's last fetch is refused by the budget.
   it("answers 503 to a Move whose target exceeds the budget: no job, and the spooled copy is retried", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -742,7 +717,6 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     expect(t.web.fetched).toEqual([...movers, ...targets].slice(0, REQUEST_MAX_FETCHES));
     expect(await count(t.store, "SELECT 1 FROM inbound_jobs")).toBe(0);
 
-    // The replay reads the same documents with a budget of its own, and runs out the same way.
     await sql(t.store, "UPDATE remote_keys SET fetched_at = ?", NOW - DAY - 1);
     const spool = harness(t.store, { MAINTENANCE: "readonly" }, BUILD, { keygen: fixtureKeyGen, loader: t.web.loader });
     expect((await spool.request("/inbox", await signedInit(bob, "/inbox", move))).status).toBe(202);
@@ -771,13 +745,11 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     const second = await twice(bob.uri).catch((error: unknown) => error);
     expect(second).toBeInstanceOf(BudgetExceededError);
 
-    // The deadline is reached while a fetch is under way.
     web.delay(bob.uri, 200);
     const slow = createSafeLoader({ ...deps, budget: { fetches: 5, bytes: 1024 * 1024, deadline: Date.now() + 50 } });
     const timedOut = await slow(bob.uri).catch((error: unknown) => error);
     expect(isTransientLoadError(timedOut)).toBe(true);
 
-    // A document over the per-document cap stays a permanent refusal.
     const capped = createSafeLoader({ ...deps, budget: { fetches: 5, bytes: 4 * 1024 * 1024, deadline: later() } });
     web.serve(`${MASTODON}/huge`, { id: `${MASTODON}/huge`, pad: "x".repeat(1024 * 1024) });
     expect(isTransientLoadError(await capped(`${MASTODON}/huge`).catch((error: unknown) => error))).toBe(false);
@@ -923,8 +895,6 @@ describe("second review: deletion, keys and generations", () => {
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, follow(bob));
     const bobId = (await accountId(t.store, bob.uri))!;
-    // More local accounts than a batch, each following and endorsing bob, with a note on him, and each dismissing him
-    // from its suggestions.
     const locals = PURGE_BATCH + 1;
     await sql(
       t.store,
@@ -952,15 +922,12 @@ describe("second review: deletion, keys and generations", () => {
       await count(t.store, "SELECT 1 FROM follow_recommendation_mutes"),
       await count(t.store, "SELECT 1 FROM follows"),
     ];
-    // Its cached profile images' slots go first, two rows each (the slot and the usage row: no object yet).
     const slots = await count(t.store, "SELECT 1 FROM remote_media");
     t.web.fail(bob.uri, 410);
     expect(await t.post(bob, deleteSelf(bob))).toBe(202);
-    // One batch writes at most PURGE_BATCH rows: the slots and the endorsements go first, before any follow is read.
     const [pins, notes, dismissals, edges] = await left();
     expect(pins).toBe(locals - PURGE_BATCH + 2 * slots);
     expect([notes, dismissals, edges]).toEqual([locals, locals, locals + 1]);
-    // Each cron run takes a bounded number of batches; two finish this purge.
     await runScheduledJobs({ ...t.env, MAINTENANCE: "off" } as Env, t.deps);
     await runScheduledJobs({ ...t.env, MAINTENANCE: "off" } as Env, t.deps);
     expect(await left()).toEqual([0, 0, 0, 0]);
@@ -972,8 +939,6 @@ describe("second review: deletion, keys and generations", () => {
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, follow(bob));
     const bobId = (await accountId(t.store, bob.uri))!;
-    // A local collection featuring bob, and 20 of bob's collections of 25 pending unresolved members each: more rows than a
-    // batch, which the purge deletes without a cascade (its items, its collections' items, then its collections).
     await sql(
       t.store,
       "INSERT INTO accounts (id, uri, username) VALUES ('590000000000000001', ?, 'owner')",
@@ -1014,7 +979,6 @@ describe("second review: deletion, keys and generations", () => {
       MASTODON,
       new Date(NOW).toISOString(),
     );
-    // The claims of checks of his collections' items today (domain/collection-checks.ts).
     await sql(t.store, "INSERT INTO collection_check_quotas (account_id, day, used) VALUES (?, 20738, 7)", bobId);
     const left = async () => [
       await count(t.store, "SELECT 1 FROM collection_items WHERE account_id = ?", bobId),
@@ -1025,7 +989,6 @@ describe("second review: deletion, keys and generations", () => {
     expect(await left()).toEqual([1, owned * per, owned, 1]);
     t.web.fail(bob.uri, 410);
     expect(await t.post(bob, deleteSelf(bob))).toBe(202);
-    // One batch writes at most PURGE_BATCH rows: bob's membership goes first, then his collections' items.
     const [memberships, items, collections] = (await left()) as [number, number, number, number];
     expect(memberships).toBe(0);
     expect(1 + owned * per - items + owned - collections).toBeLessThanOrEqual(PURGE_BATCH);
@@ -1035,7 +998,6 @@ describe("second review: deletion, keys and generations", () => {
     }
     expect(await left()).toEqual([0, 0, 0, 0]);
     expect(await accountId(t.store, bob.uri)).toBeUndefined();
-    // The local collection stays, without bob.
     expect(await count(t.store, "SELECT 1 FROM collections WHERE id = '590000000000000002'")).toBe(1);
   });
 
@@ -1044,7 +1006,6 @@ describe("second review: deletion, keys and generations", () => {
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, follow(bob));
     await seedStatuses(t.store, bob.uri, 2);
-    // Only an author pins through the API; a row naming a remote status still goes with it.
     await sql(t.store, "INSERT INTO status_pins (account_id, status_id) SELECT ?, id FROM statuses", ALICE);
     const pinned = () => count(t.store, "SELECT 1 FROM status_pins");
     const deletion = {
@@ -1086,7 +1047,6 @@ describe("second review: deletion, keys and generations", () => {
     );
     t.web.fail(bob.uri, 410);
     expect(await t.post(bob, deleteSelf(bob))).toBe(202);
-    // One batch writes at most PURGE_BATCH rows: some of the 502 notifications are left.
     expect(await count(t.store, "SELECT 1 FROM notifications")).toBeGreaterThan(0);
     await runScheduledJobs({ ...t.env, MAINTENANCE: "off" } as Env, t.deps);
     expect(await count(t.store, "SELECT 1 FROM notifications")).toBe(0);
@@ -1095,7 +1055,6 @@ describe("second review: deletion, keys and generations", () => {
 });
 
 describe("with outbound delivery", () => {
-  // A signed-in local user (the API) and remote servers (the inbox) over one Store.
   async function together(options: { locked?: boolean } = {}) {
     const h = await community(["alice"]);
     const alice = h.users.alice;
@@ -1121,7 +1080,6 @@ describe("with outbound delivery", () => {
     const bob = await mastodonActor(t.web, "bob");
     const bobFollow = { "@context": AS, id: nextId(bob), type: "Follow", actor: bob.uri, object: t.aliceUri };
     expect(await t.post(bob, bobFollow)).toBe(202);
-    // Recording the Accept rang the delivery doorbell.
     expect(t.inbox.queue.pending.map((m) => m.body)).toContainEqual({ kind: "deliver" });
     const bobId = (await accountId(t.h.store, bob.uri))!;
 
@@ -1245,7 +1203,6 @@ describe("an actor whose deletion has started (R1)", () => {
     expect(await post(bob, follow(bob))).toBe(202);
     const bobId = (await accountId(h.store, bob.uri))!;
     await seedStatuses(h.store, bob.uri, PURGE_BATCH * 2 + 1);
-    // Carol mutes bob (his notifications still shown); alice has bob's follow notification.
     await h.request(`/api/v1/accounts/${bobId}/mute`, bearer(carol.token, json({ notifications: false })));
     const read = async (token: string | null, path: string) => {
       const response = await h.request(path, token === null ? {} : bearer(token));
@@ -1268,7 +1225,6 @@ describe("an actor whose deletion has started (R1)", () => {
 
     web.fail(bob.uri, 410);
     expect(await post(bob, deleteSelf(bob))).toBe(202);
-    // The first batch removed bob's follow; most of his statuses are left, and carol's mute until they are gone.
     expect(await count(h.store, "SELECT 1 FROM mutes")).toBe(1);
     expect(await count(h.store, "SELECT 1 FROM statuses WHERE account_id = ?", bobId)).toBeGreaterThan(PURGE_BATCH);
     expect(await bobStatuses(null)).toBe(0);
@@ -1284,7 +1240,6 @@ describe("an actor whose deletion has started (R1)", () => {
     );
     expect(await count(h.store, "SELECT 1 FROM follows WHERE target_account_id = ?", bobId)).toBe(0);
 
-    // The actor's own activity and a fetch of its document while the purge runs do not bring it back.
     web.serve(bob.uri, bob.document);
     expect(await post(bob, follow(bob))).toBe(202);
     expect(await count(h.store, "SELECT 1 FROM follows WHERE account_id = ?", bobId)).toBe(0);
@@ -1309,7 +1264,6 @@ describe("an actor whose deletion has started (R1)", () => {
     expect(await post(bob, follow(bob))).toBe(202);
     const bobId = (await accountId(h.store, bob.uri))!;
     await h.request(`/api/v1/accounts/${carol.id}/follow`, bearer(alice.token, { method: "POST" }));
-    // carol mentions alice and bob; alice is notified, and would be pushed.
     const posted = await h.request("/api/v1/statuses", bearer(carol.token, json({ status: "@alice hello" })));
     const status = (await posted.json<{ id: string }>()).id;
     await sql(h.store, "INSERT INTO status_mentions (status_id, account_id, silent) VALUES (?, ?, 0)", status, bobId);
@@ -1319,7 +1273,6 @@ describe("an actor whose deletion has started (R1)", () => {
 			VALUES (?, 'https://push.example/alice', 'p256dh', 'auth', '{"mention":true}')`,
       sha256Hex(alice.token),
     );
-    // More notifications from bob than two purge batches remove, so his mention rows outlive two batches.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?3)
@@ -1361,7 +1314,6 @@ describe("an actor whose deletion has started (R1)", () => {
     expect(await post(bob, deleteSelf(bob))).toBe(202);
     const mentioned = async () =>
       (await count(h.store, "SELECT 1 FROM status_mentions WHERE status_id = ? AND account_id = ?", status, bobId)) > 0;
-    // After each batch: while carol's post still mentions bob, alice's block of him stays and filters it.
     let mentioning = 0;
     for (;;) {
       if (await mentioned()) {
@@ -1376,7 +1328,6 @@ describe("an actor whose deletion has started (R1)", () => {
         break;
       }
     }
-    // Once bob is gone, carol's post mentions only alice.
     expect(mentioning).toBeGreaterThanOrEqual(2);
     expect(await accountId(h.store, bob.uri)).toBeUndefined();
     expect(await count(h.store, "SELECT 1 FROM blocks")).toBe(0);

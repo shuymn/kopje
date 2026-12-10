@@ -28,8 +28,7 @@ import { writtenBy } from "./inbox-store-helpers";
 import { ACCESS, copyConfig, dumpViaRpc, ensureAdmin, importViaRpc } from "./ops-helpers";
 import { watchedCursor } from "./read-helpers";
 
-// RES-6: a retraction's targets staged from per-source cursors (deliveries.ts stageRetraction) over calls of at most
-// maxRows rows each are audienceTargets' targets read whole at the start, each once.
+// RES-6: the staged targets are audienceTargets' targets read whole at the start, each once.
 
 const SIGNER = "100000000000000001";
 const STATUS = "200000000000000001";
@@ -40,7 +39,6 @@ const ACCOUNT = (i: number) => `3${String(i).padStart(17, "0")}`;
 const BOOST = (i: number) => `4${String(i).padStart(17, "0")}`;
 const QUOTE = (i: number) => `5${String(i).padStart(17, "0")}`;
 
-// Inboxes, NUL and astral characters among them, and two that are no deliverable inbox.
 const POOL = [
   "https://h0.example/inbox",
   "https://h1.example/inbox",
@@ -106,7 +104,6 @@ const world: fc.Arbitrary<World> = fc.record({
   receipts: fc.uniqueArray(fc.integer({ min: 0, max: POOL.length - 1 }), { maxLength: 6 }),
 });
 
-// The signer, its hidden status (a Delete's), and the world's remote accounts and their rows.
 function seed(sql: SqlStorage, w: World): DeliveryEnvelope {
   sql.exec(
     `INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/alice', 'alice', NULL)`,
@@ -197,7 +194,7 @@ function seed(sql: SqlStorage, w: World): DeliveryEnvelope {
       sql.exec("INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, ?)", STATUS, ACCOUNT(i), choice);
     }
   });
-  // An earlier Create of the status: its chunks not yet expanded, its rows in every state, and the receipts.
+  // Its chunks not yet expanded, its rows in every state, and the receipts.
   const create = sql
     .exec<{ id: number }>(
       `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, created_at)
@@ -256,8 +253,7 @@ function seed(sql: SqlStorage, w: World): DeliveryEnvelope {
   };
 }
 
-// A target as a staged retraction writes it: its provenance without domains (staged retractions carry account
-// provenance only), and only when chunked() admits it.
+// Staged retractions carry account provenance only, and only when chunked() admits it.
 function comparable(t: Target): string | null {
   const rest: Target = { ...t };
   delete rest.domains;
@@ -265,8 +261,6 @@ function comparable(t: Target): string | null {
   return new TextEncoder().encode(json).byteLength + 3 <= TARGET_CHUNK_BYTES ? json : null;
 }
 
-// Stages the intent call by call, each call's maxRows the next of `rows`, each in its own transaction: the calls and
-// the most rows a call wrote above its maxRows (0 when none did).
 function stageAll(state: DurableObjectState, rows: readonly number[], cap = 5000): { calls: number; over: number } {
   const db = new Db(state.storage.sql, (fn) => state.storage.transactionSync(fn));
   const changes = () => db.first<{ n: number }>("SELECT total_changes() AS n")!.n;
@@ -340,9 +334,6 @@ describe("a staged retraction (RES-6)", () => {
   }, 300_000);
 });
 
-// A SqlStorage over `real` that adds each statement's rows read (cursor.rowsRead) and the UTF-8 bytes of the text it
-// returned to `meter`.
-// With `plans`, each statement's query plan (EXPLAIN QUERY PLAN with its parameters) is kept, once per SQL text.
 function metered(
   real: SqlStorage,
   meter: { reads: number; bytes: number; json?: number; accounts?: number; shares?: number },
@@ -370,7 +361,7 @@ function metered(
           }
         },
         (rows) => {
-          // The rows pulled from the pages of the audience's accounts (stagedList).
+          // stagedList.
           if (meter.accounts !== undefined && params[1] === "$.audience.accounts") {
             meter.accounts += rows.length;
           }
@@ -389,10 +380,10 @@ function metered(
   } as unknown as SqlStorage;
 }
 
-// A plan line that scans a table: the json_each pages and the inner pages they join (w) are no table.
+// The json_each pages and the inner pages they join (w) are no table.
 const scanned = (line: string) => line.startsWith("SCAN ") && !/VIRTUAL TABLE|CONSTANT ROW|^SCAN [jtw]\b/.test(line);
 
-// maxRows drawn in [STAGE_MIN_ROWS, PURGE_BATCH] by a fixed generator, so a failure replays.
+// A fixed generator, so a failure replays.
 function drawnRows(n: number): number[] {
   let x = 12345;
   return Array.from({ length: n }, () => {
@@ -401,12 +392,8 @@ function drawnRows(n: number): number[] {
   });
 }
 
-// Every source past STAGING_READ at once, grown after the statistics were taken: 5,000 followers on distinct inboxes
-// (one at TARGET_CHUNK_BYTES raw bytes, one past it), 600 silent mentions (personal copies), 600 boosters and one
-// account with 600 boosts, 600 quoters, 600 voters and one with 100 choices (fractional ones too), 600 addressed
-// accounts in the envelope, 10,000 earlier intents without rows (more than a call reads, all below the retraction), a
-// Create with 600 targets not expanded (the first chunk mid-way), a chunk near the row limit and one of 20,000
-// elements, and 600 rows in every state, and 600 receipts with one past TARGET_CHUNK_BYTES.
+// Every source past STAGING_READ at once, grown after the statistics were taken, with imported chunks and receipts at
+// the stored maxima.
 async function cappedWorld(): Promise<{ store: StoreStub; envelope: DeliveryEnvelope }> {
   const store = await migratedStore();
   const envelope = await runInDurableObject(store, (_instance, state) => {
@@ -522,8 +509,6 @@ async function cappedWorld(): Promise<{ store: StoreStub; envelope: DeliveryEnve
           c === 0 ? 50 : 0,
         );
       }
-      // Imported chunks at the stored maxima: one near the row limit (three inboxes past the bound and one
-      // target), one of 20,000 elements that are no target.
       sql.exec(
         "INSERT INTO outbound_targets (activity_id, targets) VALUES (?, ?)",
         create,
@@ -576,22 +561,18 @@ async function cappedWorld(): Promise<{ store: StoreStub; envelope: DeliveryEnve
   return { store, envelope };
 }
 
-// The table rows a staging call reads at most: gathering, three a raw candidate (its index entry and two seeks) and the
-// receipts' page walked again by its cursor's update (one a candidate); merging, a read and an upsert a target (maxRows
-// at most); writing out, the page, its range delete's offset and its rows (maxRows each at most); the fixed seeks.
+// Gathering: three a raw candidate and the receipts' page walked again; merging: a read and an upsert a target;
+// writing out: the page, its range delete's offset and its rows; the fixed seeks.
 function tableReads(maxRows: number): number {
   return 4 * STAGING_READ + 3 * maxRows + 64;
 }
 
-// The elements json_each steps over in a call (SQLite parses an array whole; a position is reached by passing those
-// before it): the chunks examined, STAGING_BYTES of them and one at the row limit, and the body's two lists, at two
-// bytes an element at least ('0,').
+// SQLite parses an array whole: a position is reached by passing those before it, at two bytes an element at least.
 function jsonSteps(body: number): number {
   return (STAGING_BYTES + ROW_LIMIT) / 2 + body;
 }
 
-// The stored bytes of what the Worker reads of the intent's body each call (deliveries.ts INTENT_COLUMNS): the activity,
-// read whole, and the audience's scalars, each returned as json_extract gives it (a string, or an object's JSON).
+// deliveries.ts INTENT_COLUMNS.
 type IntentText = { activity: number; scalars: number };
 function intentText(sql: SqlStorage, intent: string): IntentText {
   return sql
@@ -606,15 +587,12 @@ function intentText(sql: SqlStorage, intent: string): IntentText {
     .one();
 }
 
-// The text a staging call returns at most (UTF-8 bytes as the Worker decodes it, three a stored byte at most), for an
-// intent whose activity and audience scalars hold `text` stored bytes: see the cap witness below.
+// UTF-8 bytes as the Worker decodes them, three a stored byte at most.
 const ROW_LIMIT = 2 * 1024 * 1024;
 function textCeiling(text: IntentText): number {
-  // The projected values within STAGING_BYTES, or a uri past the bound read first to be compared with a name of the
-  // activity (within its decoded bytes), and the row that crosses it: three values at the bound.
+  // A uri past the bound is read first to be compared with a name of the activity; three values at the bound.
   const values = Math.max(STAGING_BYTES, 3 * text.activity) + 3 * TARGET_CHUNK_BYTES;
-  // The staged page within EMIT_BYTES and the row that crosses it, the ids (a list's element is an 18-digit id or
-  // NULL), and each staged row's accounts read twice (merge, page); the activity and the audience's scalars.
+  // A list's element is an 18-digit id or NULL; each staged row's accounts are read twice (merge, page).
   const page = EMIT_BYTES + TARGET_CHUNK_BYTES;
   const ids = STAGING_READ * (2 * 1024 + 4 * 20);
   return values + page + ids + 3 * (text.activity + text.scalars);
@@ -677,8 +655,7 @@ describe("a staged retraction’s calls at every source’s cap (RES-6)", () => 
     );
     warned.mockRestore();
     expect(result.calls.length).toBeGreaterThan(20);
-    // Under statistics taken before the growth, no statement scans a table: each walks its index from a key
-    // (RES-7). The json_each pages and the inner pages they join (w) are no table.
+    // RES-7.
     const scans = result.plans.flatMap(([query, plan]) => plan.filter(scanned).map((line) => `${line} in ${query}`));
     expect(scans).toEqual([]);
     for (const [i, call] of result.calls.entries()) {
@@ -689,16 +666,14 @@ describe("a staged retraction’s calls at every source’s cap (RES-6)", () => 
     }
     expect(new Set(result.written).size).toBe(result.written.length);
     expect([...result.written].toSorted()).toEqual([...result.oracle].toSorted());
-    // The receipt past TARGET_CHUNK_BYTES is deleted, never a target; the inbox at the cap is refused by chunked's
-    // rule, the one past it never reaches the Worker; each is logged.
+    // chunked's rule refuses the inbox at the cap; the one past it never reaches the Worker.
     expect(result.receipts).toBe(601);
     expect(result.written.some((t) => t.includes("big.example") || t.includes("e3.example/x"))).toBe(false);
     expect(oversized.length).toBeGreaterThan(0);
   }, 600_000);
 });
 
-// A world seeded with its retraction recorded (beginRetraction), `extra` run before the oracle (audienceTargets at the
-// start) is taken.
+// audienceTargets at the start is the oracle.
 async function prepared(w: World, extra: (sql: SqlStorage) => void = () => {}, addressed?: Partial<DeliveryEnvelope>) {
   const store = await migratedStore();
   const { intent, oracle } = await runInDurableObject(store, (_instance, state) => {
@@ -730,7 +705,6 @@ async function prepared(w: World, extra: (sql: SqlStorage) => void = () => {}, a
         intent,
       )
     )[0];
-  // Calls of maxRows until `until` holds (or the staging ends); each within its maxRows.
   const until = async (maxRows: number, stop: () => Promise<boolean>) => {
     for (let n = 0; n < 2000; n++) {
       if (await stop()) {
@@ -784,7 +758,7 @@ describe("a staged retraction’s malformed and oversized values (RES-6, DATA-6)
         );
       }
     });
-    // Into the receipts, then a staged row an import left with a malformed key.
+    // A staged row an import left with a malformed key.
     expect(await t.until(STAGE_MIN_ROWS, async () => (await t.staging())?.phase === "receipts")).toBe(false);
     await t.call(STAGE_MIN_ROWS);
     await sql(
@@ -803,7 +777,6 @@ describe("a staged retraction’s malformed and oversized values (RES-6, DATA-6)
       ).toBe(true);
     }
     expect(reached.filter((inbox) => inbox.startsWith("https://e5.example/inbox"))).toHaveLength(1);
-    // The imported row is written out as it decodes, and drained by its raw key.
     expect(reached.filter((inbox) => inbox.startsWith("https://m.example/"))).toHaveLength(1);
     expect(await t.left()).toBe(0);
   }, 120_000);
@@ -817,7 +790,7 @@ describe("a staged retraction’s malformed and oversized values (RES-6, DATA-6)
     );
     expect((await t.call(PURGE_BATCH)).done).toBe(false);
     expect((await t.staging())?.phase).toBe("followers");
-    // The staged row of the followers' inbox, its accounts replaced by 16 strings filling the CHECK's 1,024 bytes.
+    // 16 strings filling the CHECK's 1,024 bytes.
     const filler = JSON.stringify(Array.from({ length: 16 }, (_, i) => `${i}`.padEnd(60, "v")));
     expect(new TextEncoder().encode(filler).byteLength).toBeGreaterThan(1024 - 21);
     expect(
@@ -838,8 +811,7 @@ describe("a staged retraction’s malformed and oversized values (RES-6, DATA-6)
     const t = await prepared(
       { ...EMPTY, remotes: [true, false, true].map((follower) => ({ ...REMOTE, follower })) },
       (sql) => {
-        // A follower's inbox of 180,000 malformed bytes (within the raw bound, past it once decoded); an addressed
-        // account whose personal copy is a 300 KiB uri at a 300 KiB inbox (each within the bound, not both).
+        // 180,000 malformed bytes are within the raw bound and past it once decoded.
         sql.exec(
           `UPDATE accounts SET inbox_url = 'https://m.example/' || CAST(unhex(replace(hex(zeroblob(180000)), '00', 'FF')) AS TEXT)
 					WHERE id = ?`,
@@ -909,7 +881,7 @@ describe("a staged retraction’s malformed and oversized values (RES-6, DATA-6)
   }, 120_000);
 
   it("sends one personal copy for two raw uris one decoded addressee, at the lower account id’s inbox", async () => {
-    // The lower id boosts (read after the envelope's accounts, which name the higher id).
+    // The lower id is read after the envelope's accounts.
     const t = await prepared(
       { ...EMPTY, remotes: [{ ...REMOTE, boosts: 1 }, { ...REMOTE }] },
       (sql) => oneAddressee(sql, "https://low.example/inbox", "https://high.example/inbox"),
@@ -926,7 +898,6 @@ describe("a staged retraction’s malformed and oversized values (RES-6, DATA-6)
   }, 120_000);
 });
 
-// `n` remote followers of the signer, each on its own inbox https://f<i>.example/inbox, ids 9 and 17 digits.
 function followers(sql: SqlStorage, n: number, inbox = (i: number) => `https://f${i}.example/inbox`, from = 1): void {
   for (let i = from; i < from + n; i++) {
     sql.exec(
@@ -1038,7 +1009,7 @@ describe("a staged retraction’s sources in flow order (RES-6)", () => {
         return s?.phase === "followers" && s.after_id !== null;
       }),
     ).toBe(false);
-    // The last follower moves to an inbox that sorts before every other; a new follower comes.
+    // An inbox that sorts before every other.
     await sql(
       t.store,
       "UPDATE accounts SET inbox_url = 'https://a.example/moved' WHERE id = ?",
@@ -1060,7 +1031,7 @@ describe("a staged retraction’s sources in flow order (RES-6)", () => {
 
 describe("a staging that ends before it is written (RES-6)", () => {
   it("is marked ended when its retraction is superseded, unseen by an intent that takes its id, and swept", async () => {
-    // The earlier Create keeps a row, so the retraction holds the highest intent id.
+    // So the retraction holds the highest intent id.
     const t = await prepared({ ...EMPTY, deliveries: [0] }, (sql) => followers(sql, 30), ONLY_FOLLOWERS);
     for (let n = 0; n < 3; n++) {
       expect((await t.call(STAGE_MIN_ROWS)).done).toBe(false);
@@ -1074,13 +1045,13 @@ describe("a staging that ends before it is written (RES-6)", () => {
     const [first] = await staged();
     expect(first).toMatchObject({ ended: 0 });
     expect(first!.rows).toBeGreaterThan(0);
-    // Superseded (supersedeIntent, as a later retraction's job does), its intent dropped: no row is left of it.
+    // supersedeIntent, as a later retraction's job does.
     await runInDurableObject(t.store, (_instance, state) =>
       state.storage.transactionSync(() => supersedeEarlier(new Db(state.storage.sql), SIGNER, STATUS_URI, 10)),
     );
     expect(await staged()).toMatchObject([{ id: first!.id, ended: 1, rows: first!.rows }]);
     expect(await sql(t.store, "SELECT 1 FROM outbound_activities WHERE id = ?", t.intent)).toEqual([]);
-    // A new retraction of the status takes the dropped intent's id, and stages from its own row.
+    // It takes the dropped intent's id.
     const again = await runInDurableObject(t.store, (_instance, state) =>
       state.storage.transactionSync(() =>
         beginRetraction(new Db(state.storage.sql), SIGNER, ONLY_FOLLOWERS as DeliveryEnvelope, NOW, 1, "bounded"),
@@ -1101,7 +1072,6 @@ describe("a staging that ends before it is written (RES-6)", () => {
   it("is marked ended when a later retraction supersedes it, which counts that row before it writes", async () => {
     const t = await prepared(EMPTY, (sql) => followers(sql, 30), ONLY_FOLLOWERS);
     expect((await t.call(STAGE_MIN_ROWS)).done).toBe(false);
-    // Superseding the earlier Create and the staging retraction: an update and a delete each, and the staging's end.
     const record = (maxRows: number) =>
       writtenBy(t.store, (db) => beginRetraction(db, SIGNER, ONLY_FOLLOWERS as DeliveryEnvelope, NOW, maxRows));
     const refused = await record(2 * 2 + 1);
@@ -1118,7 +1088,7 @@ describe("a staged retraction’s stored state (RES-6)", () => {
     "starts anew when staged holds %j, which names no staging of this intent",
     async (value) => {
       const t = await prepared(EMPTY, (sql) => followers(sql, 12), ONLY_FOLLOWERS);
-      // Another retraction's staging, live: an import's staged value may name it.
+      // An import's staged value may name it.
       const other = await runInDurableObject(t.store, (_instance, state) => {
         const db = new Db(state.storage.sql);
         return state.storage.transactionSync(() => {
@@ -1212,7 +1182,6 @@ describe("a staged retraction’s stored state (RES-6)", () => {
 
 describe("a staged retraction across calls (RES-6)", () => {
   it("merges the recipients behind a target over the calls that reach it", async () => {
-    // 40 followers on two shared inboxes, a call at a time of STAGE_MIN_ROWS rows: each target is reached in many.
     const t = await prepared(
       EMPTY,
       (sql) => followers(sql, 40, (i) => `https://s${i % 2}.example/inbox`),
@@ -1221,7 +1190,6 @@ describe("a staged retraction across calls (RES-6)", () => {
     expect(t.oracle.some((x) => x.includes('"many":true'))).toBe(true);
     expect(await t.finish()).toBe(true);
     expect([...(await t.targets())].toSorted()).toEqual([...t.oracle].toSorted());
-    // 10 followers on one inbox: its account ids listed, merged over the calls.
     const u = await prepared(EMPTY, (sql) => followers(sql, 10, () => "https://one.example/inbox"), ONLY_FOLLOWERS);
     expect(await u.finish()).toBe(true);
     expect(await u.targets()).toEqual(u.oracle);
@@ -1229,7 +1197,7 @@ describe("a staged retraction across calls (RES-6)", () => {
   }, 120_000);
 
   it("keeps the lower account id’s inbox for one decoded addressee reached in two calls", async () => {
-    // The higher id is in the envelope's accounts, read first; six mentions fill that call; the lower id boosts.
+    // The higher id is in the envelope's accounts, read first; six mentions fill that call.
     const t = await prepared(
       {
         ...EMPTY,
@@ -1257,7 +1225,6 @@ describe("a staged retraction across calls (RES-6)", () => {
       { n: number },
     ];
     expect(n).toBeGreaterThan(STAGE_MIN_ROWS);
-    // The rows and their chunk, then the staging's end: room for the rows and one chunk, two rows short of the end.
     let last = { done: false, wrote: 0 };
     for (let call = 0; call < 20 && !last.done; call++) {
       const left = (await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM retraction_reach"))[0]!.n;
@@ -1284,14 +1251,12 @@ describe("a staged retraction across calls (RES-6)", () => {
           t.intent,
         )
       )[0]!;
-    // A partial write-out: a chunk written, reach rows left for later calls.
     expect((await t.call(STAGE_MIN_ROWS)).done).toBe(false);
     expect((await t.staging())?.phase).toBe("emit");
     const partial = await counts();
     expect(partial.targets).toBeGreaterThan(0);
     expect(partial.reach).toBeGreaterThan(0);
-    // Claims and delivers every row of the intent until it holds none: each completion drops its row and asks
-    // dropSettledActivity to delete the intent, which only its staged IS NULL refuses.
+    // dropSettledActivity refuses to delete the intent only while staged IS NULL fails.
     const delivered: string[] = [];
     const drain = async () => {
       for (let round = 0; round < 50; round++) {
@@ -1324,7 +1289,7 @@ describe("a staged retraction across calls (RES-6)", () => {
     const afterDrain = await counts();
     expect(afterDrain).toMatchObject({ targets: 0, deliveries: 0, intent: 1, staged: 1 });
     expect(afterDrain.reach).toBeGreaterThan(0);
-    // The rest is written, and once endStaging clears staged the same statement deletes the settled intent.
+    // Once endStaging clears staged the same statement deletes the settled intent.
     expect(await t.finish()).toBe(true);
     await drain();
     expect(delivered.toSorted()).toEqual(inboxesOf(t.oracle).toSorted());
@@ -1334,8 +1299,7 @@ describe("a staged retraction across calls (RES-6)", () => {
   }, 120_000);
 });
 
-// The staging the intent's staged names, set to `phase` with the staged rows `rows` inserts (?1: its id), as an import
-// may leave it.
+// As an import may leave it.
 async function stagedAs(t: Awaited<ReturnType<typeof prepared>>, phase: string, rows: string): Promise<string> {
   return runInDurableObject(t.store, (_instance, state) =>
     state.storage.transactionSync(() => {
@@ -1358,9 +1322,8 @@ async function stagedAs(t: Awaited<ReturnType<typeof prepared>>, phase: string, 
 describe("a staged retraction’s writing out (RES-6)", () => {
   it("prices a page by the staged rows it deletes, refused ones too, and the chunks it writes", async () => {
     const t = await prepared(EMPTY, () => {}, ONLY_FOLLOWERS);
-    // 401 targets (five chunks), then four rows whose JSON chunked() refuses (100,000 escaped control characters
-    // each), sorting last. A call of 409 rows has 406 after the staging's end: its page is 405 rows, and the five
-    // chunks fit only with the first 401 deleted.
+    // A call of 409 rows has 406 after the staging's end: its page is 405 rows, and the five chunks fit only with the
+    // first 401 deleted.
     await stagedAs(
       t,
       "emit",
@@ -1381,11 +1344,7 @@ describe("a staged retraction’s writing out (RES-6)", () => {
 
 describe("a staged forward (RES-6, VIS-3)", () => {
   it("resolves its references as it reaches them and reaches the followers after them, each call within its bounds", async () => {
-    // Its three lists at once: an addressed remote account; 600 shares that resolve to no reference of the signer (an
-    // import's), then its boost 50 times, its uri of 300,000 bytes (an import's), which stays in SQL, with receipts and
-    // an earlier Announce's rows; as many receiptShares, then its direct quoting status 50 times, with receipts of its
-    // own and an earlier Create's row, which is no receipt and so no target; the signer's followers, reached through
-    // the shares alone.
+    // The signer's followers are reached through the shares alone; the 300,000-byte uri stays in SQL.
     const ORIGINAL = "https://r.example/o/1";
     const BOOSTED = `https://kopje.test/ap/o/${"b".repeat(300_000)}`;
     const QUOTING = "600000000000000001";
@@ -1510,7 +1469,6 @@ describe("a staged forward (RES-6, VIS-3)", () => {
       };
     });
     expect(result.calls.length).toBeGreaterThan(2);
-    // Every element of both lists was pulled and counted, the page each call leaves open closed at its end.
     expect(result.calls.reduce((n, call) => n + call.shares, 0)).toBeGreaterThanOrEqual(
       shares.length + receiptShares.length,
     );
@@ -1546,7 +1504,6 @@ describe("the sweep of an ended staging (RES-6)", () => {
 			SELECT CAST(?1 AS INTEGER), 1, printf('https://k%04d.example/', i) || replace(hex(zeroblob(?2)), '00', 'x'), '[]'
 			FROM n`.replace("?2", String(TARGET_CHUNK_BYTES - "https://k0001.example/".length)),
     );
-    // Superseded: its staging ended, its intent dropped.
     await runInDurableObject(t.store, (_instance, state) =>
       state.storage.transactionSync(() => supersedeEarlier(new Db(state.storage.sql), SIGNER, STATUS_URI, 10)),
     );
@@ -1555,7 +1512,7 @@ describe("the sweep of an ended staging (RES-6)", () => {
     for (let round = 0; round < 5 && (await t.left()) > 0; round++) {
       swept.push((await t.store.sweepDeliveries(BUILD, { now: NOW })).swept);
     }
-    // 501 rows and the staging's own: the first round deletes 499 and keeps room for the staging's row.
+    // The first round keeps room for the staging's row.
     expect(swept).toEqual([499, 3]);
     expect(await t.left()).toBe(0);
   }, 300_000);
@@ -1563,14 +1520,10 @@ describe("the sweep of an ended staging (RES-6)", () => {
 
 describe("the heap of a staging call (RES-6)", () => {
   it("is bounded by the per-column maxima its reads and budgets admit", () => {
-    // rowHeapBytes' model ("Heap at 8 MiB per answer" in docs/threat-model.md): 64 bytes an object, 32 a value, two a
-    // code unit, which UTF-8 bytes bound. SQLite parses every stored list and chunk; the Worker holds only rows.
+    // docs/threat-model.md "Heap at 8 MiB per answer": 64 bytes an object, 32 a value, two a code unit. SQLite parses
+    // every stored list and chunk; the Worker holds only rows.
     const text = (units: number) => "x".repeat(units);
     const id = text(18);
-    // Gathering: STAGING_READ candidate rows; their text within STAGING_BYTES, or a uri past the bound read first for
-    // a name within the body (ROW_LIMIT at most), and the row that crosses it (three values at the bound), each
-    // target's key held twice (its own and the map's); up to PROVENANCE_MAX + 1 account ids for each of PURGE_BATCH
-    // targets (the rows a call may write) and a resolved share for each candidate.
     const candidate = rowHeapBytes({
       key: id,
       id,
@@ -1585,10 +1538,7 @@ describe("the heap of a staging call (RES-6)", () => {
     const provenance = PURGE_BATCH * ((PROVENANCE_MAX + 1) * rowHeapBytes({ id }) + rowHeapBytes({ from: id }));
     const shares = STAGING_READ * rowHeapBytes({ id });
     const gathering = 1.25 * STAGING_READ * candidate + values + provenance + shares;
-    // Writing out: STAGING_READ staged rows (accounts at the CHECK's 1,024 bytes); their keys and inboxes, whose JSON
-    // (json_quote, which their decoded JSON never exceeds in code units) is within EMIT_BYTES and the row that
-    // crosses it at the bound; each target's JSON, at most that and its provenance, and the chunks joined from it;
-    // one target's UTF-8 measure (three bytes a code unit).
+    // json_quote's JSON is never shorter in code units than the decoded JSON.
     const staged = rowHeapBytes({
       neutral: 0,
       accounts: text(1024),
@@ -1648,7 +1598,7 @@ describe("a staged retraction in a dump (RES-6)", () => {
 describe("the end of a staging superseded with its retraction (RES-6)", () => {
   it("is the third row of each superseded retraction still staging, as the request maxima count it", async () => {
     const t = await prepared(EMPTY, () => {}, ONLY_FOLLOWERS);
-    // Ten more retractions of the status still staging, each with its staging (only an import holds them), no rows.
+    // Only an import holds them.
     await runInDurableObject(t.store, (_instance, state) =>
       state.storage.transactionSync(() => {
         const sql = state.storage.sql;
@@ -1673,14 +1623,11 @@ describe("the end of a staging superseded with its retraction (RES-6)", () => {
       }),
     );
     const superseded = await writtenBy(t.store, (db) => supersedeEarlier(db, SIGNER, STATUS_URI, 12));
-    // The earlier Create and the retraction not staged yet: an update and a drop each; then the ten, three rows each.
     expect(superseded.rows).toBe(2 + 2 + 3 * 10);
     expect(await sql(t.store, "SELECT count(*) AS n FROM retraction_stagings WHERE ended = 1")).toEqual([{ n: 10 }]);
   }, 120_000);
 });
 
-// Stages the prepared retraction to its end in calls of `maxRows`, each metered: the most text a call returned, and the
-// stored bytes of what it reads of the body (intentText).
 async function meteredFinish(t: Awaited<ReturnType<typeof prepared>>, maxRows = STAGE_MIN_ROWS) {
   return runInDurableObject(t.store, (_instance, state) => {
     const real = state.storage.sql;
@@ -1699,7 +1646,7 @@ async function meteredFinish(t: Awaited<ReturnType<typeof prepared>>, maxRows = 
   });
 }
 
-// The world's retraction, staged to its end, against audienceTargets at the start (the oracle).
+// audienceTargets at the start is the oracle.
 async function staysTheOracle(t: Awaited<ReturnType<typeof prepared>>): Promise<string[]> {
   expect(await t.finish()).toBe(true);
   const written = await t.targets();
@@ -1709,8 +1656,7 @@ async function staysTheOracle(t: Awaited<ReturnType<typeof prepared>>): Promise<
   return inboxesOf(written);
 }
 
-// ACCOUNT(0) and ACCOUNT(1) given raw uris that differ only in a last byte (FF, FE: malformed, each decoding to one
-// addressee, built in SQL), at the inboxes `low` and `high`.
+// Built in SQL: FF and FE are malformed, each decoding to one addressee.
 function oneAddressee(sql: SqlStorage, low: string, high: string): void {
   for (const [i, byte, inbox] of [
     [0, "FF", low],
@@ -1735,7 +1681,6 @@ const delete_ = (to?: string[]) => ({
 
 describe("a staged retraction reads its sources as audienceTargets does (RES-6)", () => {
   it("charges the values of an account that is no recipient", async () => {
-    // Eight local accounts listed, each with a uri and inboxes of 400,000 bytes.
     const big = (c: string) => `'https://kopje.test/' || replace(hex(zeroblob(400000)), '00', '${c}')`;
     const ids = Array.from({ length: 8 }, (_, i) => `7${String(i).padStart(17, "0")}`);
     const t = await prepared(
@@ -1780,7 +1725,6 @@ describe("a staged retraction reads its sources as audienceTargets does (RES-6)"
   }, 120_000);
 
   it("reads no rows of an earlier retraction, the one a call resumes at included", async () => {
-    // 300 earlier intents about the status, every other one a retraction, each with a row of its own inbox.
     const t = await prepared(EMPTY, (sql) => {
       for (let i = 0; i < 300; i++) {
         const id = sql
@@ -1886,7 +1830,7 @@ describe("a staged retraction reads its sources as audienceTargets does (RES-6)"
   }, 120_000);
 
   it("keeps the lower account id’s refusal for one decoded addressee reached in two calls", async () => {
-    // As above, the lower id's inbox past the bound: audienceTargets keeps it, and chunked() refuses the copy.
+    // chunked() refuses the copy.
     const t = await prepared(
       {
         ...EMPTY,
@@ -1930,7 +1874,6 @@ describe("a staged retraction’s cursor saves (RES-6)", () => {
     const { done, wrote } = await t.call(PURGE_BATCH);
     expect(done).toBe(false);
     expect(await cursor()).toMatchObject({ phase: "receipts" });
-    // The staged rows and the cursor's update in SQL, and nothing for the save.
     expect(wrote).toBe((await staged()) - before + 1);
   }, 120_000);
 });
@@ -1938,9 +1881,8 @@ describe("a staged retraction’s cursor saves (RES-6)", () => {
 describe("a staged retraction’s write-out, refused rows first (RES-6)", () => {
   it("prices each chunk by the rows before it, refused ones included", async () => {
     const t = await prepared(EMPTY, () => {}, ONLY_FOLLOWERS);
-    // Five rows whose JSON chunked() refuses (87,400 escaped control characters each), sorting first, then 401
-    // targets. A call of 410 rows has 407 after the staging's end: its page is 406 rows, and three chunks fit with
-    // the 305 rows through them (308 rows written); a fourth would need 409.
+    // A call of 410 rows has 407 after the staging's end: its page is 406 rows; three chunks fit, a fourth would need
+    // 409.
     await stagedAs(
       t,
       "emit",
@@ -1959,8 +1901,7 @@ describe("a staged retraction’s write-out, refused rows first (RES-6)", () => 
   }, 120_000);
 });
 
-// A local status's delete job for the world's status, run round by round until it holds no staging: each round's
-// attempts (the runner records one for a batch that throws or does not advance its job).
+// The runner records an attempt for a batch that throws or does not advance its job.
 async function jobRounds(t: Awaited<ReturnType<typeof prepared>>, rounds = 60): Promise<number[]> {
   const attempts: number[] = [];
   for (let round = 0; round < rounds; round++) {
@@ -1985,9 +1926,7 @@ const DELETE_JOB =
 
 describe("a staged retraction’s reads under its one rule (RES-6)", () => {
   it("counts a nested seek before the next row, and consumes a uri past STAGING_BYTES that a name matches", async () => {
-    // The audience's accounts: 497 elements that can be no account id, then A (its uri 550,000 bytes, named), one
-    // more such element, then B (its uri 1,100,000 bytes, past STAGING_BYTES, named). A costs its row, its seek and
-    // its uri's read: the 500th read of the first call, so the element after it waits for the next call.
+    // A costs its row, its seek and its uri's read: the 500th read of the first call, so the element after it waits.
     const long = (c: string, n: number) => `https://big.example/${c.repeat(n)}`;
     const [a, b] = [ACCOUNT(0), ACCOUNT(1)];
     const t = await prepared(
@@ -2011,7 +1950,6 @@ describe("a staged retraction’s reads under its one rule (RES-6)", () => {
         },
       },
     );
-    // The first call pulls the 498 elements through A and no more: the next pull waits for its admission.
     const first = await runInDurableObject(t.store, (_instance, state) => {
       const meter = { reads: 0, bytes: 0, accounts: 0 };
       const db = new Db(metered(state.storage.sql, meter), (fn) => state.storage.transactionSync(fn));
@@ -2020,7 +1958,6 @@ describe("a staged retraction’s reads under its one rule (RES-6)", () => {
     });
     expect(first).toEqual({ done: false, pulled: 498 });
     expect(await t.staging()).toMatchObject({ phase: "accounts", after_index: 498 });
-    // The job's rounds end the staging, none of them without progress.
     expect((await jobRounds(t)).every((n) => n === 0)).toBe(true);
     const reached = inboxesOf(await t.targets());
     expect(reached).toEqual(expect.arrayContaining([POOL[1], POOL[2]]));
@@ -2028,7 +1965,7 @@ describe("a staged retraction’s reads under its one rule (RES-6)", () => {
   }, 300_000);
 
   it("reads whether an earlier intent retracts before its rows, beyond a call’s reads", async () => {
-    // An earlier retraction of the status with 5,000 delivery rows and 5,000 chunks, none of them evidence.
+    // None of them evidence.
     const t = await prepared(EMPTY, (sql) => {
       const id = sql
         .exec<{ id: number }>(
@@ -2093,7 +2030,7 @@ describe("a staged retraction’s reads under its one rule (RES-6)", () => {
         SIGNER,
       );
     });
-    // A call that ended as its walk reached that retraction (an import's, or a call's last read).
+    // An import's, or a call's last read.
     await stagedAs(
       t,
       "deliveries",
@@ -2116,8 +2053,7 @@ describe("a staged retraction’s reads under its one rule (RES-6)", () => {
   }, 120_000);
 
   it("steps over at most the allowance of chunks past its first, each near the row limit of shortest elements", async () => {
-    // Three chunks of 995,000 elements ('0', no target), each expanded but for its last ten: SQLite steps over the
-    // elements before `next` to reach them. A call examines the first and stops before the second.
+    // SQLite steps over the elements before `next` to reach them.
     const t = await prepared(EMPTY, (sql) => {
       const create = sql
         .exec<{ id: number }>("SELECT id FROM outbound_activities WHERE object_uri = ? AND retracts = 0", STATUS_URI)
@@ -2154,8 +2090,8 @@ describe("a staged retraction’s reads under its one rule (RES-6)", () => {
 describe("a staged retraction’s audience scalars (RES-6)", () => {
   it("returns within the text ceiling a followers value of 1,900,000 malformed bytes", async () => {
     const t = await prepared(EMPTY, () => {}, ONLY_FOLLOWERS);
-    // Built in SQL, so the 0xFF bytes are stored as they are, from a chunk of 950,000 concatenated twice (no value
-    // along the way past SQLite's length limit); a string is truthy, so the followers are read.
+    // Built in SQL from a chunk concatenated twice, so the 0xFF bytes are stored as they are and no value along the way
+    // passes SQLite's length limit.
     await sql(
       t.store,
       `WITH x(f) AS (SELECT CAST(unhex(replace(hex(zeroblob(950000)), '00', 'FF')) AS TEXT))
@@ -2205,8 +2141,6 @@ describe("the meter of these witnesses", () => {
 
 describe("a staged retraction’s lists hold ids only (RES-6)", () => {
   it("reads as no id an element of 18 digits, a NUL and a suffix, and returns none of it", async () => {
-    // The audience's accounts: three elements of an account's id, a NUL and 550,000 malformed bytes (an import's;
-    // three bytes each once decoded), then an account whose uri and inboxes each hold 524,000 bytes.
     const big = (c: string) => `https://kopje.test/${c.repeat(524_000 - 19)}`;
     const t = await prepared(
       { ...EMPTY, remotes: [{ ...REMOTE }, { ...REMOTE }] },
@@ -2221,7 +2155,7 @@ describe("a staged retraction’s lists hold ids only (RES-6)", () => {
       },
       { activity: delete_(), audience: { followers: false, accounts: [ACCOUNT(1)] } },
     );
-    // Built in SQL, so the 0xFF bytes are stored as they are (the Worker would decode each to U+FFFD).
+    // Built in SQL, so the 0xFF bytes are stored as they are.
     await sql(
       t.store,
       `WITH x(e) AS (SELECT '"' || ?2 || '\\u0000' || CAST(unhex(replace(hex(zeroblob(550000)), '00', 'FF')) AS TEXT) || '",')
@@ -2237,7 +2171,6 @@ describe("a staged retraction’s lists hold ids only (RES-6)", () => {
 			FROM outbound_activities WHERE id = ?`,
       t.intent,
     );
-    // Four elements, the malformed bytes raw and none decoded, within the row limit.
     expect(stored).toMatchObject({ n: 4, fffd: 0 });
     expect(stored!.ff).toBeGreaterThan(0);
     expect(stored!.bytes).toBeGreaterThan(3 * 550_000);

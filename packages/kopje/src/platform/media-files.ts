@@ -1,13 +1,13 @@
 // Where local media lives in R2 and how it is addressed (MEDIA-2, MEDIA-4).
 //
 //   originals/<id>                the uploaded bytes, never served (they may carry EXIF and location)
-//   files/<token>/full            the re-encoded image, or the verified video or audio (#1828), that is served
+//   files/<token>/full            the re-encoded image, or the verified video or audio, that is served
 //   files/<token>/small           the re-encoded preview (an image) that is served
 //   kopje/pitr-restored/<store>   when that Store last scheduled a PITR restore (restoreMarkerKey), never served
-//   incoming/<id>                 a video or audio upload's input while the media processor reads it (incomingKey,
-//                                 #1828 design 4.7), never served
-//   incoming/probe-<nonce>        a copy of the media processor's probe clip while a probe reads it (probeInputKey,
-//                                 #1828 design 4.15), never served
+//   incoming/<id>                 a video or audio upload's input while the media processor reads it (incomingKey),
+//                                 never served
+//   incoming/probe-<nonce>        a copy of the media processor's probe clip while a probe reads it (probeInputKey),
+//                                 never served
 //   remote/<token>/full           a cached remote file, verified, served (domain/remote-media.ts, MEDIA-7)
 //   remote/<token>/still          the still of a cached animated image, served
 //   remote/<token>/s<attempt>     a still of a cached remote video or gifv, one key per claim of it, named by the
@@ -21,7 +21,7 @@
 export type MediaVariant = "full" | "small";
 
 // Outside the Store's database, so a PITR restore does not rewind it: the media rebuild counts its settle period from
-// it (domain/media-rebuild.ts). Named by the Store's Durable Object id.
+// it. Named by the Store's Durable Object id.
 export function restoreMarkerKey(storeId: string): string {
   if (!/^[0-9a-f]{64}$/.test(storeId)) {
     throw new Error("not a Durable Object id");
@@ -86,9 +86,8 @@ export function incomingKey(id: string): string {
   return `incoming/${id}`;
 }
 
-// The keys an upload's own writer deletes when it fails (its original and served files). Its input, a video or audio
-// upload's `incoming/<id>`, is not among them: only the staging's cleanup answers hand that to a request (#1828 plan
-// 1.1), and the sweep and reconciliation, which hold the row's authority, delete it (sweptKeys).
+// The keys an upload's own writer deletes when it fails (its original and served files). Its input, `incoming/<id>`,
+// is not among them: the sweep and reconciliation, which hold the row's authority, delete it (sweptKeys).
 export function mediaKeys(id: string, token: string): string[] {
   return [originalKey(id), ...MEDIA_VARIANTS.map((variant) => fileKey(token, variant))];
 }
@@ -121,10 +120,8 @@ export function mediaPath(token: string, variant: MediaVariant, contentType: str
   return `/media/${token}/${variant}.${extension}`;
 }
 
-// The URL of a served file on the instance origin, as a media row with a file token stores it (the Worker's uploads,
-// domain/media.ts, and the cutover's mapped images, cli/lib/cutover/convert.js). With a host of at most 253
-// characters it stays far within the stored media URL bound (platform/stored-bounds.ts MEDIA_URL_LIMIT). No imports:
-// the cutover runs this module from the sources on Node (cli/lib/cutover/kopje-runtime.js).
+// The URL of a served file, as a media row with a file token stores it; within MEDIA_URL_LIMIT for any host of at most
+// 253 characters. No imports: the cutover runs this module from the sources on Node (cli/lib/cutover/kopje-runtime.js).
 export function mediaUrl(origin: string, token: string, variant: MediaVariant, contentType: string): string {
   return `${origin}${mediaPath(token, variant, contentType)}`;
 }
@@ -147,15 +144,14 @@ export function keyOfPath(token: string, file: string): { key: string; extension
 // ---- Remote media (domain/remote-media.ts)
 
 // `full` the file, `still` an animated image's still, and `s` with 32 lowercase hex digits (an attempt nonce) a remote
-// video's still (#1828 PR5, F9-A: a key per attempt).
+// video's still, a key per attempt.
 export type RemoteVariant = "full" | "still" | `s${string}`;
 
-// The one grammar of a remote variant: the route, the key helpers and the orphan sweep (domain/remote-media.ts) match
-// a variant with it, anchored.
+// The one grammar of a remote variant, matched anchored.
 export const REMOTE_VARIANT = /^(full|still|s[0-9a-f]{32})$/;
 
-// The types the remote media route serves, each under one extension (the same map as platform/stored-bounds.ts
-// REMOTE_MEDIA_TYPES, which test/remote-media-serving.test.ts pins equal; this module imports nothing).
+// The types the remote media route serves, each under one extension: the same map as stored-bounds.ts
+// REMOTE_MEDIA_TYPES (a test pins them equal; this module imports nothing).
 export const REMOTE_SERVED_TYPES: ReadonlyMap<string, string> = new Map([
   ["image/jpeg", "jpg"],
   ["image/png", "png"],

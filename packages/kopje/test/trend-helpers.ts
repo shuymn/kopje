@@ -5,8 +5,7 @@ import type { StoreStub } from "../src/platform/store-client";
 import { seedAccount, sql } from "./api-helpers";
 import { BUILD } from "./helpers";
 
-// Trends (migration 0057_trends, domain/trends.ts): authors and statuses written straight into the Store with the
-// columns trends read (language, counts, content warning, publication time), as ingestion or a cutover writes them.
+// Trends (domain/trends.ts): authors and statuses written straight into the Store with the columns trends read.
 
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
@@ -20,7 +19,6 @@ export function idAt(ms: number, seq = 0): string {
   return ((BigInt(ms) << 16n) | BigInt(seq)).toString().padStart(18, "0");
 }
 
-// A discoverable author (remote on `domain` when given).
 export async function author(
   store: StoreStub,
   username: string,
@@ -87,7 +85,6 @@ function insertStatus(state: SqlStorage, status: TrendStatus): string {
   return id;
 }
 
-// Statuses written in one call, returning their ids in order.
 export async function trendStatuses(store: StoreStub, statuses: readonly TrendStatus[]): Promise<string[]> {
   return runInDurableObject(store, (_instance, state) => statuses.map((s) => insertStatus(state.storage.sql, s)));
 }
@@ -97,7 +94,6 @@ export async function trendStatus(store: StoreStub, status: TrendStatus): Promis
   return id!;
 }
 
-// `n` discoverable remote accounts, ids from `base` (500000000000000000 by default), on `domains` domains.
 export async function authors(store: StoreStub, n: number, base = 500_000_000_000_000_000n, domains = 1) {
   await sql(
     store,
@@ -113,7 +109,6 @@ export async function authors(store: StoreStub, n: number, base = 500_000_000_00
   return Array.from({ length: n }, (_, i) => String(base + BigInt(i)));
 }
 
-// The round at `now`, through the Store.
 export async function round(store: StoreStub, now = AT) {
   return store.trendsRound(BUILD, { now });
 }
@@ -128,7 +123,6 @@ export async function trendRows(store: StoreStub): Promise<{ status_id: string; 
   return sql(store, "SELECT status_id, account_id, score FROM trend_statuses ORDER BY score DESC, status_id DESC");
 }
 
-// `accounts` statuses carrying `tags`, one by each of `by` (an author each), published at `at` + their index ms.
 export function uses(by: readonly string[], tags: readonly string[], at: number, seqBase = 0): TrendStatus[] {
   return by.map((a, i) => ({ author: a, published: at + i, seq: seqBase, tags }));
 }
@@ -154,9 +148,7 @@ export async function review(
 
 // ---- Link trends (migration 0071_link_trends)
 
-// A card copy of a status as a recorded card writes it: attached, its posted link `url` (the final URL by default),
-// its final URL `link`, a qualifying link card by default (an article link with texts, a supported language and a
-// stored image), and public as its status's visibility gives it unless `public` says otherwise.
+// By default a qualifying link card (an article link with texts, a supported language and a stored image), public.
 type LinkCopy = {
   status: string;
   link: string;
@@ -216,8 +208,6 @@ export async function linkCopies(store: StoreStub, copies: readonly LinkCopy[]):
   });
 }
 
-// `by.length` public originals, one by each of `by`, published at `at` + their index ms (ids of sequence `seq`), each
-// with a qualifying copy of `link` (`copy` changes it); returns their ids.
 export async function linkPosts(
   store: StoreStub,
   by: readonly string[],
@@ -236,7 +226,6 @@ export async function linkPosts(
   return ids;
 }
 
-// Public boosts of `of`, one by each of `by`, published at `at` + their index ms.
 export async function boosts(
   store: StoreStub,
   of: string,
@@ -266,7 +255,6 @@ export async function trendLinkRows(store: StoreStub): Promise<LinkRow[]> {
   );
 }
 
-// A stored trend link as an import writes it.
 export async function storedLink(
   store: StoreStub,
   url: string,
@@ -297,12 +285,8 @@ export async function reviewLink(store: StoreStub, kind: "link" | "publisher", k
   );
 }
 
-// What disagrees with `expected` (status ids, newest first) when the link timeline is walked through `read` both
-// ways, `limit` at a time, each page from the cursor the previous page returned: older pages by max_id at its
-// `oldest`, newer pages by min_id (from 0) at its `newest`. Each page shows the next of the expected ids it has not
-// shown, a full page unless it is cut or the last. An uncut page's ends are its first and last ids; a cut page (its
-// window, or its bytes) has a far end, and the expected ids from its cursor to that end are exactly the ones it shows,
-// so the next page skips none.
+// What disagrees with `expected` when the link timeline is walked both ways from each returned cursor: a cut page's
+// expected ids from its cursor to its far end are exactly the ones it shows, so the next page skips none.
 export function linkPageProblems(
   read: (page: PageQuery) => Page<{ id: string }> | null,
   expected: readonly string[],

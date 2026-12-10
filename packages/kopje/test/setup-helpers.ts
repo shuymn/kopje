@@ -12,7 +12,7 @@ import { BUILD, migratedStore } from "./helpers";
 import { QueueSim } from "./queue-sim";
 import { ORIGIN, setCookies } from "./web-helpers";
 
-// Driving /setup as an operator's browser would, against a fake of the Cloudflare API (never the real one).
+// Against a fake of the Cloudflare API, never the real one.
 
 export const SETUP_TOKEN = "setup-token-0123456789abcdefghijklmnopqrstuvwxyz";
 export const SETUP = "__Host-kopje_setup";
@@ -24,43 +24,32 @@ type Item = Record<string, unknown> & { id: string; name: string };
 
 export type Permission = "apps" | "org" | "tokens" | "accounts" | "zone" | "bot";
 
-// A request the fake holds until the test releases it.
 export type Hold = { reached: Promise<void>; release: () => void };
 
 export type FakeCloudflare = {
   fetch: ReturnType<typeof vi.fn<typeof fetch>>;
   apps: Item[];
   policies: Item[];
-  // Every API call: method, path and the bearer token it carried.
   calls: { method: string; path: string; token: string | null; body: unknown }[];
   writes: () => FakeCloudflare["calls"];
-  // The token's accounts and their Zero Trust team.
   accounts: { id: string; name: string; authDomain: string }[];
   permissions: Set<Permission>;
-  // The next API call fails with this status and an error message that echoes the token.
   failNext: (status: number, message?: (token: string) => string) => void;
-  // The n-th write from now is applied, then answered with 500 (a failure after an external mutation).
+  // A failure after an external mutation.
   failAfterWrite: (n: number) => void;
-  // The next API call answers with a redirect to a URL that carries the token.
   redirectNext: () => void;
-  // The next fetch throws an error whose name and message are the token.
   throwNext: () => void;
-  // Holds the first request that matches, until released.
   hold: (match: (method: string, path: string) => boolean) => Hold;
   botSettings: Record<string, unknown> | null;
   signInAud: () => string;
   serviceTokens: { id: string; client_id: string; name: string }[];
-  // Policies are listed without app_count.
   omitAppCount: boolean;
-  // The next write is applied but answered without the object's id.
   stripIdNext: () => void;
 };
 
 const MAX_PER_PAGE: Record<string, number> = { "/accounts": 50 };
 
-// The Access API of the token's accounts (organizations, apps, reusable policies, service tokens), zones and Bot
-// Management, with the API's pagination, permission errors and validation of what is written. Unknown routes are
-// 404. The team's key set is served by `team`.
+// With the API's pagination, permission errors and validation of what is written. Unknown routes are 404.
 export function fakeCloudflare(team: AccessTeam): FakeCloudflare {
   const apps: Item[] = [];
   const policies: Item[] = [];
@@ -167,7 +156,6 @@ export function fakeCloudflare(team: AccessTeam): FakeCloudflare {
         });
       };
       const need = (permission: Permission) => (fake.permissions.has(permission) ? null : error(403, 10000));
-      // A write is applied; the n-th is then answered with 500.
       const written = (result: unknown) => {
         if (failAfter !== null && --failAfter === 0) {
           failAfter = null;
@@ -293,7 +281,6 @@ export function fakeCloudflare(team: AccessTeam): FakeCloudflare {
   return fake;
 }
 
-// A codec that answers like the Images binding: a WebP, or the given error code.
 export function fakeImages(error: number | null = null): ImageCodec {
   const webp = new TextEncoder().encode("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ");
   return {
@@ -309,7 +296,6 @@ export async function setupHarness(
     overrides?: Record<string, unknown>;
     images?: ImageCodec;
     store?: StoreStub;
-    // Wraps the Store stub the app calls (tests still reach the real Store as `store`).
     wrapStore?: ((store: StoreStub) => StoreStub) | undefined;
   } = {},
 ) {
@@ -344,7 +330,6 @@ export async function setupHarness(
   const advance = (ms: number) => {
     clock += ms;
   };
-  // web-helpers' sign-in drives this harness like apiHarness: request and team are what it uses.
   const signInTeam = {
     ...team,
     assertion: (claims: Record<string, unknown> = {}, key?: CryptoKey | JsonWebKey) =>
@@ -354,7 +339,6 @@ export async function setupHarness(
   return { store, team, cf, queue, request, env: testEnv, advance, asApi };
 }
 
-// A browser that entered the setup token: its Cookie header and the setup page's form token.
 export type SetupBrowser = { cookie: string; secret: string };
 
 export async function setupLogin(h: SetupHarness, token = SETUP_TOKEN): Promise<SetupBrowser> {
@@ -379,7 +363,7 @@ export async function formToken(h: SetupHarness, cookie: string): Promise<string
   return token;
 }
 
-// A form post from the setup page (origin null leaves the header out). The form token is fetched unless given.
+// Origin null leaves the header out.
 export async function setupPost(
   h: SetupHarness,
   cookie: string,
@@ -397,7 +381,7 @@ export async function setupPost(
   return h.request(path, { method: "POST", headers, body: body.toString() });
 }
 
-// Low entropy on purpose (no secret scanner should mistake it), and no 6-character run of it appears elsewhere.
+// Low entropy on purpose, so no secret scanner mistakes it; no 6-character run of it appears elsewhere.
 export const API_TOKEN = "qzqzqzqzwxwxwxwxjvjvjvjvkykykyky";
 
 export function accessFields(h: SetupHarness, apiToken = API_TOKEN, extra: Record<string, string> = {}) {
@@ -409,7 +393,6 @@ export function accessFields(h: SetupHarness, apiToken = API_TOKEN, extra: Recor
   };
 }
 
-// Steps 1, 3 and 7 for one setup browser.
 export async function completeWizard(h: SetupHarness, browser: SetupBrowser, username = "owner"): Promise<Response> {
   await setupPost(h, browser.cookie, "/setup/domain", { domain: "kopje.test" });
   const access = await setupPost(h, browser.cookie, "/setup/access", accessFields(h));
@@ -423,14 +406,12 @@ export async function pageText(h: SetupHarness, cookie: string): Promise<string>
   return (await h.request("/setup", { headers: { cookie } })).text();
 }
 
-// A setup browser with the domain confirmed.
 export async function readyBrowser(h: SetupHarness): Promise<SetupBrowser> {
   const browser = await setupLogin(h);
   await setupPost(h, browser.cookie, "/setup/domain", { domain: "kopje.test" });
   return browser;
 }
 
-// The Store's record of Access reconciliations (domain/setup.ts).
 export async function accessRecord(h: SetupHarness): Promise<{
   revision: number;
   reservation: { revision: number } | null;
@@ -443,7 +424,6 @@ export async function accessRecord(h: SetupHarness): Promise<{
   return row === undefined ? null : (JSON.parse(row.value) as Awaited<ReturnType<typeof accessRecord>>);
 }
 
-// Every substring of the secret of at least `length` characters that appears in the text.
 export function fragmentsOf(secret: string, text: string, length = 6): string[] {
   const found: string[] = [];
   for (let i = 0; i + length <= secret.length; i++) {
@@ -455,14 +435,13 @@ export function fragmentsOf(secret: string, text: string, length = 6): string[] 
   return found;
 }
 
-// A Store stub whose named RPCs are replaced; every other call goes to the real Store.
 export function storeWith(
   store: StoreStub,
   replaced: Record<string, (...args: unknown[]) => Promise<unknown>>,
 ): StoreStub {
   return new Proxy(store, {
     get(target, property) {
-      // An RPC method is taken from the stub as it is: detached from it, it does not reach the Store.
+      // An RPC method detached from the stub does not reach the Store.
       return typeof property === "string" && property in replaced
         ? replaced[property]
         : (Reflect.get(target, property) as unknown);

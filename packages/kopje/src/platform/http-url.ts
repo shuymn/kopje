@@ -47,9 +47,8 @@ export function sameOrigin(a: string | null, b: string | null): boolean {
 // URL parsing has already normalized IPv4 forms like 0x7f.1 or 2130706433 to dotted quads.
 const IPV4_LITERAL = /^\d{1,3}(\.\d{1,3}){3}$/;
 
-// NET-1's rules that need no lookup: https, no credentials, no literal IP, no local or single-label name. The rule a
-// URL breaks, or null. Every outbound sink applies them (NET-3, federation/loader.ts, federation/web-page.ts), and so
-// does Web Push registration before it stores an endpoint (PUSH-2).
+// NET-1's rules that need no lookup: https, no credentials, no literal IP, no local or single-label name. Every
+// outbound sink applies them (NET-3), and so does Web Push registration before it stores an endpoint (PUSH-2).
 export type PublicShapeViolation = "scheme" | "credentials" | "ip-literal" | "local-host";
 
 function publicShapeViolation(url: URL): PublicShapeViolation | null {
@@ -74,8 +73,8 @@ export const WEB_URL_LIMIT = 2048;
 
 export type WebUrlRefusal = "invalid-url" | PublicShapeViolation | "port" | "trailing-dot" | "url-too-long";
 
-// The URL a web page sink hop requests (federation/web-page.ts), its fragment removed, or the rule it breaks: NET-1's
-// rules that need no lookup, the default port, no trailing dot, at most WEB_URL_LIMIT characters.
+// The URL a web page sink hop requests, its fragment removed, or the rule it breaks: NET-1's rules that need no lookup,
+// the default port, no trailing dot, at most WEB_URL_LIMIT characters.
 export function webUrl(input: string | URL): URL | WebUrlRefusal {
   let url: URL;
   try {
@@ -98,8 +97,7 @@ export function webUrl(input: string | URL): URL | WebUrlRefusal {
 }
 
 // The rule a remote media URL breaks (NET-3): webUrl's, or the instance's own host `domain`; null when it is fetched.
-// Shared by the fetch (federation/remote-file.ts) and the enqueue (domain/remote-media.ts), so nothing is enqueued
-// that the fetch refuses.
+// The fetch and the enqueue share it, so nothing is enqueued that the fetch refuses.
 export function remoteMediaUrlRefusal(input: string, domain: string): WebUrlRefusal | "own-host" | null {
   const url = webUrl(input);
   if (!(url instanceof URL)) {

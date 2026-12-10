@@ -9,9 +9,7 @@ import { BUILD, migratedStore } from "./helpers";
 import { ACCESS, copyConfig, dumpViaRpc, ensureAdmin, importViaRpc } from "./ops-helpers";
 import { community } from "./status-helpers";
 
-// The lifecycle of an intent's target chunks (RES-6): the chunk boundary, several intents across chunks with lane
-// order kept, an Update replacing a partly expanded intent, a claim that fails at a chunk transition, a dump and
-// import of a partly expanded intent, and a target too large for any chunk.
+// RES-6.
 
 const count = async (store: StoreStub, query: string, ...params: SqlStorageValue[]) =>
   (await sql<{ n: number }>(store, `SELECT count(*) AS n FROM (${query})`, ...params))[0]!.n;
@@ -20,8 +18,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// `n` accepted remote followers of alice, each with a personal inbox and no shared inbox. `servers` spreads them over
-// that many origins (one per follower by default); `pad` lengthens each inbox.
 async function withFollowers(n: number, options: { servers?: number; pad?: string } = {}) {
   const h = await community(["alice"]);
   const servers = options.servers ?? n;
@@ -55,7 +51,6 @@ const chunks = (store: StoreStub) =>
 		FROM outbound_targets ORDER BY id`,
   );
 
-// Claims until nothing is left to expand, checking that each claim expands at most one step.
 async function drain(store: StoreStub, rounds = 100) {
   let rows = await count(store, "SELECT 1 FROM deliveries");
   for (let round = 0; round < rounds && (await count(store, "SELECT 1 FROM outbound_targets")) > 0; round++) {
@@ -67,7 +62,6 @@ async function drain(store: StoreStub, rounds = 100) {
   expect(await count(store, "SELECT 1 FROM outbound_targets")).toBe(0);
 }
 
-// The deliveries of the Create of each status, by inbox.
 const createsOf = (store: StoreStub, uri: string) =>
   sql<{ inbox_url: string; n: number }>(
     store,
@@ -83,7 +77,6 @@ describe("RES-6: target chunks", () => {
     async (n) => {
       const h = await withFollowers(n);
       const status = await h.post("hello");
-      // The recording transaction expanded one step; the rest wait in whole chunks.
       const left = await chunks(h.store);
       expect(left.map((c) => c.size)).toEqual(
         Array.from({ length: Math.ceil(n / TARGET_CHUNK_SIZE) - 1 }, (_, i) =>
@@ -118,7 +111,6 @@ describe("RES-6: target chunks", () => {
     expect(second.uri).not.toBe(first.uri);
   });
 
-  // The first post leaves 50 targets; the second's recording expands them and the first 50 of its own first chunk.
   async function partlyExpanded() {
     const h = await withFollowers(150);
     const first = await h.post("first");
@@ -154,7 +146,7 @@ describe("RES-6: target chunks", () => {
     expect(creates).toHaveLength(150);
     expect(creates.every((c) => c.n === 1)).toBe(true);
     expect((await createsOf(h.store, first.uri)).every((c) => c.n === 1)).toBe(true);
-    // Each server new to the status gets the edit after the Create too (deliveries.ts enqueueActivity), once.
+    // deliveries.ts enqueueActivity.
     expect(
       await count(
         h.store,
@@ -171,7 +163,6 @@ describe("RES-6: target chunks", () => {
       deliveries: await sql(h.store, "SELECT id, inbox_url, state FROM deliveries ORDER BY id"),
     });
     const before = await snapshot();
-    // The claim expands across the end of the first chunk into the next, then the transaction fails.
     await runInDurableObject(h.store, (_instance, state) => {
       expect(() =>
         state.storage.transactionSync(() => {
@@ -206,8 +197,6 @@ describe("RES-6: target chunks", () => {
     }
   });
 
-  // An addressed account's inboxes are read whole (a follower's or voter's is judged in SQL first, audience.ts
-  // reachInboxSql): one past TARGET_CHUNK_BYTES makes a target no chunk can hold.
   it("leaves out a target too large for any chunk, counted and logged without its value", async () => {
     const h = await withFollowers(3);
     const huge = `https://huge.example/inbox/${"x".repeat(TARGET_CHUNK_BYTES)}`;

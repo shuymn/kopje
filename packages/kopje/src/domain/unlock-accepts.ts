@@ -5,34 +5,16 @@ import { isolated } from "./job-attempts";
 import { writeOperation } from "./operation";
 
 // Unlocking an account accepts its pending follow requests (Mastodon's
-// UpdateAccountService#authorize_all_follow_requests, app/services/update_account_service.rb:5-11, 22-28, which queues
-// AuthorizeFollowWorker for each). Kopje runs it as a cursor job: local_accounts.accept_requests_after (migration
-// 0058) holds the last follows.id the job has passed, NULL for no job.
-//
-// - The 1 -> 0 transition of `locked` starts the job at 0 when a request is pending (account-actions.ts unlockChanged,
-//   in the update's transaction); relocking clears it (Kopje stops accepting, docs/mastodon-deviations.md), and so
-//   does a suspension, in its transaction (suspension.ts suspendLocal), so an unsuspension does not resume it.
-// - Each step is its own write transaction (Store.runUnlockAccepts runs UNLOCK_ACCEPTS_PER_ROUND of them per round): it
-//   reads the job and the next pending request past the cursor, advances the cursor past it, and authorizes it through
-//   answerPendingFollow, the answer POST /api/v1/follow_requests/:id/authorize gives, with its cost, delivery
-//   admission and counter recount, in its own savepoint (isolated): an authorization that throws is rolled back alone
-//   and logged (kopje.jobs.step.failed), and its request stays pending, which the account can still authorize by hand,
-//   while the cursor's advance commits. Every step that reads makes progress: it advances or clears the cursor.
-// - An unavailable requester (R1) or one the account blocks, or whose domain it blocks (R21, blockedSql's terms), is
-//   passed over and stays pending.
-// - The cursor is compared and advanced in SQL (ids read as text and bound back with CAST), never through a JS number.
-// - A locked or suspended account, or no pending request past the cursor, ends the job.
+// UpdateAccountService#authorize_all_follow_requests) in a cursor job; relocking clears it
+// (docs/mastodon-deviations.md). R1, R21, RES-5, DATA-6.
 
-// Requests one round accepts or passes over at most, each in its own transaction.
 export const UNLOCK_ACCEPTS_PER_ROUND = 20;
 
-// The first job, by account id: a scan of the local accounts.
 const NEXT_JOB = `SELECT l.account_id, a.locked, ${availableJoinedSql("a", "l")} AS available
 	FROM local_accounts l JOIN accounts a ON a.id = l.account_id
 	WHERE l.accept_requests_after IS NOT NULL ORDER BY l.account_id LIMIT 1`;
 
-// The next pending request of the job of ?1 past its cursor: one seek of follows_target (target_account_id, state,
-// rowid), then key probes of availability and blocks (test/unlock-accepts.test.ts shows the plan).
+// test/unlock-accepts.test.ts shows the plan.
 export const NEXT_REQUEST = `SELECT CAST(f.id AS TEXT) AS id, f.account_id AS requester,
 		(${availableSql("f.account_id")} AND NOT ${blocksSql("?1", "f.account_id")}
 			AND NOT ${domainBlocksSql("?1", "f.account_id")}) AS acceptable
@@ -43,7 +25,6 @@ export const NEXT_REQUEST = `SELECT CAST(f.id AS TEXT) AS id, f.account_id AS re
 
 export type UnlockStep = { done: boolean; delivers: boolean };
 
-// One step of the first job. done: there is no job left to step.
 export const unlockAcceptStep = writeOperation<{ now: number }, UnlockStep>((db, { now }) => {
   const job = db.first<{ account_id: string; locked: number; available: number }>(NEXT_JOB);
   if (job === undefined) {
@@ -69,9 +50,7 @@ export const unlockAcceptStep = writeOperation<{ now: number }, UnlockStep>((db,
     return { done: false, delivers: false };
   }
   const remote = db.first("SELECT 1 AS remote FROM accounts WHERE id = ? AND domain IS NOT NULL", request.requester);
-  // The cursor's advance above commits whatever the authorization does: one that throws is rolled back alone and
-  // passed over, its request left pending for the account to answer (RES-5). It writes no follow notification, which
-  // the authorize route adds: Mastodon's AuthorizeFollowWorker writes none (app/workers/authorize_follow_worker.rb).
+  // RES-5. Mastodon's AuthorizeFollowWorker writes no follow notification (app/workers/authorize_follow_worker.rb).
   const answered = isolated(db, () => answerPendingFollow(db, job.account_id, request.requester, "authorize", now));
   if (!answered.ok) {
     console.error({ event: "kopje.jobs.step.failed", family: "unlock_accepts", ...errorFields(answered.error) });

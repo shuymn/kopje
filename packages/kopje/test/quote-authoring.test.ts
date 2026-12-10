@@ -39,11 +39,7 @@ import { contexts, deliveryDeps, quoteAccept as accept, quoteReject as reject } 
 import { rowsRead } from "./read-helpers";
 import { outbound } from "./status-helpers";
 
-// Authoring quotes (VIS-28, R35, R36): local users quoting local and remote
-// statuses, with Mastodon's posting rules; the Note's quote properties; the quoted author's Accept and Reject of our
-// QuoteRequest; their stamp Delete, revoking our quote and forwarded once when proven; quoted_update. Receivers are
-// modelled as Mastodon 4.5.11, Kopje and Misskey apply what they receive. Interleavings use the operation queue, held
-// delivery leases and the remote web's gates, never timers.
+// VIS-28, R35, R36.
 
 const NOT_FOUND = "The post you are trying to quote does not appear to exist.";
 const NOT_MENTIONED = "Validation failed: Cannot quote a non-mentioned user in a Private Mention post.";
@@ -115,7 +111,6 @@ async function recorded(t: Setup, type?: string) {
   return (await outbound(t.store)).filter((row) => type === undefined || row.activity.type === type);
 }
 
-// A remote status by `actor`, delivered, stating `automatic` as who may quote it (none: no policy at all).
 async function remoteStatus(t: Setup, actor: TestActor, automatic: string[] | null = [PUBLIC]) {
   const note = mastodonNote(
     actor,
@@ -126,7 +121,6 @@ async function remoteStatus(t: Setup, actor: TestActor, automatic: string[] | nu
   return { uri: note.id, id: await statusId(t, note.id), note };
 }
 
-// alice follows bob, a Mastodon account whose status says anyone may quote it; carol follows alice from mastodon.
 async function world() {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -157,7 +151,6 @@ function signed(actor: TestActor, json: Record<string, unknown>) {
   >;
 }
 
-// alice's quote of bob's status, accepted by bob's Accept of the request: the quoting status and the stamp.
 async function acceptedQuote(t: Setup, bob: TestActor, quoted: string, body: Record<string, unknown> = {}) {
   const mine = await quotePost(t, quoted, body);
   const stamp = stampOf(bob);
@@ -168,7 +161,6 @@ async function acceptedQuote(t: Setup, bob: TestActor, quoted: string, body: Rec
 
 type Delivered = { inbox: string; body: string; json: Record<string, unknown> };
 
-// Delivery rounds until nothing is due: every POST answered by `answer` (202 unless it says otherwise) and kept.
 async function deliver(
   t: Setup,
   answer: (url: string, body: string) => Promise<number> | number = () => 202,
@@ -189,7 +181,6 @@ async function deliver(
     record,
     () => now,
   );
-  // A claim that only drops refused rows (a suspended sender's) claims nothing but leaves the next row due.
   for (let round = 0; round < 40; round++) {
     const result = await deliveryRound(t.env, deps);
     if (result.claimed === 0 && (result.nextDueAt === null || result.nextDueAt > now)) {
@@ -219,7 +210,6 @@ describe("posting a quote (PostStatusService, R36)", () => {
     expect(await sql(t.store, "SELECT quotes_count FROM statuses WHERE id = ?", theirs.id)).toEqual([
       { quotes_count: 1 },
     ]);
-    // The stamp is served under dave, and the Note names it.
     const stamp = `${new URL(ALICE_URI).origin}/ap/users/dave/quote_authorizations/${row!.authorization_id}`;
     const served = await t.request(new URL(stamp).pathname, { headers: { accept: "application/activity+json" } });
     expect(served.status).toBe(200);
@@ -232,7 +222,6 @@ describe("posting a quote (PostStatusService, R36)", () => {
       quoteUri: theirs.uri,
       quoteAuthorization: stamp,
     });
-    // No QuoteRequest for a local quoted status.
     expect(await recorded(t, "QuoteRequest")).toEqual([]);
   });
 
@@ -258,7 +247,6 @@ describe("posting a quote (PostStatusService, R36)", () => {
       verify_after: null,
       hops: 0,
     });
-    // (The Accept is of bob's Follow of dave, from world().)
     const activities = (await recorded(t)).filter((a) => a.activity.type !== "Accept");
     expect(activities.map((a) => a.activity.type)).toEqual(["Create", "QuoteRequest"]);
     const [createActivity, request] = activities;
@@ -277,14 +265,12 @@ describe("posting a quote (PostStatusService, R36)", () => {
     });
     expect(request?.activity).not.toHaveProperty("to");
     expect(request?.audience).toEqual({ followers: false, accounts: [await statusAuthor(t, theirs.id)] });
-    // Its delivery subject is its own id (row 5).
     expect(
       await sql(
         t.store,
         "SELECT object_uri FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'QuoteRequest'",
       ),
     ).toEqual([{ object_uri: `${mine.uri}#quote-request` }]);
-    // The quoted author is a silent recipient: the Create reaches bob's personal inbox.
     expect(await sql(t.store, "SELECT silent FROM status_mentions WHERE status_id = ?", mine.id)).toEqual([
       { silent: 1 },
     ]);
@@ -303,10 +289,8 @@ describe("posting a quote (PostStatusService, R36)", () => {
         body: { error: NOT_FOUND },
       });
     }
-    // Open to bob's followers: alice follows him, dave does not.
     expect((await postRaw(t, { status: "y", quoted_status_id: followersOnly.id }, "dave")).status).toBe(404);
     expect((await postRaw(t, { status: "y", quoted_status_id: followersOnly.id })).status).toBe(200);
-    // Blocks either way.
     const davesPublic = await localStatus(t, { status: "dave public", visibility: "public" }, "dave");
     expect((await api(t, "POST", `/api/v1/accounts/${DAVE}/block`)).status).toBe(200);
     expect((await postRaw(t, { status: "x", quoted_status_id: davesPublic.id })).status).toBe(404);
@@ -314,7 +298,6 @@ describe("posting a quote (PostStatusService, R36)", () => {
     expect((await api(t, "POST", `/api/v1/accounts/${ALICE}/block`, undefined, "dave")).status).toBe(200);
     expect((await postRaw(t, { status: "x", quoted_status_id: davesPublic.id })).status).toBe(404);
     expect(await sql(t.store, "SELECT id FROM statuses WHERE source_text = 'x'")).toEqual([]);
-    // A boost stands for its original.
     const boost = await api(t, "POST", `/api/v1/statuses/${theirs.id}/reblog`, undefined, "dave");
     const viaBoost = await quotePost(t, String(boost.body.id), {}, "dave");
     expect(await quoteRow(t, viaBoost.uri)).toMatchObject({ quoted_status_id: theirs.id });
@@ -326,7 +309,6 @@ describe("posting a quote (PostStatusService, R36)", () => {
     for (const visibility of ["public", "unlisted", "private"]) {
       expect((await quotePost(t, secret.id, { visibility })).visibility).toBe("private");
     }
-    // A self-quote may be direct; someone else's needs its author mentioned (not silently).
     expect((await quotePost(t, secret.id, { visibility: "direct" })).visibility).toBe("direct");
     const daves = await localStatus(t, { status: "dave", visibility: "public" }, "dave");
     expect(await postRaw(t, { status: "psst", visibility: "direct", quoted_status_id: daves.id })).toEqual({
@@ -358,7 +340,6 @@ describe("posting a quote (PostStatusService, R36)", () => {
       text: "",
       spoiler_text: "cw",
     });
-    // The guarded branch: without the quote, the CW becomes the text.
     const plain = await postRaw(t, { status: "", spoiler_text: "cw" });
     expect((await api(t, "GET", `/api/v1/statuses/${String(plain.body.id)}/source`)).body).toMatchObject({
       text: "cw",
@@ -380,12 +361,10 @@ describe("the content fallback (TextFormatter#add_quote_fallback)", () => {
     expect(plain.content).toMatch(
       new RegExp(`^<p class="quote-inline">RE: <a href="${link}"[^>]*>.*</a></p><p>hello</p>$`),
     );
-    // The text links the url, or the uri: no line.
     for (const linked of [link, theirs.uri]) {
       const with_ = await quotePost(t, theirs.id, { status: `see ${linked}` });
       expect(with_.content).not.toContain("quote-inline");
     }
-    // An edit keeps the line (and the quote).
     const edited = await api(t, "PUT", `/api/v1/statuses/${plain.id}`, { status: "hello again" });
     expect(String(edited.body.content)).toMatch(/^<p class="quote-inline">RE: .*<p>hello again<\/p>$/);
     const blank = await api(t, "PUT", `/api/v1/statuses/${plain.id}`, { status: "" });
@@ -395,8 +374,6 @@ describe("the content fallback (TextFormatter#add_quote_fallback)", () => {
   it("an edit of a quote to empty text with a CW keeps the text empty and the CW as the warning", async () => {
     const { t, theirs } = await world();
     const quote = await quotePost(t, theirs.id, { status: "hello" });
-    // UpdateStatusService moves a CW into a blank text only when the status has no quote (v4.7.5
-    // update_status_service.rb:115-116); the guarded branch: test/statuses.test.ts, "an edit to a blank text".
     const edited = await api(t, "PUT", `/api/v1/statuses/${quote.id}`, { status: "", spoiler_text: "careful" });
     expect(edited.status).toBe(200);
     expect(edited.body).toMatchObject({ spoiler_text: "careful", sensitive: true });
@@ -491,7 +468,6 @@ describe("remote quote policies (StatusParser#quote_policy, row 2)", () => {
   it("stores the policy at first store and on every Update, never from a Create of a known status", async () => {
     const { t, bob, theirs } = await world();
     expect((await postRaw(t, { status: "a", quoted_status_id: theirs.id })).status).toBe(200);
-    // An implicit Update (no newer version) to nobody.
     const nobody = { ...theirs.note, interactionPolicy: { canQuote: { automaticApproval: [bob.uri] } } };
     expect(
       await t.post(bob, {
@@ -503,12 +479,10 @@ describe("remote quote policies (StatusParser#quote_policy, row 2)", () => {
       { quote_policy: 0 },
     ]);
     expect((await postRaw(t, { status: "b", quoted_status_id: theirs.id })).status).toBe(404);
-    // A replayed Create carrying public leaves nobody.
     expect(await t.post(bob, { ...create(bob, theirs.note), id: `${theirs.uri}/activity-again` })).toBe(202);
     expect(await sql(t.store, "SELECT quote_policy FROM statuses WHERE id = ?", theirs.id)).toEqual([
       { quote_policy: 0 },
     ]);
-    // An explicit Update back to followers and following, with something unsupported: Mastodon's flags.
     const mixed = {
       ...theirs.note,
       interactionPolicy: {
@@ -524,12 +498,7 @@ describe("remote quote policies (StatusParser#quote_policy, row 2)", () => {
     ]);
   });
 
-  // Each row's flags are what Mastodon 4.7.5's StatusParser#quote_policy gave for the same canQuote, with the author's
-  // followers and following collections and its id as stated here (remote-statuses.ts remoteQuotePolicy,
-  // remote-actors.ts subpolicyReader). Each fails with its rule changed: every public spelling taken (the first three
-  // rows lose unsupported_policy), the entries not taken once each (a duplicate would add unsupported_policy), the
-  // author itself not taken (unsupported_policy), a value that is not a string taken as a match, or a half cut at 32
-  // entries (the last four rows lose public or followers).
+  // Each row's flags are what Mastodon 4.7.5's StatusParser#quote_policy gives for the same canQuote.
   it("reads each half as Mastodon's quote_subpolicy (#1772)", async () => {
     const { t, bob } = await world();
     const automatic = (flags: number) => flags << 16;
@@ -546,7 +515,6 @@ describe("remote quote policies (StatusParser#quote_policy, row 2)", () => {
       ["an object", { automaticApproval: {} }, automatic(1)],
       ["a string", { automaticApproval: "as:Public" }, automatic(2)],
       ["an empty string", { automaticApproval: [""] }, automatic(1)],
-      // Every entry is read (#1774): what comes after the 32nd counts as any other.
       ["IRI after 32 others", { automaticApproval: [...others, PUBLIC] }, automatic(2 | 1)],
       ["as:Public after 32 others", { automaticApproval: [...others, "as:Public"] }, automatic(2 | 1)],
       ["followers after 32 others", { automaticApproval: [...others, `${bob.uri}/followers`] }, automatic(4 | 1)],
@@ -560,9 +528,7 @@ describe("remote quote policies (StatusParser#quote_policy, row 2)", () => {
     }
   });
 
-  // RES-2: a half is read whole (policyHalf, subpolicyReader), its entries bounded by MAX_JSON_NODES, so a Create at
-  // INBOX_BODY_LIMIT bytes and MAX_JSON_NODES values whose automatic half is all distinct strings ending with as:Public
-  // is stored with Mastodon's flags within a generous time. Fails if the half is cut (public is lost).
+  // RES-2.
   it("reads a half filling the body bounds within a generous time (#1774)", async () => {
     const { t, bob } = await world();
     const activity = (entries: string[]) =>
@@ -602,19 +568,13 @@ describe("the Note’s quote properties", () => {
       _misskey_quote: "https://misskey-hub.net/ns#_misskey_quote",
       quoteAuthorization: { "@id": "https://w3id.org/fep/044f#quoteAuthorization", "@type": "@id" },
     });
-    // The Note shows it gone from the DELETE on; the quote row is detached by the status's job.
     await settle(t.store);
     expect(await quoteRow(t, mine.uri)).toMatchObject({ state: "deleted", authorization_id: null });
   });
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// Concurrency: the test table
-// ---------------------------------------------------------------------------------------------------------------
-
 type Lane = { type: string; object_uri: string | null; inbox: string; addressee: string | null; state: string };
 
-// The delivery rows of every lane at `origin`, in id order (a lane is delivered in that order).
 async function lane(t: Setup, origin: string): Promise<Lane[]> {
   return sql<Lane>(
     t.store,
@@ -625,7 +585,6 @@ async function lane(t: Setup, origin: string): Promise<Lane[]> {
   );
 }
 
-// `actor` follows alice (an accepted inbound Follow).
 async function fan(t: Setup, actor: TestActor): Promise<void> {
   expect(
     await t.post(actor, {
@@ -638,7 +597,6 @@ async function fan(t: Setup, actor: TestActor): Promise<void> {
   ).toBe(202);
 }
 
-// The admin's suspension (suspension.ts suspendLocal): the account and its jobs, as POST .../action does.
 async function suspend(t: Setup, id: string): Promise<void> {
   await runInDurableObject(t.store, (_instance, state) =>
     state.storage.transactionSync(() => suspendLocal(new Db(state.storage.sql), id, null, NOW)),
@@ -654,7 +612,6 @@ async function jobsUntilDone(t: Setup, now = NOW): Promise<void> {
   throw new Error("jobs did not finish");
 }
 
-// `count` pending quotes of `quotedId` by remote statuses of `actor`'s server, each naming `stamp`.
 async function remoteQuotesNaming(
   t: Setup,
   bobUri: string,
@@ -715,7 +672,6 @@ describe("Concurrency: the test table", () => {
     const mine = await quotePost(t, daves.id);
     const authorization = (await quoteRow(t, mine.uri))!.authorization_id!;
     const stamp = `${LOCAL_ORIGIN}/ap/users/dave/quote_authorizations/${authorization}`;
-    // carol's server receives alice's quote (a receipt), then dave revokes.
     await deliver(t);
     const revoked = await api(t, "POST", `/api/v1/statuses/${daves.id}/quotes/${mine.id}/revoke`, undefined, "dave");
     expect(revoked.status).toBe(200);
@@ -726,7 +682,6 @@ describe("Concurrency: the test table", () => {
       actor: `${LOCAL_ORIGIN}/ap/users/dave`,
       signature: { type: "RsaSignature2017" },
     });
-    // Accepted again by a new quote, then Bob (alice) deletes it: the stamp answers 404.
     const again = await quotePost(t, daves.id);
     const second = (await quoteRow(t, again.uri))!.authorization_id!;
     const path = `/ap/users/dave/quote_authorizations/${second}`;
@@ -746,8 +701,6 @@ describe("Concurrency: the test table", () => {
       ["Create", `${MASTODON}/inbox`],
       ["QuoteRequest", `${MASTODON}/inbox`],
     ]);
-    // The lane's head is in flight when the Accept comes: what waits behind it is replaced by the pair (the current
-    // Create, then the Update), always after the QuoteRequest.
     await t.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "held" });
     expect(await t.post(bob, accept(bob, mine.uri, stampOf(bob)))).toBe(202);
     expect((await lane(t, MASTODON)).map((d) => [d.type, d.inbox])).toEqual([
@@ -758,7 +711,6 @@ describe("Concurrency: the test table", () => {
       ["Update", `${MASTODON}/users/bob/inbox`],
       ["Update", `${MASTODON}/inbox`],
     ]);
-    // A receiver that has not had the Create can take the inlined instrument: the full Note, the author's own.
     const [request] = await recorded(t, "QuoteRequest");
     expect(request?.activity.instrument).toMatchObject({ id: mine.uri, attributedTo: ALICE_URI, quote: theirs.uri });
   });
@@ -780,7 +732,6 @@ describe("Concurrency: the test table", () => {
     await t.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "held" });
     expect((await api(t, "DELETE", `/api/v1/statuses/${mine.id}`)).status).toBe(200);
     await settleDeliveries(t.store);
-    // The Delete to each of the server's inboxes (bob's personal one and the one the Create was in flight to) follows.
     const rows = (await lane(t, MASTODON)).map((d) => [d.type, d.state]);
     expect(rows.slice(0, 2)).toEqual([
       ["Create", "leased"],
@@ -788,7 +739,6 @@ describe("Concurrency: the test table", () => {
     ]);
     expect(rows.slice(2).map(([type]) => type)).toEqual(expect.arrayContaining(["Delete"]));
     expect(new Set(rows.slice(2).map(([type]) => type))).toEqual(new Set(["Delete"]));
-    // Variant: the request gave up before the delete, and the operator retries everything.
     const v = await world();
     const other = await quotePost(v.t, v.theirs.id);
     await sql(
@@ -808,23 +758,18 @@ describe("Concurrency: the test table", () => {
     const mine = await quotePost(t, theirs.id);
     const stamp = stampOf(bob);
     const one = accept(bob, mine.uri, stamp);
-    // Two copies at once, through the operation queue: one transition, one Update.
     expect(await Promise.all([t.post(bob, one), t.post(bob, { ...one, id: `${one.id}-copy` })])).toEqual([202, 202]);
     expect((await recorded(t, "Update")).length).toBe(1);
-    // A second result changes nothing.
     expect(await t.post(bob, accept(bob, mine.uri, stampOf(bob)))).toBe(202);
     expect(await quoteRow(t, mine.uri)).toMatchObject({ state: "accepted", approval_uri: stamp });
-    // Reject after Accept: revoked. Accept after: stays revoked.
     expect(await t.post(bob, reject(bob, mine.uri))).toBe(202);
     expect(await quoteRow(t, mine.uri)).toMatchObject({ state: "revoked" });
     expect(await t.post(bob, accept(bob, mine.uri, stampOf(bob)))).toBe(202);
     expect(await quoteRow(t, mine.uri)).toMatchObject({ state: "revoked" });
-    // Accept after Reject: stays rejected.
     const later = await quotePost(t, theirs.id);
     expect(await t.post(bob, reject(bob, later.uri))).toBe(202);
     expect(await t.post(bob, accept(bob, later.uri, stampOf(bob)))).toBe(202);
     expect(await quoteRow(t, later.uri)).toMatchObject({ state: "rejected" });
-    // A wrong actor, a result on another origin, or none: ignored.
     const third = await quotePost(t, theirs.id);
     const eve = await mastodonActor(t.web, "eve", { key: 4 });
     expect(await t.post(eve, accept(eve, third.uri, stampOf(eve)))).toBe(202);
@@ -839,20 +784,18 @@ describe("Concurrency: the test table", () => {
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
     const theirs = await remoteStatus(t, bob);
-    // (a) Delete(S) while pending, then Accept(S).
     const a = await quotePost(t, theirs.id);
     const s1 = stampOf(bob);
     expect(await t.post(bob, stampDelete(bob, s1))).toBe(202);
     expect(await t.post(bob, accept(bob, a.uri, s1))).toBe(202);
     expect(await quoteRow(t, a.uri)).toMatchObject({ state: "pending" });
-    // (b) A received quote names S too: its revocation is recorded, whatever its batches still have to do.
     const b = await quotePost(t, theirs.id);
     const s2 = stampOf(bob);
     await remoteQuotesNaming(t, bob.uri, theirs.uri, theirs.id, s2, 3);
     expect(await t.post(bob, stampDelete(bob, s2))).toBe(202);
     expect(await t.post(bob, accept(bob, b.uri, s2))).toBe(202);
     expect(await quoteRow(t, b.uri)).toMatchObject({ state: "pending" });
-    // (c) Past RETRACTION_TTL_MS and the sweep, the retraction alone is gone: the Accept applies (Mastodon parity).
+    // Past RETRACTION_TTL_MS and the sweep, the retraction alone is gone and the Accept applies, as in Mastodon.
     clock.now = NOW + RETRACTION_TTL_MS + 60_000;
     expect(await t.post(bob, accept(bob, a.uri, s1))).toBe(202);
     expect(await quoteRow(t, a.uri)).toMatchObject({ state: "accepted", approval_uri: s1 });
@@ -884,15 +827,12 @@ describe("Concurrency: the test table", () => {
     expect(forwards[0]).toMatchObject({ signer: ALICE, immutable: true, activity: body });
     const reach = (forwards[0] as unknown as { reachOf: { object: string }[] }).reachOf;
     expect(reach.map((r) => r.object)).toEqual([mine.uri]);
-    // The batches meet received quotes only, and record nothing outbound.
     const before = (await outbound(t.store)).length;
     await jobsUntilDone(t);
     expect(await sql(t.store, "SELECT count(*) AS n FROM quotes WHERE state = 'rejected'")).toEqual([{ n: 300 }]);
     expect((await outbound(t.store)).length).toBe(before);
-    // A replay records nothing more.
     expect(await t.post(bob, body)).toBe(202);
     expect((await outbound(t.store)).length).toBe(before);
-    // The body delivered to every destination is the one bob signed, byte for byte, and verifies.
     const sent = (await deliver(t)).filter((s) => s.json.type === "Delete" && s.json.object === stamp);
     expect([...new Set(sent.map((s) => s.inbox))].toSorted()).toEqual([
       "https://fans.example/inbox",
@@ -912,7 +852,6 @@ describe("Concurrency: the test table", () => {
     expect(await t.post(bob, stampDelete(bob, stamp))).toBe(202);
     expect(await quoteRow(t, mine.uri)).toMatchObject({ state: "revoked", approval_uri: stamp });
     expect((await recorded(t, "Delete")).filter((a) => a.activity.object === stamp)).toEqual([]);
-    // A later proven Delete forwards it once.
     expect(await t.post(bob, await signed(bob, stampDelete(bob, stamp)))).toBe(202);
     expect((await recorded(t, "Delete")).filter((a) => a.activity.object === stamp)).toHaveLength(1);
     expect(await quoteRow(t, mine.uri)).toMatchObject({ approval_uri: null });
@@ -930,7 +869,6 @@ describe("Concurrency: the test table", () => {
         expect(await t.post(bob, reject(bob, mine.uri))).toBe(202);
         expect(await t.post(bob, deletion)).toBe(202);
       }
-      // The stamp-free Update supersedes (and so replaces) the Accept's.
       const updates = await recorded(t, "Update");
       expect(
         updates.map((u) => "quoteAuthorization" in (u.activity.object as object)),
@@ -952,9 +890,7 @@ describe("Concurrency: the test table", () => {
     await deliver(t);
     const stamp = stampOf(bob);
     expect(await t.post(bob, accept(bob, mine.uri, stamp))).toBe(202);
-    // The Accept's Update gives up everywhere.
     await deliver(t, () => 410);
-    // carol leaves, and alice is suspended.
     await sql(
       t.store,
       "DELETE FROM follows WHERE target_account_id = ? AND account_id = (SELECT id FROM accounts WHERE uri = ?)",
@@ -966,14 +902,12 @@ describe("Concurrency: the test table", () => {
     const retried = await t.store.retryDeliveries(BUILD, { ids: "all", now: NOW });
     expect(retried).toBeDefined();
     const sent = await deliver(t);
-    // No Note with the stamp goes out again; the forward reaches carol's server, which had the status.
     expect(
       sent.filter((s) => typeof s.json.object === "object" && JSON.stringify(s.json.object).includes(stamp)),
     ).toEqual([]);
     expect(sent.filter((s) => s.json.type === "Delete" && s.json.object === stamp).map((s) => s.inbox)).toContain(
       "https://fans.example/inbox",
     );
-    // The stamp-free Update is dropped while alice is suspended.
     expect(sent.filter((s) => s.json.type === "Update")).toEqual([]);
   });
 
@@ -1013,10 +947,8 @@ describe("Concurrency: the test table", () => {
       "Update edited stamped public",
       "Update edited stamped nobody",
     ];
-    // bob's personal copy (a silent recipient) and carol's server's shared inbox each see the four in commit order.
     expect(notes[`${MASTODON}/users/bob/inbox`]).toEqual(sequence);
     expect(notes[`${MASTODON}/inbox`]).toEqual(sequence);
-    // Two Accept Updates at the same now get distinct ids.
     const a = await quotePost(t, theirs.id);
     const b = await quotePost(t, theirs.id);
     expect(await t.post(bob, accept(bob, a.uri, stampOf(bob)))).toBe(202);
@@ -1027,7 +959,6 @@ describe("Concurrency: the test table", () => {
 
   it("13: across 300 servers, leased, given up and unexpanded Creates each end at the current version", async () => {
     const { t, bob, theirs } = await world();
-    // 300 followers of alice, each on a server of its own.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
@@ -1040,12 +971,9 @@ describe("Concurrency: the test table", () => {
       "INSERT INTO follows (account_id, target_account_id, state) SELECT id, ?, 'accepted' FROM accounts WHERE id GLOB '5*'",
       ALICE,
     );
-    // carol on bob's server: that lane holds several rows, so some wait queued behind its head.
     await fan(t, await mastodonActor(t.web, "carol", { key: 3 }));
     await deliver(t);
     const mine = await quotePost(t, theirs.id);
-    // The 300 targets are expanded 100 at a time (one step with the intent, one per claim): after one claim, some
-    // are still unexpanded when the Accept commits. Of the claimed Creates, half give up, half stay leased.
     const claim = await t.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "held" });
     const half = Math.floor(claim.deliveries.length / 2);
     const failed = { deliveries: claim.deliveries.slice(0, half) };
@@ -1072,7 +1000,6 @@ describe("Concurrency: the test table", () => {
     expect(failed.deliveries.length).toBeGreaterThan(0);
     const stamp = stampOf(bob);
     expect(await t.post(bob, accept(bob, mine.uri, stamp))).toBe(202);
-    // The leased Creates are delivered after all (receipts), then everything else.
     for (const d of leased.deliveries) {
       await t.store.completeDelivery(BUILD, {
         id: d.id,
@@ -1096,9 +1023,6 @@ describe("Concurrency: the test table", () => {
     ];
     for (const server of inboxes) {
       const received = byServer.get(server) ?? [];
-      // Every inbox, whether its first Create was leased (and delivered after the Accept), given up, or not even
-      // expanded, gets the current Create (with the stamp) and then the Update; a server holding the status ignores
-      // that Create, and ends at the current version either way.
       expect(
         received.map((a) => a.type),
         server,
@@ -1126,7 +1050,6 @@ describe("Concurrency: the test table", () => {
         mine.uri,
       ),
     ).toEqual([{ superseded: 1 }]);
-    // Everything gives up; the operator's retry of everything never sends the superseded Update, only the Delete.
     await settle(t.store);
     await deliver(t, () => 410);
     await t.store.retryDeliveries(BUILD, { ids: "all", now: NOW });
@@ -1137,7 +1060,6 @@ describe("Concurrency: the test table", () => {
 
   it("15: an Accept between detach batches is undone by the detach; one after it is ignored", async () => {
     const { t, bob, theirs } = await world();
-    // 600 accepted quotes first: the detach reaches them first (quotes_quoted, in row order), ours in a later batch.
     await remoteQuotesNaming(t, bob.uri, theirs.uri, theirs.id, null, 600);
     await sql(t.store, "UPDATE quotes SET state = 'accepted' WHERE status_id GLOB '7*'");
     const count = async () =>
@@ -1146,7 +1068,6 @@ describe("Concurrency: the test table", () => {
     expect(await count()).toBe(600);
     const mine = await quotePost(t, theirs.id);
     expect(await t.post(bob, remove(bob, theirs.uri))).toBe(202);
-    // Batch 1 ran in the request: some quotes are detached, the status is still there, ours is not detached yet.
     const between = await count();
     expect(between).toBeLessThan(600);
     expect(between).toBeGreaterThan(0);
@@ -1192,7 +1113,6 @@ describe("Concurrency: the test table", () => {
     expect(notified).toHaveLength(MAX_QUOTED_UPDATES);
     expect(notified[0]?.status_id).toBe("600000000000000150");
     expect(notified.at(-1)?.status_id).toBe("600000000000000051");
-    // Accepted after the edit: nothing for it.
     expect(await t.post(bob, accept(bob, late.uri, stampOf(bob)))).toBe(202);
     expect(
       await sql(t.store, "SELECT id FROM notifications WHERE type = 'quoted_update' AND status_id = ?", late.id),
@@ -1217,15 +1137,12 @@ describe("Concurrency: the test table", () => {
       expect(await quoteRow(t, mine.uri)).toMatchObject({ verify_after: null });
       expect(await t.store.claimQuotes(BUILD, { now: NOW + 1, limit: 10 })).toMatchObject({ ids: [] });
     };
-    // (a) A local user resolves our quoting status's uri.
     await t.api(`/api/v2/search?q=${encodeURIComponent(mine.uri)}&resolve=true&type=statuses`);
     await idle();
-    // (b) An unsigned relay of a Delete of our stamp.
     const relay = await mastodonActor(t.web, "relay", { origin: "https://relay.example", key: 5 });
     expect(await t.post(relay, stampDelete(bob, stamp))).toBe(202);
     await idle();
     expect(await quoteRow(t, mine.uri)).toMatchObject({ state: "accepted" });
-    // (c) Detach, then the same uri stored again after its retraction expired: relinked with no work.
     const target = await remoteStatus(t, bob);
     const other = await quotePost(t, target.id);
     expect(await t.post(bob, remove(bob, target.uri))).toBe(202);
@@ -1261,7 +1178,6 @@ describe("Concurrency: the test table", () => {
     await deliver(t);
     const mine = await quotePost(t, theirs.id);
     const seen: string[] = [];
-    // A gate on the next POST of `type`: it is in flight (leased) until released.
     const gated = (type: string) => {
       const arrived = deferred();
       const gate = deferred();
@@ -1278,7 +1194,6 @@ describe("Concurrency: the test table", () => {
       };
       return { arrived: arrived.promise, release: gate.resolve, answer };
     };
-    // The Accept commits while the Create and the QuoteRequest are in flight; the cron's quote round runs too.
     const first = gated("QuoteRequest");
     const round = deliver(t, first.answer);
     await first.arrived;
@@ -1287,7 +1202,6 @@ describe("Concurrency: the test table", () => {
     expect(await t.store.claimQuotes(BUILD, { now: NOW, limit: 10 })).toMatchObject({ ids: [] });
     first.release();
     await round;
-    // The edit's Update is in flight when the stamp Delete commits; inbound job rounds run alongside.
     expect((await api(t, "PUT", `/api/v1/statuses/${mine.id}`, { status: "edit" })).status).toBe(200);
     const second = gated("Update");
     const again = deliver(t, second.answer);
@@ -1393,7 +1307,6 @@ describe("a Reject, then the stamp’s Delete", () => {
       object: theirs.uri,
     });
     const elsewhere = `${bob.uri}#quote_requests/elsewhere`;
-    // Under another id, with our quoting status as instrument and theirs as object: nothing changes.
     const accepted = await quotePost(t, theirs.id);
     const strayStamp = stampOf(bob);
     expect(await t.post(bob, accept(bob, accepted.uri, strayStamp, { object: inlined(accepted.uri, elsewhere) }))).toBe(
@@ -1403,7 +1316,6 @@ describe("a Reject, then the stamp’s Delete", () => {
     expect(await t.post(bob, reject(bob, rejected.uri, { object: inlined(rejected.uri, elsewhere) }))).toBe(202);
     expect(await quoteRow(t, accepted.uri)).toMatchObject({ state: "pending", approval_uri: null });
     expect(await quoteRow(t, rejected.uri)).toMatchObject({ state: "pending" });
-    // The quote path answered them, as the Worker parses them (the object's id, type, actor and object).
     const parsed = { id: elsewhere, type: "QuoteRequest", actor: ALICE_URI, object: theirs.uri };
     const answers: InboundActivity[] = [
       { type: "Accept", id: `${bob.uri}#accepts/store`, object: parsed, result: strayStamp },
@@ -1415,7 +1327,6 @@ describe("a Reject, then the stamp’s Delete", () => {
         reason: "quote-unchanged",
       });
     }
-    // Our request's id, inlined: accepted, and rejected.
     const stamp = stampOf(bob);
     const ours = (quoting: string) => ({ object: inlined(quoting, `${quoting}#quote-request`) });
     expect(await t.post(bob, accept(bob, accepted.uri, stamp, ours(accepted.uri)))).toBe(202);
@@ -1455,7 +1366,6 @@ describe("error precedence (StatusesController before_actions)", () => {
         }
       }
     }
-    // set_thread comes first: a missing parent answers its own 404.
     expect(
       await postRaw(t, { status: "x", in_reply_to_id: "999999999999999998", quoted_status_id: nobody.id }),
     ).toEqual({

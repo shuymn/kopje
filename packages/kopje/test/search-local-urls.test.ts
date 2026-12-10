@@ -3,10 +3,7 @@ import { describe, expect, it } from "vitest";
 import { bearer, sql } from "./api-helpers";
 import { act, block, community, follow, mute, post, remoteAccount, seedStatus } from "./status-helpers";
 
-// Search with resolve=true of a URL of this instance on Kopje's own routes (remote-statuses.ts localSearchTarget), as
-// Mastodon 4.7.5's ResolveURLService#process_local_url finds what its routes name (resolve_url_service.rb:93-123),
-// nothing fetched, and answered under the viewer's visibility as any resolution is (VIS-1: R3 with the author's domain
-// blocked by the viewer, R14).
+// VIS-1, R3, R14.
 
 const ORIGIN = "https://kopje.test";
 const CAROL_URI = "https://remote.example/users/carol/statuses/1";
@@ -43,7 +40,6 @@ async function fixture() {
   const followers = await posted({ status: "followers", visibility: "private" });
   const direct = await posted({ status: "@dave direct", visibility: "direct" });
   await follow(h, dave, bob.id);
-  // What search answers for `url`, as ids, for the viewer `token`.
   const search = async (url: string, token: string) => {
     const response = await h.request(`/api/v2/search?resolve=true&q=${encodeURIComponent(url)}`, bearer(token));
     expect([url, response.status]).toEqual([url, 200]);
@@ -56,15 +52,11 @@ async function fixture() {
   return { h, carol, carolSub, carolPost, open, followers, direct, search, status, account, nothing, requests };
 }
 
-// `value` with its first character percent-encoded, then the `%` of that escape encoded `times` more: Rails decodes a
-// path parameter twice (journey/router.rb, routing/route_set.rb).
 function escapedFirst(value: string, times: number): string {
   const hex = value.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
   return `%${"25".repeat(times)}${hex}${value.slice(1)}`;
 }
 
-// The URL forms that name a local post: its status page and its object URI (as written, the stored lookup by uri), each
-// with Rails' optional format and with its id escaped once and twice (localSearchTarget).
 function statusForms(s: { id: string; uri: string }): string[] {
   const uuid = s.uri.slice(`${ORIGIN}/ap/o/`.length);
   return [
@@ -90,9 +82,7 @@ const CAROL_FORMS = [
   `${ORIGIN}/@carol@remote.example?x=1#top`,
 ];
 
-// The URL forms that name bob: every path Mastodon's router sends to accounts#show (his profile and its tabs, with
-// Rails' optional format, his username escaped once and twice), his actor URI as written (the stored lookup by uri) and
-// as that route reads it, and his address on this domain (listed in docs/mastodon-deviations.md, Search).
+// The URL forms that name bob: every path Mastodon's router sends to accounts#show, and his actor URI as written.
 const BOB_FORMS = [
   `${ORIGIN}/@bob`,
   `${ORIGIN}/@Bob.rss`,
@@ -121,17 +111,14 @@ describe("search with resolve=true of a URL of this instance", () => {
     for (const url of BOB_FORMS) {
       expect([url, await t.search(url, alice.token)]).toEqual([url, t.account(bob.id)]);
     }
-    // A stored remote account by its address, and its post by its id under any handle.
     for (const url of CAROL_FORMS) {
       expect([url, await t.search(url, alice.token)]).toEqual([url, t.account(t.carol)]);
     }
-    // home#index takes the handle accounts#show does not: `.` in two places, the `@` escaped.
     const sub = `${ORIGIN}/@carol%40sub.remote.example`;
     expect(await t.search(sub, alice.token)).toEqual(t.account(t.carolSub));
     for (const url of [`${ORIGIN}/@carol@remote.example/${t.carolPost}`, `${ORIGIN}/@bob/${t.carolPost}`]) {
       expect([url, await t.search(url, alice.token)]).toEqual([url, t.status(t.carolPost)]);
     }
-    // A legacy id names the post too, as on its status page.
     const legacy = "3f1c2b9e-0000-4000-8000-000000000001";
     await sql(t.h.store, "UPDATE statuses SET legacy_id = ? WHERE id = ?", legacy, t.open.id);
     expect(await t.search(`${ORIGIN}/@bob/${legacy}`, alice.token)).toEqual(t.status(t.open.id));
@@ -150,7 +137,6 @@ describe("search with resolve=true of a URL of this instance", () => {
       `${ORIGIN}/@bob@kopje.test/media`,
       `${ORIGIN}/@carol@remote.example/media`,
       `${ORIGIN}/ap/users/bob/followers`,
-      // home#index takes no format; a status page's id takes no `.`; a user and a domain are both needed.
       `${ORIGIN}/@carol@remote.example/${t.carolPost}.json`,
       `${ORIGIN}/@bob/${t.open.id}.a.b`,
       `${ORIGIN}/@@bob`,
@@ -168,7 +154,6 @@ describe("search with resolve=true of a URL of this instance", () => {
       `${ORIGIN}/ap/o/missing`,
       `${ORIGIN}/ap/users/nobody`,
       `${ORIGIN}/users/bob`,
-      // recognize_path reads the path as written against routes anchored at both ends: no trailing `/`, no dot segment.
       `${ORIGIN}/@bob/`,
       `${ORIGIN}/@bob/media/`,
       `${ORIGIN}/@bob/${t.open.id}/`,
@@ -184,8 +169,6 @@ describe("search with resolve=true of a URL of this instance", () => {
       `${ORIGIN}/@b\u00f3b`,
       `${ORIGIN}/@bob?a b`,
       `${ORIGIN}/@bob%`,
-      // Decoded twice, as Rails decodes a path parameter: a `/` or `@` that was escaped, an escape left as it is, bytes
-      // that are not UTF-8.
       `${ORIGIN}/@bob%2Fmedia`,
       `${ORIGIN}/@carol%2540remote.example`,
       `${ORIGIN}/@%2525bob`,
@@ -196,8 +179,6 @@ describe("search with resolve=true of a URL of this instance", () => {
     expect(t.requests).toEqual([]);
   });
 
-  // A parameter whose bytes are not UTF-8 names nothing, though U+FFFD's would: a legacy id holding U+FFFD is found by
-  // its own escape, not by an invalid byte that a lenient decoding would turn into it.
   it("finds nothing by bytes that are not UTF-8", async () => {
     const t = await fixture();
     const { alice } = t.h.users;
@@ -217,7 +198,6 @@ describe("search with resolve=true of a URL of this instance", () => {
     }
   });
 
-  // Each refusal with its control: the same URL forms found by a viewer the rule lets see the target.
   describe("answers only what the viewer may see", () => {
     it("a followers-only post: not to a non-follower, to an accepted follower (R3)", async () => {
       const t = await fixture();

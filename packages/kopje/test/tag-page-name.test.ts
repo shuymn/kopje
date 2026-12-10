@@ -3,11 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { tagPageName } from "../src/domain/tag-page-name";
 
-// tagPageName (src/domain/tag-page-name.ts) serves a name only as its own fixed point: the name a page is served as
-// serves that same page, whatever the probe answers, so a page's canonical path answers. The witnesses come first, each
-// admitted, so the property cannot hold by refusing them: the Hangul name whose single pass is no fixed point (#1257),
-// a name that is no hashtag name once normalized (`_́_`), the spellings Mastodon's find_normalized! serves, and a
-// trailing .html. In workerd, as the module reaches status-text.ts, which Node's resolution does not load.
+// tagPageName (src/domain/tag-page-name.ts) serves a name only as its own fixed point; the witnesses come first, each
+// admitted, so the property cannot hold by refusing them. In workerd, as the module reaches status-text.ts.
 const WITNESSES = [
   "ᄀ́ᅡ",
   "_́_",

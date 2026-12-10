@@ -24,31 +24,13 @@ import { presentReport, type Report } from "./report-presenter";
 import { presentation, type PresentOptions, type Status, statusStream } from "./status-presenter";
 import { readWindow, windowJson, windowOf, windowPage } from "./windows";
 
-// The follow and follow request notifications of a follow (?2 following ?1) as it ends, as Mastodon destroys them with
-// the follow: by the natural key's account, type and sender (notifications_natural), whatever an imported row holds
-// past them.
+// As Mastodon destroys them with the follow: by the natural key, whatever an imported row holds past it.
 export const END_FOLLOW_NOTIFICATIONS_SQL =
   "DELETE FROM notifications INDEXED BY notifications_natural WHERE account_id = ?1 AND type IN ('follow', 'follow_request') AND from_account_id = ?2";
 
-// Notifications of local users (Mastodon's v1 notifications). They are written by the operation that causes them, in its
-// transaction, and read in pages in the Store. One rule (shownSql in audience.ts) decides whether a notification is
-// written, shown and pushed: the recipient is not its sender, the sender is not suspended, blocked (either way), muted
-// with notifications (while the mute applies), or domain-blocked by the recipient, and the recipient may see the
-// status. A mention is also left out when its status mentions or replies to an account the recipient blocks or mutes
-// with notifications (Mastodon's FeedManager#filter_from_mentions), and a post notification (`status`) when home would
-// leave its status out (FeedInsertWorker), which includes a sender the recipient mutes. Only a local recipient is
-// written one, and none about a status in a conversation the recipient mutes (R31); one written before the mute stays.
-// A new notification also records a push for each of the recipient's Web Push subscriptions that wants it;
-// domain/push.ts checks this rule again, at its own time, before each is sent (PUSH-3).
-// The recipient's notification policy (notification-requests.ts) drops or filters what it chooses when it is written:
-// a filtered notification is kept apart from the lists, counts and pushes until its request is accepted.
-// A favourite, a boost or a follow also records the group it joins in the API v2's grouped notifications
-// (group_key, which v1 shows too); notification-groups.ts reads them. An admin.report names its report (report_id) and
-// is the OAuth admin's alone (R37; reports.ts notifies it). A moderation_warning names its warning (account_warning_id)
-// and is its target's alone, sent by the target itself (R42; admin-accounts.ts notifies it). An added_to_collection
-// names the member's item (collection_item_id) and a collection_update the collection (collection_id), each sent by the
-// collection's owner and gone with what it names (migration 0107_collection_notifications; collections.ts notifies
-// them).
+// Notifications of local users (Mastodon's v1 notifications), written by the operation that causes them in its
+// transaction. Whether one is written, shown and pushed: R15 (shownSql in audience.ts), R31, R37, R42, R45, PUSH-3.
+// A filtered notification is kept apart from the lists, counts and pushes until its request is accepted.
 
 export type NotificationType =
   | "mention"
@@ -74,20 +56,15 @@ export type Notification = {
   group_key: string;
   // REST::NotificationSerializer#filtered?: true on a notification the recipient's policy filtered, else absent.
   filtered?: true;
-  // NotificationFallbackConcern#fallback, for a type the read's supported_types leaves out (notification-fallback.ts).
   fallback?: NotificationFallback;
   account: Account;
   status?: Status;
-  // An admin.report's report (REST::NotificationSerializer#report_type?).
   report?: Report;
-  // A moderation_warning's warning (REST::NotificationSerializer#moderation_warning_event?).
   moderation_warning?: AccountWarning;
-  // An added_to_collection's or a collection_update's collection (REST::NotificationSerializer#collection_type?), as
-  // R45 shows it to the recipient.
+  // REST::NotificationSerializer#collection_type?, as R45 shows it to the recipient.
   collection?: Collection;
 };
 
-// The types that show their collection (REST::NotificationSerializer#collection_type?).
 export const COLLECTION_TYPES: ReadonlySet<string> = new Set(["added_to_collection", "collection_update"]);
 
 export type NotifyInput = {
@@ -95,35 +72,22 @@ export type NotifyInput = {
   type: NotificationType;
   fromId: string;
   statusId: string | null;
-  // The report of an admin.report.
   reportId?: string;
-  // The warning of a moderation_warning.
   accountWarningId?: string;
-  // The item of an added_to_collection, and the collection of a collection_update (Notification#target_collection).
   collectionItemId?: string;
   collectionId?: string;
   // Mastodon's `silenced` option (LocalNotificationWorker to NotifyService): the policy's limited accounts condition
-  // applies. Set only for a remote Create's tagged mention of a local account it does not address
-  // (remote-statuses.ts notifyCreated).
+  // applies.
   limited?: boolean;
   now: number;
 };
 
-// Writes a notification if the rule lets it through (notifiedSql: R15, and not in a conversation the recipient mutes,
-// R31) and the recipient's policy does not drop it (notificationPolicySql, NotifyService#drop?). A notification the
-// policy filters (NotifyService#filter?) is written with `filtered` set and no group (Notification#set_group_key!
-// skips it): it is not pushed, does not join a conversation, and a mention opens or updates the request of its sender
-// (update_notification_request!, app/services/notify_service.rb:229-256); every read leaves it out unless asked.
-// The natural key makes a repeat a no-op, except for `update`, `quoted_update` and `collection_update`: every edit
-// notifies again, so the previous one is replaced (and gets a newer id; LocalNotificationWorker). The replacement is
-// judged first: an edit the rule refuses (its conversation muted since) leaves the previous one as it is, as a mute
-// keeps the notifications written before it. An edit is never filtered or dropped by the policy. An admin.report is
-// keyed by its report too (migrations 0040 and 0041), so each report notifies once, as LocalNotificationWorker keys it
-// by its activity; a moderation_warning by its warning (0062 and 0063); an added_to_collection by its item and a
-// collection_update by its collection (0107).
+// R15, R31; the policy drops and filters as NotifyService#drop? and #filter?. The natural key makes a repeat a no-op,
+// except an edit (`update`, `quoted_update`, `collection_update`), which replaces the previous one with a newer id, as
+// LocalNotificationWorker does; an edit the rule refuses leaves the previous one as it is.
 export function notify(db: Db, input: NotifyInput): void {
   const now = new Date(input.now).toISOString();
-  // The OAuth admin, for R37 in the rule (shownSql); only an admin.report needs it.
+  // The OAuth admin, for R37 in the rule.
   const admin = input.type === "admin.report" ? adminAccountIdOnce(db) : null;
   const reportId = input.reportId ?? null;
   const accountWarningId = input.accountWarningId ?? null;
@@ -161,15 +125,12 @@ export function notify(db: Db, input: NotifyInput): void {
     if (eligible === undefined) {
       return;
     }
-    // The previous one by its collection and recipient (LocalNotificationWorker's recipient, activity and type: a row
-    // naming a collection is a collection_update), the key notifications_collection holds unique (0107).
     db.run(
       `DELETE FROM notifications INDEXED BY notifications_collection WHERE collection_id = ?2 AND account_id = ?1`,
       input.recipientId,
       collectionId,
     );
   }
-  // A type the policy never filters is accepted without reading it (notificationPolicySql's first arm).
   const policy = !FILTERABLE_TYPES.includes(input.type)
     ? "accept"
     : (db.first<{ policy: PolicyChoice }>(
@@ -185,9 +146,8 @@ export function notify(db: Db, input: NotifyInput): void {
     return;
   }
   const filtered = policy === "filter";
-  // A row of the natural key that a clear or its group's dismissal hides is deleted, one row by the natural key, so
-  // the notification is written again with a new id rather than lost to the conflict while the rounds have yet to
-  // delete it.
+  // A hidden row of the natural key is deleted, so the notification is written again with a new id rather than lost to
+  // the conflict.
   db.run(
     `DELETE FROM notifications INDEXED BY notifications_natural
 			WHERE account_id = ?1 AND type = ?2 AND from_account_id = ?3 AND IFNULL(status_id, '') = IFNULL(?4, '') AND IFNULL(report_id, 0) = IFNULL(CAST(?5 AS INTEGER), 0)
@@ -203,8 +163,7 @@ export function notify(db: Db, input: NotifyInput): void {
     collectionItemId,
     collectionId,
   );
-  // Each new row's id as TEXT, bound back with CAST (DATA-6). Collection keys the triggers of 0107 would refuse are
-  // not written (notificationCollectionKeysPastBoundSql).
+  // DATA-6.
   const inserted = db.all<{ id: string }>(
     `INSERT INTO notifications (account_id, type, from_account_id, status_id, report_id, account_warning_id,
 			collection_item_id, collection_id, created_at, group_key, filtered)
@@ -242,14 +201,11 @@ export function notify(db: Db, input: NotifyInput): void {
   }
 }
 
-// NotificationRequest::MAX_MEANINGFUL_COUNT: a request counts at most this many notifications, and the policy's
-// summary at most this many requests.
+// NotificationRequest::MAX_MEANINGFUL_COUNT.
 export const MAX_MEANINGFUL_COUNT = 100;
 
-// NotifyService#update_notification_request!: the request of the sender's filtered mentions, opened by the first and
-// updated by each later one, with its status as the last. Mastodon recounts the sender's filtered mentions on each
-// save (prepare_notifications_count, up to 100); Kopje counts each one as it is written, up to the same 100, so the
-// count does not read the sender's notifications.
+// NotifyService#update_notification_request!; Kopje counts each filtered mention as it is written, up to the same
+// 100, rather than recounting on each save.
 function openRequest(db: Db, recipientId: string, fromId: string, statusId: string, now: string): void {
   db.run(
     `INSERT INTO notification_requests (account_id, from_account_id, last_status_id, notifications_count, created_at,
@@ -265,19 +221,14 @@ function openRequest(db: Db, recipientId: string, fromId: string, statusId: stri
   );
 }
 
-// The notification types grouped in the API v2 (Mastodon's Notification::GROUPABLE_NOTIFICATION_TYPES, less
-// admin.sign_up, which Kopje never notifies).
+// Notification::GROUPABLE_NOTIFICATION_TYPES, less admin.sign_up, which Kopje never notifies.
 export const GROUPABLE_TYPES: readonly NotificationType[] = ["favourite", "reblog", "follow"];
 
 // How many hours a group may span (Notification::Groups::MAXIMUM_GROUP_SPAN_HOURS).
 const GROUP_SPAN_HOURS = 12;
 
-// The group a new notification joins (Notification#set_group_key!): a favourite or boost of a status, or a follow,
-// by the hour it happens, joining the recipient's group of the same kind from up to 11 hours before. Mastodon keeps
-// the last hour of each kind in Redis; here it is the newest of those hours that still has a notification the
-// recipient has neither cleared nor dismissed (keptFloorSql), found by the group index, one seek per hour, so a
-// dismissed or cleared group is not joined, as it would not be once its rows are deleted. Other types are not grouped
-// (null).
+// Notification#set_group_key!. Mastodon keeps the last hour of each kind in Redis; here it is the newest hour with a
+// notification the recipient has neither cleared nor dismissed, so a dismissed or cleared group is not joined.
 function groupKeyOf(db: Db, input: NotifyInput): string | null {
   if (!GROUPABLE_TYPES.includes(input.type)) {
     return null;
@@ -301,11 +252,7 @@ function groupKeyOf(db: Db, input: NotifyInput): string | null {
 // At most this many pushes wait at once (RES-4); a notification beyond it gets no push, but is still written.
 export const MAX_PUSH_BACKLOG = 1000;
 
-// Whether subscription `p`, made with access token `t`, wants a push of notification `n` (table aliases), as Mastodon's
-// Web::PushSubscription#pushable? decides it: the token is the recipient's, still valid at `now` (an ISO time) and of
-// its account's current credential epoch (currentCredentialSql), so no push is queued, claimed or confirmed for an
-// earlier one; the subscription's alert for the type is on, and its policy lets the sender through (followed: the
-// recipient follows the sender; follower: the sender follows the recipient; none: nothing).
+// Web::PushSubscription#pushable?; a token of an earlier credential epoch gets no push.
 export function pushWantedSql(p: string, t: string, n: string, now: string): string {
   return `(${t}.kind = 'access' AND ${t}.account_id = ${n}.account_id
 		AND (${t}.expires_at IS NULL OR ${t}.expires_at > ${now}) AND ${currentCredentialSql(t)}
@@ -317,9 +264,7 @@ export function pushWantedSql(p: string, t: string, n: string, now: string): str
 				WHERE pf.account_id = ${n}.from_account_id AND pf.target_account_id = ${n}.account_id AND pf.state = 'accepted'))))`;
 }
 
-// One push per subscription of the recipient that wants notification `id`, due at once, within the room the backlog
-// has left: however many subscriptions want it, the total never passes MAX_PUSH_BACKLOG. No index reaches an account's
-// subscriptions: walking its tokens costs every token it holds, so the join is left to the statistics (#1481).
+// No index reaches an account's subscriptions, so the join is left to the statistics.
 function queuePushes(db: Db, id: string, now: number): void {
   const waiting =
     db.first<{ n: number }>("SELECT count(*) AS n FROM (SELECT 1 FROM push_deliveries LIMIT ?)", MAX_PUSH_BACKLOG)?.n ??
@@ -354,9 +299,7 @@ type NotificationRow = {
   filtered: 0 | 1;
 };
 
-// The columns of a notification row besides status_id, which StatusReads.notifications selects first. `filtered` has
-// INTEGER affinity but no CHECK (migration 0020_notification_policies), so an imported row may hold any value: only
-// integer 1 reads as filtered, as a scalar, so no stored value of another type or size is read out.
+// `filtered` has INTEGER affinity but no CHECK, so only integer 1 reads as filtered.
 export const NOTIFICATION_COLUMNS = {
   id: "CAST(n.id AS TEXT)",
   type: "n.type",
@@ -368,15 +311,9 @@ export const NOTIFICATION_COLUMNS = {
   account_warning_id: "CAST(n.account_warning_id AS TEXT)",
 };
 
-// Notifications are read this many at a time while an answer is admitted: their accounts (and reports, one at a time)
-// are read for this many rows together, their statuses in the chunks statusStream plans.
 export const NOTIFICATION_CHUNK = 2;
 
-// The notifications of `rows` in order, for an admission (admit): each one atomic, with its account, its status, its
-// report, its warning, its collection and, for a type in `fallback`, its fallback, presented when the admission reaches
-// it; undefined for one whose account, status, report, warning or collection the presenter cannot show (left out, as
-// Mastodon leaves out a notification it cannot render). An account or status that several notifications share is
-// presented once (firstUses), under one presentation of the rows' statuses.
+// Undefined for one the presenter cannot show, as Mastodon leaves out a notification it cannot render.
 function* notificationStream(
   db: Db,
   rows: readonly WithVisibleStatus<NotificationRow, "status_id">[],
@@ -434,9 +371,7 @@ function* notificationStream(
   }
 }
 
-// The warning a notification row of `recipientId` shows, its sender `account` (already presented) standing for the
-// warning's target (R42): undefined for a row of another type, which shows none; null for a moderation_warning that
-// cannot be shown (no warning, or one whose sender or warning is not the recipient's), which is left out.
+// R42: the sender stands for the warning's target.
 export function warningOf(
   db: Db,
   row: { type: string; from_account_id: string; account_warning_id: string | null },
@@ -459,21 +394,15 @@ export type ListNotificationsInput = {
   accountId: string | null;
   // include_filtered; a sender (account_id) shows filtered ones too (Notification.browserable).
   includeFiltered: boolean;
-  // The types that carry a fallback (notification-fallback.ts fallbackTypes); none when left out.
   fallbackTypes?: string[];
   present: PresentInput;
 };
 
 export type ShownColumns = Omit<NotificationRow, "status_id">;
 
-// What a read of the viewer's notifications reads: filtered ones only with `includeFiltered`; within `range`, the
-// cursor (exclusive ids); of `group` alone (statusReads(...).notifications), each an expression over the parameters.
 export type Scope = { includeFiltered: boolean; range?: { max: string; min: string }; group?: string };
 
-// A read of the viewer's notifications as a candidate window (windows.ts): the notifications of `scope` matching
-// `where` (over the parameters: ?1 the viewer, ?2 the time of the read, `params` from ?3), in the order and number
-// `tail` gives, without the rule; then the rule (R15) over those alone. The shown ones in the candidates' order, and
-// the candidates' ids.
+// Candidates first (windows.ts), then the rule (R15) over those alone.
 export function shownWindow(
   db: Db,
   viewer: UserContext,
@@ -506,8 +435,6 @@ export function shownWindow(
   return { rows: candidates.flatMap((id) => byId.get(id) ?? []), candidates };
 }
 
-// A page reads a window of readWindow(limit) of the viewer's notifications from the cursor (shownWindow), with the
-// request's types and sender but not the rule, then applies the rule (R15) to those.
 export const listNotifications = userReadOperation<ListNotificationsInput, Page<Notification>>(
   (db, input, _viewer, viewer) => {
     const { page } = input;
@@ -551,32 +478,23 @@ export const getNotification = userReadOperation<
   { id: string; present: PresentInput; fallbackTypes?: string[] },
   Notification | null
 >(
-  // Api::V1::NotificationsController#show finds any of the viewer's notifications, filtered or not, and renders it
-  // without relationships (index passes them), so a boost it names shows its original's flags (PresentOptions.proper).
+  // Api::V1::NotificationsController#show renders without relationships, so a boost shows its original's flags.
   (db, { id, present, fallbackTypes }, _viewer, viewer) =>
     notificationById(db, viewer, id, { ...present, proper: true }, true, fallbackSet(fallbackTypes)),
 );
 
-// R33 for a `notification` event (domain/streaming.ts): the viewer's notification list positioned at notification
-// `id`, which is the list read (R15, unfiltered and kept, any type) restricted to that id, since ids are unique; and
-// its presentation, without a fallback (NotifyService renders the event without supported types). Null when the list
-// would not show it now.
+// R33; without a fallback, as NotifyService renders the event without supported types.
 export function streamedNotification(
   db: Db,
   viewer: UserContext,
   id: string,
   present: PresentInput,
 ): Notification | null {
-  // NotifyService#push_to_streaming_api! renders the notification without relationships (InlineRenderer), so a boost
-  // it names shows its original's flags (PresentOptions.proper); an imported row can name one.
+  // NotifyService#push_to_streaming_api! renders without relationships (InlineRenderer).
   return notificationById(db, viewer, id, { ...present, proper: true }, false, new Set());
 }
 
-// The mention reference of R33 (domain/streaming.ts), for `status.update` on `user` (with a notification scope) and on
-// `user:notification`: the viewer's notification read (R15: unfiltered, kept) restricted to their mention of the
-// status `statusId` (Mastodon's FanOutOnWriteService#notify_about_update! streams an edit to each account a mention
-// notified). The status, if that read shows the mention. The mention is found by its key (notifications_natural: the
-// viewer, the type, the status's author, the status), so the read does not grow with anyone's notifications.
+// R33; Mastodon's FanOutOnWriteService#notify_about_update! streams an edit to each account a mention notified.
 export function mentionedStatus(db: Db, viewer: UserContext, statusId: string) {
   const read = statusReads(viewer, { viewer: "?1", now: "?3" });
   const rows = read.notifications<{ id: number }>(
@@ -598,8 +516,6 @@ export function mentionedStatus(db: Db, viewer: UserContext, statusId: string) {
   return rows[0]?.status_id ?? null;
 }
 
-// The viewer's notification `id` as the notification read shows it (R15, kept; filtered ones only with
-// `includeFiltered`), presented with a fallback for a type in `fallback`; null for anything else.
 function notificationById(
   db: Db,
   viewer: UserContext,
@@ -634,25 +550,17 @@ export const dismissNotification = userWriteOperation<{ id: string }, boolean>((
   return db.run("DELETE FROM notifications WHERE account_id = ? AND id = CAST(? AS INTEGER)", accountId, id) > 0;
 });
 
-// POST /api/v1/notifications/clear and /api/v2/notifications/clear (Mastodon's delete_all): every notification of the
-// viewer, shown or not, filtered or not, gone from every read at once and deleted in batches (removeNotifications).
 export const clearNotifications = userWriteOperation<object, null>((db, _input, { accountId, now }) => {
   removeNotifications(db, accountId, null, now);
   return null;
 });
 
-// Clearing and dismissing a group (Mastodon's delete_all and destroy_all) delete any number of notifications, which
-// others write at will, so Kopje does it bounded (RES-6, RES-7), as the jobs of answered notification requests do
-// (notification-requests.ts): the request records the highest id of what it removes, the account's notifications
-// (notification_clears) or the group's (notification_dismissals), which R15 hides at once (keptFloorSql in
-// audience.ts), then deletes them REMOVAL_WINDOW at a time, newest first, REMOVAL_BATCHES windows in the request and
-// as many in each round of the inbound jobs (runNotificationRequestJobs), until none is left and the record goes. A
-// later clear or dismissal raises the id, and a notification written after it is above it, shown as usual.
+// Clearing and dismissing a group delete any number of notifications, so the request records the highest id, which
+// R15 hides at once, and the rows go in bounded batches (RES-6, RES-7).
 export const REMOVAL_WINDOW = 500;
 export const REMOVAL_BATCHES = 4;
 
-// What a removal deletes: the account's notifications (group_key null) or one group's, up to max_id (a notification
-// id, read as TEXT and bound back with CAST: DATA-6); `attempts`: its retry state's (RES-5).
+// max_id is read as TEXT (DATA-6); `attempts` is its retry state (RES-5).
 type Removal = { account_id: string; group_key: string | null; max_id: string; attempts: number };
 
 const removalTable = (removal: Removal) => (removal.group_key === null ? NOTIFICATION_CLEARS : NOTIFICATION_DISMISSALS);
@@ -660,11 +568,7 @@ const removalTable = (removal: Removal) => (removal.group_key === null ? NOTIFIC
 const removalKey = (removal: Removal) =>
   removal.group_key === null ? [removal.account_id] : [removal.account_id, removal.group_key];
 
-// Records the removal of the account's notifications (`groupKey` null) or of the group's, at its newest notification
-// now (one seek in the account's or the group's index), and runs its first batches while it may run (each a
-// removalItem: a failed one leaves the record, and so what R15 hides, committed). A record raised to a newer
-// notification is a new decision: its retry state is fresh again (RES-5); one left as it was (no newer notification)
-// keeps it, so a parked removal runs no batch here. Nothing for none.
+// A record raised to a newer notification is a new decision, with a fresh retry state (RES-5).
 export function removeNotifications(db: Db, accountId: string, groupKey: string | null, now: number): void {
   const fresh = `attempts = CASE WHEN excluded.max_id > max_id THEN 0 ELSE attempts END,
 		due_at = CASE WHEN excluded.max_id > max_id THEN NULL ELSE due_at END`;
@@ -702,9 +606,6 @@ export function removeNotifications(db: Db, accountId: string, groupKey: string 
   }
 }
 
-// One batch of a removal: its next REMOVAL_WINDOW notifications at or below its id, newest first, through the
-// account's or the group's index; the push deliveries of each go with it (ON DELETE CASCADE, at most
-// MAX_PUSH_BACKLOG in all). With fewer left, the removal is done and its record goes. Returns whether any is left.
 function removalBatch(db: Db, removal: Removal): boolean {
   const ids =
     removal.group_key === null
@@ -738,16 +639,13 @@ function removalBatch(db: Db, removal: Removal): boolean {
   return false;
 }
 
-// One batch of `removal`, its retry state on its record (runJobItem, RES-5).
+// RES-5.
 function removalItem(db: Db, removal: Removal, now: number) {
   return runJobItem(db, removalTable(removal), removalKey(removal), removal.attempts, now, () =>
     removalBatch(db, removal),
   );
 }
 
-// At most `batches` batches of the removals that may run at `now`, failed ones included, each kind's first due retry
-// then its oldest fresh one (job-attempts.ts nextJob), taking turns: a clear, then a group's dismissal, then a clear,
-// so neither kind waits while the other has work. Returns whether one may still run a batch now.
 export function runRemovals(db: Db, batches: number, now: number): boolean {
   const clear = () =>
     nextJob<Removal>(db, NOTIFICATION_CLEARS, now, {

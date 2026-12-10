@@ -36,10 +36,7 @@ import {
   type User,
 } from "./status-helpers";
 
-// Polls (domain/polls.ts, mastodon/polls.ts), as Mastodon 4.5 has them: a poll posted with its status, the Poll entity
-// on every status that has one, GET /api/v1/polls/:id and POST /api/v1/polls/:id/votes, editing a status's poll, a
-// scheduled status's poll, and the cron's round that ends polls (the 'poll' notification) and sends the debounced
-// Update of a local poll's counts.
+// As Mastodon 4.5 has them.
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -61,7 +58,6 @@ async function polled(h: ApiHarness, user: User, poll: Record<string, unknown>, 
   return (await post(h, user, { status: "which?", poll, ...extra })) as PolledStatus;
 }
 
-// A completed, unattached upload of the user's, attachable for a day.
 async function upload(h: ApiHarness, user: User, n: number): Promise<string> {
   const id = String(800000000000000000n + BigInt(n));
   await sql(
@@ -94,8 +90,7 @@ async function pollNotifications(h: ApiHarness, user: User) {
   return body.filter((n) => n.type === "poll").map((n) => ({ from: n.account.id, status: n.status?.id }));
 }
 
-// The Store's clock starts at the harness's NOW: media seeded or uploaded here is judged live at the Store's time
-// (media.ts liveMediaSql).
+// Media is judged live at the Store's time (media.ts liveMediaSql).
 beforeEach(() => {
   storeClock(NOW);
 });
@@ -120,11 +115,10 @@ describe("posting a poll", () => {
         { title: "no", votes_count: 0 },
       ],
       emojis: [],
-      // The author has voted in their own poll as Poll#voted? says, with no votes of their own.
+      // Mastodon's Poll#voted? for the author.
       voted: true,
       own_votes: [],
     });
-    // A form sends the same.
     const body = new URLSearchParams([
       ["status", "form"],
       ["poll[options][]", "a"],
@@ -173,15 +167,15 @@ describe("posting a poll", () => {
         body: { error: `Validation failed: ${message}` },
       });
     }
-    // A choice of 50 grapheme clusters passes, however many code units they take; the limits pass at their bounds.
+    // Grapheme clusters, however many code units they take.
     const family = "👨‍👩‍👧".repeat(MAX_OPTION_CHARS);
     await polled(h, alice, { options: ["a", family], expires_in: MIN_EXPIRATION_S });
     await polled(h, alice, { options: ["a", "b", "c", "d"], expires_in: MAX_EXPIRATION_S });
     expect(await sql(h.store, "SELECT count(*) AS n FROM statuses")).toEqual([{ n: 2 }]);
   });
 
-  // Poll#prepare_options drops a stripped choice that is blank? (U+0085 is, U+FEFF is not); Expireable#expires_in=
-  // reads the duration as sent by present?.
+  // Mastodon's Poll#prepare_options drops a stripped choice that is blank? (U+0085 is, U+FEFF is not); Expireable
+  // #expires_in= reads the duration by present?.
   it("drops choices blank as Rails", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -199,8 +193,7 @@ describe("posting a poll", () => {
     });
   });
 
-  // Rails' JSON params keep a number as a Float, which Expireable#expires_in= reads by Ruby's to_i; the same text sent
-  // as a string is read by String#to_i.
+  // Rails' JSON params keep a number as a Float, which Ruby's to_i truncates.
   it("reads a JSON number expires_in by Ruby's to_i of the number", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -213,9 +206,7 @@ describe("posting a poll", () => {
     expect(await deadline("1e21")).toEqual({ status: 422, body: { error: "Validation failed: Deadline is too soon" } });
   });
 
-  // The strip is linear (platform/strip.ts): a choice with a run inside, filling the body (API_BODY_LIMIT), is read
-  // within a generous time, with an invalid token (checked after the poll is read) and with alice's, whose 422 shows
-  // the choice reached its length check.
+  // The 422 shows the choice reached its length check.
   it("reads a choice filling the body within a generous time", async () => {
     const h = await community(["alice"]);
     const body = (choice: string) => ({ status: "q", poll: { options: ["a", choice], expires_in: 300 } });
@@ -247,7 +238,6 @@ describe("posting a poll", () => {
     expect(status.poll).toMatchObject({ options: [{ title: "a" }, { title: "b" }] });
     expect(await sql(h.store, "SELECT status_id FROM media_attachments")).toEqual([{ status_id: status.id }]);
     expect(await sql(h.store, "SELECT status_id FROM polls")).toEqual([{ status_id: status.id }]);
-    // An empty poll object is no poll.
     expect((await post(h, h.users.alice, { status: "plain", poll: {} })).poll).toBeNull();
   });
 
@@ -275,8 +265,7 @@ describe("posting a poll", () => {
     ]);
   });
 
-  // Strong parameters permit poll[options] only as an array (`options: []`, statuses_controller.rb:152-157) and drop a
-  // scalar, also one repeated without []; a poll left with no permitted field is blank, so none (#1888).
+  // Mastodon's strong parameters permit poll[options] only as an array (statuses_controller.rb:152-157).
   it("reads poll[options] only as a list, on a post and an edit", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -289,14 +278,12 @@ describe("posting a poll", () => {
       const path = method === "POST" ? "/api/v1/statuses" : `/api/v1/statuses/${own.id}`;
       const formOf = (fields: [string, string][]) =>
         h.request(path, bearer(alice.token, form([["status", "q"], ...fields], { method })));
-      // As a list, the choices are read (the guarded reads ran).
       const listed = await formOf([
         ["poll[options][]", "a"],
         ["poll[options][]", "b"],
         ["poll[expires_in]", "300"],
       ]);
       expect((await listed.json<PolledStatus>()).poll?.options.map((o) => o.title)).toEqual(["a", "b"]);
-      // A scalar, in JSON or a form, or repeated, beside another field: a poll without choices.
       for (const response of [
         await send(h, alice, path, { status: "q", poll: { options: "a", expires_in: 300 } }, method),
         await formOf([
@@ -311,7 +298,7 @@ describe("posting a poll", () => {
       ]) {
         expect(await refusal(response), method).toEqual(choicesBlank);
       }
-      // Each permitted field alone is a poll, checked as Poll validates it.
+      // Each permitted field alone is a poll.
       const deadline = "Deadline can't be blank";
       for (const [poll, extra] of [
         [{ options: [] }, `, ${deadline}`],
@@ -324,8 +311,7 @@ describe("posting a poll", () => {
           body: { error: `Validation failed: Choices can't be blank${extra}, Choices must have more than one item` },
         });
       }
-      // A refused edit keeps the status's poll as it was. Mastodon answers 500 for the edits above that send no
-      // options[] at all, and 422 for `options: []`, which reaches its validation (docs/mastodon-deviations.md).
+      // Mastodon answers 500 to some of these edits (docs/mastodon-deviations.md).
       if (method === "PUT") {
         const kept = await getJson<PolledStatus>(h, `/api/v1/statuses/${own.id}`, alice.token);
         expect([kept.body.poll?.options.map((o) => o.title), kept.body.poll?.expires_at]).toEqual([
@@ -333,8 +319,6 @@ describe("posting a poll", () => {
           at(NOW + 300_000),
         ]);
       }
-      // A scalar alone, or a field not permitted, leaves no field: no poll at all, so a post has none and an edit
-      // removes the status's.
       for (const response of [
         await send(h, alice, path, { status: "q", poll: { options: "a" } }, method),
         await formOf([["poll[options]", "a"]]),
@@ -405,7 +389,6 @@ describe("GET /api/v1/polls/:id", () => {
       });
       expect((await voteOn(h, carol, status.id, [0])).status).toBe(404);
     }
-    // A status without a poll, or an unknown id, has none.
     const plain = await post(h, alice, { status: "plain" });
     expect((await getJson(h, `/api/v1/polls/${plain.id}`, alice.token)).status).toBe(404);
     expect((await getJson(h, "/api/v1/polls/123", alice.token)).status).toBe(404);
@@ -426,17 +409,15 @@ describe("POST /api/v1/polls/:id/votes", () => {
       own_votes: [0, 2],
       options: [{ votes_count: 1 }, { votes_count: 0 }, { votes_count: 1 }],
     });
-    // Another choice later in a multiple poll adds a vote, not a voter.
     expect(await (await voteOn(h, bob, status.id, [1])).json()).toMatchObject({ votes_count: 3, voters_count: 1 });
     expect(await (await voteOn(h, carol, status.id, [1])).json()).toMatchObject({ votes_count: 4, voters_count: 2 });
-    // Counts are kept, never recounted: they stand however the rows change.
+    // Counts are kept, never recounted.
     expect(await sql(h.store, "SELECT tallies, votes_count, voters_count FROM polls")).toEqual([
       { tallies: "[1,2,1]", votes_count: 4, voters_count: 2 },
     ]);
   });
 
-  // VoteService reads each choice by Ruby's Integer(): a base prefix, a leading 0 as octal, underscores, ASCII
-  // whitespace around it; a JSON number by its to_i. One Integer() raises on is no choice (Mastodon answers 500).
+  // Mastodon's VoteService reads each choice by Ruby's Integer() (500 when it raises); a JSON number by its to_i.
   it("reads each choice by Ruby's Integer()", async () => {
     const h = await community(["alice", "bob", "carol", "dave"]);
     const { alice, bob, carol, dave } = h.users;
@@ -477,7 +458,6 @@ describe("POST /api/v1/polls/:id/votes", () => {
     expect(await refusal(await voteOn(h, bob, multiple.id, [3]))).toEqual(
       invalid("The poll has already ended, The chosen vote option does not exist"),
     );
-    // No choices is a missing parameter, once the poll is found.
     expect(await refusal(await voteOn(h, bob, multiple.id, []))).toEqual({
       status: 400,
       body: { error: "param is missing or the value is empty or invalid: choices" },
@@ -573,7 +553,6 @@ describe("ending a poll", () => {
     h.now.mockReturnValue(NOW + HOUR);
     const edit = (body: Record<string, unknown>) =>
       send(h, alice, `/api/v1/statuses/${status.id}`, { status: "which?", ...body }, "PUT");
-    // New choices: the old poll's notifications go with it.
     expect((await edit({ poll: { options: ["c", "d"], expires_in: 600 } })).status).toBe(200);
     expect(await pollNotifications(h, alice)).toEqual([]);
     expect(await pollNotifications(h, bob)).toEqual([]);
@@ -582,7 +561,6 @@ describe("ending a poll", () => {
     expect(await pollNotifications(h, alice)).toEqual([{ from: alice.id, status: status.id }]);
     expect(await pollNotifications(h, carol)).toEqual([{ from: alice.id, status: status.id }]);
     expect(await pollNotifications(h, bob)).toEqual([]);
-    // Removed, then added again: the same once more.
     h.now.mockReturnValue(NOW + 2 * HOUR);
     expect((await edit({})).status).toBe(200);
     expect(await pollNotifications(h, alice)).toEqual([]);
@@ -636,8 +614,7 @@ describe("the Update of a local poll", () => {
     expect(after).not.toBe(before);
     await round(h, NOW + UPDATE_DELAY_MS + MINUTE);
     expect(await sent()).toBe(after);
-    // The Update of a status a server has not received yet goes as a Create of its current version, which replaces
-    // the one still waiting (deliveries.ts): either carries the counts.
+    // deliveries.ts: the Create of the current version replaces the one still waiting.
     const last = (await outbound(h.store)).at(-1);
     expect(last?.activity.object).toMatchObject({
       type: "Question",
@@ -659,8 +636,7 @@ describe("the Update of a local poll", () => {
 });
 
 describe("editing a status with a poll", () => {
-  // poll[expires_in] as Rails' params hold it: the last value; then Ruby's to_i. The query's `poll` replaces the
-  // body's whole (a shallow merge), so a query poll[expires_in] alone leaves the poll without choices.
+  // Rails' params: the last value, then Ruby's to_i; the query's `poll` replaces the body's whole (a shallow merge).
   it("reads poll[expires_in] as Rails' last value on a post and an edit", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -718,20 +694,16 @@ describe("editing a status with a poll", () => {
       return await response.json<PolledStatus>();
     };
     h.now.mockReturnValue(NOW + MINUTE);
-    // The same choices and multiple: the votes stay, and the end moves to expires_in from the edit.
     const same = await edit({ poll: { options: ["a", "b"], expires_in: 600, multiple: false, hide_totals: true } });
     expect(same.poll).toMatchObject({ votes_count: 1, expires_at: at(NOW + MINUTE + 600_000) });
     expect(same.edited_at).toBe(at(NOW + MINUTE));
-    // New choices drop the votes.
     const changed = await edit({ poll: { options: ["a", "c"], expires_in: 600, multiple: false } });
     expect(changed.poll).toMatchObject({ votes_count: 0, voters_count: 0 });
     expect((await getJson<Poll>(h, `/api/v1/polls/${status.id}`, bob.token)).body).toMatchObject({
       voted: false,
       own_votes: [],
     });
-    // No poll removes it.
     expect((await edit({})).poll).toBeNull();
-    // The history shows each version's choices.
     const history = (await getJson<{ poll: unknown }[]>(h, `/api/v1/statuses/${status.id}/history`, bob.token)).body;
     expect(history.map((entry) => entry.poll)).toEqual([
       { options: [{ title: "a" }, { title: "b" }] },
@@ -741,8 +713,7 @@ describe("editing a status with a poll", () => {
     ]);
   });
 
-  // Mastodon 4.7.5's update_poll! (update_status_service.rb:94) compares the choices as sent with the stored ones, and
-  // poll[multiple] cast by ActiveModel::Type::Boolean (nil for absent or blank) with the stored boolean.
+  // Mastodon 4.7.5's update_poll! (update_status_service.rb:94); poll[multiple] cast by ActiveModel::Type::Boolean.
   async function votedPoll(options: string[] = ["a", "b"]) {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -788,7 +759,6 @@ describe("editing a status with a poll", () => {
   it("drops the votes when the choices as sent differ from the stored ones before they are stripped", async () => {
     const { h, status, edit } = await votedPoll();
     expect(await edit({ options: [" a", "b"], expires_in: 600, multiple: false })).toMatchObject({ votes_count: 0 });
-    // The stored choices are stripped as before.
     expect(await sql(h.store, "SELECT options FROM polls WHERE status_id = ?", status.id)).toEqual([
       { options: JSON.stringify(["a", "b"]) },
     ]);
@@ -802,8 +772,7 @@ describe("editing a status with a poll", () => {
     });
   });
 
-  // An import keeps a stored array's own JSON spelling, and its values as dumped: the comparison is of the decoded
-  // elements, never of the text.
+  // The comparison is of the decoded elements, never of the text.
   it.each([
     { stored: '[ "a", "b" ]', sent: ["a", "b"], kept: true },
     { stored: '["a","b"]', sent: ["a", "b"], kept: true },
@@ -819,10 +788,8 @@ describe("editing a status with a poll", () => {
     });
   });
 
-  // The comparison (polls.ts livePoll) seeks one poll by its key and walks its stored array, at most 100 values (the
-  // CHECK of migration 0013), against the sent ones, at most 101 (the read cap): measured at 100 stored values, sent
-  // equal (every value compared) and sent with one more, its rows read stay the same as the table of polls grows,
-  // under statistics taken before it grew.
+  // At most 100 stored values (migration 0013's CHECK) and 101 sent (the read cap), under statistics taken before the
+  // table grew.
   it(
     "reads one poll by its key at 100 stored and 101 sent values, however many polls there are",
     { timeout: 60_000 },
@@ -881,7 +848,7 @@ describe("editing a status with a poll", () => {
       expect(await sql(h.store, "SELECT count(*) AS n FROM polls")).toEqual([{ n: 41 }]);
       expect(before.equal.same).toBe(1);
       expect(before.longer.same).toBe(0);
-      // The poll's row and its 100 stored values; a join with the sent array would read 101 more per stored value.
+      // A join with the sent array would read 101 more per stored value.
       expect(before.equal.rows).toBeLessThanOrEqual(1 + stored.length);
       expect(after).toEqual(before);
     },
@@ -908,7 +875,6 @@ describe("editing a status with media and a poll", () => {
         )
       ).body.map((entry) => ({ media: entry.media_attachments.map((m) => m.id), poll: entry.poll }));
     const choices = { options: [{ title: "a" }, { title: "b" }] };
-    // A poll, then media added.
     const polledFirst = await polled(h, alice, poll);
     const withMedia = await edit(polledFirst.id, { poll, media_ids: [first] });
     expect(withMedia.media_attachments).toEqual([expect.objectContaining({ id: first })]);
@@ -917,7 +883,6 @@ describe("editing a status with media and a poll", () => {
       { media: [], poll: choices },
       { media: [first], poll: choices },
     ]);
-    // Media, then a poll added.
     const mediaFirst = await post(h, alice, { status: "which?", media_ids: [second] });
     const withPoll = await edit(mediaFirst.id, { poll, media_ids: [second] });
     expect(withPoll.media_attachments).toEqual([expect.objectContaining({ id: second })]);
@@ -958,7 +923,7 @@ describe("a local status with media and a poll over ActivityPub", () => {
       "PUT",
     );
     expect(edited.status).toBe(200);
-    // The Create still waiting carries the current version (deliveries.ts), as the Update does.
+    // deliveries.ts.
     const current = expect.objectContaining(question([first, second], ["a", "c"]));
     expect(await sent()).toEqual([
       { type: "Create", object: current },
@@ -1003,7 +968,6 @@ describe("deleting a status with a poll", () => {
     await voteOn(h, h.users.bob, status.id, [0]);
     const response = await send(h, h.users.alice, `/api/v1/statuses/${status.id}`, {}, "DELETE");
     expect((await response.json<PolledStatus>()).poll).toMatchObject({ votes_count: 1 });
-    // Ended at once, so no round notifies or updates it; its job deletes it and its votes.
     expect(await sql(h.store, "SELECT ended, update_due_at FROM polls")).toEqual([{ ended: 1, update_due_at: null }]);
     await settle(h.store);
     expect(await sql(h.store, "SELECT (SELECT count(*) FROM polls) + (SELECT count(*) FROM poll_votes) AS n")).toEqual([
@@ -1098,7 +1062,6 @@ describe("RES-6: an edit that drops the votes of a poll deletes none at once", (
     );
   }
 
-  // Runs the cron's rounds until no vote of a past generation is left, and returns the rows each wrote.
   async function sweep(h: ApiHarness): Promise<number[]> {
     const written: number[] = [];
     for (let i = 0; i < 20; i++) {
@@ -1127,7 +1090,6 @@ describe("RES-6: an edit that drops the votes of a poll deletes none at once", (
       const body = kind === "removes it" ? {} : { poll: { options: ["a", "c"], expires_in: 600 } };
       const edited = await send(h, alice, `/api/v1/statuses/${status.id}`, { status: "which?", ...body }, "PUT");
       expect(edited.status).toBe(200);
-      // Nothing deleted by the edit itself.
       expect(await sql(h.store, "SELECT count(*) AS n FROM poll_votes")).toEqual([{ n: 701 }]);
       const poll = (await getJson<PolledStatus>(h, `/api/v1/statuses/${status.id}`, bob.token)).body.poll;
       if (kind === "removes it") {
@@ -1135,7 +1097,6 @@ describe("RES-6: an edit that drops the votes of a poll deletes none at once", (
         expect((await getJson(h, `/api/v1/polls/${status.id}`, bob.token)).status).toBe(404);
       } else {
         expect(poll).toMatchObject({ votes_count: 0, voters_count: 0, voted: false, own_votes: [] });
-        // A voter of the dropped generation votes again.
         expect(await (await voteOn(h, bob, status.id, [0])).json()).toMatchObject({ own_votes: [0], votes_count: 1 });
       }
       const written = await sweep(h);
@@ -1179,8 +1140,7 @@ describe("RES-6: the Update of a poll with many remote voters", () => {
     });
     // The intent, its chunks of targets, one expansion step of deliveries and the poll's own row.
     expect(written).toBeLessThanOrEqual(EXPANSION_STEP + Math.ceil(voters / EXPANSION_STEP) + 10);
-    // No voter's server has the status yet, so it goes as a Create of the current version (deliveries.ts), to the
-    // same audience.
+    // deliveries.ts: no voter's server has the status yet.
     const sent = (await outbound(h.store)).filter((o) => o.activity.type !== "Create" || o.audience.followers);
     expect(sent.map((o) => o.audience)).toContainEqual({ followers: true, accounts: [], pollVoters: status.id });
     const targets = await sql<{ inbox: string }>(

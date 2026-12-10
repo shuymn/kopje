@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { layering } from "../lint/layering.js";
 import { guardFixtures, inventoryDiff, ownerOf, parse, sources, walk, type Source } from "./source-scan.js";
 
-// The kopje/layering rule (lint/layering.js): no upward, sideways, or platform-leaking imports.
 RuleTester.describe = describe;
 RuleTester.it = it;
 
@@ -68,18 +67,9 @@ new RuleTester().run("layering", layering, {
 const SOURCES = sources("src");
 
 // R32 (docs/visibility.md): a streaming delete is captured (streamDelete in src/domain/streaming.ts) at exactly these
-// four sites. That each captures once, before the first change to the status's audience, and keeps its capture when a
-// batch fails, the runtime tests show (test/stream-delete.test.ts unless named):
-// - deleteStatus: the captures of a status's boosts and its tombstone, and the streaming suite;
-// - unreblog: "captures a local boost removed by unreblog, by its own id, before it is hidden";
-// - startRemoval, for inbox.ts deleteObject: "names the viewers a mention authorized, once, through every batch and a
-//   redelivery", and in test/inbound-job-isolation.test.ts a failing first batch that keeps its capture and a
-//   redelivered Delete whose job exists that captures nothing; for remote-collections.ts removeGone, in
-//   test/remote-collections.test.ts "removes a pinned status gone at its URI ...", a capture once through two syncs;
-// - removeBoost: "captures a remote boost removed by Delete or Undo, by its own id".
-// This inventory fails on any other site, which then needs a witness of its own. No capture function runs under a
-// batch's budget (JobBudget, RowBudget): a capture a budget could skip is invisible to those tests, which never
-// exhaust one before it.
+// four sites, each witnessed by a runtime test (test/stream-delete.test.ts and others). This inventory fails on any
+// other site, which then needs a witness of its own. No capture function runs under a batch's budget (JobBudget,
+// RowBudget): a capture a budget could skip is invisible to those tests, which never exhaust one before it.
 const CAPTURES = {
   "src/domain/statuses.ts deleteStatus": 1,
   "src/domain/statuses.ts unreblog": 1,

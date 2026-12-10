@@ -21,87 +21,47 @@ import { actionBound, reachReporters, reportBound, resolveSuspensionReports } fr
 import { RowBudget } from "./row-budget";
 import { forgetActorSnapshots } from "./snapshot";
 
-// Local suspension (Mastodon's Admin::AccountAction with type suspend, SuspendAccountService and Admin::
-// SuspensionWorker; UnsuspendAccountService for the unsuspension), migration 0034_admin_suspension. The OAuth admin
-// suspends and unsuspends through the Mastodon admin API (admin-accounts.ts), the Access admin unsuspends through
-// /admin; both call suspendLocal and unsuspendLocal here.
-//
-// A suspension commits in one bounded transaction (RES-6): the account's suspended_at at its time S and a new
-// credential epoch, the frozen bounds (the newest report, moderation log row and follow), two jobs bound to that
-// epoch, the Update of its actor with no targets yet, and the removal of its actor's snapshots. Everything that grows
-// with the account runs afterwards in rounds of the jobs (runModerationJobs, with the inbound jobs, store.ts):
-//
-//   - tokens: deletes the account's credentials of earlier epochs child-first (TOKEN_CHILDREN), so no delete
-//     cascades, at most TOKEN_ROUND_ROWS rows written per round. The epoch already refuses them (auth.ts
-//     currentCredentialSql): API calls, web sessions, code exchange, streaming and pushes. Never cancelled; an
-//     unsuspension keeps the epoch, so the user signs in again, at once.
-//   - suspension: resolves the reports its bounds froze (reports.ts resolveSuspensionReports), then stages the Update's
-//     audience, then writes it. A round that finds the account unsuspended or in a later epoch ends the job.
-//   - reach (an unsuspension's), bound to the epoch the unsuspension keeps: stages the restoration Update's audience
-//     the same way, and ends once the account is suspended again.
-//
-// The audience is AccountReachFinder's (app/lib/account_reach_finder.rb), read from indexed ranges at most REACH_ROUND
-// rows per round into moderation_reach, so each inbox appears once: the accepted followers up to the frozen bound
-// (follows_target), the accounts that reported it (reports_pair_state, REPORTER_ROUND reporters a round, each read by
-// key; reports.ts reachReporters), the accounts mentioned by its newest STATUS_LIMIT statuses since the cutoff
-// (statuses_account, then status_mentions by key, at most RECENT_LIMIT inboxes), and the accounts it followed or
-// requested to follow since the cutoff (follows_pair over its whole following, a round at a time, at most RECENT_LIMIT
-// inboxes of each state). A capped source counts only the inboxes it stages first, as Mastodon caps each source's
-// distinct inboxes. The cutoff is two days before S, as Mastodon's for a locally suspended account; the restoration
-// uses the same one. Kopje has no relays, so they add no inboxes. Each source reads an account's inbox in SQL by the
-// rule of audience.ts reachInboxSql (TEXT of 1 to REACH_INBOX_BYTES UTF-8 bytes without NUL, RES-2), so a round reads
-// at most REACH_ROUND inboxes of that size; one outside it is read as none and staged by no one. Then the staged
-// inboxes are written as the Update's targets and their staging rows deleted, a round at a time (consumeStaged): a
-// staged row is read by the same rule, since moderation_reach has no CHECK (an import or an earlier release's staging
-// may hold any value), and the rows a round reads are deleted by a boundary compared in SQL (DATA-6).
-//
-// A suspended sender's queued content is dropped when claimed (deliveries.ts REFUSED_SENDER), so only the Update and
-// retractions leave its lanes.
+// Local suspension (Mastodon's Admin::AccountAction with type suspend, SuspendAccountService, Admin::SuspensionWorker
+// and UnsuspendAccountService). The suspension commits in one bounded transaction (RES-6) with a new credential epoch,
+// which refuses earlier credentials at once; what grows with the account runs afterwards in job rounds. The Update's
+// audience is AccountReachFinder's (app/lib/account_reach_finder.rb), with Mastodon's two-day cutoff for a locally
+// suspended account and each source capped by its distinct inboxes; Kopje has no relays. Inboxes are read by
+// reachInboxSql's rule (RES-2).
 
-// Rows a tokens round writes at most (push deliveries, subscriptions and tokens, cascades included, its job, and its
-// retry state's row, job-attempts.ts JOB_BOOKKEEPING_ROWS).
 export const TOKEN_ROUND_ROWS = 200;
-// Rows a staging round reads at most, and staged inboxes a writing round reads (and deletes) at most.
 export const REACH_ROUND = 500;
-// Reporters a staging round reads at most: a seek and an account read each, REACH_ROUND rows.
 export const REPORTER_ROUND = REACH_ROUND / 2;
 // AccountReachFinder's limits.
 const STATUS_LIMIT = 200;
 const RECENT_LIMIT = 2_000;
 export const RECENT_MS = 2 * 24 * 60 * 60 * 1000;
-// Rounds one runModerationJobs call runs at most.
 export const MODERATION_ROUNDS = 4;
 
-// The tables below oauth_tokens, child first: the order the tokens job deletes them in, before the token itself, so no
-// delete cascades. The cascade guard (test/cascade-guard.test.ts) requires every table that cascades from oauth_tokens
-// to be here.
+// The cascade guard (test/cascade-guard.test.ts) requires every table that cascades from oauth_tokens to be here.
 export const TOKEN_CHILDREN = ["push_deliveries", "push_subscriptions"] as const;
 
 type JobKind = "tokens" | "suspension" | "reach";
 type Phase = "tokens" | "reports" | "followers" | "reporters" | "mentions" | "following" | "write" | "end";
 
 type Job = {
-  // The job's id, read as TEXT (DATA-6: an imported one may pass 2^53).
+  // DATA-6
   id: string;
   kind: JobKind;
   account_id: string;
-  // The credential epoch the job was made in, read as TEXT and compared in SQL (DATA-6).
+  // DATA-6
   generation: string;
   actor_account_id: string | null;
   intent_id: string | null;
   report_bound: string | null;
-  // A suspension job's report fence (VIS-29): its suspend row in the moderation log, or without an admin the newest
-  // row at the suspension, read as TEXT (DATA-6). Null: unknown (0042_report_action_fence), which resolves none.
+  // VIS-29, DATA-6. Null: unknown, which resolves none.
   action_bound: string | null;
-  // The newest follow at the job's start, read as TEXT (DATA-6).
+  // DATA-6
   follow_bound: string | null;
   cutoff: string | null;
   phase: Phase;
   state: string;
 };
 
-// A job's persisted cursor and counts: the last report, follow, status or mention read, the oldest status the
-// mentions walk reads, and what each capped source has given.
 type JobState = {
   cursor?: string | number | undefined;
   mention?: string | null;
@@ -112,7 +72,7 @@ type JobState = {
   pending?: number;
 };
 
-// The newest follow, which bounds the followers and follows a job reads, as TEXT (DATA-6).
+// DATA-6
 function followBound(db: Db): string {
   return db.first<{ id: string }>("SELECT CAST(coalesce(max(id), 0) AS TEXT) AS id FROM follows")!.id;
 }
@@ -135,7 +95,6 @@ function insertJob(db: Db, job: Omit<Job, "id" | "state">): void {
   );
 }
 
-// A local account's suspension time, or undefined for one that is not local.
 function suspendedAt(db: Db, accountId: string): { suspended_at: string | null } | undefined {
   return db.first<{ suspended_at: string | null }>(
     "SELECT suspended_at FROM local_accounts WHERE account_id = ?",
@@ -143,17 +102,10 @@ function suspendedAt(db: Db, accountId: string): { suspended_at: string | null }
   );
 }
 
-// Suspends a local account in one bounded transaction (above): its time S and a new credential epoch, also when it is
-// suspended already (Mastodon's suspend! sets suspended_at again and runs the suspension anew), which ends the jobs of
-// the epoch before. `by` is the admin who suspends: its suspend row in the moderation log is the job's action bound
-// (VIS-29), and the resolved reports name it. Without an admin (null), nothing is logged and the bound is the newest
-// log row. It also ends an unlock acceptance job (unlock-accepts.ts) and a pending or open field link check
-// (field-links.ts), so an unsuspension resumes neither. Returns S, or null for an account that is not local (nothing
-// logged).
+// Mastodon's suspend! sets suspended_at again and runs the suspension anew; VIS-29.
 export function suspendLocal(db: Db, accountId: string, by: Admin | null, now: number): string | null {
   const at = iso(now);
-  // The new epoch is incremented in SQL and read as TEXT (DATA-6); an epoch at the largest INTEGER has no next one, so
-  // the suspension throws and rolls back (requireExactIncrement).
+  // DATA-6. An epoch at the largest INTEGER has no next one, so the suspension throws and rolls back.
   const updated = db.first<{ epoch: string; exact: number }>(
     `UPDATE local_accounts SET suspended_at = ?, credential_epoch = credential_epoch + 1, accept_requests_after = NULL,
 			links_due_at = NULL, links_attempts = 0
@@ -198,17 +150,13 @@ export function suspendLocal(db: Db, accountId: string, by: Admin | null, now: n
   return at;
 }
 
-// Unsuspends a local account: clears suspended_at, which ends the suspension job at its next round, and records the
-// restoration Update with its reach job, bound to the account's epoch. The epoch stays, so the credentials from before
-// the suspension stay refused and new ones are valid at once. Returns false for an account that is not local or not
-// suspended.
+// The epoch stays, so the credentials from before the suspension stay refused and new ones are valid at once.
 export function unsuspendLocal(db: Db, accountId: string, now: number): boolean {
   const state = suspendedAt(db, accountId);
   if (state?.suspended_at == null) {
     return false;
   }
-  // A suspension from before the epoch existed (0034_admin_suspension) never moved it: it moves once now, so the
-  // credentials from before that suspension end too.
+  // A suspension from before the epoch existed never moved it: it moves once now.
   const epoch = db.first<{ epoch: string }>(
     `UPDATE local_accounts SET suspended_at = NULL,
 			credential_epoch = credential_epoch + (credential_epoch = 0) WHERE account_id = ?
@@ -233,8 +181,8 @@ export function unsuspendLocal(db: Db, accountId: string, now: number): boolean 
   return true;
 }
 
-// Unlogged local suspension with no admin attribution (suspendLocal), for the later owner console.
-// Token validation and authorize reject the account immediately; the credential epoch fences its tokens and codes.
+// A test-only suspension: unlogged, with no admin attribution. A production path passes its admin, so the suspension
+// is logged (admin-accounts.ts actOnAccount).
 export const suspendAccount = writeOperation<{ accountId: string; now: number }, { suspended: boolean }>(
   (db, { accountId, now }) => ({ suspended: suspendLocal(db, accountId, null, now) !== null }),
 );
@@ -254,14 +202,9 @@ function finish(db: Db, job: Job): void {
   db.run("DELETE FROM moderation_jobs WHERE id = CAST(? AS INTEGER)", job.id);
 }
 
-// One round of the tokens job: the account's tokens after the cursor, in token order (oauth_tokens_account), each one
-// of an epoch before the job's deleted child-first (with its push subscription, at most one per token, read with it);
-// one of the job's epoch or later is passed over. The epochs are compared in SQL, and the subscription's id is read as
-// TEXT and bound back with CAST (DATA-6). The round stops before writing more than TOKEN_ROUND_ROWS rows, and
-// the job ends once the walk reaches the last token.
+// DATA-6. Deleted child-first, so no delete cascades.
 function tokensRound(db: Db, job: Job, state: JobState): void {
   const budget = new RowBudget(db, TOKEN_ROUND_ROWS);
-  // What the round may still write, keeping one row for the job's own update or delete and one for its retry state.
   const room = () => TOKEN_ROUND_ROWS - 1 - JOB_BOOKKEEPING_ROWS - budget.spent();
   const tokens = db.all<{ token_hash: string; stale: number; subscription: string | null }>(
     `SELECT t.token_hash, t.epoch < CAST(?4 AS INTEGER) AS stale, CAST(p.id AS TEXT) AS subscription
@@ -279,7 +222,6 @@ function tokensRound(db: Db, job: Job, state: JobState): void {
     if (token.stale === 1) {
       const subscription = token.subscription === null ? undefined : { id: token.subscription };
       if (subscription !== undefined) {
-        // Room for the subscription and the token after the deliveries.
         const deliveries = room() - 2;
         if (deliveries > 0) {
           db.run(
@@ -315,8 +257,7 @@ function tokensRound(db: Db, job: Job, state: JobState): void {
   }
 }
 
-// Whether the generation a job was made for still holds: the account still in the job's epoch (compared in SQL,
-// DATA-6), and still suspended (suspension) or still unsuspended (reach).
+// DATA-6
 function current(db: Db, job: Job): boolean {
   const state = db.first<{ suspended_at: string | null; current: number }>(
     "SELECT suspended_at, credential_epoch = CAST(?2 AS INTEGER) AS current FROM local_accounts WHERE account_id = ?1",
@@ -326,10 +267,7 @@ function current(db: Db, job: Job): boolean {
   return state !== undefined && state.current === 1 && (state.suspended_at !== null) === (job.kind === "suspension");
 }
 
-// Stages the inboxes the sources read (each a remote account's within reachInboxSql's rule, else null); returns how
-// many were not staged yet. A capped source counts only these, as Mastodon's reach finder caps each source's distinct
-// inboxes (an inbox another source staged first counts for none), so an inbox outside the rule takes no place and the
-// next account's is reached: Mastodon, which refuses none, reaches as many.
+// Mastodon's reach finder caps each source's distinct inboxes, so an inbox outside the rule takes no place.
 function stage(db: Db, job: Job, inboxes: readonly (string | null)[]): number {
   let staged = 0;
   for (const inbox of new Set(inboxes)) {
@@ -351,8 +289,6 @@ const NEXT: Record<"followers" | "reporters" | "mentions" | "following", Phase> 
   following: "write",
 };
 
-// One round of a suspension or reach job. Returns whether it wrote targets to the Update. The round checks its
-// generation first: a job whose generation ended writes nothing but the deletion of its own staging rows.
 function reachRound(db: Db, job: Job, state: JobState, now: number): boolean {
   const phase = job.phase !== "end" && !current(db, job) ? "end" : job.phase;
   switch (phase) {
@@ -375,7 +311,6 @@ function reachRound(db: Db, job: Job, state: JobState, now: number): boolean {
       return false;
     }
     case "followers": {
-      // The accepted followers up to the frozen bound, in id order (follows_target's range for the account and state).
       const rows = reachFollowerInboxes(
         db,
         job.account_id,
@@ -393,7 +328,6 @@ function reachRound(db: Db, job: Job, state: JobState, now: number): boolean {
       return false;
     }
     case "reporters": {
-      // Every reporter of the account, in account id order (reports_pair_state); local ones stage nothing.
       const rows = reachReporters(db, job.account_id, String(state.cursor ?? ""), REPORTER_ROUND);
       stage(
         db,
@@ -409,8 +343,6 @@ function reachRound(db: Db, job: Job, state: JobState, now: number): boolean {
       mentionsRound(db, job, state);
       return false;
     case "following": {
-      // The account's own follows and requests, in target order (follows_pair), of which those since the cutoff and
-      // up to the frozen bound count, each state up to RECENT_LIMIT.
       const rows = reachFollowing(db, job.account_id, String(state.cursor ?? ""), job.follow_bound ?? "0", REACH_ROUND);
       let accepted = state.accepted ?? 0;
       let pending = state.pending ?? 0;
@@ -433,7 +365,6 @@ function reachRound(db: Db, job: Job, state: JobState, now: number): boolean {
       return false;
     }
     case "write": {
-      // The staged inboxes, written as the Update's targets and deleted.
       const { inboxes, consumed } = consumeStaged(db, job);
       const wrote = job.intent_id === null ? 0 : stageTargets(db, job.intent_id, inboxes);
       if (consumed < REACH_ROUND) {
@@ -442,10 +373,8 @@ function reachRound(db: Db, job: Job, state: JobState, now: number): boolean {
       return wrote > 0;
     }
     case "end": {
-      // The generation ended: the job's own staged inboxes are deleted without being written, and it ends without
-      // touching its Update. The newer generation's Update superseded that one, and may since have been given
-      // the same id (outbound_activities ids are reused once the newest row is deleted), so releasing it here
-      // could drop the newer Update.
+      // The newer generation's Update superseded this one and may since have the same id (outbound_activities ids
+      // are reused once the newest row is deleted), so releasing it here could drop the newer Update.
       if (consumeStaged(db, job).consumed < REACH_ROUND) {
         finish(db, job);
       } else if (job.phase !== "end") {
@@ -467,12 +396,8 @@ function next(db: Db, job: Job, phase: keyof typeof NEXT, done: boolean, state: 
   }
 }
 
-// A write or end round's staged rows: the job's first REACH_ROUND in the stored inbox's order (moderation_reach's key,
-// `moderation_reach.inbox`: a bare `inbox` would name the projection, which sorts the rows outside the rule first and
-// reads other rows than the delete takes), each read by reachInboxSql's rule (null outside it), and deleted, up to the
-// last of them (the REACH_ROUND-th, else the last of all) by a boundary compared in SQL, never the decoded value bound
-// back (DATA-6), so a round deletes exactly the rows it read, those outside the rule included. Returns the inboxes
-// within the rule and how many rows the round consumed.
+// `moderation_reach.inbox`, not a bare `inbox`, which would name the projection and sort other rows than the delete
+// takes. The boundary is compared in SQL (DATA-6), so a round deletes exactly the rows it read.
 function consumeStaged(db: Db, job: Job): { inboxes: string[]; consumed: number } {
   const rows = db.all<{ inbox: string | null }>(
     `SELECT CASE WHEN ${reachInboxWithinSql("inbox", String(REACH_INBOX_BYTES))} THEN inbox END AS inbox
@@ -499,9 +424,6 @@ function endJob(db: Db, job: Job): void {
   finish(db, job);
 }
 
-// One round of the mentions walk over the newest STATUS_LIMIT statuses since the cutoff, oldest first (`low`, found
-// once via statuses_account). Read mentions in status_mentions key order: at most REACH_ROUND rows per round,
-// RECENT_LIMIT mentions in all. The cursor stores the current status and last mention (null when that status is done).
 function mentionsRound(db: Db, job: Job, state: JobState): void {
   let low = state.low;
   if (low === undefined) {
@@ -519,7 +441,6 @@ function mentionsRound(db: Db, job: Job, state: JobState): void {
     save(db, job, "following", {});
     return;
   }
-  // The status being read, and its last mention read: '' when none is read yet, null when the status is done.
   let status = state.cursor === undefined ? null : String(state.cursor);
   let mention = state.mention ?? null;
   let statuses = state.statuses ?? 0;
@@ -571,12 +492,7 @@ const JOB_COLUMNS = `CAST(id AS TEXT) AS id, kind, account_id, CAST(generation A
 	CAST(intent_id AS TEXT) AS intent_id, CAST(report_bound AS TEXT) AS report_bound,
 	CAST(action_bound AS TEXT) AS action_bound, CAST(follow_bound AS TEXT) AS follow_bound, cutoff, phase, state`;
 
-// One round of the next job (nextJob: the first due retry, else the first fresh job after id `after`, else the oldest),
-// so a call's fresh jobs take turns and a long token history cannot hold back another's Update. The round runs in its
-// own savepoint (runJobItem): one that throws is rolled back and recorded on its job, which backs off and parks after
-// MAX_JOB_ATTEMPTS keeping its staged inboxes and its generation, while the other jobs run (RES-5). Null when no job
-// may run; else the job's id, whether it was a fresh one (the turn's position) and whether the round wrote Update
-// targets.
+// RES-5
 export function moderationRound(
   db: Db,
   now: number,
@@ -597,10 +513,6 @@ export function moderationRound(
   return { id: job.id, fresh: job.attempts === 0, delivers: ran.ok && ran.value };
 }
 
-// The moderation jobs' next rounds, at most MODERATION_ROUNDS, failed ones included, the local jobs (moderation_jobs)
-// and the remote ones (remote_moderation_jobs, remote-suspension.ts) taking turns, each table's due retries first, then
-// its fresh jobs oldest first (the Queue and the cron run it as a family of its own, src/jobs/queue.ts). pending: a job
-// may run a round now; delivers: an activity or targets were written.
 export const runModerationJobs = writeOperation<{ now: number }, { pending: boolean; delivers: boolean }>(
   (db, { now }) => {
     let delivers = false;
@@ -611,7 +523,6 @@ export const runModerationJobs = writeOperation<{ now: number }, { pending: bool
     };
     let turn: "local" | "remote" = "local";
     for (let round = 0; round < MODERATION_ROUNDS; round++) {
-      // The table whose turn it is, else the other when it has no job.
       const other: "local" | "remote" = turn === "local" ? "remote" : "local";
       let table: "local" | "remote" = turn;
       let ran = rounds[turn]();

@@ -76,18 +76,14 @@ import { contexts, deliveryDeps, quoteAccept } from "./quote-helpers";
 import { type PlannedStatement, plannedRun, scansOf, staleStatistics } from "./read-helpers";
 import { seedReceipts } from "./status-helpers";
 
-// VIS-3, ID-1, NET-2 (#1206): a remote author's proven Delete of its public or unlisted original is forwarded, as
-// received, through each local account holding a kept boost of it (inbox.ts recordForwards), to that account's
-// followers and the earlier receivers of its boost, signed by it; staged by the delete job, or by the author's purge,
-// before any boost is withdrawn (stageForwards).
+// VIS-3, ID-1, NET-2: a remote author's proven Delete of its original is forwarded as received through each local
+// account holding a kept boost of it (inbox.ts recordForwards), staged before any boost is withdrawn.
 
 const FANS = "https://fans.example";
 const RECEIPTS = "https://receipts.example/inbox";
 
 type World = Awaited<ReturnType<typeof world>>;
 
-// alice follows bob (so his statuses are stored), carol (fans.example) follows alice; the inbox requests go through
-// a counting Store, whose answers show the proof rounds.
 async function world() {
   const clock = { now: NOW };
   const t = await setup(clock);
@@ -114,7 +110,6 @@ async function statusId(store: StoreStub, uri: string): Promise<string> {
   return (await sql<{ id: string }>(store, "SELECT id FROM statuses WHERE uri = ?", uri))[0]!.id;
 }
 
-// `as`'s boost of the status `id` through the API.
 async function boost(w: World, id: string, as: "alice" | "dave" = "alice"): Promise<{ id: string; uri: string }> {
   const response = await w.t.request(`/api/v1/statuses/${id}/reblog`, bearer(w.t.tokens[as], { method: "POST" }));
   expect(response.status).toBe(200);
@@ -122,14 +117,13 @@ async function boost(w: World, id: string, as: "alice" | "dave" = "alice"): Prom
   return { id: body.id, uri: body.uri };
 }
 
-// bob's Note (public unless `extra` says otherwise), delivered and stored.
 async function original(w: World, extra: Record<string, unknown> = {}): Promise<{ uri: string; id: string }> {
   const note = mastodonNote(w.bob, extra);
   expect(await w.post(w.bob, create(w.bob, note))).toBe(202);
   return { uri: note.id, id: await statusId(w.t.store, note.id) };
 }
 
-// bob's Delete of `uri` as Mastodon writes it (ActivityPub::DeleteSerializer), unsigned, its id made distinct.
+// As Mastodon writes it (ActivityPub::DeleteSerializer), unsigned, its id made distinct.
 function deletion(actor: TestActor, uri: string): Record<string, unknown> {
   return mastodonDelete(actor, uri, `${uri}#delete-${nextId()}`);
 }
@@ -137,7 +131,6 @@ function deletion(actor: TestActor, uri: string): Record<string, unknown> {
 // The Delete as Mastodon's always_sign writes it: RsaSignature2017 by `signer`'s key.
 const ldSigned = mastodonSigned;
 
-// The answers the Store gave receiveActivity, as the counting Store saw them.
 function answers(w: World): ReceiveResult[] {
   return w.counting.records.filter((r) => r.name === "receiveActivity").map((r) => r.answer as ReceiveResult);
 }
@@ -161,8 +154,6 @@ async function jobs(store: StoreStub): Promise<void> {
 
 type Sent = { inbox: string; body: string; json: Record<string, unknown>; signer: string | null };
 
-// Delivery rounds until nothing is due, each POST answered by `answer` (202 unless it says otherwise); the POSTs
-// answered 2xx, in order.
 async function deliver(w: World, answer: (url: string, json: Record<string, unknown>) => number = () => 202) {
   const sent: Sent[] = [];
   const record = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -193,8 +184,6 @@ async function deliver(w: World, answer: (url: string, json: Record<string, unkn
 const objectOf = (json: Record<string, unknown>) =>
   typeof json.object === "string" ? json.object : (json.object as { id?: string } | undefined)?.id;
 
-// bob's public O, boosted by alice; her Announce delivered (carol's server and bob's), and one inbox only a receipt
-// of her boost names.
 async function boosted(w: World) {
   const o = await original(w);
   const b = await boost(w, o.id);
@@ -218,8 +207,6 @@ describe("the forward of a proven Delete through a local boost", () => {
   it("one intent by the booster, staged by the job, POSTed as received to her followers and receivers", async () => {
     const w = await world();
     const { o, b } = await boosted(w);
-    // Neither reaches anyone: an activity of alice's keyed by O's own uri, retained with a row at an inbox the boost
-    // never reached, and an account no one names.
     await sql(
       w.t.store,
       `INSERT INTO accounts (id, uri, username, domain, inbox_url, shared_inbox_url) VALUES ('860000000000000001',
@@ -244,7 +231,6 @@ describe("the forward of a proven Delete through a local boost", () => {
     const body = await ldSigned(deletion(w.bob, o.uri), w.bob);
     expect(await w.post(w.bob, body)).toBe(202);
     expect(proofRounds(w)).toBe(1);
-    // The first transaction: hidden, one intent with no targets yet, its id in the job's bound.
     expect(await sql(w.t.store, "SELECT withdrawn, visibility FROM statuses WHERE id = ?", o.id)).toEqual([
       { withdrawn: 1, visibility: "direct" },
     ]);
@@ -260,7 +246,6 @@ describe("the forward of a proven Delete through a local boost", () => {
     expect(
       await sql(w.t.store, "SELECT count(*) AS n FROM outbound_targets WHERE activity_id = ?", forward!.id),
     ).toEqual([{ n: 0 }]);
-    // The job stages it, then withdraws the boost; every POST of it is the body bob signed, byte for byte.
     await jobs(w.t.store);
     const sent = await deliver(w);
     const forwarded = sent.filter((s) => s.json.type === "Delete");
@@ -270,7 +255,6 @@ describe("the forward of a proven Delete through a local boost", () => {
       expect(s.signer).toBe(ALICE_URI);
       expect(await verifyJsonLd(s.json, { documentLoader: bobLoader(w.bob), contextLoader: contexts })).toBe(true);
     }
-    // In each lane the Delete comes before the boost's Undo.
     for (const inbox of [`${FANS}/inbox`, RECEIPTS]) {
       expect(sent.filter((s) => s.inbox === inbox).map((s) => s.json.type)).toEqual(["Delete", "Undo"]);
     }
@@ -279,8 +263,6 @@ describe("the forward of a proven Delete through a local boost", () => {
   });
 });
 
-// erin (another server), whose document also carries an Ed25519 assertion method (Multikey) for FEP-8b32 proofs,
-// followed by alice. `served`: the document as erin's server serves it, from the one Fedify writes.
 async function fepActor(
   w: World,
   served: (document: Record<string, unknown>, uri: string, ed: CryptoKeyPair) => Promise<Record<string, unknown>> = (
@@ -345,7 +327,6 @@ describe("the proof round (need proof)", () => {
     }
   });
 
-  // erin's Delete of a status alice boosted, signed by Fedify's signObject with erin's Ed25519 key `keyId`.
   async function fepDelete(w: World, erin: TestActor, ed: CryptoKeyPair, keyId = `${erin.uri}#ed25519-key`) {
     const note = mastodonNote(erin);
     expect(await w.post(erin, create(erin, note))).toBe(202);
@@ -411,8 +392,7 @@ describe("the proof round (need proof)", () => {
       return { ...document, assertionMethod: [...others, ...[document.assertionMethod].flat()] };
     });
     const { note, json } = await fepDelete(w, erin, ed);
-    // The proof is checked against the document's projection (remote-actor.ts actorProjection), which holds the first
-    // MAX_PUBLIC_KEYS Multikeys; with the eleventh among them, the same proof verifies.
+    // The projection holds the first MAX_PUBLIC_KEYS Multikeys; with the eleventh among them, the proof verifies.
     const expected = { id: `${note.id}#delete`, actor: erin.uri, object: note.id };
     const served = w.t.web.served.get(erin.uri)!.body as Record<string, unknown>;
     expect(await verifyAuthorProof(json, expected, served, NOW)).toBe(false);
@@ -427,7 +407,6 @@ describe("the proof round (need proof)", () => {
   it("an invalid proof deletes and forwards nothing", async () => {
     const w = await world();
     const { o } = await boosted(w);
-    // bob's key id, carol's key: Fedify refuses it, and the Delete applies as bob's, unproven.
     const forged = await ldSigned(deletion(w.bob, o.uri), { ...w.bob, privateKey: w.carol.privateKey });
     const fetched = actorFetches(w);
     expect(await w.post(w.bob, forged)).toBe(202);
@@ -468,8 +447,6 @@ describe("the proof round (need proof)", () => {
     expect(sent.map((s) => s.inbox).toSorted()).toEqual([`${FANS}/inbox`, `${MASTODON}/inbox`, RECEIPTS]);
   });
 
-  // author-proof.ts leavesKeyUndefined, judged before the author's document is fetched (which fails here, and fetched
-  // would answer 503): unproven, the Delete applies as bob's.
   it("the author's own Delete in a forwarded @context leaving atomUri undefined deletes and forwards nothing", async () => {
     const w = await world();
     const { o } = await boosted(w);
@@ -521,14 +498,11 @@ describe("the proof round (need proof)", () => {
   });
 });
 
-// S4, P10 (§2.J of #1969): the author's own Delete that Fedify signs with both a proof and an LD signature, or the
-// proof alone, in each Fedify cohort: proven by its proof, and forwarded as received, `signature` and all (the author's
-// HTTP signature covers the whole body), as a Mastodon 5.0 forwards an author's own Delete.
+// The author's own Delete Fedify signs with a proof (and an LD signature or not), forwarded as received, as a
+// Mastodon 5.0 forwards an author's own Delete.
 describe("the author's own Delete Fedify signs with both a proof and an LD signature", () => {
   const FORMS = ["2.4.6 dual-signed", "2.4.6 proof only", "2.4.5 dual-signed", "2.4.5 proof only"];
 
-  // erin's status, boosted by alice, and erin's Delete of it in `form`, a dual-signed one with its LD signature
-  // altered (its value changed, its creator another actor's): the proof alone proves it.
   async function erinsDelete(w: World, form: string) {
     const fep = await fedifyActor(w.t.web, "erin", { origin: OTHER });
     const erin = fep.actor;
@@ -593,10 +567,7 @@ describe("the author's own Delete Fedify signs with both a proof and an LD signa
   });
 });
 
-// The sender's key misses, so the first Store call stores its fresh document, which leaves its move pending, and asks
-// for the proof; the proof's fetch of that document then fails for now (the Store's answer names a signer here, so the
-// proof is fetched with loaders of its own rather than from the request's memo). The 503 still asks for the jobs round
-// the committed store needs.
+// The proof's fetch fails for now, and the 503 still asks for the jobs round the committed store needs.
 describe("the jobs round a proof that cannot be verified now leaves", () => {
   it("is asked for when the first Store call stored the sender with a pending move", async () => {
     const w = await world();
@@ -630,7 +601,7 @@ describe("the jobs round a proof that cannot be verified now leaves", () => {
   });
 });
 
-// An imported local boost by alice of bob's boost `uri` (Kopje writes none: #1247), kept and public.
+// An imported local boost of a boost (Kopje writes none), kept and public.
 async function importedBoostOf(w: World, uri: string): Promise<void> {
   await sql(
     w.t.store,
@@ -643,8 +614,6 @@ async function importedBoostOf(w: World, uri: string): Promise<void> {
 }
 
 describe("no proof round where nothing could be forwarded", () => {
-  // Each case has a kept local boost of the status at the Delete, and shows the Delete applied as before; a public
-  // original boosted the same way is the control, which asks for the proof.
   it.each([
     ["a private original", "private"],
     ["a direct original", "direct"],
@@ -679,7 +648,6 @@ describe("no proof round where nothing could be forwarded", () => {
       reason: kind === "boost" ? "boost-deleted" : "status-deleted",
     });
     expect(await sql(w.t.store, "SELECT 1 FROM outbound_activities WHERE object_uri GLOB 'forward *'")).toEqual([]);
-    // The control: a public original with a kept local boost asks for the proof.
     const control = await original(w);
     await boost(w, control.id);
     expect(await w.post(w.bob, await ldSigned(deletion(w.bob, control.uri), w.bob))).toBe(202);
@@ -691,7 +659,6 @@ describe("no proof round where nothing could be forwarded", () => {
     const o = await original(w);
     await boost(w, o.id);
     const body = await ldSigned(deletion(w.bob, o.uri), w.bob);
-    // A job an older build left, the status not hidden: the hide does not mask the job's key check.
     await sql(
       w.t.store,
       "INSERT INTO inbound_jobs (kind, key, actor_uri, created_at) VALUES ('delete', ?, ?, 0)",
@@ -701,7 +668,6 @@ describe("no proof round where nothing could be forwarded", () => {
     const proven = { type: "Delete", id: body.id as string, object: o.uri, signed: true, proven: body } as const;
     expect(await storeReceive(w.t.store, w.bob.uri, proven)).toMatchObject({ applied: true, reason: "status-deleted" });
     expect(await forwards(w.t.store, o.uri)).toEqual([]);
-    // A boost's Delete, proven, takes the boost's branch.
     const other = await original(w);
     await boost(w, other.id);
     const theirs = announce(w.bob, other.uri);
@@ -714,12 +680,9 @@ describe("no proof round where nothing could be forwarded", () => {
   });
 });
 
-// The inboxes the forward of `uri` goes to: its rows and its targets not expanded yet.
 const forwardInboxes = (store: StoreStub, uri: string) => retractionInboxes(store, forwardSubject(uri), "Delete");
 
 describe("replays", () => {
-  // The inputs at their cap: one owner whose boost has 50,000 receipt-only inboxes, so its forward's staging takes
-  // many batches at the real PURGE_BATCH (a batch gathers at most STAGING_READ of them).
   it("mid-job ask for no proof and record nothing more, nor once the job is done", async () => {
     const w = await world();
     const { o, b } = await boosted(w);
@@ -738,7 +701,6 @@ describe("replays", () => {
         staging!.staged,
       ),
     ).toEqual([{ n: expect.toSatisfy((n: number) => n > 0 && n <= STAGING_READ) }]);
-    // Mid-job: the job's key, no proof, nothing recorded.
     expect(await w.post(w.bob, body)).toBe(202);
     expect(proofRounds(w)).toBe(1);
     expect(await forwards(w.t.store, o.uri)).toHaveLength(1);
@@ -747,7 +709,6 @@ describe("replays", () => {
     expect(inboxes.size).toBe(50_000 + 3);
     expect(inboxes).toContain(RECEIPTS);
     expect(await forwards(w.t.store, o.uri)).toMatchObject([{ id: staging!.id, staged: null }]);
-    // Done: the status is gone, nothing asks for a proof or is recorded.
     expect(await w.post(w.bob, body)).toBe(202);
     expect(proofRounds(w)).toBe(1);
     expect(await forwards(w.t.store, o.uri)).toHaveLength(1);
@@ -781,7 +742,6 @@ describe("replays", () => {
     expect(proofRounds(w)).toBe(0);
     expect(answers(w).at(-1)).toMatchObject({ applied: true, reason: "status-deleted" });
     expect(await forwards(w.t.store, o.uri)).toEqual([]);
-    // The request's batch removed it as before.
     expect(await sql(w.t.store, "SELECT id FROM statuses WHERE id = ?", o.id)).toEqual([]);
   });
 });
@@ -832,7 +792,6 @@ describe("the first transaction fixes the forwards", () => {
     const second = w.t.web.hold(w.bob.uri);
     const requests = [w.post(w.bob, body), w.post(w.bob, body)];
     await Promise.all([first.reached, second.reached]);
-    // dave boosts while both wait at their proof.
     const daves = await boost(w, o.id, "dave");
     first.release();
     second.release();
@@ -845,7 +804,6 @@ describe("the first transaction fixes the forwards", () => {
   });
 });
 
-// alice's quote of bob's quotable status, accepted with the stamp `stamp`: the quoting status's uri.
 async function quotedWithStamp(w: World, stamp: string): Promise<string> {
   const theirs = mastodonNote(w.bob, { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } });
   expect(await w.post(w.bob, create(w.bob, theirs))).toBe(202);
@@ -867,7 +825,6 @@ async function quotedWithStamp(w: World, stamp: string): Promise<string> {
   return mine;
 }
 
-// The rows of the activity `id` by state.
 const rowStates = async (store: StoreStub, id: string) =>
   (
     await sql<{ state: string }>(
@@ -886,14 +843,11 @@ describe("a forward has a subject of its own", () => {
     expect(await w.post(w.bob, first)).toBe(202);
     const [forward] = await forwards(w.t.store, o.uri);
     expect(forward).toMatchObject({ account_id: ALICE, staged: "" });
-    // The job stages it and removes the status; every POST of it is refused and gives up.
     await jobs(w.t.store);
     await deliver(w, (_url, sent) => (sent.type === "Delete" ? 403 : 202));
     const given = await rowStates(w.t.store, forward!.id);
     expect(given.length).toBe(3);
     expect(new Set(given)).toEqual(new Set(["gave_up"]));
-    // A later proven Delete of the same uri, now only a stamp: it revokes the quote and records the stamp's forward,
-    // which supersedes nothing of the status's.
     const second = await ldSigned(deletion(w.bob, o.uri), w.bob);
     expect(await w.post(w.bob, second)).toBe(202);
     expect(answers(w).at(-1)).toMatchObject({ reason: "stamp-revoked" });
@@ -905,7 +859,6 @@ describe("a forward has a subject of its own", () => {
       second.id as string,
     );
     expect(stamp).toMatchObject([{ superseded: 0 }]);
-    // The operator's retry sends the given-up rows; both deliver in full.
     const gaveUp = await sql<{ id: string }>(
       w.t.store,
       "SELECT CAST(id AS TEXT) AS id FROM deliveries WHERE activity_id = CAST(? AS INTEGER) AND state = 'gave_up'",
@@ -929,7 +882,6 @@ describe("a forward has a subject of its own", () => {
   it("a withdrawing Reject of a Follow whose id is the status’s uri leaves the staging forward intact", async () => {
     const w = await world();
     const { o } = await boosted(w);
-    // bob follows alice with a Follow whose id is O's uri.
     expect(
       await w.post(w.bob, { "@context": AS, id: o.uri, type: "Follow", actor: w.bob.uri, object: ALICE_URI }),
     ).toBe(202);
@@ -957,8 +909,6 @@ describe("a forward has a subject of its own", () => {
   });
 });
 
-// `n` remote accounts on `host` (ids `<digits>`, two, and 16 digits) behind its one shared inbox, each with its own personal
-// inbox there, following alice.
 async function followersOn(store: StoreStub, host: string, digit: string, n: number): Promise<void> {
   await sql(
     store,
@@ -985,7 +935,6 @@ describe("the shared-inbox fallback of a forward", () => {
     await followersOn(w.t.store, "solo.example", "81", 1);
     await followersOn(w.t.store, "duo.example", "82", 2);
     await followersOn(w.t.store, "many.example", "83", 17);
-    // One follower whose personal inbox the forward reaches already (a receipt of the boost): no second row there.
     await followersOn(w.t.store, "dup.example", "84", 1);
     const missing = new Set([
       "https://solo.example/inbox",
@@ -996,7 +945,6 @@ describe("the shared-inbox fallback of a forward", () => {
     ]);
     const o = await original(w);
     const b = await boost(w, o.id);
-    // The Announce, addressed, never moves: it gives up at the missing shared inboxes, which so hold no receipt.
     await deliver(w, (url) => (missing.has(url) ? 404 : 202));
     for (const inbox of [RECEIPTS, "https://dup.example/users/u1/inbox"]) {
       await sql(
@@ -1007,8 +955,7 @@ describe("the shared-inbox fallback of a forward", () => {
         ALICE,
       );
     }
-    // Its given-up rows swept (GAVE_UP_RETENTION_MS): kept, each would make its inbox an earlier receiver of the
-    // boost, whose recipients are unknown, and that inbox's forward row would not move (the documented gap).
+    // Kept, a given-up row would make its inbox an earlier receiver whose recipients are unknown: the documented gap.
     await sql(w.t.store, "DELETE FROM deliveries WHERE state = 'gave_up'");
     const body = await ldSigned(deletion(w.bob, o.uri), w.bob);
     expect(Array.isArray(body.to)).toBe(true);
@@ -1032,8 +979,6 @@ describe("the shared-inbox fallback of a forward", () => {
     expect(
       sent.filter((s) => s.json.type === "Delete" && s.inbox === "https://dup.example/users/u1/inbox"),
     ).toHaveLength(1);
-    // Two recipients, more than PROVENANCE_MAX (many), unknown ones, or one whose personal inbox has its row: no
-    // move, given up visibly.
     const left = await sql<{ inbox_url: string; state: string; last_status: number }>(
       w.t.store,
       "SELECT inbox_url, state, last_status FROM deliveries WHERE activity_id = CAST(? AS INTEGER) ORDER BY inbox_url",
@@ -1052,7 +997,6 @@ describe("the shared-inbox fallback of a forward", () => {
   });
 });
 
-// `n` more local accounts (ids `4…`), each with a token, each boosting the status `id` through the API.
 async function localBoosters(w: World, id: string, n: number): Promise<string[]> {
   const owners: string[] = [];
   for (let i = 1; i <= n; i++) {
@@ -1066,7 +1010,6 @@ async function localBoosters(w: World, id: string, n: number): Promise<string[]>
   return owners;
 }
 
-// `json` with an unknown property padded so that it serializes to exactly `bytes` UTF-8 bytes.
 function paddedTo(json: Record<string, unknown>, bytes: number): Record<string, unknown> {
   const base = utf8(JSON.stringify({ ...json, _pad: "" }));
   return { ...json, _pad: "x".repeat(bytes - base) };
@@ -1074,7 +1017,6 @@ function paddedTo(json: Record<string, unknown>, bytes: number): Record<string, 
 
 const utf8 = (text: string) => new TextEncoder().encode(text).byteLength;
 
-// The Store's receive of a Delete the Worker proved, in one transaction: its answer and the rows it wrote.
 async function provenReceive(w: World, body: Record<string, unknown>, object: string) {
   const input = {
     now: NOW,
@@ -1096,9 +1038,7 @@ async function provenReceive(w: World, body: Record<string, unknown>, object: st
   });
 }
 
-// The most a forward's envelope adds to its body (recordForwards): one share of a 19-digit id (more than a status id,
-// 18 digits, spells), and the job's bound with MAX_FORWARD_OWNERS intent ids of 20 characters each (a signed INTEGER
-// key: a sign and 19 digits).
+// One 19-digit id share and the job's bound of MAX_FORWARD_OWNERS 20-character intent ids (a signed INTEGER key).
 const ENVELOPE_OVERHEAD =
   utf8(
     JSON.stringify({
@@ -1110,20 +1050,12 @@ const ENVELOPE_OVERHEAD =
 const BOUND_MAX = utf8(
   JSON.stringify({ forwards: Array.from({ length: MAX_FORWARD_OWNERS }, () => `-${"9".repeat(19)}`) }),
 );
-// The rows a receive writes before any handler (inbox.ts sweep): SWEEP_BATCH of each of its four sources (expired
-// retractions, finished jobs, expired mutes, answered quote requests).
+// SWEEP_BATCH rows of each of the receive sweep's four sources.
 const RECEIVE_SWEEP_ROWS = 4 * SWEEP_BATCH;
-// The Delete handler's own rows, apart from the batch's budget: the retraction, the deleted object and the job (3); the
-// streaming capture, an event, a tombstone and 256 viewers (258, R32); the hide, the status, the last status, the
-// card and the copy of withdrawn on the status's own quote row when an import marked it local (4, migration
-// 0091_live_local_quotes); retireQuoteOf, the quote, its target's count, the authorization's revocation and the
-// state change's journal row (4, stream_quote_state: 256 accounts listen); the forwards and the job's bound.
+// The Delete handler's own rows: the retraction, object and job (3); the streaming capture (258, R32); the hide's
+// four; retireQuoteOf's four (256 accounts listen); the forwards and the job's bound.
 const DELETE_HANDLER_ROWS = 3 + 258 + 4 + 4 + MAX_FORWARD_OWNERS + 1;
 
-// Every other input of the first transaction at its most for the original `o`: it quotes alice's status holding
-// Kopje's authorization, its quote row marked local (as an import may: the hide writes its copy of withdrawn), has a
-// card, 256 accounts listen (one on the public stream too, so a tombstone is written),
-// and the sweep finds SWEEP_BATCH due rows in each source.
 async function saturated(w: World, o: { id: string; uri: string }): Promise<void> {
   const quoted = await w.t.request("/api/v1/statuses", json({ status: "quoted" }, bearer(w.t.tokens.alice)));
   const q = await quoted.json<{ id: string; uri: string }>();
@@ -1183,8 +1115,6 @@ async function saturated(w: World, o: { id: string; uri: string }): Promise<void
 }
 
 describe("the first transaction at its bounds (T9b)", () => {
-  // The inputs at their cap together: 17 local boosters (16 forwarded), a body of exactly FORWARD_BODY_MAX bytes, a
-  // quote holding Kopje's authorization, a card, the largest streaming capture and a full sweep (saturated).
   it("records MAX_FORWARD_OWNERS intents within the derived bytes and rows, logs the cap once, then batches within PURGE_BATCH", async () => {
     const w = await world();
     const o = await original(w);
@@ -1203,11 +1133,9 @@ describe("the first transaction at its bounds (T9b)", () => {
       expect(recorded.map((f) => f.account_id)).toEqual(owners.slice(0, MAX_FORWARD_OWNERS));
       const bound = (await jobBound(w.t.store, o.id))!;
       const bytes = recorded.reduce((n, f) => n + utf8(f.body), 0) + utf8(bound);
-      // The forward envelopes and the bound (not every column, nor every row, of the transaction).
       expect(bytes).toBeLessThanOrEqual(MAX_FORWARD_OWNERS * (FORWARD_BODY_MAX + ENVELOPE_OVERHEAD) + BOUND_MAX);
       expect(rows).toBe(RECEIVE_SWEEP_ROWS + DELETE_HANDLER_ROWS);
       console.info({ event: "forward.first-transaction", rows, bytes });
-      // Each input reached its most.
       expect(
         await sql(
           w.t.store,
@@ -1275,7 +1203,6 @@ describe("the first transaction at its bounds (T9b)", () => {
   });
 });
 
-// A follower of alice with a personal inbox only.
 async function loner(w: World): Promise<string> {
   await sql(
     w.t.store,
@@ -1290,8 +1217,7 @@ async function loner(w: World): Promise<string> {
   return "https://loner.example/users/l/inbox";
 }
 
-// Strings JSON escapes or may not: an astral character, NUL, U+2028 escaped and raw. (A lone surrogate makes the body
-// JSON that does not parse, #1718: nothing is forwarded, below.)
+// Strings JSON escapes or may not; a lone surrogate would make the body unparsable (below).
 const ADVERSARIAL = '"\\ud83d\\ude00 \\u0000 \\u2028  "';
 
 describe("the body from the request to the POST", () => {
@@ -1299,9 +1225,7 @@ describe("the body from the request to the POST", () => {
     const w = await world();
     const personal = await loner(w);
     const { o } = await boosted(w);
-    // Inside the signed graph, in the one string a Mastodon Delete leaves free (its Tombstone's atomUri): the strings,
-    // sent with their escapes as written and serialized by the Store as JSON.stringify does. (A number cannot be in a
-    // proven body: author-proof.ts PROFILES; the RPC test below carries 1e20.)
+    // In the one string a Mastodon Delete leaves free (its Tombstone's atomUri); a number cannot be in a proven body.
     const unsigned = deletion(w.bob, o.uri);
     const tombstone = unsigned.object as Record<string, unknown>;
     const adversarial = JSON.parse(ADVERSARIAL) as string;
@@ -1363,7 +1287,6 @@ describe("the body from the request to the POST", () => {
     const theirs = mastodonNote(w.bob, { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } });
     expect(await w.post(w.bob, create(w.bob, theirs))).toBe(202);
     w.t.web.serve(theirs.id, { "@context": AS, ...theirs });
-    // alice's direct quote naming bob: the stamp's forward reaches bob silently, a personal copy.
     const response = await w.t.request(
       "/api/v1/statuses",
       json(
@@ -1418,10 +1341,8 @@ describe("the body from the request to the POST", () => {
     const envelope = JSON.parse(forward!.body) as { activity: unknown; immutable?: boolean };
     expect(envelope.immutable).toBe(true);
     expect(JSON.stringify(envelope.activity)).toBe(JSON.stringify(body));
-    // Forwarded again (by another sharer's server, or replayed): nothing more is recorded.
     expect(await w.post(dan, body)).toBe(202);
     expect(await recorded()).toHaveLength(1);
-    // POSTed as received, and a Kopje receiver accepts its proof (the forwarded profile).
     const sent = (await deliver(w)).filter((d) => d.json.type === "Delete" && objectOf(d.json) === stamp);
     expect(sent.map((d) => d.inbox)).toContain(`${FANS}/inbox`);
     for (const d of sent) {
@@ -1458,9 +1379,6 @@ describe("the body from the request to the POST", () => {
 });
 
 describe("the purge, the job and the claims interleaved", () => {
-  // Two owners whose boosts each have 3,000 receipt-only inboxes (so staging spans batches: STAGING_READ a batch), the
-  // author's DeleteActor purge and the status's job run batch by batch with delivery claims between them, and an
-  // unrelated local status's Delete staged by its own job meanwhile.
   it("stages every forward before its boost is withdrawn, once per inbox, Delete before Undo in each lane", async () => {
     const w = await world();
     const o = await original(w);
@@ -1468,7 +1386,6 @@ describe("the purge, the job and the claims interleaved", () => {
     const daves = await boost(w, o.id, "dave");
     await deliver(w);
     await seedReceipts(w.t.store, alices.id, ALICE, 3_000);
-    // dave's receipts on other servers than alice's: each owner's targets are its own.
     await sql(
       w.t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
@@ -1477,7 +1394,6 @@ describe("the purge, the job and the claims interleaved", () => {
       daves.id,
       DAVE,
     );
-    // alice's own status, boosted by dave, deleted by her: its job's bound is its media deadline.
     const posted = await w.t.request("/api/v1/statuses", json({ status: "mine" }, bearer(w.t.tokens.alice)));
     const mine = await posted.json<{ id: string; uri: string }>();
     await boost(w, mine.id, "dave");
@@ -1493,7 +1409,6 @@ describe("the purge, the job and the claims interleaved", () => {
       applied: true,
       jobsPending: true,
     });
-    // The purge's first batch, in that request, reached the barrier: it staged forward targets before any boost.
     expect(
       await sql(
         w.t.store,
@@ -1510,7 +1425,6 @@ describe("the purge, the job and the claims interleaved", () => {
     ]);
     const staged = async () =>
       new Map((await forwards(w.t.store, o.uri)).map((f) => [f.account_id, f.staged] as const));
-    // Every boost of O withdrawn (its Undo recorded) or gone has its owner's forward staged (or settled) already.
     const check = async (step: string) => {
       const kept = await sql<{ account_id: string }>(
         w.t.store,
@@ -1560,7 +1474,6 @@ describe("the purge, the job and the claims interleaved", () => {
       } else if (kind === 2 && local) {
         const before = await staged();
         await writtenBy(w.t.store, (db) => deleteStatusBatch(db, mine.id, NOW));
-        // The local job stages its own Delete; no forward of O moves with it.
         expect(await staged()).toEqual(before);
       } else if (kind === 3) {
         await deliveryRound(w.t.env, deps);
@@ -1571,7 +1484,6 @@ describe("the purge, the job and the claims interleaved", () => {
       await sql(w.t.store, "SELECT 1 FROM inbound_jobs WHERE done_at IS NULL AND kind IN ('delete', 'purge')"),
     ).toEqual([]);
     expect((await staged()).size === 0 || [...(await staged()).values()].every((s) => s === null)).toBe(true);
-    // Every target once per (owner, inbox): the rows, the targets not expanded, and what was POSTed.
     await runInDurableObject(w.t.store, (_instance, state) => {
       state.storage.transactionSync(() => expandPending(new Db(state.storage.sql), NOW, Number.MAX_SAFE_INTEGER));
     });
@@ -1587,8 +1499,6 @@ describe("the purge, the job and the claims interleaved", () => {
         .map((s) => s.inbox);
       const all = [...rows.map((r) => r.inbox), ...posted];
       expect(new Set(all).size, f.account_id).toBe(all.length);
-      // Exactly the owner's own: its boost's receivers (its Announce's servers, then the seeded receipts) and its
-      // followers (alice's carol on fans.example; dave's bob, purged, had a receipt).
       const expected =
         f.account_id === ALICE
           ? [
@@ -1599,7 +1509,6 @@ describe("the purge, the job and the claims interleaved", () => {
           : [`${MASTODON}/inbox`, ...Array.from({ length: 3_000 }, (_, i) => `https://d${i + 1}.example/inbox`)];
       expect(new Set(all), f.account_id).toEqual(new Set(expected));
     }
-    // Delete before Undo in each lane: what was POSTed, and the rows still due.
     const lanes = await sql<{ account_id: string; lane: string; deletes: number; undos: number }>(
       w.t.store,
       `SELECT d.account_id, d.lane, max(CASE WHEN o.object_uri GLOB 'forward *' THEN d.id END) AS deletes,
@@ -1641,7 +1550,6 @@ describe("the barrier runs at an original’s first boost", () => {
       { id: old.id, withdrawn: 1 },
       { id: kept.id, withdrawn: 0 },
     ]);
-    // The kept boost's forward takes more than one batch to stage.
     await seedReceipts(w.t.store, kept.id, ALICE, 60_000);
     expect(await w.post(w.bob, await ldSigned(deletion(w.bob, o.uri), w.bob))).toBe(202);
     const [forward] = await forwards(w.t.store, o.uri);
@@ -1652,7 +1560,6 @@ describe("the barrier runs at an original’s first boost", () => {
       if (oldLeft.length === 0) {
         expect(now?.staged ?? null, `batch ${n}`).toBeNull();
       } else if (n === 1) {
-        // The first batch met the withdrawn generation first, and staged the forward instead of removing it.
         expect(now!.staged).not.toBeNull();
       }
     });
@@ -1661,8 +1568,7 @@ describe("the barrier runs at an original’s first boost", () => {
   }, 300_000);
 });
 
-// The statements this change adds or changes, by a fragment of each, and the names their plans give the large tables
-// they read: none may be scanned. The local accounts are walked by design (KEPT_LOCAL_BOOSTS: one seek each).
+// The changed statements' fragments; none may scan a large table. The local accounts are walked by design.
 const CHANGED =
   /INDEXED BY outbound_activities_object|statuses_account_reblogs_kept|length\(CAST\(bound AS BLOB\)\)|json_each\(\?1\) f CROSS JOIN outbound_activities|id = CAST\(\?3 AS INTEGER\) AND account_id = \?1|WHERE s\.id = \?1 AND s\.account_id = \?2 AND \(s\.reblog_of_id IS NOT NULL|INDEXED BY quotes_local_live|'\$\.audience\.shares'\) = 'array' AS forward|recipients_many IS NULL|e\.inbox_url = \?2|FROM inbound_jobs WHERE kind = 'delete' AND key = \?|o\.id AS original|SET bound = \?|reblog_of_id, visibility, withdrawn FROM statuses/;
 const LARGE = [
@@ -1682,14 +1588,9 @@ const LARGE = [
   "j",
   "c",
 ];
-// Of them, the statements the job runs whose reads the change bounds, each run on its own (the boosts' walk, which
-// reads every boost of the original each round, is #1253's and only gains two columns here).
 const OWN =
   /length\(CAST\(bound AS BLOB\)\)|json_each\(\?1\) f CROSS JOIN outbound_activities|id = CAST\(\?3 AS INTEGER\) AND account_id = \?1|WHERE s\.id = \?1 AND s\.account_id = \?2 AND \(s\.reblog_of_id IS NOT NULL|SET bound = \?|INDEXED BY outbound_activities_object/;
 
-// O's history past any floor: 3,000 remote boosts of it, 1,000 withdrawn generations of alice's boost, 10,000 received
-// quotes of it and 10,000 withdrawn local ones (none of which quotes_local_live holds), 10,000 retained intents of
-// alice about its uri and its forward subject each, and an intent of dave's with the largest id there is.
 async function grow(w: World, o: { id: string; uri: string }, digit: string): Promise<void> {
   const boosters = await remoteAccountsAt(w.t.store, digit, `g${digit}x`, 3000);
   await sql(
@@ -1758,7 +1659,6 @@ async function grow(w: World, o: { id: string; uri: string }, digit: string): Pr
   );
 }
 
-// Runs `operation` in one transaction over plannedSql (`pattern`), as the Store runs a write.
 const planned = <I, O>(
   store: StoreStub,
   pattern: RegExp,
@@ -1806,7 +1706,6 @@ describe("the forward’s reads under stale statistics (T12, RES-7)", () => {
       const first = await planned(w.t.store, /./, job, o.id);
       scanned(`request ${phase}`, asked.plans);
       scanned(`job ${phase}`, first.plans);
-      // The job's own statements run once per boost it meets (at most PURGE_BATCH a batch): each run's reads.
       const own = first.plans.filter((p) => OWN.test(p.query)).map((p) => p.rows);
       return { o, request: rowsOf(asked.plans), job: Math.max(...own) };
     };
@@ -1821,7 +1720,6 @@ describe("the forward’s reads under stale statistics (T12, RES-7)", () => {
     });
     expect(after.request).toBeLessThanOrEqual(before.request + 20);
     expect(after.job).toBeLessThanOrEqual(before.job + 20);
-    // The ids are TEXT, beside an existing intent with the largest id there is.
     const { forwards: ids } = JSON.parse((await jobBound(w.t.store, after.o.id))!) as { forwards: string[] };
     expect(ids).toHaveLength(1);
     const recorded = (await forwards(w.t.store, after.o.uri)).filter((f) => ids.includes(f.id));
@@ -1830,7 +1728,6 @@ describe("the forward’s reads under stale statistics (T12, RES-7)", () => {
     expect(await sql(w.t.store, "SELECT CAST(max(id) AS TEXT) AS id FROM outbound_activities")).toEqual([
       { id: "9223372036854775807" },
     ]);
-    // The proof round's reads (forwardable), past the same history of another original.
     const ask = await original(w);
     await boost(w, ask.id);
     await grow(w, ask, "6");
@@ -1847,8 +1744,6 @@ describe("the forward’s reads under stale statistics (T12, RES-7)", () => {
     expect(asked.result).toMatchObject({ need: { kind: "proof", uri: w.bob.uri } });
     expect(rowsOf(asked.plans)).toBeLessThanOrEqual(before.request);
     scanned("ask", asked.plans);
-    // The proof round of a quote-only original (no boost to stop at): its quotes' seek reads no more past 10,000
-    // received and 10,000 withdrawn local quotes of it (grow).
     const quoteOnlyAsk = async (o: { id: string; uri: string }) => {
       const body = await ldSigned(deletion(w.bob, o.uri), w.bob);
       const run = await planned(w.t.store, /./, receiveActivity, {
@@ -1872,15 +1767,12 @@ describe("the forward’s reads under stale statistics (T12, RES-7)", () => {
     const [leanRows, grownRows] = [await quoteOnlyAsk(lean), await quoteOnlyAsk(grown)];
     console.info({ event: "forward.quote-only-ask", lean: leanRows, grown: grownRows });
     expect(grownRows).toBeLessThanOrEqual(leanRows + 20);
-    // The fallback's reads: a forward row at a shared inbox answering 404, its one recipient behind it.
     await jobs(w.t.store);
     await sql(w.t.store, "DELETE FROM deliveries");
     await sql(w.t.store, "DELETE FROM outbound_targets");
     await followersOn(w.t.store, "plan.example", "85", 1);
     const third = await original(w);
     await boost(w, third.id);
-    // Its Announce gives up there and its row is swept, so neither a receipt nor that row makes the forward row's
-    // recipients unknown.
     await deliver(w, (url) => (url === "https://plan.example/inbox" ? 404 : 202));
     await sql(w.t.store, "DELETE FROM deliveries WHERE state = 'gave_up'");
     await request(third, /^$/);
@@ -1904,7 +1796,6 @@ describe("the forward’s reads under stale statistics (T12, RES-7)", () => {
     scanned("claim", claim.plans);
     scanned("fallback", failed.plans);
     expect(scans).toEqual([]);
-    // Every changed statement was planned.
     const fragments = CHANGED.source.split("|");
     for (const fragment of fragments) {
       const pattern = new RegExp(fragment);
@@ -1913,7 +1804,6 @@ describe("the forward’s reads under stale statistics (T12, RES-7)", () => {
         fragment,
       ).toBe(true);
     }
-    // The candidate seek is one search of the kept boosts' unique index per local account.
     const kept = [...seen]
       .filter(([q]) => q.includes("statuses_account_reblogs_kept"))
       .map(([, plan]) => plan.join(" | "));
@@ -1929,7 +1819,6 @@ describe("the forwarding members and their bound", () => {
     const w = await world();
     const o = await original(w);
     const alices = await boost(w, o.id);
-    // A converted boost addressed to dave alone; carol, alice's follower, may not see it.
     await sql(w.t.store, "UPDATE statuses SET visibility = 'limited' WHERE id = ?", alices.id);
     await sql(
       w.t.store,
@@ -1942,7 +1831,6 @@ describe("the forwarding members and their bound", () => {
     expect(proofRounds(w)).toBe(0);
     expect(answers(w).at(-1)).toMatchObject({ applied: true, reason: "status-deleted" });
     expect(await forwards(w.t.store, o.uri)).toEqual([]);
-    // The control: dave's public boost of another original forwards, alice's limited one beside it does not.
     const other = await original(w);
     const limited = await boost(w, other.id);
     await sql(w.t.store, "UPDATE statuses SET visibility = 'limited' WHERE id = ?", limited.id);
@@ -2011,7 +1899,6 @@ describe("the forwarding members and their bound", () => {
         ),
       ).toEqual([{ n: 0 }]);
       expect(await forwards(w.t.store, o.uri)).toMatchObject([{ id: forward!.id, staged: "" }]);
-      // The boost's Undo was recorded and staged, and the job ended.
       expect(await sql(w.t.store, "SELECT id FROM statuses WHERE id IN (?, ?)", o.id, b.id)).toEqual([]);
       expect((await retractionInboxes(w.t.store, b.uri, "Undo")).size).toBeGreaterThan(0);
     },
@@ -2033,7 +1920,6 @@ describe("the oldest retraction still staging (RES-7)", () => {
       stagingRetraction(new Db(state.storage.sql), ALICE, "https://x.example/o"),
     );
     expect(oldest).toBe("9");
-    // stageRetraction takes the same one: it stages 9 (no targets, so it is released and dropped) and leaves 10.
     await writtenBy(t.store, (db) => stageRetraction(db, ALICE, "https://x.example/o", PURGE_BATCH));
     expect(
       await sql(
@@ -2045,8 +1931,7 @@ describe("the oldest retraction still staging (RES-7)", () => {
 });
 
 describe("forwards in a restored store whose intent keys are not positive", () => {
-  // A restore whose outbound_activities' largest key is -10 or -1: SQLite gives the forward -9 or 0, which its job's
-  // bound names and its staging takes.
+  // SQLite gives the forward -9 or 0 after a largest key of -10 or -1.
   it.each([
     ["-10", "-9"],
     ["-1", "0"],
@@ -2072,8 +1957,6 @@ describe("forwards in a restored store whose intent keys are not positive", () =
 });
 
 describe("the forwards’ staging is the job’s progress", () => {
-  // An imported forward whose shares name the same boost STAGING_READ times: each share is resolved as the staging
-  // reaches it, so no batch spends its reads on shares alone, and every round advances the job.
   it("advances a forward whose every share resolves, round by round, to its end", async () => {
     const w = await world();
     const { o, b } = await boosted(w);
@@ -2105,8 +1988,6 @@ describe("the forwards’ staging is the job’s progress", () => {
     expect([`${FANS}/inbox`, `${MASTODON}/inbox`, RECEIPTS].filter((inbox) => !inboxes.has(inbox))).toEqual([]);
   }, 300_000);
 
-  // alice's boost has more receipt-only inboxes than a round's batches stage (STAGING_READ each at most), so the delete
-  // job's batches can do nothing but stage the forward: they advance the job, which keeps no attempt.
   it("keeps a job whose only progress is the forwards’ staging fresh and pending", async () => {
     const w = await world();
     const { o, b } = await boosted(w);
@@ -2126,7 +2007,6 @@ describe("the forwards’ staging is the job’s progress", () => {
     expect(await staged()).toBe(0);
     const round = await w.t.store.runInboundJobs(BUILD, { now: NOW });
     expect(round).toMatchObject({ pending: true });
-    // Its batches staged the forward past a batch's worth, and the boost is still there (not yet withdrawn).
     expect(await staged()).toBeGreaterThan(STAGING_READ);
     expect(await sql(w.t.store, "SELECT withdrawn FROM statuses WHERE id = ?", b.id)).toEqual([{ withdrawn: 0 }]);
     expect(
@@ -2139,13 +2019,10 @@ describe("the forwards’ staging is the job’s progress", () => {
   }, 120_000);
 });
 
-// ---- Forwards through local quotes (#1255): a quoting status in shares when its visibility reaches its author's
-// followers, in receiptShares (its receivers alone) when it is direct or limited.
+// ---- Forwards through local quotes ----
 
 let quoteSeq = 0;
 
-// A local status of `owner` (alice unless named) quoting `o`, as a Store holds one (local = 1), in `state`, with a
-// receipt at each of `receipts`; withdrawn when `withdrawn` is 1. Its id is `id`, else the next of 47….
 async function localQuote(
   w: World,
   o: { id: string; uri: string },
@@ -2191,7 +2068,6 @@ async function localQuote(
   return { id, uri };
 }
 
-// The targets the unstaged reader (audienceTargets) gives the forward `f` as recorded, by inbox.
 async function unstagedInboxes(store: StoreStub, f: Forward): Promise<string[]> {
   const envelope = JSON.parse(f.body) as DeliveryEnvelope;
   return runInDurableObject(store, (_instance, state) =>
@@ -2252,7 +2128,6 @@ describe("the forward through local quotes (P1–P4)", () => {
     expect([...(await forwardInboxes(w.t.store, o.uri))].toSorted()).toEqual(expected);
   });
 
-  // The guarded branch runs: the direct quote resolves (its receipt is reached), and still no follower inbox is.
   it("a direct quote's forward reaches its receipts and no follower inbox", async () => {
     const w = await world();
     const o = await original(w);
@@ -2271,7 +2146,6 @@ describe("the forward through local quotes (P1–P4)", () => {
   it("skips a withdrawn quoting status without counting it, before and after the proof round", async () => {
     const w = await world();
     const o = await original(w);
-    // 65 withdrawn quotes first by status id (MAX_FORWARD_QUOTES + 1), then the live one.
     for (let i = 0; i <= MAX_FORWARD_QUOTES; i++) {
       await localQuote(w, o, { withdrawn: 1, receipts: [`https://gone${i}.example/inbox`] });
     }
@@ -2282,7 +2156,6 @@ describe("the forward through local quotes (P1–P4)", () => {
     const warn = vi.spyOn(console, "warn");
     try {
       expect(await w.post(w.bob, await ldSigned(deletion(w.bob, o.uri), w.bob))).toBe(202);
-      // The proof round ran (forwardable found the live one), and the record took it alone, logging no cap.
       expect(proofRounds(w)).toBe(1);
       expect(await rows()).toEqual([{ n: MAX_FORWARD_QUOTES + 2 }]);
       expect(warn.mock.calls.filter(([e]) => (e as { event?: string }).event === "kopje.inbox.forward_capped")).toEqual(
@@ -2363,8 +2236,6 @@ describe("the forward through local quotes (P1–P4)", () => {
 });
 
 describe("a direct quote's forward reaches only the inboxes that received the quote", () => {
-  // Its Create's rows and targets, in any state, are no receipt: one gave up before any POST (a DNS failure), one is
-  // in flight (leased), one is not expanded yet. Only the receipt's inbox is reached, by both readers.
   it("sends nothing to an inbox of a Create that gave up, is in flight or is unexpanded", async () => {
     const w = await world();
     const o = await original(w);
@@ -2415,7 +2286,6 @@ describe("a direct quote's forward reaches only the inboxes that received the qu
 });
 
 describe("the owners' places (P7)", () => {
-  // 16 local boosters (MAX_FORWARD_OWNERS) and a quote-only owner whose account id is lower than every booster's.
   it("gives every booster its forward before any quote-only owner, and logs the owners' cap", async () => {
     const w = await world();
     const o = await original(w);
@@ -2437,8 +2307,6 @@ describe("the owners' places (P7)", () => {
 });
 
 describe("the hide of an older build's job within its batch (RES-6)", () => {
-  // The batch's mentions leave three rows of PURGE_BATCH; the hide needs four, the status's own quote row being marked
-  // local (an import's), which its trigger copies withdrawn onto, with a card and the account's last status.
   it("waits for the next batch rather than writing past PURGE_BATCH", async () => {
     const w = await world();
     const o = await original(w);
@@ -2469,22 +2337,16 @@ describe("the hide of an older build's job within its batch (RES-6)", () => {
     const first = await batch(w.t.store, o.id);
     expect(first).toMatchObject({ more: true });
     expect(first.wrote).toBeLessThanOrEqual(PURGE_BATCH);
-    // Every batch within PURGE_BATCH (batches checks each); the status hidden and then gone.
     await batches(w.t.store, o.id);
     expect(await sql(w.t.store, "SELECT id FROM statuses WHERE id = ?", o.id)).toEqual([]);
   });
 });
 
 describe("a boost's withdrawal within its batch (RES-6)", () => {
-  // alice's boost holds a quote row an import marked local, so its marker's write copies withdrawn onto it: the marker,
-  // the copy and the cursor follow the Undo's rows. The original's mentions leave the withdrawal exactly the Undo's
-  // rows (its superseded intents, two each, and itself) and two more, one too few for those three.
   it("records the Undo only with room for the marker, its quote row's copy and the cursor", async () => {
     const w = await world();
     const o = await original(w);
     const b = await boost(w, o.id);
-    // Its Announce delivered and settled, so each intent the Undo supersedes is one without rows: updated and dropped,
-    // the two rows beginRetraction counts for it.
     await deliver(w);
     await sql(
       w.t.store,
@@ -2508,7 +2370,6 @@ describe("a boost's withdrawal within its batch (RES-6)", () => {
       b.uri,
     )) as [{ n: number }];
     const undoRows = 2 * n + 1;
-    // An older build's job, its status hidden already (so the batch's hide writes nothing), and its mentions.
     await sql(
       w.t.store,
       "UPDATE statuses SET withdrawn = 1, visibility = 'direct', content = '', spoiler_text = '', search_text = NULL WHERE id = ?",
@@ -2530,7 +2391,6 @@ describe("a boost's withdrawal within its batch (RES-6)", () => {
     const first = await batch(w.t.store, o.id);
     expect(first.wrote).toBeLessThanOrEqual(PURGE_BATCH);
     console.info({ event: "forward.boost-withdrawal", wrote: first.wrote, n });
-    // The withdrawal waited: no Undo yet; the next batch records it, the copy written with its marker.
     expect(await sql(w.t.store, "SELECT withdrawn FROM statuses WHERE id = ?", b.id)).toEqual([{ withdrawn: 0 }]);
     const second = await batch(w.t.store, o.id);
     expect(second.wrote).toBeLessThanOrEqual(PURGE_BATCH);
@@ -2574,7 +2434,6 @@ describe("the quotes' forward and the proof (P5)", () => {
     expect(await forwards(w.t.store, o.uri)).toEqual([]);
     const other = await original(w);
     await localQuote(w, other, { receipts: [QP] });
-    // bob's key id, carol's key: the proof round runs and refuses it.
     const forged = await ldSigned(deletion(w.bob, other.uri), { ...w.bob, privateKey: w.carol.privateKey });
     expect(await w.post(w.bob, forged)).toBe(202);
     expect(proofRounds(w)).toBe(1);
@@ -2589,7 +2448,6 @@ describe("the quotes' forward and the proof (P5)", () => {
     const held = w.t.web.hold(w.bob.uri);
     const request = w.post(w.bob, body);
     await held.reached;
-    // While the request waits at its proof: alice deletes one quote and posts another (as a Store holds it).
     expect(
       (await w.t.request(`/api/v1/statuses/${gone.id}`, bearer(w.t.tokens.alice, { method: "DELETE" }))).status,
     ).toBe(200);
@@ -2597,7 +2455,6 @@ describe("the quotes' forward and the proof (P5)", () => {
     held.release();
     expect(await request).toBe(202);
     const [forward] = await forwards(w.t.store, o.uri);
-    // The withdrawn one is in neither list.
     expect((JSON.parse(forward!.body) as DeliveryEnvelope).audience).toEqual({
       followers: false,
       accounts: [],
@@ -2607,7 +2464,6 @@ describe("the quotes' forward and the proof (P5)", () => {
 });
 
 describe("the barriers before a quote's evidence goes (P6)", () => {
-  // Barrier 1. The quote's receipts span more than a batch's staging (STAGING_READ a batch).
   it("a quote-only forward is staged by the job, which stops at it while it stages", async () => {
     const w = await world();
     const o = await original(w);
@@ -2618,7 +2474,6 @@ describe("the barriers before a quote's evidence goes (P6)", () => {
     await batches(w.t.store, o.id, async (n) => {
       const [now] = await forwards(w.t.store, o.uri);
       if (now !== undefined && now.staged !== null) {
-        // The barrier stopped the batch: the original and its quote's link stay.
         expect(await sql(w.t.store, "SELECT id FROM statuses WHERE id = ?", o.id), `batch ${n}`).toHaveLength(1);
         expect(await sql(w.t.store, "SELECT quoted_status_id AS id FROM quotes WHERE status_id = ?", q.id)).toEqual([
           { id: o.id },
@@ -2631,7 +2486,6 @@ describe("the barriers before a quote's evidence goes (P6)", () => {
     expect((await forwardInboxes(w.t.store, o.uri)).size).toBe(2 * STAGING_READ + 1);
   }, 120_000);
 
-  // Barrier 2: the author's purge, its batches alone (the original's own job never runs here).
   it("the purge stages quote-only forwards before deleting the status", async () => {
     const w = await world();
     const o = await original(w);
@@ -2663,9 +2517,6 @@ describe("the barriers before a quote's evidence goes (P6)", () => {
     expect((await forwardInboxes(w.t.store, o.uri)).size).toBe(2 * STAGING_READ + 1);
   }, 120_000);
 
-  // Barrier 3. alice's boost of O comes first among the forward's shares, with receipts past a batch's staging, so
-  // the forward cannot finish staging before the quoting status's Create completes; that Create's row to bob's
-  // personal inbox (a personal copy, the quoted author's) is the inbox's only evidence.
   it("stages the forward before the quoting status's own Delete stages, so a Create completed later is reached", async () => {
     const w = await world();
     const theirs = mastodonNote(w.bob, { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } });
@@ -2682,7 +2533,6 @@ describe("the barriers before a quote's evidence goes (P6)", () => {
     expect(posted.status).toBe(200);
     const quoting = await posted.json<{ id: string; uri: string }>();
     const personal = `${MASTODON}/users/bob/inbox`;
-    // The Create's POST to the personal inbox held at its fetch.
     const reached = deferred();
     const release = deferred();
     const gated = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2704,7 +2554,6 @@ describe("the barriers before a quote's evidence goes (P6)", () => {
     );
     await reached.promise;
     try {
-      // The forward is recorded, its staging not begun; then the quoting status is deleted: its Delete stages.
       expect(await w.post(w.bob, await ldSigned(deletion(w.bob, o.uri), w.bob))).toBe(202);
       const [forward] = await forwards(w.t.store, o.uri);
       expect(JSON.parse(forward!.body)).toMatchObject({ audience: { shares: [b.id, quoting.id] } });
@@ -2717,12 +2566,10 @@ describe("the barriers before a quote's evidence goes (P6)", () => {
           quoting.uri,
         );
       expect(await ownDelete()).toEqual([{ staged: expect.any(String) }]);
-      // A batch of its job: the forward stages first and stops it, so its own Delete still stages.
       expect((await batch(w.t.store, quoting.id)).more).toBe(true);
       expect(await ownDelete()).toEqual([{ staged: expect.any(String) }]);
       expect(personal).not.toBe(`${MASTODON}/inbox`);
     } finally {
-      // The Create's completion, before the next round of the forward's staging.
       release.resolve();
       await round;
     }
@@ -2732,9 +2579,7 @@ describe("the barriers before a quote's evidence goes (P6)", () => {
   }, 120_000);
 });
 
-// The most a forward's envelope adds to its body with quotes (recordForwards): an owner's boost and an empty
-// receiptShares, and each of the MAX_FORWARD_QUOTES references, across all intents, as a 19-digit id with its quotes
-// and comma.
+// An owner's boost, an empty receiptShares, and MAX_FORWARD_QUOTES 19-digit references with quotes and comma.
 const QUOTE_ENVELOPE_OVERHEAD =
   utf8(
     JSON.stringify({
@@ -2746,12 +2591,6 @@ const QUOTE_ENVELOPE_OVERHEAD =
 const REFERENCE_BYTES = utf8(`"${"9".repeat(19)}",`);
 
 describe("the first transaction at its bounds with quotes (P7, T9b)", () => {
-  // The inputs at their cap together: 17 local boosters (MAX_FORWARD_OWNERS + 1 candidates), each also quoting: 65 live
-  // quotes (MAX_FORWARD_QUOTES + 1 raw candidates), the first 64 by the first 16 owners, four each, public and direct
-  // in turn (both lists), the 65th by the 17th; a body of exactly FORWARD_BODY_MAX bytes; intent keys of 20 characters
-  // (a restored store's, sign and 19 digits), so the job's bound holds MAX_FORWARD_OWNERS ids at their longest
-  // (FORWARDS_BOUND_BYTES); and the rest of the first transaction at its most (saturated: the 4 x SWEEP_BATCH sweep,
-  // the largest streaming capture, the original's own quote row marked local).
   it("records 16 intents of 64 references within the derived bytes and rows, logging both caps once", async () => {
     const w = await world();
     const o = await original(w);
@@ -2785,7 +2624,6 @@ describe("the first transaction at its bounds with quotes (P7, T9b)", () => {
         const { shares, receiptShares } = (JSON.parse(f.body) as DeliveryEnvelope).audience;
         return [...shares!, ...(receiptShares ?? [])];
       });
-      // Each owner's boost and the first 64 quotes.
       expect(references).toHaveLength(MAX_FORWARD_OWNERS + MAX_FORWARD_QUOTES);
       const bound = (await jobBound(w.t.store, o.id))!;
       expect((JSON.parse(bound) as { forwards: string[] }).forwards.every((id) => id.length === 20)).toBe(true);
@@ -2804,8 +2642,6 @@ describe("the first transaction at its bounds with quotes (P7, T9b)", () => {
 });
 
 describe("the quote cap on the raw candidates (P7)", () => {
-  // A local quote row of a status no local account holds (an import's) first by id, then MAX_FORWARD_QUOTES live ones:
-  // the window's raw candidates pass the cap though only 64 of them resolve to an owner.
   it("logs the cap when the raw candidates pass it, and forwards the resolved ones within it", async () => {
     const w = await world();
     const o = await original(w);
@@ -2848,7 +2684,6 @@ describe("the shared-inbox fallback of a quote's forward (P8)", () => {
       }
       return url === missing ? 404 : 202;
     });
-    // The fallback ran for the row (its answer is one it moves on) and moved nothing.
     expect(attempts).toEqual([missing]);
     expect(
       await sql(
@@ -2861,8 +2696,7 @@ describe("the shared-inbox fallback of a quote's forward (P8)", () => {
 });
 
 describe("a quote's forward staged anew (RES-6)", () => {
-  // 0085_retraction_staging's contract: a staging another value of staged names is begun again, and may emit targets
-  // already emitted; receivers deduplicate by activity id.
+  // 0085_retraction_staging: a restarted staging may emit targets again; receivers deduplicate by activity id.
   it("regenerates its targets when restarted after a partial emit, missing none", async () => {
     const w = await world();
     const o = await original(w);
@@ -2877,7 +2711,6 @@ describe("a quote's forward staged anew (RES-6)", () => {
         "SELECT count(*) AS n FROM outbound_targets WHERE activity_id = CAST(? AS INTEGER)",
         forward!.id,
       );
-    // Calls until some targets are written out and more remain.
     for (let call = 0; ; call++) {
       expect(call).toBeLessThan(50);
       const done = await runInDurableObject(w.t.store, (_instance, state) =>

@@ -36,18 +36,12 @@ import {
 import { migratedStore } from "./helpers";
 import { rowsRead, watchedCursor } from "./read-helpers";
 
-// Reads with request conditions (docs/visibility.md "Read bounds", RES-7): the conditions are tested by key on the
-// candidates a walk examined (walkedWindow, passingIds), outside the LIMITs of its rounds, so a page charges at most
-// CONDITION_WALK entries that pass the audience rule, and a walk cut by the budget continues from the last one. Every
-// witness world holds only rows that pass the audience rule (its walk-past cost is the RES-7 gap), but for the hidden
-// rows the disclosure cases place.
+// Reads with request conditions (docs/visibility.md "Read bounds", RES-7): a page charges at most CONDITION_WALK
+// entries that pass the audience rule, and a walk cut by the budget continues from the last one.
 
 const PRESENT = { origin: "https://kopje.test" };
 const PAGE = { limit: 20 };
-// The largest page the API asks for (src/mastodon/timelines.ts, src/mastodon/accounts.ts).
 const PAGE_MAX = { limit: 40 };
-// The hashtag rejection whose condition statement costs the most, as the ceiling test asserts: a remote author, as
-// the plan tests the author's domain after every all probe, every none probe and the media probe.
 const COSTLIEST_TAG_REJECTION = "remote";
 const TOKEN = "condition-walk-token";
 const credential = { tokenHash: TOKEN, scope: "read", now: NOW } as const;
@@ -55,9 +49,7 @@ const credential = { tokenHash: TOKEN, scope: "read", now: NOW } as const;
 const ALICE = "700000000000000001";
 const BEA = "700000000000000002";
 const VIEWER = "700000000000000005";
-// A remote author of private originals, for the disclosure cases.
 const PRIVATE_AUTHOR = "700000000000000006";
-// A suspended local account: its statuses are candidates the list rule hides by availability.
 const GONE = "700000000000000007";
 
 const OLDER = 30;
@@ -147,10 +139,8 @@ type Reader = {
   name: string;
   operation: StoreOperation<never, unknown>;
   input: (page: PageQuery) => unknown;
-  // The rejected rows the reader's world holds, and the matches it lists, newest first.
   tagKind: "remote" | "local";
   expected: string[];
-  // The section's bases: the cursor just below its newer matches, and its newest older match.
   newer: bigint;
   topOlder: string;
 };
@@ -208,8 +198,6 @@ async function read(s: StoreStub, operation: StoreOperation<never, unknown>, inp
   return answerOf(await runInDurableObject(s, (_instance, state) => operation.run(state.storage.sql, input as never)));
 }
 
-// Every page by max_id from `start` (or by min_id), following the cursors the read answers while a page is full or
-// cut: the ids in walk order, and how many pages were empty.
 async function walk(s: StoreStub, r: Pick<Reader, "operation" | "input">, start: PageQuery) {
   const ascending = start.minId !== undefined;
   const seen: string[] = [];
@@ -230,8 +218,6 @@ async function walk(s: StoreStub, r: Pick<Reader, "operation" | "input">, start:
 }
 
 describe("reads with request conditions charge at most CONDITION_WALK entries (AC1, AC2, C1)", () => {
-  // Each reader's pages with the rejected range in front: below max_id (with since_id too), and above min_id. With 100
-  // rejected rows the walk reaches matches; with 5,000 and 20,000 the budget cuts it first, and it reads the same rows.
   it("reads the same rows with 5,000 or 20,000 rejected rows in front, and finds the matches behind 100", async () => {
     const worlds = new Map<string, StoreStub>();
     for (const tagKind of ["remote", "local"] as const) {
@@ -268,7 +254,6 @@ describe("reads with request conditions charge at most CONDITION_WALK entries (A
 
 type Recorded = { query: string; params: SqlStorageValue[]; rows: number };
 
-// Runs `operation` over a SqlStorage that records every statement with its parameters and the rows it read.
 async function recorded(s: StoreStub, operation: StoreOperation<never, unknown>, input: unknown) {
   return runInDurableObject(s, (_instance, state) => {
     const statements: Recorded[] = [];
@@ -286,7 +271,6 @@ async function recorded(s: StoreStub, operation: StoreOperation<never, unknown>,
   });
 }
 
-// The rows one statement reads with `params`.
 async function rowsOf(s: StoreStub, query: string, params: SqlStorageValue[]): Promise<number> {
   return runInDurableObject(s, (_instance, state) => {
     const cursor = state.storage.sql.exec(query, ...params);
@@ -302,7 +286,7 @@ const RULE = /json_each\(\?3\) c CROSS JOIN/;
 const walkRows = (statements: Recorded[]) =>
   statements.filter((st) => ROUND.test(st.query) || PASSING.test(st.query)).reduce((sum, st) => sum + st.rows, 0);
 
-// A statement's cost as entry × n + overhead, from its rows at n = 1 and n = K, each run once.
+// A statement's cost is entry × n + overhead, from its rows at n = 1 and n = K.
 const K = 100;
 function slope(at1: number, atK: number) {
   const entry = (atK - at1) / (K - 1);
@@ -310,16 +294,8 @@ function slope(at1: number, atK: number) {
 }
 
 describe("a page's walk and rule read within a ceiling derived from its statements (C9)", () => {
-  // Inputs at their caps: the API's largest page (40, so round 1 reads readWindow(40) = 120 or streamWindow(40) = 80 a
-  // name), the budget filled (2,500 and 20,000 rejected rows behind the cursor, every one passing the audience rule),
-  // CONDITION_WALK_ROUNDS rounds charged their overhead, and each rejected entry on its most expensive path. Account
-  // statuses: a boost (audienceSql reads its original) for the round, and for the conditions a rejection by each of
-  // only_media, tagged and exclude_replies alone, the costliest kept (the plan tests the reply column first, so a reply
-  // skips both probes and one of the others runs them both, which the test asserts). The hashtag: five overlapping
-  // names (the tag and any's four), so each status is charged five times, under four all names, four none names,
-  // local=true and only_media, and a rejection at each point: each all name missing, each none name held (whichever
-  // the plan probes last), no media, a remote author; the costliest, named below, is asserted to cost at least each
-  // other and to be the one the ceiling uses. The rule is read once at readWindow(40) = 120 such candidates.
+  // Inputs at their caps: the API's largest page, the budget filled, CONDITION_WALK_ROUNDS rounds charged, and each
+  // rejected entry on its most expensive path; the costliest is asserted to cost at least each other.
   it("charges a page at most entry cost × CONDITION_WALK + overhead × rounds + the rule read, at limit 40 with every name capped", async () => {
     type Fixture = {
       name: string;
@@ -340,7 +316,6 @@ describe("a page's walk and rule read within a ceiling derived from its statemen
       name: string;
       streams: number;
       fixtures: Fixture[];
-      // The fixture whose condition statement costs the most, and the ones that must cost less.
       costliest: string;
       cheaper: string[];
       bare: Pick<Reader, "operation" | "input">;
@@ -391,7 +366,6 @@ describe("a page's walk and rule read within a ceiling derived from its statemen
           rows.push(walkRows(run.statements));
           totals.push(run.statements.reduce((sum, st) => sum + st.rows, 0));
           if (rejected === 20_000) {
-            // One round statement at LIMIT 1 and K (?4), and one condition statement at 1 and K candidates (?1).
             const round = rounds[0]!;
             const at = (limit: number) => rowsOf(s, round.query, round.params.with(3, limit));
             const r = slope(await at(1), await at(K));
@@ -409,7 +383,6 @@ describe("a page's walk and rule read within a ceiling derived from its statemen
             conditionEntry = Math.max(conditionEntry, c.entry);
             conditionOverhead = Math.max(conditionOverhead, c.overhead);
             conditionEntries[fixture.name] = c.entry;
-            // The rule statement of a read without conditions, run at readWindow(limit) of the rejected rows.
             const bare = await recorded(s, endpoint.bare.operation, endpoint.bare.input(page));
             const ruled = bare.statements.find((st) => RULE.test(st.query))!;
             const window = statusIds(endpoint.streams === 1 ? ACCOUNT_REJECTED : TAG_REJECTED, rejected)
@@ -435,7 +408,6 @@ describe("a page's walk and rule read within a ceiling derived from its statemen
       }
       for (const page of pages) {
         expect([endpoint.name, page.name, page.rows[1]]).toEqual([endpoint.name, page.name, page.rows[0]]);
-        // Presentation and the rest: the same at both sizes.
         expect([endpoint.name, page.name, page.totals[1]]).toEqual([endpoint.name, page.name, page.totals[0]]);
         expect(page.rows[0]! + rule).toBeLessThanOrEqual(ceiling);
       }
@@ -443,8 +415,6 @@ describe("a page's walk and rule read within a ceiling derived from its statemen
   }, 600_000);
 });
 
-// A world of statuses written row by row: at BASE + offset, by BEA (local) or `author`, public unless `hidden` says
-// otherwise, with public rows of `names` and media when `media`.
 type Row = {
   offset: number;
   author?: string;
@@ -547,13 +517,7 @@ const matchesOf = (rows: readonly Row[], ascending: boolean) =>
     .map(rowId);
 
 describe("a walk that rejects nothing answers as the read without conditions (AC5, C4)", () => {
-  // Two names, limit 20 (a window of 60, 40 a name), every status local (local=true rejects none), by a suspended
-  // account (the rule hides them all, so only the window's cut decides the links) or by an available one (the page
-  // shows them), each walked down and up:
-  //   - exhausted, exactly 60: 30 a name, no stream fills, the union is the window;
-  //   - exhausted, 62: 31 a name, the union passes the window;
-  //   - truncated, exactly 60 walking down: the first name fills its 40 below the second's 20, with more of it below;
-  //     walking up, it fills its 40 (the 5 low rows and 35 more) below the second's rows, so the window ends there.
+  // Limit 20 (a window of 60, 40 a name), every status by a suspended or an available account, each walked both ways.
   const cases: [string, (author: string) => Row[]][] = [
     [
       "exhausted, exactly the window",
@@ -607,9 +571,8 @@ describe("a walk that rejects nothing answers as the read without conditions (AC
 });
 
 describe("a merged walk loses no match at a round's merge frontier (AC10, C6)", () => {
-  // Round 1's LIMIT is 40 a name (limit 20). The first name's stream fills at its 40th row, the frontier; the match
-  // just past it in that stream is read only by the next round, and each other name's match just past the frontier
-  // was read by round 1 and dropped from it. Their other rows are sparse, so their streams end farther, staggered.
+  // Round 1's LIMIT is 40 a name; the match just past the first name's 40th row is read only by the next round, and
+  // each other name's match past that frontier was read by round 1 and dropped from it.
   const frontier = (n: number, ascending: boolean): Row[] => {
     const at = (offset: number) => (ascending ? 20_000 - offset : offset);
     const names = namesOf(n);
@@ -624,7 +587,6 @@ describe("a merged walk loses no match at a round's merge frontier (AC10, C6)", 
         rows.push({ offset: at(10_000 - 100 - 50 * i - k), author: REMOTE, names: [name] });
       }
     });
-    // Matches at the far end, behind every stream's rows.
     rows.push({ offset: at(10), names: [...names] }, { offset: at(5), names: [names[n - 1]!] });
     return rows;
   };
@@ -642,8 +604,6 @@ describe("a merged walk loses no match at a round's merge frontier (AC10, C6)", 
     120_000,
   );
 
-  // Names whose streams overlap and end staggered: each status has a random nonempty set of names, a match one time
-  // in eight, and gaps of 1 to 3 ids; 1,500 statuses, enough for the budget to cut walks on five names.
   it.each([2, 3, 4, 5])(
     "finds every match once, in order, over %i overlapping names",
     async (n) => {
@@ -670,11 +630,8 @@ describe("a merged walk loses no match at a round's merge frontier (AC10, C6)", 
 });
 
 describe("a walk cut by the budget continues from an entry the viewer may see (AC3, AC4, C3)", () => {
-  // Raw rows from offset 1 to TOTAL, each a rejected public row but for hidden ones (the account's private statuses
-  // and its public boosts of others' private originals; for the hashtag, withdrawn public rows) placed at positions
-  // counted from either end: next to the cursor (1), where each round of a walk counting raw rows would end at limit
-  // 20 (the round LIMITs' running sums), and at 2,000 and 2,001. Matches lie in the middle. The continuation must be
-  // the CONDITION_WALK-th row the audience rule passes from the cursor, never a hidden row.
+  // Hidden rows sit next to the cursor, where each round counting raw rows would end at limit 20, and at 2,000 and
+  // 2,001: the continuation must be the CONDITION_WALK-th row the audience rule passes, never a hidden row.
   const TOTAL = 4_500;
   const MIDDLE = [2_240, 2_250, 2_260];
   const ends = (first: number) => {
@@ -733,7 +690,6 @@ describe("a walk cut by the budget continues from an entry the viewer may see (A
       for (const viewer of [null, credential]) {
         for (const ascending of [false, true]) {
           const label = `${viewer === null ? "anonymous" : "viewer"} ${ascending ? "min_id" : "max_id"}`;
-          // The CONDITION_WALK-th row from the cursor that is not hidden.
           const order = ascending ? rows : rows.toReversed();
           const end = rowId(order.filter((row) => row.hidden === undefined)[CONDITION_WALK - 1]!.offset);
           const r = c.reader(viewer);

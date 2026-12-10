@@ -22,10 +22,8 @@ import {
 } from "./mention-helpers";
 import { block } from "./status-helpers";
 
-// Races of a post's mention resolution (#1558), each actor held at an explicit await on the production path (a
-// remote response, a Store call) while the other commits (docs/engineering.md, "Tests"): what the write judges again
-// (R17, ID-1, the address's holder, the credential, the key), and what each address of one resolution owns or shares
-// (its verdict, VIS-30; the signer; its Store refusals).
+// Races of a post's mention resolution, each actor held at an explicit await on the production path (R17, ID-1,
+// VIS-30).
 
 const MINUTE = 60_000;
 const holds: { release: () => void }[] = [];
@@ -43,7 +41,6 @@ function hold(w: MentionWorld, url: string, options: { snapshot?: boolean } = {}
 const search = (w: MentionWorld, address: string) =>
   w.t.api(`/api/v2/search?resolve=true&type=accounts&q=${encodeURIComponent(address)}`);
 
-// The world with the named Store call held at its start until released: `reached` once it is called, with its input.
 function holding(name: string) {
   let reached!: (input: unknown) => void;
   let release!: () => void;
@@ -78,7 +75,6 @@ describe("what the write judges again", () => {
       const response = w.post({ status: "@bob@mastodon.example" });
       await held.reached;
       if (blocks === "account") {
-        // Stored by a search meanwhile, then blocked.
         expect((await search(w, "bob@mastodon.example")).status).toBe(200);
         await block(w.t.store, ALICE, (await accountAt(w.t.store, "bob", "mastodon.example"))!.id);
       } else {
@@ -87,7 +83,6 @@ describe("what the write judges again", () => {
       held.release();
       const status = await posted(response);
       expect(status.mentions, blocks).toEqual([]);
-      // The guarded branch ran: the account was resolved and handed to the write.
       expect(w.resolvedSent(), blocks).toEqual([["bob@mastodon.example"]]);
     }
   });
@@ -98,7 +93,6 @@ describe("what the write judges again", () => {
     const held = hold(w, bob.uri, { snapshot: true });
     const response = w.post({ status: "@bob@mastodon.example" });
     await held.reached;
-    // The actor moves its inbox and key, and a search stores the new document.
     const moved = await mastodonActor(w.t.web, "bob", {
       key: 1,
       extra: { inbox: "https://mastodon.example/moved/inbox" },
@@ -128,7 +122,6 @@ describe("what the write judges again", () => {
       expect(input.resolved.map((r) => r.actor.uri)).toEqual([a.uri]);
       let b: string | undefined;
       if (taken) {
-        // B now holds bob@peer.example, as its WebFinger confirms, stored by a search.
         b = (
           await mastodonActor(w.t.web, "bob", { origin: "https://peer.example", uri: "https://peer.example/users/b" })
         ).uri;
@@ -235,7 +228,6 @@ describe("what the addresses of one resolution own and share", () => {
     const held = hold(w, carol.uri);
     const response = w.post({ status: "@bob@mastodon.example @carol@other.example" });
     await held.reached;
-    // The first address's policy read, held past its load's timeout, now fails with a Store refusal.
     reject(new StoreUnavailableError("transient"));
     await new Promise((resolve) => setTimeout(resolve, 10));
     held.release();
@@ -253,7 +245,6 @@ describe("what the addresses of one resolution own and share", () => {
     await w.t.store.setMaintenance(BUILD, true);
     held.release();
     expect((await response).status).toBe(503);
-    // The guarded branch: the key's creation was asked for, and refused.
     expect(w.calls()).toContain("ensureInstanceActorKey");
     expect(w.t.web.fetched).not.toContain(webfinger("carol", "other.example"));
     expect(w.dns).not.toContain("other.example");

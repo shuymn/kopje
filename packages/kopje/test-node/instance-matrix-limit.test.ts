@@ -2,9 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-// /api/v1/instance and /api/v2/instance advertise the pixel limit the upload path enforces (IMAGE_MATRIX_LIMIT,
-// src/platform/images.ts), read from the constant rather than restated: test/instance.test.ts pins the value, this the
-// source of it.
+// test/instance.test.ts pins the value; this, that both instance answers read it from IMAGE_MATRIX_LIMIT.
 
 const SOURCE = readFileSync(new URL("../src/mastodon/instance.ts", import.meta.url), "utf8");
 

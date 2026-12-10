@@ -21,7 +21,6 @@ describe("firstLangString", () => {
     expect(firstLangString(MAP, "summary")).toBe("b");
     expect(firstLangString({ summary: null, ...MAP }, "summary")).toBe("b");
     expect(firstLangString({ summary: false, ...MAP }, "summary")).toBe("b");
-    // Truthy in Ruby: the property decides, the map is not read.
     for (const summary of ["", 0, [], {}, true]) {
       expect(firstLangString({ summary, ...MAP }, "summary"), JSON.stringify(summary)).toBe(
         typeof summary === "string" ? summary : null,
@@ -42,7 +41,6 @@ describe("firstLangString", () => {
 describe("remoteDescription", () => {
   const name = { name: "n" };
 
-  // [case, the attachment's properties, the description]
   it.each<[string, Record<string, unknown>, string]>([
     ["a string", { summary: "s", ...name }, "s"],
     ["an array whose first element is blank", { summary: ["", "x"], ...name }, "n"],
@@ -68,16 +66,13 @@ describe("remoteDescription", () => {
     expect(remoteDescription({ summary: "　", name: { "@value": "a", "@language": "en" } })).toBe("a");
   });
 
-  // Rails' blank?: White_Space only, so U+0085 and U+3000 are blank and U+FEFF is not.
   it("judges presence by Rails' blank set", () => {
     expect(remoteDescription({ summary: "　", ...name })).toBe("n");
     expect(remoteDescription({ summary: "\u0085", ...name })).toBe("n");
     expect(remoteDescription({ summary: "﻿", ...name })).toBe("﻿");
-    // NUL is not blank: the summary is taken, and Ruby's strip empties it.
     expect(remoteDescription({ summary: "\u0000", ...name })).toBe("");
   });
 
-  // Ruby's String#strip: NUL, tab, LF, VT, FF, CR and space, nothing else.
   it("strips as Ruby does", () => {
     expect(remoteDescription({ summary: " \t a \n" })).toBe("a");
     expect(remoteDescription({ summary: "\u0000\u000ba\u000c\r" })).toBe("a");
@@ -86,10 +81,7 @@ describe("remoteDescription", () => {
     expect(remoteDescription({ summary: " \u{1F600} " })).toBe("\u{1F600}");
   });
 
-  // RES-1: a summary or name can hold a whitespace run as long as an inbound activity or a fetched document
-  // (INBOX_BODY_LIMIT, DOCUMENT_BODY_LIMIT: 1 MiB). A run followed by another character is the regex's quadratic case
-  // (about 1.4 s at 40,000 on a laptop); the smaller size fails first under it, so the cap is reached only by a linear
-  // strip. Presence (railsBlank) reads the same input.
+  // RES-1: a summary or name can hold a whitespace run as long as INBOX_BODY_LIMIT or DOCUMENT_BODY_LIMIT.
   it("strips a run at the cap within a generous time", () => {
     expect(INBOX_BODY_LIMIT).toBe(DOCUMENT_BODY_LIMIT);
     for (const size of [100_000, INBOX_BODY_LIMIT]) {
@@ -102,7 +94,6 @@ describe("remoteDescription", () => {
           remoteDescription({ summary: `${spaces}x${spaces}` }),
         ];
         expect(performance.now() - started, `${size} ${JSON.stringify(run)}`).toBeLessThan(1000);
-        // A NUL run is not blank (Rails), so that summary is taken and stripped to nothing.
         expect(read).toEqual([`x${spaces}x`, run === "\u0000" ? "" : "x", "x"]);
       }
     }

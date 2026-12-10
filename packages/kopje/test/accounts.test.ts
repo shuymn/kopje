@@ -100,8 +100,7 @@ describe("credentials", () => {
     });
   });
 
-  // Mastodon 5.0's CredentialAccount#state and allow_nonfunctional (Api::V1::Accounts::CredentialsController
-  // #require_potential_user!): every user Kopje lets through is functional, and the parameter changes no answer.
+  // Mastodon 5.0's CredentialAccount#state and allow_nonfunctional: every user Kopje lets through is functional.
   it("answers state on verify_credentials, with or without allow_nonfunctional, and on update_credentials", async () => {
     const h = await aliceSession();
     const verify = (query: string, token: string | null) =>
@@ -139,7 +138,6 @@ describe("credentials", () => {
 
   it("counts follow requests of available accounts, at most 40, among the newest 120", async () => {
     let next = 0;
-    // `n` new remote accounts on `domain`, each with a pending request to the viewer, in id order (newest last).
     const requests = async (h: ApiHarness & { aliceId: string }, n: number, domain: string, suspended = false) => {
       const base = 300000000000000000n + BigInt(next);
       next += n;
@@ -173,7 +171,7 @@ describe("credentials", () => {
     expect(await count(many)).toBe(39);
     await requests(many, 6, "a.example");
     expect(await count(many)).toBe(40);
-    // Requests of unavailable accounts (R1) are left out: individually suspended, then covered by a suspend block.
+    // R1: requests of unavailable accounts are left out.
     const some = await aliceSession();
     await requests(some, 10, "suspended.example", true);
     await requests(some, 5, "blocked.example");
@@ -220,7 +218,6 @@ describe("credentials", () => {
       bot: true,
       source: { privacy: "unlisted", sensitive: true, language: "ja", note },
     });
-    // display_name is searchable right away.
     const [row] = await sql<{ search_text: string }>(
       h.store,
       "SELECT search_text FROM accounts WHERE id = ?",
@@ -253,7 +250,6 @@ describe("credentials", () => {
     );
     expect(row?.hide_collections).toBe(1);
     expect(await (await h.request(`/api/v1/accounts/${h.aliceId}`)).json()).toMatchObject({ hide_collections: true });
-    // Left out, it stays as it is; false shows the network again.
     const other = await h.request(
       "/api/v1/accounts/update_credentials",
       bearer(h.token, json({ display_name: "Alice A." }, { method: "PATCH" })),
@@ -287,7 +283,6 @@ describe("credentials", () => {
     expect(await (await patch({ attribution_domains: "other.example" })).json()).toMatchObject({
       source: { attribution_domains: domains },
     });
-    // An empty list clears them, from a form as from JSON.
     const clear = new FormData();
     clear.set("attribution_domains[]", "");
     const cleared = await h.request(
@@ -421,9 +416,8 @@ describe("credentials", () => {
     expect(await stored()).toEqual([{ display_name: forty }]);
   });
 
-  // Account#prepare_contents strips the display name and the note before validating and storing them, as Ruby's
-  // String#strip strips: NUL, tab, LF, VT, FF, CR and space at either end, and no other whitespace. A NUL inside is
-  // one of the code points counted and is dropped when stored.
+  // Account#prepare_contents strips both before validating, as Ruby's String#strip: NUL, tab, LF, VT, FF, CR and space
+  // at either end only. A NUL inside is counted and dropped when stored.
   it("strips the display name and the note as Mastodon does before counting and storing them", async () => {
     const h = await aliceSession();
     const patch = (body: Record<string, string>) =>
@@ -443,7 +437,6 @@ describe("credentials", () => {
       expect(await stored()).toEqual([{ display_name: name, note: `<p>${note}</p>` }]);
     }
     const kept = await stored();
-    // Other whitespace is kept and counted (it is not Ruby's to strip), and so is a NUL inside.
     for (const value of [
       `${"😀".repeat(40)}\u3000`,
       `\u00a0${"😀".repeat(40)}`,
@@ -465,9 +458,7 @@ describe("credentials", () => {
     expect(await stored()).toMatchObject([{ display_name: "😀".repeat(39) }]);
   });
 
-  // The strip is linear (platform/strip.ts): a run inside one value filling the body (API_BODY_LIMIT) is read within a
-  // generous time, with an invalid token (checked after the values are read) and with alice's, whose 422 shows the
-  // value reached its check.
+  // A run inside one value filling API_BODY_LIMIT; alice's 422 shows the value reached its check.
   it.each([
     ["display_name", (value: string) => ({ display_name: value }), "Display name is too long"],
     ["note", (value: string) => ({ note: value }), "Note is too long"],
@@ -491,9 +482,8 @@ describe("credentials", () => {
     }
   });
 
-  // Mastodon's TextFormatter for a local note (app/lib/text_formatter.rb:34, :48): '' for a blank note, else Rails'
-  // simple_format (split_paragraphs), which trims no paragraph or line: what Ruby's strip leaves is kept, Unicode spaces
-  // included, and source.note gives it back. A blank note is stored empty (docs/mastodon-deviations.md).
+  // Mastodon's TextFormatter for a local note (text_formatter.rb:34, :48): '' for a blank note, else simple_format,
+  // which trims nothing. A blank note is stored empty (docs/mastodon-deviations.md).
   it("keeps a note's whitespace as Mastodon formats it, and stores a blank one empty", async () => {
     const h = await aliceSession();
     for (const [sent, source, html] of [
@@ -529,7 +519,7 @@ describe("credentials", () => {
   });
 });
 
-// update_credentials' 422 as Mastodon 4.7.5 answers it (ValidationErrorFormatter, app/lib/validation_error_formatter.rb):
+// update_credentials' 422 as Mastodon 4.7.5 answers it (app/lib/validation_error_formatter.rb):
 // the bodies below are M1's, byte for byte, each a request that changed nothing there.
 describe("update_credentials validation errors", () => {
   const M1 = {
@@ -578,9 +568,8 @@ describe("update_credentials validation errors", () => {
     expect(await refused(h, { method: "PATCH", body: avatar })).toBe(M1.avatar);
   });
 
-  // Account::Avatar's validations (the file's content type and size, as Paperclip adds them, then its description's),
-  // Account::Header's, Account::AttributionDomains', then the display name, the note and the fields (account.rb:33-50,
-  // 131-134), then Kopje's own refusals of the user's settings.
+  // Account::Avatar's, Account::Header's and Account::AttributionDomains' validations, then the display name, the note
+  // and the fields (account.rb:33-50, 131-134), then Kopje's own refusals.
   it("orders problems as Mastodon validates", async () => {
     const h = await aliceSession();
     const body = new FormData();
@@ -669,8 +658,7 @@ describe("update_credentials validation errors", () => {
     }
   });
 
-  // The note as sent is refused past MAX_RAW_LENGTH UTF-16 code units, the bound of a status's text, before it is
-  // parsed: three links of '&' count 69 characters whatever their length.
+  // Three links of '&' count 69 characters whatever their length.
   it("refuses a note past the raw bound before parsing it", async () => {
     const h = await aliceSession();
     const link = (length: number) => "https://example.com/".padEnd(length, "&");
@@ -690,10 +678,8 @@ describe("update_credentials validation errors", () => {
     expect(await me.json()).toMatchObject({ source: { note: at } });
   });
 
-  // The 422 echoes each invalid attribution domain twice (its message and its details), at most MAX_ATTRIBUTION_DOMAINS
-  // of them. Its maximum: every other problem credentialChanges and profileFiles can report, once each, the reported
-  // domains' entries without their text (both read from the formatter's own output), and the text itself, at most the
-  // form text readParams admits (API_BODY_LIMIT), each byte at most 6 in JSON (a control character as \u00XX), twice.
+  // The 422 echoes each invalid attribution domain twice, at most MAX_ATTRIBUTION_DOMAINS; its maximum adds every other
+  // problem once and the form text (API_BODY_LIMIT), each byte at most 6 in JSON, twice.
   const DOMAIN = "attribution_domains[]";
   const domainLine = / is not a valid domain name$/;
 
@@ -726,7 +712,6 @@ describe("update_credentials validation errors", () => {
       throw new Error("files read as text");
     }
     const { problems } = credentialChanges(p, files.problems);
-    // Every problem the two can report together: none left out.
     const kinds = problems.map(({ attribute, type }) => `${attribute} ${type}`);
     expect([...new Set(kinds)]).toEqual([
       "avatar_content_type invalid",
@@ -863,7 +848,6 @@ describe("account lookup", () => {
     });
   });
 
-  // Account#bot?, by the list the notification policy's bot condition reads (audience.ts).
   it("presents bot by the exact stored actor type", async () => {
     const h = await apiHarness();
     const id = await seedAccount(h.store, { username: "maybe" });
@@ -875,8 +859,7 @@ describe("account lookup", () => {
     }
   });
 
-  // HTML-3: whatever is stored (imported or federated), only http(s) URLs leave the presenter. A remote account's
-  // profile URL is then its actor id, as Mastodon stores `url || @uri`.
+  // HTML-3: only http(s) URLs leave the presenter; a remote profile URL is then its actor id (`url || @uri`).
   it.each([
     "javascript:alert(1)",
     "JaVaScRiPt:alert(1)",
@@ -980,7 +963,6 @@ describe("account search", () => {
     await h.request(`/api/v1/accounts/${ids.neko}/follow`, bearer(h.token, { method: "POST" }));
     expect(await search("remote.test")).toHaveLength(2);
     expect(await search("remote.test", "&limit=1&offset=1")).toHaveLength(1);
-    // A remote follow is pending until the remote Accept arrives, so it is not "following" yet.
     expect(await search("remote.test", "&following=true")).toEqual([]);
     await sql(h.store, "UPDATE follows SET state = 'accepted'");
     expect(await search("remote.test", "&following=true")).toEqual([ids.neko]);
@@ -1099,7 +1081,6 @@ describe("follow and relationships", () => {
     const bob = await seedAccount(h.store, { username: "bob" });
     const carol = await seedAccount(h.store, { username: "carol", locked: true });
     const dave = await seedAccount(h.store, { username: "dave", domain: "remote.test", followersCount: 42 });
-    // Every write of an account row, counted by a trigger of this test.
     await sql(h.store, "CREATE TABLE account_writes (id TEXT NOT NULL)");
     await sql(
       h.store,
@@ -1128,7 +1109,6 @@ describe("follow and relationships", () => {
       [dave, [h.aliceId]],
     ] as const) {
       expect(await call(target, "follow")).toEqual(recounted);
-      // A repeated follow and one that only changes the options write no account row.
       expect(await call(target, "follow")).toEqual([]);
       expect(await call(target, "follow", { reblogs: false, notify: true, languages: ["ja"] })).toEqual([]);
       expect(await options(target)).toEqual([{ show_reblogs: 0, notify: 1, languages: '["ja"]' }]);
@@ -1146,7 +1126,6 @@ describe("follow and relationships", () => {
       [dave, [h.aliceId]],
     ] as const) {
       expect(await call(target, "unfollow")).toEqual(recounted);
-      // An unfollow of an account not followed writes no account row, and still ends a stray follow notification.
       if (target !== dave) {
         await sql(
           h.store,
@@ -1197,8 +1176,7 @@ describe("follow and relationships", () => {
 });
 
 describe("relationships of unavailable accounts (R1, with_suspended)", () => {
-  // A suspended local account, an account the instance suspended, one being deleted and one on a suspended domain,
-  // each followed and noted by alice: Mastodon's Account.without_suspended leaves them out unless with_suspended.
+  // Mastodon's Account.without_suspended leaves these out unless with_suspended.
   async function unavailableWorld() {
     const h = await aliceSession();
     const available = await seedAccount(h.store, { username: "bob" });
@@ -1254,8 +1232,7 @@ describe("relationships of unavailable accounts (R1, with_suspended)", () => {
     expect(await relationshipsOf(h, h.unavailable)).toEqual([]);
   });
 
-  // But one whose deletion has started, which the account reads do not find (foundSql; Mastodon 4.7's
-  // without_requested_deletion, whatever with_suspended).
+  // Mastodon 4.7's without_requested_deletion, whatever with_suspended.
   it("includes them, in request order and once each, with a true with_suspended, but a deleting one", async () => {
     const h = await unavailableWorld();
     const deleting = h.unavailable[2]!;
@@ -1353,7 +1330,6 @@ describe("follower lists", () => {
 });
 
 describe("follower lists for the viewer (R13)", () => {
-  // carol is followed by alice, bob, dave and the remote erin, and follows them all.
   async function network() {
     const h = await community(["alice", "bob", "carol", "dave"]);
     const { alice, bob, carol, dave } = h.users;
@@ -1385,10 +1361,8 @@ describe("follower lists for the viewer (R13)", () => {
     for (const direction of ["followers", "following"] as const) {
       expect(await ids(direction, alice.token)).toEqual([alice.id].toSorted());
       expect(await ids(direction)).toEqual([alice.id, bob.id, dave.id, erin].toSorted());
-      // The owner sees every entry, whatever it blocks or mutes.
       expect(await ids(direction, carol.token)).toEqual([alice.id, bob.id, dave.id, erin].toSorted());
     }
-    // A mute that has expired no longer applies.
     await sql(
       h.store,
       "UPDATE mutes SET expires_at = ? WHERE account_id = ?",
@@ -1424,7 +1398,6 @@ describe("follower lists for the viewer (R13)", () => {
     for (const direction of ["followers", "following"] as const) {
       expect(await ids(direction, bob.token)).toEqual([]);
       expect(await ids(direction)).toEqual([]);
-      // The owner still sees its own.
       expect(await ids(direction, carol.token)).not.toEqual([]);
     }
 

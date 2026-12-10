@@ -23,9 +23,7 @@ import { storeReceive } from "./inbox-store-helpers";
 import { measuredStatements, plannedRun, remoteAccounts, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 import { seedStatus } from "./status-helpers";
 
-// Inbound Flags (Mastodon 4.5.11's ActivityPub::Activity::Flag and ReportService; src/domain/reports.ts
-// fileRemoteReports, migration 0054_remote_reports): remote servers report local accounts and statuses to the OAuth
-// admin. R34, R37, ID-6, ID-7, RES-2 and RES-7 (docs/threat-model.md, docs/visibility.md).
+// R34, R37, ID-6, ID-7, RES-2, RES-7.
 
 type ReportRow = {
   id: number;
@@ -47,7 +45,6 @@ const reports = (t: Setup) =>
 		FROM reports ORDER BY id`,
   );
 
-// What a refused Flag must leave as it was.
 async function snapshot(t: Setup) {
   return {
     reports: await sql(t.store, "SELECT * FROM reports ORDER BY id"),
@@ -69,7 +66,6 @@ async function world() {
   return t;
 }
 
-// A status of `account` (local by default), with its uri.
 async function statusOf(
   t: Setup,
   visibility: "public" | "unlisted" | "private" | "direct",
@@ -81,12 +77,10 @@ async function statusOf(
   return { id, uri };
 }
 
-// The Store's receive of a Flag by `actor` (stored), as the Worker hands it on.
 function flagOf(id: string, objects: string[], content = ""): Extract<InboundActivity, { type: "Flag" }> {
   return { type: "Flag", id, objects, content };
 }
 
-// `count` accepted followers of dave on far.example (account ids 4000...), in id order.
 async function seedFarFollowers(t: Setup, count: number): Promise<void> {
   await sql(
     t.store,
@@ -103,20 +97,16 @@ async function seedFarFollowers(t: Setup, count: number): Promise<void> {
   );
 }
 
-// The remote reporter rule over dave's private status `id` for a reporter on mastodon.example, which no follower
-// there admits.
 const probe = readOperation<string, null>((db, id) => {
   expect(remoteReportStatusIds(db, "mastodon.example", DAVE, [id])).toEqual([]);
   return null;
 });
 
-// Stores the actor (a Flag naming nothing Kopje holds files nothing) and returns its account id.
 async function stored(t: Setup, actor: TestActor): Promise<string> {
   expect(await t.post(actor, mastodonFlag(actor, [`${LOCAL}/ap/users/nobody`], ""))).toBe(202);
   return (await accountId(t.store, actor.uri))!;
 }
 
-// An id of the actor's origin whose JSON-escaped UTF-8 bytes are exactly `bytes`, filled with `fill`.
 function idOfBytes(origin: string, bytes: number, fill: string): string {
   const prefix = `${origin}/payloads/`;
   const unit = new TextEncoder().encode(JSON.stringify(fill)).length - 2;
@@ -180,7 +170,6 @@ describe("Flag: what a report links (R34)", () => {
       reason: "duplicate",
     });
     expect(await snapshot(t)).toEqual(before);
-    // Each account's first unresolved report notifies; alice's own is from the reporter, not from herself.
     expect(await sql(t.store, "SELECT count(*) AS n FROM notifications WHERE type = 'admin.report'")).toEqual([
       { n: 2 },
     ]);
@@ -212,7 +201,6 @@ describe("Flag: what a report links (R34)", () => {
     ]);
   });
 
-  // 5-T8: TagManager#uri_to_resource finds a remote collection by its stored uri, the fragment removed.
   it("attaches a remote target's stored collections it names by uri, and no other account's", async () => {
     const t = await world();
     const actor = await mastodonInstanceActor(t.web);
@@ -379,9 +367,7 @@ describe("Flag: the remote reporter status rule (R34, remoteReportableSql)", () 
     const actor = await mastodonInstanceActor(t.web);
     const reporter = await stored(t, actor);
     const closed = await statusOf(t, "private");
-    // More than a probe's followers of dave, none on the domain, ahead of any follow from it.
     await seedFarFollowers(t, 1001);
-    // The domain's accounts probe finds the reporter's follow past the followers' window.
     await sql(
       t.store,
       "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')",
@@ -389,8 +375,6 @@ describe("Flag: the remote reporter status rule (R34, remoteReportableSql)", () 
       DAVE,
     );
     expect(await reported(t, actor, [closed], 1)).toEqual([closed.id]);
-    // More than a probe's accounts on the domain ahead of the reporter (by username), none following dave: both
-    // probes are exhausted and the private status is left out, though the reporter follows.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
@@ -399,7 +383,6 @@ describe("Flag: the remote reporter status rule (R34, remoteReportableSql)", () 
 					'mastodon.example' FROM n`,
     );
     expect(await reported(t, actor, [closed], 2)).toEqual([]);
-    // A follower among the domain's first accounts is found again.
     await sql(
       t.store,
       "INSERT INTO follows (account_id, target_account_id, state) VALUES ('410000000000000001', ?, 'accepted')",
@@ -425,7 +408,6 @@ describe("Flag: the follower probe reads a bounded window (RES-7, hasFollowerOn)
 });
 
 describe("Flag: the per-actor cap of unresolved reports (RES-7)", () => {
-  // `count` unresolved reports by the account `reporter`, each of dave under its own uri.
   const unresolved = (t: Setup, reporter: string, count: number) =>
     sql(
       t.store,
@@ -449,11 +431,9 @@ describe("Flag: the per-actor cap of unresolved reports (RES-7)", () => {
     expect(await snapshot(t)).toEqual(before);
     const one = flagOf(`${MASTODON}/payloads/one`, [DAVE_URI]);
     expect(await storeReceive(t.store, actor.uri, one)).toMatchObject({ applied: true, reason: "reported" });
-    // 100 unresolved: the redelivery is a duplicate; with a new target it is refused whole.
     expect(await storeReceive(t.store, actor.uri, one)).toMatchObject({ applied: false, reason: "duplicate" });
     const grown = flagOf(`${MASTODON}/payloads/one`, [DAVE_URI, ALICE_URI]);
     expect(await storeReceive(t.store, actor.uri, grown)).toMatchObject({ applied: false, reason: "report-limit" });
-    // A resolution makes room: the refused Flag files its new target alone.
     await sql(
       t.store,
       "UPDATE reports SET action_taken_at = 'x' WHERE id = (SELECT min(id) FROM reports WHERE account_id = ?)",
@@ -531,10 +511,8 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
     await stored(t, actor);
     expect(withinIdentityBound(at, ACTIVITY_ID_LIMIT)).toBe(true);
     expect(withinIdentityBound(past, ACTIVITY_ID_LIMIT)).toBe(false);
-    // Through the Worker: past the bound it is unsupported, and reaches no Store write.
     expect(await t.post(actor, mastodonFlag(actor, [DAVE_URI], "x", past))).toBe(202);
     expect(await reports(t)).toEqual([]);
-    // Through the Store directly: id-past-bound, nothing written and nothing thrown.
     const before = await snapshot(t);
     expect(await storeReceive(t.store, actor.uri, flagOf(past, [DAVE_URI]))).toMatchObject({
       applied: false,
@@ -610,7 +588,6 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
     expect(await sql(t.store, "SELECT target_account_id, collection_ids FROM reports")).toEqual([
       { target_account_id: DAVE, collection_ids: '["700000000000000002","700000000000000001"]' },
     ]);
-    // A Flag naming none of the target's leaves the column NULL.
     expect(await t.post(actor, { ...mastodonFlag(actor, [DAVE_URI], "y"), id: `${MASTODON}/payloads/none` })).toBe(202);
     expect(await sql(t.store, "SELECT collection_ids FROM reports ORDER BY id")).toEqual([
       { collection_ids: '["700000000000000002","700000000000000001"]' },
@@ -618,9 +595,8 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
     ]);
   });
 
-  // #1815: an object whose scheme has no `//`, as URL parsing reads it (leading spaces and controls removed), names no
-  // local collection, as Mastodon's Addressable finds no host in it (flag.rb, uri_to_resource): the report is filed
-  // without it. Spelled with `//`, or with a leading space URL parsing strips, it is attached.
+  // An object whose scheme has no `//` names no local collection, as Mastodon's Addressable finds no host in it
+  // (flag.rb, uri_to_resource).
   it("attaches no local collection by an object whose scheme has no //, filing the report", async () => {
     const t = await world();
     const actor = await mastodonInstanceActor(t.web);
@@ -661,7 +637,6 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
     ]);
   });
 
-  // #1589's D3, #1815's D4: the instance's domain is read once for a Flag's objects, however many there are.
   it("reads the instance's domain once for a Flag's objects", async () => {
     const t = await world();
     await sql(
@@ -687,10 +662,6 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
     });
   });
 
-  // #1589's D1 and D3: a Flag's objects resolve as a status's links do. A URL on the instance's domain names only a
-  // local collection: its web page, or its route with its owner's username, over http or https; a stored remote row
-  // whose id is a local web page there (restored: no local collection has that id) is not attached, nor is a local
-  // collection named by its route under another account's username.
   it("names only local collections on the instance's domain, as a status's links do", async () => {
     const t = await world();
     const actor = await mastodonInstanceActor(t.web);
@@ -736,10 +707,8 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
       [emoji.repeat(MAX_REMOTE_REPORT_COMMENT), emoji.repeat(MAX_REMOTE_REPORT_COMMENT)],
       [emoji.repeat(MAX_REMOTE_REPORT_COMMENT + 1), emoji.repeat(MAX_REMOTE_REPORT_COMMENT)],
       ["\u0000" + emoji.repeat(6000), "\u0000" + emoji.repeat(MAX_REMOTE_REPORT_COMMENT - 1)],
-      // #1718: a lone surrogate makes the Flag JSON that does not parse, so no report is filed.
       ["a\uD800b", null],
       ["   \n\t", ""],
-      // ReportService's `presence`: Rails' blank? (U+0085 is blank, U+FEFF is not).
       ["\u0085", ""],
       [String.fromCodePoint(0xfeff), String.fromCodePoint(0xfeff)],
       [{ text: "object" }, ""],
@@ -758,7 +727,6 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
         expect(rows[0]!.bytes).toBe(new TextEncoder().encode(expected).length);
       }
     }
-    // The NUL-prefixed fill: 1 + 4,999 × 4 bytes.
     expect(new TextEncoder().encode("\u0000" + emoji.repeat(MAX_REMOTE_REPORT_COMMENT - 1)).length).toBe(19_997);
   });
 
@@ -775,14 +743,12 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
         comment,
         `${LOCAL}/r/${crypto.randomUUID()}`,
       );
-    // Status ids as stored (18-digit snowflakes): 100 of them, compact, are the most a writer makes, 2,101 bytes.
     const ids = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => String(900000000000000000 + i)));
     expect(new TextEncoder().encode(ids(100)).length).toBe(2101);
     await insert("\u0000" + "\u0001".repeat(19_999), ids(100));
     await expect(insert("\u0000" + "\u0001".repeat(20_000), "[]")).rejects.toThrow(/report_comment_within_20000_bytes/);
     await expect(insert("x".repeat(5001), "[]")).rejects.toThrow(/report_comment_within_20000_bytes/);
     await expect(insert("", ids(101))).rejects.toThrow(/report_status_ids_within_100_ids_and_2101_bytes/);
-    // 101 short ids, well within the bytes: the count alone refuses them.
     const short = JSON.stringify(Array.from({ length: 101 }, (_, i) => String(i)));
     expect(new TextEncoder().encode(short).length).toBeLessThan(2101);
     await expect(insert("", short)).rejects.toThrow(/report_status_ids_within_100_ids_and_2101_bytes/);

@@ -77,11 +77,7 @@ import {
 import { observedSql } from "./read-helpers";
 import { storeWith } from "./setup-helpers";
 
-// The owner's GET, PUT and DELETE of a video or audio upload in each state (#1828 P9, MEDIA-1), through the routes, with
-// rows made by the Store's own operations (domain/media-processing.ts): 206 masked while processing, 422 once failed or
-// past its deadline, 200 once complete, 404 for a staging, doomed or never staged reservation and for another account
-// in every state; DELETE as S11; a DELETE lost or delayed across a restore (W13's cases the specification's RS3 does not
-// interleave); and S10's 200 through the owner's presenter.
+// MEDIA-1.
 
 beforeEach(emptyIncoming);
 
@@ -115,7 +111,6 @@ async function description(w: AvWorld, id: string): Promise<string | undefined> 
   return row?.description;
 }
 
-// The masked attachment of alice's upload still processing (status-presenter.ts processingMedia).
 const masked = (id: string, describedAs: string) => ({
   id,
   type: "video",
@@ -141,7 +136,6 @@ describe("the owner's reads of an upload in each state (P9)", () => {
         body: masked(up.id, "later"),
       });
       expect(await description(w, up.id)).toBe("later");
-      // The read wrote nothing: the row is as the operation left it.
       expect((await held(w.store, up.id)).row).toMatchObject({ state: make === queued ? "pending" : "running" });
     }
   });
@@ -156,7 +150,7 @@ describe("the owner's reads of an upload in each state (P9)", () => {
     expect(await get(w, up.id)).toEqual({ status: 422, body: PROCESSING_ERROR });
     expect(await put(w, up.id, { description: "later" })).toEqual({ status: 422, body: PROCESSING_ERROR });
     expect(await description(w, up.id)).toBe("a clip");
-    // Neither the GET nor the PUT recorded K4: the row is still running until a writing operation meets it.
+    // Neither the GET nor the PUT records K4.
     expect((await held(w.store, up.id)).row).toMatchObject({ state: "running", failure: null });
   });
 
@@ -230,15 +224,13 @@ describe("the owner's reads of an upload in each state (P9)", () => {
       expect(await get(w, id)).toEqual({ status: 404, body: NOT_FOUND });
       expect(await put(w, id, { description: "later" })).toEqual({ status: 404, body: NOT_FOUND });
     }
-    // The staging row is the route's: a DELETE does not take it.
     expect(await del(w, staging.id)).toEqual({ status: 404, body: NOT_FOUND });
     expect((await held(w.store, staging.id)).row).toMatchObject({ state: "staging" });
     expect(await description(w, staging.id)).toBe("");
   });
 
   it("answers another account 404 in every state, and changes nothing of the upload (MEDIA-1)", async () => {
-    // One world for each upload: at most MAX_AV_INFLIGHT slots are taken at once. The owner's own answer shows the
-    // branch bob is refused at ran.
+    // One world for each upload: at most MAX_AV_INFLIGHT slots are taken at once.
     const cases: [(w: AvWorld) => Promise<{ id: string }>, number][] = [
       [staged, 404],
       [queued, 206],
@@ -264,8 +256,6 @@ describe("the owner's reads of an upload in each state (P9)", () => {
 
 const OWNER_OPS = [ownerMedia, updateOwnerMedia, deleteOwnerMedia] as const;
 
-// One of the owner's operations run through markedRun in the Store, counting its marker reads: `answer` the
-// operation's status (or DELETE's answer), or the Store's refusal.
 async function counted(w: AvWorld, op: (typeof OWNER_OPS)[number], id: string, who: Who = "alice") {
   let reads = 0;
   const credential = who === "alice" ? w.alice : w.bob;
@@ -327,8 +317,7 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
     }
   }
 
-  // A marker that exists but holds no time a restore records (code review r2 M1) is as unreadable as one that is
-  // not JSON: it is never taken for no restore.
+  // A marker that holds no time a restore records is as unreadable as one that is not JSON.
   it.each([
     ["not JSON", "{"],
     ["no time", "{}"],
@@ -338,7 +327,6 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
     ["a fractional time", '{"at":0.5}'],
     ["a time past the safe integers", '{"at":9007199254740992}'],
   ])("refuses with a 503 the owner's operations K3 decides, and writes nothing: %s", async (_name, body) => {
-    // GET and PUT of a pending or running upload (K3 fails it `restored`), DELETE of a staging one (K3 deletes it).
     const cases: [typeof staged, ("get" | "put" | "del")[]][] = [
       [queued, ["get", "put"]],
       [started, ["get", "put"]],
@@ -384,8 +372,7 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
     expect(read).toEqual(["unknown", "unknown", 5, null]);
   });
 
-  // The rule (code review r4): an operation asks for the marker only where K3's answer would change its reply or its
-  // committed state; what every K3 outcome answers alike is decided without it.
+  // An operation asks for the marker only where K3's answer would change its reply or its committed state.
   describe("what every K3 outcome answers alike, under an unknown marker (code review r4)", () => {
     it("answers a staging reservation's GET and PUT 404 and a v2 upload's at its deadline_at 422, writing nothing", async () => {
       const w = await avWorld();
@@ -445,7 +432,6 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
         );
         const after = [await held(w.store, running.id), await held(w2.store, pending.id)];
         for (const [i, record] of after.entries()) {
-          // Doomed: the processing row deleted, gc_at DOOMED_AT, the slot kept.
           expect(record, mode).toEqual({
             row: null,
             slot: before[i]!.slot,
@@ -538,8 +524,7 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
     });
   });
 
-  // One rule for every reader of the marker (code review r3): an unknown marker ({} here, on a writable Store) refuses
-  // only an answer or a write K3 could change, with the transient refusal (503); one K3 cannot change answers as before.
+  // An unknown marker refuses only an answer or a write K3 could change, with 503.
   describe("an unknown marker on a writable Store (code review r3)", () => {
     const transient = async (call: Promise<unknown>) => toStoreUnavailable(await rejectionOf(call))?.reason;
 
@@ -564,7 +549,6 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
       );
       expect(answers).toEqual([200, "done", "done", "refused", "released", "claimed"]);
       expect(queuedUp.row).toBeNull();
-      // S8 deleted the slot, and the claim is recorded: the next one is not due.
       expect((await held(w.store, up.id)).slot).toBeNull();
       expect(await w.store.incomingSweepClaim(BUILD)).toEqual({ status: "not_due" });
     });
@@ -611,8 +595,6 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
           ],
           "{}",
         )),
-        // The owner's own S11 as a Store call, the refusal the route answers 503 with: of a staging reservation (K3
-        // deletes it, so S11 dooms it) and of a v1 upload at its deadline_at (K4 dooms it: 404; K3 fails it: 200).
         ...(await unreadable(
           w4,
           async () => [await transient(w4.store.deleteAvUpload(BUILD, { credential: w4.alice, id: stagedUp.id }))],
@@ -782,7 +764,7 @@ describe("a restore marker that cannot be read (code review r1 M2)", () => {
   });
 });
 
-// A DELETE through the route runs a sweep after its response (sweepSoon), which removes a doomed row and its keys.
+// A DELETE through the route runs a sweep after its response (sweepSoon).
 async function swept(w: AvWorld, id: string): Promise<void> {
   expect(await held(w.store, id)).toMatchObject({ row: null, att: null });
   expect(await get(w, id)).toEqual({ status: 404, body: NOT_FOUND });
@@ -803,7 +785,6 @@ describe("DELETE through the route (S11)", () => {
       const up = await make(w);
       clock(T0 + 5 * SECOND);
       const slot = (await held(w.store, up.id)).slot;
-      // The Store's own S11, so the doom is seen before a sweep removes the row.
       expect(await w.store.deleteMedia(BUILD, { credential: w.alice, id: up.id })).toEqual({
         status: "ok",
         value: "deleted",
@@ -828,7 +809,6 @@ describe("DELETE through the route (S11)", () => {
     const w = await avWorld();
     const up = await started(w);
     clock(T0 + 5 * SECOND);
-    // The first DELETE commits; its reply never reaches the client.
     await w.store.deleteMedia(BUILD, { credential: w.alice, id: up.id });
     expect(await del(w, up.id)).toEqual({ status: 404, body: NOT_FOUND });
     expect((await held(w.store, up.id)).att).toMatchObject({ gc_at: "1970-01-01T00:00:00.000Z" });
@@ -842,7 +822,6 @@ describe("a DELETE across a restore (W13, Codex r7)", () => {
     const taken = await bookmark(w.store);
     await restore(w.store, taken, T0 + 6 * SECOND);
     clock(T0 + 7 * SECOND);
-    // The restored row is fenced: the owner's read meets it failed, as the round's S13 would leave it.
     expect(await get(w, up.id)).toEqual({ status: 422, body: PROCESSING_ERROR });
     expect(await w.store.deleteMedia(BUILD, { credential: w.alice, id: up.id })).toEqual({
       status: "ok",
@@ -884,14 +863,12 @@ describe("a DELETE across a restore (W13, Codex r7)", () => {
       const up = await make(w);
       const taken = await bookmark(w.store);
       clock(T0 + 5 * SECOND);
-      // The Store's own S11, with no sweep after it.
       expect(await w.store.deleteMedia(BUILD, { credential: w.alice, id: up.id })).toEqual({
         status: "ok",
         value: "deleted",
       });
       await restore(w.store, taken, T0 + 6 * SECOND);
       clock(T0 + 7 * SECOND);
-      // A running upload comes back fenced (422); a completed one comes back as it was (200).
       expect(await get(w, up.id)).toMatchObject(
         make === started ? { status: 422, body: PROCESSING_ERROR } : { status: 200, body: { id: up.id } },
       );
@@ -910,16 +887,14 @@ describe("a DELETE across a restore (W13, Codex r7)", () => {
     clock(T0 + 5 * SECOND);
     const url = new URL(((await get(w, up.id)).body as { url: string }).url);
     expect((await w.h.request(url.pathname)).status).toBe(200);
-    // The DELETE's sweep deletes the keys and the row.
     expect((await del(w, up.id)).status).toBe(200);
     await swept(w, up.id);
     expect(await env.MEDIA.get(fileKey(up.token, "full"))).toBeNull();
     await restore(w.store, taken, T0 + 6 * SECOND);
     clock(T0 + 7 * SECOND);
-    // As an image's restored row is shown on main: its URL, while its file is gone (W13).
+    // As an image's restored row is shown on main: its URL, while its file is gone.
     expect(await get(w, up.id)).toMatchObject({ status: 200, body: { id: up.id, url: url.href } });
     expect((await w.h.request(url.pathname)).status).toBe(404);
-    // The owner's repair is to delete it.
     expect((await del(w, up.id)).status).toBe(200);
     await swept(w, up.id);
   });
@@ -929,7 +904,6 @@ describe("the owner's text and masks while processing (code review r1)", () => {
   it("keeps the description and focus a PUT wrote while pending or running through S6, shown by GET", async () => {
     for (const startAfterPut of [true, false]) {
       const w = await avWorld();
-      // Pending: queued, its PUT before its start; running: started before its PUT.
       const up = startAfterPut ? await queued(w) : await started(w);
       clock(T0 + 3 * SECOND);
       expect(await held(w.store, up.id)).toMatchObject({ row: { state: startAfterPut ? "pending" : "running" } });
@@ -990,14 +964,12 @@ describe("the owner's text and masks while processing (code review r1)", () => {
 
 type Call = (...args: unknown[]) => Promise<unknown>;
 
-// The Store stub the app calls, with its method `name` wrapped by `wrap` (apiHarness's wrapStore, storeWith).
 function around(name: string, wrap: (call: Call) => Call) {
   return (store: StoreStub): StoreStub =>
     storeWith(store, { [name]: wrap((...args) => (store as unknown as Record<string, Call>)[name]!(...args)) });
 }
 
-// Holds the first call until `release` resolves, `reached` resolved when it is held: an explicit await point in a
-// route (docs/engineering.md, "Tests").
+// docs/engineering.md, "Tests".
 function holdingFirst(reached: PromiseWithResolvers<void>, release: Promise<void>) {
   let held = false;
   return (call: Call): Call =>
@@ -1137,8 +1109,7 @@ describe("an image's GET, PUT and DELETE read what they read before #1828 (code 
       }
       return { counts, rowReads };
     });
-    // On cd9292004: getMedia's ownUpload; updateMedia's ownUpload, UPDATE and ownUpload; deleteOwnMedia's used and kept,
-    // ownUpload and UPDATE. The presented row (its description) is read once by GET, twice by PUT and once by DELETE.
+    // Measured on cd9292004.
     expect(statements).toEqual({ counts: [1, 3, 3], rowReads: [1, 2, 1] });
   });
 });
@@ -1176,8 +1147,7 @@ describe("the owner's two passes (store.ts markedRun)", () => {
   });
 });
 
-// ---- The upload route (#1828 PR4-4, mastodon/media-av.ts): the route's side of the plan's 1.1 and 1.4, its v1 wait, and
-// the part rules, through the production route with the Store's own operations; held calls by explicit gates.
+// ---- The upload route (mastodon/media-av.ts)
 
 async function slotOf(w: RouteWorld, id: string) {
   return (await held(w.store, id)).slot;
@@ -1203,8 +1173,7 @@ describe("a video or audio upload through the route (v2)", () => {
     expect(accepted.body).toMatchObject({ type: "video", url: null, description: "a clip" });
   });
 
-  // The AV reader frames the body as the image path's parser does (code review r1 M6): an LF delimiter ends the file,
-  // so the description after it is the upload's and no delimiter is staged; a malformed close is refused.
+  // As the image path's parser does: an LF delimiter ends the file.
   it("ends the file at an LF delimiter, as formData() does: the input is the file, the description is read", async () => {
     const w = await routeWorld();
     const file = mp4(20_000);
@@ -1250,7 +1219,6 @@ async function tokenOf(w: RouteWorld, id: string): Promise<string> {
   return row?.file_token ?? "";
 }
 
-// S4 for the upload `id` as the processor makes it: its start_id.
 async function startJob(w: RouteWorld, id: string): Promise<string> {
   const answer = await w.store.startNormalize(BUILD, { id, token: await tokenOf(w, id), invocation: `inv-${id}` });
   if (answer.status !== "started") {
@@ -1266,7 +1234,6 @@ async function completeJob(w: RouteWorld, id: string, startId: string, facts = V
   }
 }
 
-// What a refused upload leaves: no input, nothing charged, no processing row or slot, no run.
 async function leftNothing(w: RouteWorld): Promise<void> {
   const id = await lastUpload(w);
   expect(await input(id)).toBeNull();
@@ -1277,11 +1244,10 @@ async function leftNothing(w: RouteWorld): Promise<void> {
 
 const PNG_PART = { name: "file", data: imageBytes(), filename: "a.png", type: "image/png" };
 const THUMB_FILE = { name: "thumbnail", data: imageBytes(), filename: "t.png", type: "image/png" };
-// A thumbnail file part whose bytes are no image type by their signature.
 const NOT_IMAGE_THUMB = { name: "thumbnail", data: mp4(64), filename: "t.png", type: "image/png" };
 
 function imageBytes(): Uint8Array {
-  // A PNG's signature and IHDR start: sniffImageType reads it as image/png.
+  // sniffImageType reads a PNG's signature and IHDR start as image/png.
   return new Uint8Array([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1,
   ]);
@@ -1296,7 +1262,6 @@ describe("the parts of a video or audio upload (P7, C2-M6)", () => {
       body: { error: "Validation failed: File was sent more than once" },
     });
     await leftNothing(w);
-    // The guarded branch ran: S1 took a slot and S2 released it.
     expect(w.gate.calls).toEqual(expect.arrayContaining(["takeAvSlot", "releaseStaging"]));
   });
 
@@ -1311,8 +1276,7 @@ describe("the parts of a video or audio upload (P7, C2-M6)", () => {
     expect(w.gate.calls).toContain("startTransforms");
   });
 
-  // #1828 PR6: a video or audio file takes an image thumbnail (test/media-av-thumbnails.test.ts); one that is no image
-  // is refused, before the file before any slot, after it as a staging exit.
+  // test/media-av-thumbnails.test.ts.
   it.each([
     ["before", (file: ReturnType<typeof videoPart>) => [NOT_IMAGE_THUMB, file]],
     ["after", (file: ReturnType<typeof videoPart>) => [file, NOT_IMAGE_THUMB]],
@@ -1368,7 +1332,6 @@ describe("the parts of a video or audio upload (P7, C2-M6)", () => {
     async (_, fenced) => {
       const landed = deferred();
       const hold = deferred();
-      // The completion commits, and its reply is held past the cut.
       const { bucket } = hookedBucket({ holdComplete: { committed: () => landed.resolve(), reply: hold.promise } });
       const w = await routeWorld({ bucket });
       const response = postMedia(w, multipartBody([videoPart()]));
@@ -1393,9 +1356,7 @@ describe("the parts of a video or audio upload (P7, C2-M6)", () => {
     },
   );
 
-  // The form's error order on the AV path (code review r1 M7): the query first, as Rack reads it; a thumbnail as
-  // thumbnailSent counts one (empty text is none); a thumbnail before the file refused before any slot (P7), one after
-  // it after the description, as the image path orders them.
+  // The query first, as Rack reads it; thumbnailSent counts empty text as none.
   it("answers a malformed query 400 before a thumbnail before the file, taking no slot", async () => {
     const w = await routeWorld();
     const { body, contentType } = multipartBody([THUMB_FILE, videoPart()]);
@@ -1438,7 +1399,7 @@ describe("the parts of a video or audio upload (P7, C2-M6)", () => {
     await leftNothing(w);
   });
 
-  // Deviation (docs/mastodon-deviations.md): a thumbnail before the file is refused before the description is read.
+  // docs/mastodon-deviations.md.
   it("answers a thumbnail before the file over an invalid description after it", async () => {
     const w = await routeWorld();
     const response = await postMedia(
@@ -1490,7 +1451,6 @@ describe("the staging of a video or audio upload (P6)", () => {
     const { bucket } = hookedBucket({
       onPart: (part) => {
         parts.push(part.byteLength);
-        // What was read and not yet written: the part itself and what the reader holds besides it.
         peak = Math.max(peak, (body?.pulled ?? 0) - parts.slice(0, -1).reduce((a, b) => a + b, 0));
       },
     });
@@ -1503,7 +1463,6 @@ describe("the staging of a video or audio upload (P6)", () => {
       status: 422,
       body: { error: "Validation failed: File file size must be less than 90 MB" },
     });
-    // Reading stopped at the chunk that passed the cap: never the rest of the file.
     expect(body.pulled).toBeLessThanOrEqual(AV_UPLOAD_LIMIT + 1 + 2 * chunk);
     expect(body.pulled).toBeGreaterThan(AV_UPLOAD_LIMIT);
     expect(parts.every((n) => n === PART_BYTES)).toBe(true);
@@ -1520,7 +1479,6 @@ describe("the staging of a video or audio upload (P6)", () => {
       status: 429,
       body: { error: "This server's media processing budget for the month is used up" },
     });
-    // Only the first upload started staging.
     expect(counts.creates).toBe(1);
     const id = await lastUpload(w);
     expect(await input(id)).toBeNull();
@@ -1547,7 +1505,6 @@ describe("the staging of a video or audio upload (P6)", () => {
       status: 503,
       body: { error: "Media processing is busy. Try again in a moment." },
     });
-    // Only the slow uploads started staging.
     expect(counts.creates).toBe(MAX_AV_INFLIGHT);
     expect(await input(await lastUpload(w))).toBeNull();
     for (const { stream, response } of slow) {
@@ -1604,7 +1561,6 @@ describe("the route's rows of 1.1 and 1.4", () => {
     expect(w.runs).toEqual([]);
     expect(await charged(w.store)).toBe(1);
     expect(await input(id)).toEqual(file);
-    // The 202 shows the upload as GET shows it now: completed (code review r1 M5).
     const shown = await get(w, id);
     expect(shown.status).toBe(200);
     expect(posted.body).toEqual(shown.body);
@@ -1682,7 +1638,6 @@ describe("the route's rows of 1.1 and 1.4", () => {
   });
 });
 
-// The Images counters (the instance's and the account's), by name.
 async function transformCounters(w: RouteWorld): Promise<string[]> {
   const rows = await sql<{ value: string }>(
     w.store,
@@ -1691,7 +1646,6 @@ async function transformCounters(w: RouteWorld): Promise<string[]> {
   return rows.map((r) => r.value);
 }
 
-// A failed probe of the normalize profile for this build: uploads are inactive.
 async function failProbe(w: RouteWorld): Promise<void> {
   await sql(
     w.store,
@@ -1700,8 +1654,6 @@ async function failProbe(w: RouteWorld): Promise<void> {
 }
 
 describe("the v1 wait (P8, H1, C2-M3, r4 H1, M5, W5)", () => {
-  // A v1 upload sent at the route's time now, waiting at its first poll: its id, arrival, cut and give-up on the
-  // route's clock, and its response.
   async function waiting(w: RouteWorld, parts = [videoPart()]) {
     const arrival = Date.now() + w.skew.ms;
     const polled = w.timers.waitFor(V1_POLL_MS);
@@ -1712,7 +1664,7 @@ describe("the v1 wait (P8, H1, C2-M3, r4 H1, M5, W5)", () => {
     return { id, arrival, cut: arrival + V1_TIME_MS - T_REPLY, giveUp: arrival + V1_TIME_MS, response };
   }
 
-  // Moves the route's clock to `at` (the Store's to `at` less the skew) and fires its due waits.
+  // The Store's clock is `at` less the skew.
   const routeAt = (w: RouteWorld, at: number) => w.advance(at - w.skew.ms);
 
   it("answers S10's 200 once S9 shows the completion, as the owner's GET shows it", async () => {
@@ -1750,7 +1702,6 @@ describe("the v1 wait (P8, H1, C2-M3, r4 H1, M5, W5)", () => {
 
   it("decides at the route's cut, whatever the Store's deadline_at: S10 dooms the running job, and nothing completes after the 503", async () => {
     const w = await routeWorld();
-    // S1 delayed after it was sent: the Store's reply_by, and deadline_at, fall after the route's cut.
     const s1 = w.gate.hold("takeAvSlot");
     const reached = w.gate.reached("takeAvSlot");
     const arrival = Date.now();
@@ -1920,7 +1871,6 @@ describe("the v1 wait (P8, H1, C2-M3, r4 H1, M5, W5)", () => {
     });
   });
 
-  // One clock (code review r2 M1): S10 is waited for until the give-up, no inner bound shortening it.
   it("S10 started early and answered between STORE_CALL_MS and the give-up answers 200", async () => {
     const w = await routeWorld();
     const v = await waiting(w);
@@ -1976,7 +1926,6 @@ describe("Images and the active path (Q1, route side)", () => {
   });
 });
 
-// Every wait of the route bounded, and no write started after its cut (code review r1 H1, M1-M3, LOW).
 describe("the route's bounded waits (code review r1)", () => {
   const RECEIVE = { error: "Media processing took too long to receive. Try again." };
 
@@ -2130,7 +2079,6 @@ describe("the route's bounded waits (code review r1)", () => {
   });
 });
 
-// The answer never awaits cleanup, and one clock per request (code review r2).
 describe("the route's answers and its cleanup (code review r2)", () => {
   const RECEIVE = { error: "Media processing took too long to receive. Try again." };
 
@@ -2209,8 +2157,7 @@ describe("the route's answers and its cleanup (code review r2)", () => {
     expect((await post.done).status).toBe(202);
   });
 
-  // A completion that lands after the route's delete (its abort not yet effective, code review r2 M3) is the
-  // sweep's while the doomed row stands (sweptKeys holds incoming/<id>), and the incoming/ orphan pass's after it.
+  // sweptKeys holds incoming/<id> while the doomed row stands.
   it("M3: an input completed after the route's delete goes with the doomed row's sweep, or the orphan pass after it", async () => {
     const w = await routeWorld();
     const response = await postMedia(
@@ -2222,7 +2169,6 @@ describe("the route's answers and its cleanup (code review r2)", () => {
     await env.MEDIA.put(incomingKey(id), "late");
     expect(await sweepMedia(env, { build: () => BUILD, store: () => w.store })).toBe(1);
     expect(await input(id)).toBeNull();
-    // Landing after the row is gone: no row holds it, and the orphan pass takes it once a day old.
     await env.MEDIA.put(incomingKey(id), "later");
     vi.useRealTimers();
     const real = Date.now();
@@ -2252,8 +2198,7 @@ describe("the route's answers and its cleanup (code review r2)", () => {
     expect((await w.h.request(`/api/v1/media/${id}`, bearer(w.h.users.alice.token))).status).toBe(200);
   });
 
-  // The AV path streams only a Content-Type in the canonical form (multipartBoundary); any other is read whole, as
-  // before #1828, where a video is refused by its type.
+  // multipartBoundary: only the canonical form streams.
   it("reads a video under a Content-Type outside the canonical form as the image path does, taking no slot", async () => {
     const w = await routeWorld();
     const { body, contentType } = multipartBody([videoPart()]);
@@ -2281,7 +2226,6 @@ describe("the route's answers and its cleanup (code review r2)", () => {
     await leftNothing(w);
   });
 
-  // S2, then the delete its `released` authorizes, then the abandonment (code review r3 M3).
   it("M3: a staging refusal's authorized delete starts while abandonMedia is held", async () => {
     const { bucket, counts } = hookedBucket({});
     const w = await routeWorld({ bucket });
@@ -2297,10 +2241,8 @@ describe("the route's answers and its cleanup (code review r2)", () => {
     expect(await input(await lastUpload(w))).toBeNull();
   });
 
-  // A documented limit: S1 answering `inactive` hands the request to the image path, whose waits are its own. v1 still answers 503 at the give-up; the image path then charges Images (the account's and the
-  // instance's TRANSFORMS_PER_UPLOAD, at startTransforms) whether or not an image comes of it, and charges no AV job.
-  // Here neither file makes an image (the harness's Images refuses the PNG as Images refuses an MP4), so the
-  // reservation is abandoned and left to the sweep; an image completing after the 503 is not exercised.
+  // A documented limit: S1 answering `inactive` hands the request to the image path, which then charges Images
+  // (TRANSFORMS_PER_UPLOAD) whether or not an image comes of it. The harness's Images refuses an MP4 as Images does.
   it.each([
     ["an image as the last file", [videoPart(mp4(200_000)), PNG_PART]],
     ["no image at all", [videoPart(mp4(200_000))]],
@@ -2337,8 +2279,7 @@ describe("the route's answers and its cleanup (code review r2)", () => {
     },
   );
 
-  // S2's wait is a deadline on the route's clock (code review r4 M3): a `released` received past it, before its timer
-  // fired, deletes nothing; the input is left to reclamation.
+  // S2's wait is a deadline on the route's clock.
   it("M3: an S2 `released` received after its deadline, before the timer fires, deletes nothing", async () => {
     const { bucket, counts } = hookedBucket({});
     const w = await routeWorld({ bucket });
@@ -2359,8 +2300,7 @@ describe("the route's answers and its cleanup (code review r2)", () => {
     expect(w.gate.calls).toContain("abandonMedia");
   });
 
-  // RES-1's bound comes first (docs/mastodon-deviations.md): a thumbnail file is kept within IMAGE_SIZE_LIMIT, past it
-  // refused before the description after it is judged (#1828 PR6: its body no longer weighs against API_BODY_LIMIT).
+  // RES-1 (docs/mastodon-deviations.md).
   it("M6: a thumbnail past IMAGE_SIZE_LIMIT answers 422 before an invalid description", async () => {
     const w = await routeWorld();
     const response = await postMedia(
@@ -2379,8 +2319,6 @@ describe("the route's answers and its cleanup (code review r2)", () => {
   });
 });
 
-// A video upload without a thumbnail keeps main's order (G1): the form's refusals come before the file's last part is
-// sent, and empty `thumbnail` fields are absent, counted by no rule (PR6-2 code review r1 M2, LOW 1).
 describe("an upload without a thumbnail answers as before #1828 PR6 (G1)", () => {
   it("answers the form's refusal before sending the file's last part", async () => {
     const { bucket, counts } = hookedBucket({

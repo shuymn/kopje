@@ -5,22 +5,19 @@ import { mastodonError, recordNotFound, validationFailed } from "./errors";
 // Api::V1::Announcements::ReactionsController. Each answers 404 "Record not found" for an announcement that is not
 // published (Announcement.published.find), an id that is not one included.
 
-// GET /api/v1/announcements: any user token, whatever its scopes (require_user! with no scope); an app token answers
-// 422. No parameter is read (with_dismissed is ignored, as Mastodon 4.5 ignores it).
+// require_user! with no scope: an app token answers 422. with_dismissed is ignored, as Mastodon 4.5 ignores it.
 export const listAnnouncements: ApiHandler = async (c, deps) => {
   const input = { credential: credential(c, deps), origin: present(c).origin };
   return c.json(authorized(await storeCall(c, deps, (s, b) => s.listAnnouncements(b, input))));
 };
 
-// POST /api/v1/announcements/:id/dismiss: {} once dismissed, again or not.
 export const dismissAnnouncement: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), id: c.req.param("id") ?? "" };
   const result = authorized(await storeCall(c, deps, (s, b) => s.dismissAnnouncement(b, input)));
   return result === "ok" ? c.json({}) : recordNotFound();
 };
 
-// PUT and PATCH /api/v1/announcements/:announcement_id/reactions/:id: the reaction named by the path's last segment,
-// as decoded (Rails' params[:id]). A refused name answers 422 with Mastodon's messages, joined as full_messages are.
+// The reaction named by the path's last segment as decoded (Rails' params[:id]).
 export const reactToAnnouncement: ApiHandler = async (c, deps) => {
   const input = {
     credential: userCredential(c, deps),

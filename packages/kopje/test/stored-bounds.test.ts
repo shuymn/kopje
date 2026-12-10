@@ -107,14 +107,7 @@ import {
   TABLES,
 } from "./stored-bounds-fixtures";
 
-// RES-2 (src/platform/stored-bounds.ts): for every covered column, evaluated in the Store's SQLite, a writer's output
-// as stored is a fixed point of the column's projection P, and P(P(x)) = P(x). The inputs are random strings with
-// U+0000, characters outside the BMP, lone surrogates and characters JSON escapes, measured at each bound, one below
-// and one past it, in the bound's own unit (code points, UTF-8 bytes, or UTF-8 bytes of the JSON string).
-//
-// Both are evaluated inside SQLite, as a trigger would compare them: workerd binds a lone surrogate as its three-byte
-// surrogate encoding and reads those bytes back as three U+FFFD, so a value read into the Worker and bound again is
-// not the stored value.
+// RES-2 (src/platform/stored-bounds.ts): a writer's output as stored is a fixed point of the column's projection P.
 
 const ENCODER = new TextEncoder();
 
@@ -144,7 +137,6 @@ const ALPHABET = [
   "\udc00",
 ];
 
-// A deterministic stream of choices from a seed (mulberry32).
 function random(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -169,14 +161,9 @@ function mixOf(alphabet: readonly string[], least = 0): fc.Arbitrary<Mix> {
 
 const mix = mixOf(ALPHABET);
 
-// Canonical text: no U+0000, no lone surrogate, nothing JSON escapes or a sanitizer rewrites. HTML_ALPHABET's
-// characters take three bytes and one code unit each, so HTML at a JSON bound stays within REMOTE_HTML_RAW_LIMIT.
 const CANONICAL_ALPHABET = ["a", " ", "\u00e9", "\u65e5", "\u{1F600}"];
 const HTML_ALPHABET = ["\u65e5", "\u672c", "\u30ab"];
 
-// A string of exactly `target` in `unit` (the JSON unit counts the quotes): characters drawn from ALPHABET by the
-// mix's weights, then 'a' (one in every unit) at a drawn position for the rest. A lone high surrogate is never
-// followed by a low one, so the measure of the whole is the sum of its characters'.
 function measured({ seed, weights, padAt, alphabet }: Mix, unit: Unit, target: number): string {
   const next = random(seed);
   const total = weights.reduce((sum, weight) => sum + weight, 0);
@@ -211,7 +198,6 @@ function measured({ seed, weights, padAt, alphabet }: Mix, unit: Unit, target: n
 const lengthIn = (unit: Unit, text: string) =>
   unit === "json" ? jsonStringBytes(text) : [...text].reduce((sum, char) => sum + UNIT_OF[unit](char), 0);
 
-// The inputs at each of `bounds`, one below and one past.
 function inputs(bounds: [Unit, number][]): fc.Arbitrary<string> {
   const targets = bounds.flatMap(([unit, bound]) => [-1, 0, 1].map((delta) => [unit, bound + delta] as const));
   return fc.tuple(fc.constantFrom(...targets), mix).map(([[unit, target], m]) => measured(m, unit, target));
@@ -221,10 +207,7 @@ type Column = {
   name: string;
   projection: (column: string) => string;
   writer: (value: string) => string | null;
-  // A text column: its writer's output is well-formed and holds no U+0000.
   text?: true;
-  // Canonical inputs within the bound, at it and one below, which the writer and P keep unchanged; html wraps them
-  // in a paragraph (the tags count toward the bound).
   kept: { unit: Unit; bound: number; html?: true };
   bounds: [Unit, number][];
   runs: number;
@@ -232,7 +215,6 @@ type Column = {
 
 const sanitizerRuns = 4;
 
-// A column bounded in UTF-8 bytes alone: inputs at its bound, the same bound for canonical values, 60 runs.
 function byteColumn(name: string, projection: Column["projection"], writer: Column["writer"], bound: number): Column {
   return { name, kept: { unit: "bytes", bound }, projection, writer, bounds: [["bytes", bound]], runs: 60 };
 }
@@ -320,17 +302,14 @@ const COLUMNS: Column[] = [
 
 type Sql = DurableObjectState["storage"]["sql"];
 
-// One value: `expression` over ?1 bound to `value`, as SQLite returns it.
 function valueOf(sql: Sql, expression: string, value: string): SqlStorageValue {
   return sql.exec<{ v: SqlStorageValue }>(`SELECT ${expression} AS v`, value).one().v;
 }
 
-// P(P(x)) IS P(x) for x bound to ?1, inside SQLite.
 function idempotent(sql: Sql, projection: (column: string) => string, input: string): boolean {
   return valueOf(sql, `(${projection(`(${projection("?1")})`)}) IS (${projection("?1")})`, input) === 1;
 }
 
-// P(P(x)) = P(x), and P(writer(x)) = writer(x) as stored.
 function checkColumn(sql: Sql, { projection, writer, text }: Column, input: string): void {
   expect(idempotent(sql, projection, input)).toBe(true);
   const written = writer(input);
@@ -401,7 +380,6 @@ describe("stored bounds (RES-2)", () => {
     expect(storedText("a\ud800b\u0000\udc00")).toBe("a\ufffdb\ufffd");
   });
 
-  // An actor's display name of lone surrogates is stored as U+FFFD, three bytes each, and reads back at that size.
   it("stores a display name of lone surrogates from ingestion within three bytes a character, read back alike", async () => {
     const document = {
       "@context": "https://www.w3.org/ns/activitystreams",
@@ -417,7 +395,6 @@ describe("stored bounds (RES-2)", () => {
     const stored = await runInDurableObject(store, (_instance, state) =>
       state.storage.transactionSync(() => {
         const db = new Db(state.storage.sql);
-        // Its claim confirmed, as WebFinger would confirm it (federation/resolve.ts confirmedInput).
         upsertRemoteActor(db, { ...input!, confirmed: input!.claim }, "https://kopje.test", NOW);
         return db.first<{ name: string; bytes: number }>(
           "SELECT display_name AS name, length(CAST(display_name AS BLOB)) AS bytes FROM accounts WHERE uri = ?",
@@ -446,14 +423,11 @@ describe("stored bounds (RES-2)", () => {
     }
   });
 
-  // An edit's snapshot stores P of the poll's choices (statuses.ts recordEdit), so its writer is P itself.
   it("status_edits.poll_options: P is idempotent over JSON arrays of choices at each bound", async () => {
     const choice = (unit: Unit, target: number) => mix.map((m) => measured(m, unit, target));
     const near = (bound: number) => fc.constantFrom(bound - 1, bound, bound + 1);
     const choices = fc.oneof(
-      // The number of choices at MAX_REMOTE_OPTIONS, each short.
       near(MAX_REMOTE_OPTIONS).chain((n) => fc.array(choice("points", 8), { minLength: n, maxLength: n })),
-      // Choices at MAX_REMOTE_OPTION_LENGTH, in code points or bytes.
       fc.array(
         fc.oneof(
           near(MAX_REMOTE_OPTION_LENGTH).chain((n) => choice("points", n)),
@@ -462,7 +436,6 @@ describe("stored bounds (RES-2)", () => {
         { minLength: 1, maxLength: 8 },
       ),
     );
-    // The whole array at POLL_OPTIONS_BYTES: long choices, the last padded to the size.
     const whole = fc
       .tuple(near(POLL_OPTIONS_BYTES), fc.array(choice("json", 20_000), { minLength: 40, maxLength: 40 }))
       .map(([target, parts]) => {
@@ -504,8 +477,6 @@ describe("stored bounds (RES-2)", () => {
   });
 });
 
-// Cuts that run after storedText split no surrogate pair, so the text writers' output stays well-formed: each case
-// puts a pair across the cut.
 describe("cuts after normalization (RES-2)", () => {
   const PAIR = "\u{1F600}";
 
@@ -538,7 +509,6 @@ describe("cuts after normalization (RES-2)", () => {
   });
 
   it("keeps sanitized HTML well-formed where the bound's prefix search cuts it", () => {
-    // 50,000 code units whose sanitized JSON passes both bounds, so the search halves through the pairs.
     const html = `<<${PAIR}`.repeat(REMOTE_HTML_RAW_LIMIT / 4);
     for (const [within, bytes] of [
       [sanitizeRemoteContent, STATUS_CONTENT_BYTES],
@@ -565,10 +535,6 @@ describe("cuts after normalization (RES-2)", () => {
   });
 });
 
-// Migration 0048_stored_bounds stores P(x) for every covered value (test/migrations.test.ts), and reads present the
-// stored value, which P(P(x)) = P(x) makes what a read through P showed before the rewrite. A converted-row fixture
-// with every covered column at its bound, past it (all together), of 400,000 U+0001 and with U+0000, stored without
-// the triggers as a Store before 0048 holds it, is rewritten and then read whole.
 describe("0048_stored_bounds and presented output (RES-2)", () => {
   it("answers every converted row after the rewrite", async () => {
     const h = await community(["alice"]);
@@ -616,15 +582,13 @@ describe("0048_stored_bounds and presented output (RES-2)", () => {
     expect(after.map(([, status]) => status)).toEqual(paths.map(() => 200));
     const shown = (path: string) =>
       JSON.parse(after.find(([p]) => p === path)?.[2] ?? "null") as Record<string, unknown>;
-    // The status at its bounds shows its four attachments, and its history every version.
     expect(shown(`/api/v1/statuses/${STATUS}`).media_attachments).toHaveLength(4);
     expect(shown(`/api/v1/statuses/${STATUS}/history`)).toHaveLength(8);
   }, 120_000);
 });
 
 // A display name of lone surrogate bytes at its bound is a fixed point SQLite stores as given, which a value read into
-// the Worker and bound again is not (three U+FFFD for each): a profile update that leaves the display name keeps it in
-// SQL, and the trigger accepts it.
+// the Worker and bound again is not (three U+FFFD each).
 describe("a legacy display name after 0048_stored_bounds (RES-2)", () => {
   it("keeps the stored bytes through a profile update that does not change the display name", async () => {
     const h = await community(["alice"]);
@@ -654,8 +618,6 @@ describe("a legacy display name after 0048_stored_bounds (RES-2)", () => {
   });
 });
 
-// A media URL of lone surrogate bytes within its bound (921 stored bytes, which a read into the Worker would decode to
-// 2,721) is copied to the profile within SQL when made the avatar, so the account's trigger accepts it.
 describe("a legacy media URL made a profile image after 0048_stored_bounds (RES-2)", () => {
   it("stores the media row's bytes as the avatar", async () => {
     const h = await community(["alice"]);
@@ -699,14 +661,9 @@ describe("a legacy media URL made a profile image after 0048_stored_bounds (RES-
   });
 });
 
-// RES-2 for the instance settings (INSTANCE_SETTING_BOUNDS, migration 0049_instance_bounds): P is idempotent, a
-// writer's output is P's fixed point (the triggers accept it), and on normalized inputs (storedText's output) the
-// writer and P agree, a writer's null being P's NULL. What the admin write refuses besides (blank after trimming, a
-// document that sanitizes to no text, an email's shape, the terms of service's pairing) is tested in
-// test/admin-instance.test.ts.
+// RES-2.
 describe("instance setting bounds (RES-2)", () => {
   type Sql = DurableObjectState["storage"]["sql"];
-  // Blank characters (BLANK_CODES), and spaces outside the set, which are text.
   const BLANKS = [" ", "\t", "\n", "\v", "\f", "\r"];
   const SETTING_ALPHABET = [...ALPHABET, ...BLANKS, "\u3000", "\u00a0", "\u2028"];
   const settingMix = mixOf(SETTING_ALPHABET);
@@ -715,7 +672,6 @@ describe("instance setting bounds (RES-2)", () => {
   const blank = fc.array(fc.constantFrom(...BLANKS, "\u3000", "\u00a0", "a"), { maxLength: 8 }).map((c) => c.join(""));
   const text = (bounds: [Unit, number][]) =>
     fc.oneof(blank, fc.string({ unit: "binary", maxLength: 40 }), ...bounds.map(([unit, bound]) => near(unit, bound)));
-  // rules as the cutover writes them (JSON.stringify of an array), at INSTANCE_RULES_BYTES, and other JSON.
   const rules = fc.oneof(
     fc
       .array(fc.record({ id: fc.string(), text: fc.string({ unit: "binary" }) }), { maxLength: 4 })
@@ -766,7 +722,6 @@ describe("instance setting bounds (RES-2)", () => {
     privacy_policy_updated_at: stamp,
   };
 
-  // P of ?1, as SQLite stores it (NULL for no row).
   const projected = (sql: Sql, name: InstanceSettingName, value: string) =>
     valueOf(sql, INSTANCE_SETTING_BOUNDS[name].projection("?1"), value);
 
@@ -830,7 +785,6 @@ describe("contact_username (0059_contact_and_activity)", () => {
           (input) => {
             expect(idempotent(sql, projection, input)).toBe(true);
             expect(writer(input)).toBe(valueOf(sql, projection("?1"), input));
-            // The migration's CASE-free predicate is P(x) IS NOT x.
             expect(valueOf(sql, contactUsernamePastBoundSql("?1"), input)).toBe(
               valueOf(sql, `(${projection("?1")}) IS NOT ?1`, input),
             );
@@ -885,7 +839,6 @@ describe("contact_username (0059_contact_and_activity)", () => {
 });
 
 describe("status applications (0064_status_applications)", () => {
-  // The bound's value cases for `input` on a local original (no boost, no author row to read).
   const pastBound = (sql: Sql, input: string) =>
     sql
       .exec<{ v: number }>(
@@ -953,7 +906,6 @@ describe("status applications (0064_status_applications)", () => {
 describe("media blurhash (0065_media_blurhash)", () => {
   const pastBound = (sql: Sql, input: SqlStorageValue) =>
     sql.exec<{ v: number }>(`SELECT ${blurhashPastBoundSql("?1")} AS v`, input).one().v;
-  // Every size flag with its exact length, every character of the alphabet, and the cases around the bound.
   const witnesses = [
     ...[...BASE83].map((flag) => `${flag}${"0".repeat(5)}`),
     ...[...BASE83].map((c) => blurhashOf(2, 2).slice(0, -1) + c),
@@ -1010,7 +962,6 @@ describe("media blurhash (0065_media_blurhash)", () => {
       for (const value of [42, null, undefined, {}, ["LEHV6nWB2yk8"]]) {
         expect(storedBlurhash(value)).toBeNull();
       }
-      // Malformed UTF-8 an import may hold, past the alphabet whatever it decodes to.
       const malformed = new Uint8Array([0x4c, ...Array.from({ length: 11 }, () => 0xff)]);
       expect(
         sql.exec<{ v: number }>(`SELECT ${blurhashPastBoundSql("CAST(?1 AS TEXT)")} AS v`, malformed).one().v,
@@ -1020,7 +971,6 @@ describe("media blurhash (0065_media_blurhash)", () => {
 });
 
 describe("profile descriptions and settings (0097_profile_descriptions)", () => {
-  // The trigger's verdict on a row whose avatar description is `description` and whose settings are within the bound.
   const pastBound = (sql: Sql, description: SqlStorageValue) =>
     sql
       .exec<{ v: number }>(

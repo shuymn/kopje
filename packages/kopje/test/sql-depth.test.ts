@@ -10,8 +10,6 @@ import { measure, measureWith, statements } from "./sql-depth-setup";
 import { community, post } from "./status-helpers";
 import { WINDOW_FAMILIES, windowVariants } from "./window-variants";
 
-// The guard of test/sql-depth-setup.ts: it sees the statements the Store runs, and it reports one nested too deep or
-// resolving a CTE after too many cursors (test-node/sql-depth.ts, CTE_GUARD_LIMIT).
 describe("expression depth guard", () => {
   const nested = (depth: number) => `SELECT ${"-(".repeat(depth - 1)}1${")".repeat(depth - 1)}`;
 
@@ -23,8 +21,6 @@ describe("expression depth guard", () => {
     expect(seen.sites[0]).toMatch(/^src\/domain\//);
   });
 
-  // The plan audit (test/plan-audit.ts) reads the same record: what the domain code iterates, once its cursor steps,
-  // with its call chain; a test's own statement is recorded but not the domain code's.
   it("records an iterated statement as its cursor steps, and tells the domain code's from a test's", async () => {
     const store = await migratedStore();
     const result = await runInDurableObject(store, (_instance, state) => {
@@ -55,7 +51,6 @@ describe("expression depth guard", () => {
     const ran = await runInDurableObject(store, (_instance, state) => {
       const db = new Db(state.storage.sql);
       localActorOf(db, "a");
-      // A test running the domain code's text, before the slots fill, takes none of them.
       const query = [...statements.keys()].find(owner)!;
       db.all(query, "test-only");
       for (const username of ["a", "b", "c", "d", "e"]) {
@@ -82,8 +77,6 @@ describe("expression depth guard", () => {
     ]);
   });
 
-  // Every candidate window statement, in its largest variant, prepares on the Store's runtime (each page windowVariants
-  // reads answers 200) and at the guard's limit on Node.
   it("passes each candidate window statement in its largest variant", { timeout: 120_000 }, async () => {
     await windowVariants();
     for (const [family, member] of Object.entries(WINDOW_FAMILIES)) {
@@ -93,11 +86,8 @@ describe("expression depth guard", () => {
     }
   });
 
-  // A connection to the service that drops, before the answer's head or within its body, is sent again once, with the
-  // same statements; anything else fails.
   it("retries a dropped connection once, and fails on a second drop or any other error", async () => {
     const dropped = () => Promise.reject(new Error("Network connection lost."));
-    // As the server's refusal of a request it gave up on arrives: a status line, then a reset while the body is read.
     const cut = () =>
       Promise.resolve(
         new Response(

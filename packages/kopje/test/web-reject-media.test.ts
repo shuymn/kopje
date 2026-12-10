@@ -9,10 +9,8 @@ import { pathOf } from "./media-helpers";
 import { community, post, remoteAccount, seedStatus } from "./status-helpers";
 import { attr, byId, elements, parseHtml } from "./web-dom";
 
-// #1560, VIS-30, HTML-3: while a domain block's reject_media rules a remote account's stored domain, a page or the embed
-// that shows the account or its status makes the browser fetch none of its files and nothing under /media_proxy/: the
-// presenters give the pages the default images, no emoji and each attachment marked withheld, which mediaView links by
-// its http(s) remote_url (web/view/media.ts).
+// VIS-30, HTML-3: while a reject_media block rules a remote account's stored domain, a page or the embed makes the
+// browser fetch none of its files and nothing under /media_proxy/ (web/view/media.ts).
 
 const REJECTED = "rejected.example";
 const CONTROL = "control.example";
@@ -30,7 +28,6 @@ function fetched(html: string): string[] {
 const links = (html: string) =>
   elements(parseHtml(html)).flatMap((element) => (element.tagName === "a" ? [attr(element, "href") ?? ""] : []));
 
-// A remote account of `domain` with images and an emoji, and its public status with an image attachment `media`.
 async function remoteWithStatus(h: Awaited<ReturnType<typeof community>>, domain: string, media: string) {
   const id = await remoteAccount(h.store, domain.split(".")[0]!, domain);
   const emoji = JSON.stringify([["blob", `https://${domain}/e.png`]]);
@@ -61,7 +58,6 @@ async function world() {
   const h = await community(["alice"]);
   const { alice } = h.users;
   const { status: original, file } = await remoteWithStatus(h, REJECTED, "500000000000000001");
-  // The profile also boosts a control account's status on an unruled domain, shown with its media in the same page.
   const control = await remoteWithStatus(h, CONTROL, "500000000000000004");
   await seedStatus(h.store, { accountId: alice.id, visibility: "public", reblogOfId: control.status });
   await seedStatus(h.store, { accountId: alice.id, visibility: "public", reblogOfId: original });
@@ -82,7 +78,6 @@ async function world() {
 describe("reject_media on the pages (#1560)", () => {
   it("renders no media of a rejected domain, and links the attachment's remote_url", async () => {
     const { h, file, control, render } = await world();
-    // The pages render the account, its boosted status and the quote: each fetches its files before the block.
     for (const [path, html] of await render()) {
       expect(fetched(html).filter((url) => url.includes(REJECTED)).length, path).toBeGreaterThan(0);
     }
@@ -97,15 +92,12 @@ describe("reject_media on the pages (#1560)", () => {
       expect(html, path).not.toContain("/media_proxy/");
     }
     const profile = after.find(([path]) => path === "/@alice")![1];
-    // Its image shown by its icon, its avatar and its emoji.
     expect(fetched(profile)).toEqual(
       expect.arrayContaining([`${control}s`, `https://${CONTROL}/a.png`, `https://${CONTROL}/e.png`]),
     );
   });
 });
 
-// A local post's history whose version names an imported attachment of the rejected account (its current row on the
-// post), beside one of a converted version that names a proxy-shaped instance URL and is withheld by nothing.
 describe("reject_media in a page's edit history (#1560)", () => {
   it("links a withheld entry by its remote_url and leaves an unwithheld proxy-shaped link as it was", async () => {
     const h = await community(["alice"]);
@@ -144,8 +136,7 @@ describe("reject_media in a page's edit history (#1560)", () => {
     await blockDomain(h.store, REJECTED, "noop", { rejectMedia: true });
     const html = await render();
     expect(fetched(html).filter((url) => url.includes(REJECTED) || url.includes("/media_proxy/"))).toEqual([]);
-    // In the history's dialog (the post shows the current attachment too); the instance's own URL is linked by its path
-    // (web/view/link.ts linkTo).
+    // The instance's own URL is linked by its path (web/view/link.ts linkTo).
     const dialog = byId(parseHtml(html), "history")!;
     const inHistory = elements(dialog).flatMap((element) => (element.tagName === "a" ? [attr(element, "href")] : []));
     expect(inHistory).toEqual(expect.arrayContaining([file, new URL(proxyShaped).pathname]));
@@ -182,7 +173,6 @@ describe("mediaView of a withheld attachment (#1560)", () => {
     expect(view?.full).toBe("https://old.example/m.png");
   });
 
-  // Without the page's flag, an attachment whose url is shaped as a proxy URL is linked as before.
   it("leaves an unwithheld proxy-shaped link as it was", () => {
     const { withheld: _flag, ...plain } = withheld({});
     expect(mediaView(plain, "kopje.test")).toMatchObject({

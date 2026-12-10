@@ -20,7 +20,7 @@ describe("the committed AV fixtures", () => {
       const bytes = readFileSync(new URL(f.name, DIR));
       expect(bytes.length, f.name).toBe(f.bytes);
       expect(createHash("sha256").update(bytes).digest("hex"), f.name).toBe(f.sha256);
-      // A few hundred KiB at most (#1828 PR2, A6).
+      // A few hundred KiB at most.
       expect(bytes.length, f.name).toBeLessThan(256 * 1024);
       expect(f.name.endsWith(f.kind === "video" ? ".mp4" : ".mp3"), f.name).toBe(true);
     }

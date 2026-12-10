@@ -12,9 +12,8 @@ import { postView } from "../view/post";
 // The script an embed page runs (public/assets/embed-status.js): it answers embed.js's height request.
 export const EMBED_SCRIPT = "/assets/embed-status.js";
 
-// The embed page (Mastodon's StatusesController#embed): the status page's status alone, for an iframe on another
-// site, with no landmarks and no h1. Links open outside the frame (<base target>, which base-uri 'none' does not
-// restrict: it names no URL); the script answers the embedding page's height request and does nothing else.
+// Mastodon's StatusesController#embed. Links open outside the frame (<base target>, which base-uri 'none' does not
+// restrict: it names no URL).
 export const EmbedPage: FC<{ status: Status; domain: string }> = ({ status, domain }) => {
   const { lang, m } = useUi();
   return (

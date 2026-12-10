@@ -22,8 +22,7 @@ import { BUILD, migratedStore } from "./helpers";
 import { contexts } from "./quote-helpers";
 import { ACTIVE_EDGES, ACTIVE_EDGES_DAY, activeAccounts } from "./read-helpers";
 
-// Identity goldens: every expected value is a literal. The domain is fixed at /setup ('social.example'), where the
-// requests go (WEB-6).
+// Every expected value is a literal. WEB-6: the requests go to the domain fixed at /setup.
 const DOMAIN = "social.example";
 const KEK = LEGACY.kek;
 const ALICE = "111111111111111111";
@@ -32,9 +31,7 @@ const AP = { headers: { accept: "application/activity+json" } };
 
 const pemBody = (pem: string) => pem.replace(/-----(BEGIN|END) PUBLIC KEY-----|\s/g, "");
 
-// Where another server sends a person to follow, or to open a post or an account, from this one (app/interaction.tsx):
-// the subscribe template and FEP-3b86's Object intent, as Mastodon 4.7.5's WebfingerSerializer#links gives every
-// account and its instance actor; its Create intent is left out (docs/mastodon-deviations.md, WebFinger).
+// Mastodon 4.7.5's WebfingerSerializer#links; the Create intent is left out (docs/mastodon-deviations.md, WebFinger).
 const INTERACTION_LINKS = [
   {
     rel: "http://ostatus.org/schema/1.0/subscribe",
@@ -43,7 +40,6 @@ const INTERACTION_LINKS = [
   { rel: "https://w3id.org/fep/3b86/Object", template: "https://social.example/authorize_interaction?uri={object}" },
 ];
 
-// The answer carries both templates, and no FEP-3b86 intent but Object.
 function expectInteractionLinks(body: { links?: { rel: string }[] }) {
   expect(body.links).toEqual(expect.arrayContaining(INTERACTION_LINKS));
   expect(body.links?.map((link) => link.rel).filter((rel) => rel.startsWith("https://w3id.org/fep/3b86/"))).toEqual([
@@ -103,12 +99,12 @@ describe("actor document", () => {
         owner: "https://social.example/ap/users/Alice",
       },
     });
-    // The same key as local_accounts.pubkey (Fedify re-wraps the base64 at 64 columns).
+    // Fedify re-wraps the base64 at 64 columns.
     const { publicKeyPem } = (body as { publicKey: { publicKeyPem: string } }).publicKey;
     expect(pemBody(publicKeyPem)).toBe(pemBody(LEGACY.pubkey));
   });
 
-  // ActivityPub::ActorSerializer#published: the creation day's midnight UTC (created_at.midnight.iso8601).
+  // Mastodon's ActivityPub::ActorSerializer#published: created_at.midnight.iso8601.
   it("publishes the creation day's midnight for a creation time past it", async () => {
     const { json, store } = await instance();
     await storeCreatedAt(store, ALICE);
@@ -117,8 +113,7 @@ describe("actor document", () => {
     expect((body as { published: unknown }).published).toBe(PUBLISHED_DAY);
   });
 
-  // An imported time in another form than Kopje's writers store is published as before #1564 (Fedify's reading of it),
-  // as the Account shows it as stored (account-created-at.test.ts).
+  // Fedify's reading of an imported time in another form.
   it("publishes a creation time with an offset as it did before", async () => {
     const { json, store } = await instance();
     await storeCreatedAt(store, ALICE, "2026-10-12T00:15:00+01:00");
@@ -127,7 +122,7 @@ describe("actor document", () => {
     expect((body as { published: unknown }).published).toBe("2026-10-11T23:15:00Z");
   });
 
-  // HTML-3: a stored avatar or header that is not an http(s) URL is left out of the actor.
+  // HTML-3.
   it.each(["javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:image/png;base64,AAAA", "/a.png"])(
     "leaves out an icon and image stored as %j",
     async (bad) => {
@@ -157,8 +152,7 @@ describe("actor document", () => {
     });
   });
 
-  // ActivityPub::ActorSerializer: `icon` and `image` only while the account is available and has the image, each with
-  // its description as `summary` when present? (ImageSerializer#summary?).
+  // Mastodon's ActivityPub::ActorSerializer and ImageSerializer#summary? (present?).
   it("publishes the image descriptions as the icon's and image's summary, and none without the image", async () => {
     const { json, store } = await instance();
     const set = (assignments: string) =>
@@ -175,19 +169,16 @@ describe("actor document", () => {
       icon: { type: "Image", url: "https://cdn.test/a.png", summary: "A cat" },
       image: { type: "Image", url: "https://cdn.test/h.png", summary: "𠀀 field" },
     });
-    // '' publishes no summary.
     await set("avatar_description = ''");
     expect(await images()).toEqual({
       icon: { type: "Image", url: "https://cdn.test/a.png" },
       image: { type: "Image", url: "https://cdn.test/h.png", summary: "𠀀 field" },
     });
-    // Without the image, nor its description.
     await set("avatar_description = 'A cat', header_url = NULL");
     expect(await images()).toEqual({
       icon: { type: "Image", url: "https://cdn.test/a.png", summary: "A cat" },
       image: undefined,
     });
-    // Suspended, neither.
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec("UPDATE local_accounts SET suspended_at = '2026-01-01T00:00:00.000Z'");
     });
@@ -266,24 +257,20 @@ describe("actor document", () => {
       const { status, body } = await json("/ap/users/Alice");
       expect(status).toBe(200);
       const document = body as Record<string, unknown>;
-      // The stored username's spelling at the domain fixed at setup.
       expect(document.webfinger, String(suspended)).toBe("Alice@social.example");
       expect(document["@context"], String(suspended)).toContain("https://purl.archive.org/socialweb/webfinger");
       expect(document.suspended, String(suspended)).toBe(suspended ? true : undefined);
     }
-    // The instance actor declares none: WebFinger answers it only by its URL.
     const actor = (await json("/actor")).body as Record<string, unknown>;
     expect(actor).not.toHaveProperty("webfinger");
     expect(JSON.stringify(actor["@context"])).not.toContain("socialweb/webfinger");
   });
 
-  // ActivityPub::ActorSerializer: show_featured, show_media and show_media_replies (as showRepliesInMedia) with the
-  // profile_settings terms of context_helper.rb, on every actor, a suspended one's too.
+  // Mastodon's ActivityPub::ActorSerializer with context_helper.rb's profile_settings terms.
   it("publishes the display settings with their context terms, suspended too", async () => {
     const { json, store } = await instance();
     const settings = async () => {
       const document = (await json("/ap/users/Alice")).body as Record<string, unknown>;
-      // What a JSON-LD processor reads: each value under its toot: IRI.
       const [expanded] = await jsonld.expand(document, { documentLoader: contexts });
       const read = (term: string) =>
         (expanded?.[`http://joinmastodon.org/ns#${term}`] as { "@value": unknown }[] | undefined)?.map(
@@ -295,13 +282,13 @@ describe("actor document", () => {
         suspended: document.suspended,
       };
     };
-    // An account that never changed them: Mastodon's defaults.
+    // Mastodon's defaults.
     expect(await settings()).toEqual({
       compact: [true, true, true],
       expanded: [[true], [true], [true]],
       suspended: undefined,
     });
-    // Each read from its own column (no local writer yet: set in SQL).
+    // No local writer yet: set in SQL.
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec(
         "UPDATE accounts SET show_featured = 0, show_media = 1, show_media_replies = 0 WHERE id = ?",
@@ -378,8 +365,6 @@ describe("instance actor", () => {
       ]),
     });
     expectInteractionLinks(body);
-    // Only the canonical URI: the template spelling of the instance identifier, as the resource value
-    // "https://social.example/ap/users/kopje%3Ainstance", and other spellings are not the instance actor.
     for (const resource of [
       "https://social.example/ap/users/kopje%3Ainstance",
       "https://social.example/ap/users/kopje:instance",
@@ -391,10 +376,8 @@ describe("instance actor", () => {
     }
   });
 
-  // Mastodon 4.7.5 answers acct:<local domain>@<local domain> with its instance actor (WebfingerResource#account_from_acct)
-  // and confirms a new actor's handle by WebFinger before it stores it (ProcessAccountService#check_webfinger!): the
-  // subject loops back to acct:<preferredUsername>@<host> and the self link to the actor id. WebfingerSerializer gives
-  // the instance actor the aliases [instance_actor_url].
+  // Mastodon 4.7.5: WebfingerResource#account_from_acct, ProcessAccountService#check_webfinger!, WebfingerSerializer's
+  // aliases [instance_actor_url].
   it("is discoverable through WebFinger by its handle, the domain at the domain", async () => {
     const { json } = await instance();
     const actor = (await json("/actor")).body as { id: string; preferredUsername: string };
@@ -411,15 +394,12 @@ describe("instance actor", () => {
       ],
     });
     expect(actor).toMatchObject({ id: "https://social.example/actor", preferredUsername: "social.example" });
-    // The host is matched without case, as Mastodon's TagManager#local_domain? matches it, and the subject names it in
-    // lower case.
+    // Mastodon's TagManager#local_domain? matches the host without case.
     const upper = await json("/.well-known/webfinger?resource=acct:social.example@SOCIAL.EXAMPLE");
     expect(upper.body).toMatchObject({ subject: "acct:social.example@social.example" });
   });
 
-  // ID-5: a local account keeps its WebFinger identity. Imports, conversion and configuration refuse a local username
-  // that is the domain; a Store that holds one anyway (written before those refusals) answers the account for it, and
-  // the instance actor then has no handle answer, only its URI one.
+  // ID-5: a Store written before the refusals may hold such a username.
   it("never answers its handle for a local account whose username is the domain", async () => {
     const { json, store } = await instance();
     await seedLocalAccount(store, DOMAIN, { id: "333333333333333333", username: "social.example" });
@@ -458,9 +438,8 @@ describe("instance actor", () => {
     }
   });
 
-  // Mastodon 4.7.5 also answers its instance actor for a resource that is the domain itself (WebfingerResource,
-  // `\A(https?://)?<domain>/?\Z`), which its web client asks when a person names only a server, and on a 404 opens
-  // https://<domain>/authorize_interaction?uri={uri}. Kopje answers none (docs/mastodon-deviations.md, WebFinger).
+  // Mastodon 4.7.5's WebfingerResource answers `\A(https?://)?<domain>/?\Z`; Kopje does not
+  // (docs/mastodon-deviations.md, WebFinger).
   it("answers no resource that is the domain itself", async () => {
     const { request } = await instance();
     for (const [resource, status] of [
@@ -480,8 +459,7 @@ describe("instance actor", () => {
   });
 });
 
-// Mastodon's instance actor outbox (ActivityPub::OutboxesController for Account.representative, v4.5.11) is an
-// OrderedCollection of its statuses_count, 0, with a first page that lists nothing.
+// Mastodon v4.5.11's ActivityPub::OutboxesController for Account.representative.
 describe("instance actor outbox", () => {
   const OUTBOX = "https://social.example/actor/outbox";
 
@@ -495,7 +473,7 @@ describe("instance actor outbox", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/activity+json");
     expect(response.headers.get("vary")).toBe("Accept");
-    // Fedify's @context for a collection of activities, as a user outbox has.
+    // Fedify's @context for a collection of activities.
     const context = expect.arrayContaining(["https://www.w3.org/ns/activitystreams"]);
     expect(await response.json()).toEqual({
       "@context": context,
@@ -527,7 +505,6 @@ describe("instance actor outbox", () => {
         expect(mine.headers.get(header), `${accept} ${header}`).toBe(user.headers.get(header));
       }
     }
-    // The negotiation ran: a browser is refused.
     expect((await request("/actor/outbox", { headers: { accept: "text/html" } })).status).toBe(406);
   });
 
@@ -664,9 +641,7 @@ describe("NodeInfo", () => {
     });
   });
 
-  // Two fresh origin responses on the same UTC day and account state (a cached response of an earlier day may differ):
-  // both count the available local accounts with active_on in the 29 UTC days ending today, at the clock both requests
-  // read, ACTIVE_EDGES_DAY: Alice (never active) and the window edges of ACTIVE_EDGES.
+  // A cached response of an earlier day may differ.
   it("answers activeMonth as a fresh /api/v2/instance of the same day answers active_month", async () => {
     const { json, store } = await instance({ now: () => Date.parse(`${ACTIVE_EDGES_DAY}T00:00:00.000Z`) });
     await activeAccounts(store, ACTIVE_EDGES, 500000000000000000n);
@@ -697,8 +672,7 @@ describe("NodeInfo", () => {
 });
 
 describe("documents open to browsers", () => {
-  // Mastodon opens /.well-known/*, /nodeinfo/* and /users/:username to GET from any origin (config/initializers/cors.rb,
-  // v4.5.11). Elk reads NodeInfo with no-cache headers, so it sends a preflight first.
+  // Mastodon v4.5.11 config/initializers/cors.rb. Elk reads NodeInfo with no-cache headers, so it sends a preflight.
   const ORIGIN = { origin: "https://elk.example" };
 
   it("answers GET and its preflight on the public documents with any origin", async () => {
@@ -806,7 +780,6 @@ describe("followers and following collections", () => {
       });
       expect((await request(`/ap/users/Alice/${kind}?cursor=1`, AP)).status).toBe(403);
     }
-    // A malformed page is still not found.
     expect((await request("/ap/users/Alice/followers?cursor=x", AP)).status).toBe(404);
   });
 
@@ -852,8 +825,7 @@ describe("featured collections", () => {
 					('700000000000000001', ?1, 'cats', 'Cats'), ('700000000000000002', ?1, '猫', '猫')`,
         ALICE,
       );
-      // Imported rows the list bound refuses (tag-bounds.ts), left out: a name past it, malformed bytes; and the names
-      // a URL reads as a dot segment (featured-tags.ts listedFeaturedKey).
+      // Imported rows the list bound refuses (tag-bounds.ts), and names a URL reads as a dot segment.
       state.storage.sql.exec(
         `INSERT INTO featured_tags (id, account_id, name, display_name) VALUES
 					('700000000000000003', ?1, ?2, ?2), ('700000000000000004', ?1, CAST(x'63617480' AS TEXT), 'Cat'),

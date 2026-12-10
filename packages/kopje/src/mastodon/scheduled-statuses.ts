@@ -4,15 +4,12 @@ import { mastodonError, recordNotFound } from "./errors";
 import { pageQuery, pageResponse } from "./pagination";
 import { parseScheduledAt } from "./statuses";
 
-// Scheduled statuses (Mastodon 4.5's Api::V1::ScheduledStatusesController); the Store does the work
-// (domain/scheduled-statuses.ts). Scheduling is POST /api/v1/statuses with scheduled_at (statuses.ts). A scheduled
-// status that is not the viewer's is not found.
+// Mastodon 4.5's Api::V1::ScheduledStatusesController; the Store does the work (domain/scheduled-statuses.ts).
 
 function scheduledId(c: Parameters<ApiHandler>[0]): string {
   return c.req.param("id") ?? "";
 }
 
-// GET /api/v1/scheduled_statuses: 20 by default, at most 40, with Link headers.
 export const list: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p, SCHEDULED_PAGE.limit, SCHEDULED_PAGE.max);
   const input = { credential: userCredential(c, deps), page };
@@ -25,7 +22,7 @@ export const show: ApiHandler = async (c, deps) => {
   return scheduled === null ? recordNotFound() : c.json(scheduled);
 };
 
-// PUT and PATCH: scheduled_at only (params.permit(:scheduled_at)); anything else sent is ignored.
+// params.permit(:scheduled_at): anything else sent is ignored.
 export const update: ApiHandler = withParams(async (c, deps, p) => {
   const raw = p.get("scheduled_at");
   const scheduledAt = raw === undefined ? undefined : parseScheduledAt(raw);

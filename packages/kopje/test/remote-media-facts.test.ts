@@ -11,8 +11,7 @@ import { bearer, json, sql } from "./api-helpers";
 import { AP, mastodonActor } from "./inbox-helpers";
 import { ALICE, create, followed, mastodonNote, setup, type Setup, statusRow } from "./inbox-status-helpers";
 
-// A remote Document's width, height and duration as Kopje's receiver reads them (#1896; platform/document-dimension.ts),
-// and the round trip of a served Kopje Note's Documents.
+// A remote Document's width, height and duration as Kopje's receiver reads them (platform/document-dimension.ts).
 
 describe("a Document's facts as Kopje reads them (#1896)", () => {
   it("reads a Document's duration as the fixed-length XSD subset", () => {
@@ -100,7 +99,6 @@ describe("a Document's facts as Kopje reads them (#1896)", () => {
     }
     expect(written({ duration: 1 / 48_000 }).duration).toBe("PT0.0S");
 
-    // Each edge on its own, as documentFacts writes it.
     for (const edge of [1, 65_536, DOCUMENT_DIMENSION_MAX]) {
       for (const key of ["width", "height"] as const) {
         const facts = written({ [key]: edge });
@@ -111,9 +109,8 @@ describe("a Document's facts as Kopje reads them (#1896)", () => {
   });
 });
 
-// P6, C6: a Kopje Note's Documents, served by the object endpoint, keep every width, height and duration through the
-// signed inbox to the stored row, whatever the type; the REST answer shows the duration and the edges only as a pair. One attachment a Note, as the post route
-// takes a video or audio file alone, seeded as test/media.test.ts does: posted as an image, then given its facts.
+// A Kopje Note's Documents keep every width, height and duration through the signed inbox to the stored row; the
+// REST answer shows the edges only as a pair.
 describe("a served Kopje Note's media facts, received again (#1896)", () => {
   type Served = { attachment: Record<string, unknown>[]; "@context": unknown };
   let next = 0;

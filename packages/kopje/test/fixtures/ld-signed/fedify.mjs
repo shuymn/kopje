@@ -1,12 +1,5 @@
-// The activities Fedify LD-signs, as its own sendActivity writes them, for corpus.json (inbox-signed-forms.test.ts):
-// each with an RSA key only (a Linked Data signature) and with an Ed25519 key as well (an FEP-8b32 proof too). Run from
-// packages/kopje, with the Fedify the lockfile installs:
-//
-//   node test/fixtures/ld-signed/fedify.mjs > fedify.json
-//
-// Nothing is sent: fetch is replaced and the bodies POSTed to the inbox are printed as a JSON array of
-// { name, sender, received }, the signature value and the proof value replaced by a placeholder. compact.rb then adds
-// Mastodon's reading of each.
+// The activities Fedify LD-signs as its own sendActivity writes them, for corpus.json. Run from packages/kopje: node
+// test/fixtures/ld-signed/fedify.mjs > fedify.json (nothing is sent); compact.rb then adds Mastodon's reading.
 
 import { createFederation, generateCryptoKeyPair, MemoryKvStore } from "@fedify/fedify";
 import {

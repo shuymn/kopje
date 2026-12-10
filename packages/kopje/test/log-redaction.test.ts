@@ -11,8 +11,10 @@ import { ImageCodecError } from "../src/platform/images";
 import type { LogLevel } from "../src/platform/log";
 import type { StoreStub } from "../src/platform/store-client";
 import { type MaintenanceReason, storeMaintenanceError, toStoreUnavailable } from "../src/platform/store-errors";
+import { pkceChallenge } from "../src/security/tokens";
 import { StreamHub } from "../src/stream-hub";
 import { adminClaims, adminHarness, adminTeam, setTeamAccess } from "./access-helpers";
+import { authorizationCode, bearer, exchange, form, registerApp, withAlice } from "./api-helpers";
 import { harness, inboxDeps } from "./app-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
 import { BUILD, freshStore, migratedStore, testKernel, upgradeAll } from "./helpers";
@@ -20,8 +22,7 @@ import { bytes, mediaForm, TestCodec, upload } from "./media-helpers";
 import { ACCESS, beginImport, dumpViaRpc, seedStore } from "./ops-helpers";
 import { community } from "./status-helpers";
 
-// DATA-5: logs carry allowlisted fields only. Every failure below throws a message full of dummy secrets (a bearer
-// token, an Access JWT, a request body); none of them may reach the console.
+// DATA-5.
 const MARKERS = ["kopje-dummy-token", "dummy-access-assertion", "dummy post content", "dummy-query-secret"];
 const SECRET_MESSAGE =
   "failed: authorization: Bearer kopje-dummy-token-0123 cf-access-jwt-assertion: " +
@@ -44,7 +45,6 @@ function captureLogs() {
   }
   return {
     lines,
-    // Each console call's arguments, parsed back from the serialized line.
     entries: () => lines.map((line) => JSON.parse(line) as unknown[]),
     expectNoSecrets() {
       const text = lines.join("\n");
@@ -59,8 +59,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Every call fails with a secret-bearing error, except the publication mark and the handoff check that precede the
-// call under test.
+// Every call fails with a secret-bearing error, except the publication mark and the handoff check.
 const failingStore = new Proxy(
   {},
   {
@@ -125,8 +124,7 @@ describe("log redaction", () => {
     ]);
   });
 
-  // workerd refuses methods outside its own list, so an extension method it knows (WebDAV's PROPFIND) stands in for any
-  // method outside the standard set.
+  // workerd refuses methods outside its own list, so WebDAV's PROPFIND stands in.
   it("logs a non-standard method as OTHER", async () => {
     const logs = captureLogs();
     const response = await harness(failingStore).request("/.well-known/webfinger", { method: "PROPFIND" });
@@ -155,10 +153,9 @@ describe("log redaction", () => {
   it("logs only allowlisted metadata, whatever name, code or reason an error carries", () => {
     const custom = Object.assign(new Error(SECRET_MESSAGE), { name: "dummy-query-secret", code: "dummy-query-secret" });
     expect(errorFields(custom)).toEqual({ error: "Error" });
-    // The Worker reads the reason out of the Store's message, so an unknown one is dropped.
+    // The Worker reads the reason out of the Store's message.
     const forged = toStoreUnavailable(new Error("kopje-maintenance: dummy-query-secret"));
     expect(errorFields(forged)).toEqual({ error: "StoreUnavailableError" });
-    // Standard names are kept: they tell an abort or timeout from other failures.
     expect(errorFields(new DOMException("dummy post content", "TimeoutError"))).toEqual({
       error: "DOMException",
       name: "TimeoutError",
@@ -253,7 +250,7 @@ describe("log redaction", () => {
     ]);
   });
 
-  // A refused kopje_state name is quoted in the refusal's message (store-import.ts), which the caller gets back.
+  // store-import.ts quotes a refused kopje_state name in its message.
   it("logs a failed import chunk by code only", async () => {
     const source = await migratedStore();
     await seedStore(source, 0);
@@ -280,6 +277,30 @@ describe("log redaction", () => {
     ]);
   });
 
+  it("logs no code or access token it issues or authenticates", async () => {
+    const verifier = "a".repeat(20) + "-._~" + "B".repeat(30);
+    const h = await withAlice();
+    const logs = captureLogs();
+    const app = await registerApp(h);
+    const code = await authorizationCode(h, app, { codeChallenge: await pkceChallenge(verifier) });
+    const exchanged = await exchange(h, app, code, { code_verifier: verifier });
+    expect(exchanged.status).toBe(200);
+    const { access_token: userToken } = await exchanged.json<{ access_token: string }>();
+    const issued = await h.request(
+      "/oauth/token",
+      form({ grant_type: "client_credentials", client_id: app.client_id, client_secret: app.client_secret }),
+    );
+    expect(issued.status).toBe(200);
+    const { access_token: appToken } = await issued.json<{ access_token: string }>();
+    expect((await h.request("/api/v1/accounts/verify_credentials", bearer(userToken))).status).toBe(200);
+    expect((await h.request("/api/v1/apps/verify_credentials", bearer(appToken))).status).toBe(200);
+    expect((await exchange(h, app, code, { code_verifier: verifier })).status).toBe(400);
+    const text = logs.lines.join("\n");
+    for (const secret of [code, userToken, appToken]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
   it("logs a failed image transformation without the codec message", async () => {
     const codec = new TestCodec();
     codec.encode = () => Promise.reject(new ImageCodecError(null, SECRET_MESSAGE));
@@ -304,7 +325,6 @@ describe("log levels", () => {
     expect(entries).toContainEqual(["kopje.store.upgrade.start", undefined]);
   });
 
-  // A turn request that fails for an unexpected cause is an error; an overloaded object is retried, a warning.
   it.each([
     ["an unexpected cause", new Error("boom"), "error"],
     ["an overloaded object", Object.assign(new Error("overloaded"), { overloaded: true }), "warn"],
@@ -322,8 +342,7 @@ describe("log levels", () => {
   });
 });
 
-// kopje.store.unavailable: an HTTP request that met an unavailable Store, by its reason. Maintenance the env sets is
-// the operator's own, and is not logged.
+// Maintenance the env sets is the operator's own, and is not logged.
 describe("store unavailable", () => {
   const held = (reason: MaintenanceReason) =>
     new Proxy(

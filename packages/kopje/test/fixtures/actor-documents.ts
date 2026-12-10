@@ -1,7 +1,5 @@
-// Actor documents holding every top-level member each server's actor serializer writes, as its source at the named
-// version renders it (a member it writes only on a condition, such as movedTo, included), for the inventory of the
-// view Fedify is handed (remote-actor-view.test.ts, "hands Fedify only the inventory"). Values are placeholders of the
-// rendered shapes; only the members matter there.
+// Actor documents holding every top-level member each server's serializer writes at the named version, for the
+// inventory of the view Fedify is handed (remote-actor-view.test.ts); values are placeholders.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const SECURITY = "https://w3id.org/security/v1";

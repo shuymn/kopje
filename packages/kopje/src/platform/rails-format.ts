@@ -286,8 +286,8 @@ function contentMime(header: string | undefined): ReturnType<typeof lookup> | un
 }
 
 // ParamsWrapper#_wrapper_enabled?, which runs before every Mastodon controller's callbacks and action: a Content-Type,
-// even an empty one (has_content_type?), whose type Rails cannot read (content_mime_type's InvalidType) is refused, 406,
-// whatever the method, the body or the format; Rack's and the router's refusals come before it, the controller's
+// even an empty one (has_content_type?), whose type Rails cannot read (content_mime_type's InvalidType) is refused,
+// 406, whatever the method, the body or the format; Rack's and the router's refusals come before it, the controller's
 // reading of its parameters after it.
 export function railsContentTypeRefused(contentType: string | undefined): boolean {
   return contentType !== undefined && contentMime(contentType) === null;

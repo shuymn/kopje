@@ -21,28 +21,15 @@ import { DOOMED_AT, gcAtSet, SWEPT_AT } from "./media-gc";
 import { logAction } from "./moderation-log";
 import { mediaDeleteOperation, readOperation, writeOperation } from "./operation";
 
-// Local custom emoji (migration 0055_local_custom_emojis): the Access admin's uploads, changes and listing
-// (app/admin.ts /admin/emojis, `kopje-admin emoji`), the public list (GET /api/v1/custom_emojis) and the Emoji object
-// (GET /emojis/:id). Snapshots and outbound tags: custom-emojis.ts.
-//
-// An emoji's image is an upload of the OAuth admin (admin-authority.ts), the account that owns instance data; it is
-// refused with `no-oauth-admin` when there is none. The upload goes reserve, re-encode, write, complete
-// (mastodon/emoji-upload.ts): reserveEmoji authorizes, checks the shortcode and the cap, charges the transformations
-// and inserts the reservation (media.ts insertReservation, processed = 0, so it is never live: liveMediaSql, marked
-// EMOJI_RESERVATION_META, so only the emoji operations act on it and only on it); the
-// Worker re-encodes and writes the files; completeEmoji promotes the row in one transaction, kept for good (gc_at
-// NULL) with its emoji row, so a completed emoji image never carries a gc_at (MEDIA-2, MEDIA-5). A failure abandons
-// the reservation (abandonEmoji), which the sweep then deletes with a tombstone, as any upload's.
-//
-// Every write checks the Access admin in its transaction (AUTH-5) and logs it (moderation-log.ts, CustomEmoji
-// targets). Each runs at the Store's own time (atStoreTime), so the writer deadline is judged on one clock.
+// Local custom emoji: the Access admin's uploads and changes, and the public lists. An emoji's image is an upload of
+// the OAuth admin, completed with its emoji row in one transaction, gc_at NULL, so a completed emoji image never
+// carries a gc_at (MEDIA-2, MEDIA-5). Every write checks the Access admin (AUTH-5).
 
 export type AdminEmoji = {
   id: string;
   shortcode: string;
   url: string;
   static_url: string;
-  // Judged again as decoded (presentedCategory): null when the stored value does not pass.
   category: string | null;
   visible_in_picker: boolean;
   disabled: boolean;
@@ -59,7 +46,6 @@ export type EmojiRefusal = {
     | "budget-exhausted"
     | "upload-expired"
     | "emoji-not-found"
-    // The Worker's file token is taken (media.ts mediaTokenTaken): nothing charged or reserved; add it again.
     | "upload-retry";
   message: string;
 };
@@ -117,8 +103,7 @@ function enabledId(db: Db, shortcode: string): string | null {
   );
 }
 
-// Whether one more emoji of `shortcode` may be enabled: the shortcode is free (or `replace` disables its holder in the
-// same transaction) and the cap holds, net of the row a replace disables.
+// Net of the row a replace disables in the same transaction.
 function placeRefusal(db: Db, shortcode: string, replace: boolean): EmojiRefusal | null {
   const holder = enabledId(db, shortcode);
   if (holder !== null && !replace) {
@@ -132,11 +117,8 @@ function placeRefusal(db: Db, shortcode: string, replace: boolean): EmojiRefusal
 
 export type EmojiReserved = { ok: true; id: string; deadline: number } | EmojiRefusal;
 
-// Step 1 of an upload. `limit` is IMAGES_MONTHLY_TRANSFORMS: the two transformations are charged to the instance's
-// budget of the month the Store's time `storeNow` is in, as the media rebuild charges them (RES-6), and the reservation
-// is stamped at `storeNow`. The answer's deadline is the route's own reading `now`, taken right before the call, plus
-// WRITE_WINDOW_MS, as reserveMedia answers: the route decides on its own clock whether it starts its writes (MEDIA-2),
-// whatever the two clocks differ by or the call took; completeEmoji keeps the Store's limit, created_at plus it.
+// RES-6. The deadline is the route's own `now` plus WRITE_WINDOW_MS, so the route decides on its own clock whether to
+// start its writes (MEDIA-2), whatever the clocks differ by.
 export const reserveEmoji = writeOperation.atStoreTime("storeNow")<
   {
     authority: ImportAuthority;
@@ -164,7 +146,6 @@ export const reserveEmoji = writeOperation.atStoreTime("storeNow")<
       `an emoji's image belongs to the OAuth admin, and there is none (${owner.status})`,
     );
   }
-  // The token is judged before the transformations are charged, in this transaction.
   if (mediaTokenTaken(db, token)) {
     return refusal("upload-retry", "the upload could not be reserved; add the emoji again");
   }
@@ -173,7 +154,7 @@ export const reserveEmoji = writeOperation.atStoreTime("storeNow")<
   }
   const reserved = insertReservation(db, owner.accountId, token, storeNow, "emoji");
   if ("retry" in reserved) {
-    // Unreachable after the check above, in one transaction; thrown so the charge rolls back with it.
+    // Thrown so the charge rolls back with it.
     throw new Error("the reservation token was taken within its transaction");
   }
   return { ok: true, id: reserved.ok, deadline: now + WRITE_WINDOW_MS };
@@ -183,13 +164,7 @@ type Size = { width: number; height: number };
 
 export type EmojiCompleted = { ok: true; emoji: AdminEmoji } | EmojiRefusal;
 
-// Step 3, idempotent: an emoji that exists with this id answers as it is (the first answer may have been lost).
-// Otherwise, in one transaction: the reservation is still open (this id and token, processed = 0, an emoji's
-// reservation, media.ts emojiReservationSql, so never an ordinary image upload's, a thumbnail, an AV row or one with a
-// URL; not doomed, not selected by the sweep (SWEPT_AT), within its writer deadline at `now`, unattached), the shortcode
-// and cap are judged again, the row is promoted (URLs, type,
-// sizes, processed = 1, gc_at NULL), a replaced emoji is disabled, and the emoji row is written and logged. A refusal
-// leaves the reservation as it was, for abandonEmoji.
+// Idempotent: the first answer may have been lost.
 export const completeEmoji = writeOperation.atStoreTime("now")<
   {
     authority: ImportAuthority;
@@ -268,16 +243,10 @@ export const completeEmoji = writeOperation.atStoreTime("now")<
   return { ok: true, emoji: emojiById(db, input.id)! };
 });
 
-// abandoned: the reservation is doomed (or already was) and its objects may go; kept: the emoji exists, the row
-// completed or the row is another path's, so its objects stay; gone: no such reservation, so nothing refers to its
-// objects.
 export type EmojiAbandoned = "abandoned" | "kept" | "gone" | "denied";
 
-// A failed emoji upload, as abandonMedia dooms a failed upload: only an emoji's reservation (media.ts
-// emojiReservationSql: a reservation's shape, marked EMOJI_RESERVATION_META) of this id and token (the Worker's own, so no other upload in
-// flight is touched), refused while the media rebuild holds its lease (a mediaDeleteOperation, platform/store-flags.ts).
-// The reservation is judged before the doom, so no other row is ever answered `abandoned`, the answer on which the route
-// deletes its keys.
+// The reservation is judged before the doom, so no other row is ever answered `abandoned`, on which the route deletes
+// its keys.
 export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; token: string; now: number },
   EmojiAbandoned
@@ -295,9 +264,7 @@ export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   if (row === undefined) {
     return "gone";
   }
-  // Only an emoji's reservation is this operation's (MEDIA-5): an emoji's image, a thumbnail, another type, a row with a
-  // URL (completed, or imported so), and an unmarked one (an ordinary image's) are kept, their files left to their own
-  // path and the sweep.
+  // MEDIA-5.
   if (row.emoji !== 1) {
     return "kept";
   }
@@ -316,9 +283,6 @@ export type EmojiChanges = { category?: string | null; visibleInPicker?: boolean
 
 export type EmojiUpdated = { ok: true; emoji: AdminEmoji } | EmojiRefusal;
 
-// POST /admin/emojis/:id: the category and picker flag (logged `update`), and disabling or enabling (logged `disable`,
-// `enable`). Enabling is refused while another emoji of the shortcode is enabled, or at the cap. Changing nothing
-// answers the emoji and logs nothing.
 export const updateEmoji = writeOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; changes: EmojiChanges; now: number },
   EmojiUpdated
@@ -346,8 +310,7 @@ export const updateEmoji = writeOperation.atStoreTime("now")<
     db.run("UPDATE custom_emojis SET disabled = 1 WHERE id = ?", id);
     logAction(db, admin.actor, "disable", target, { shortcode: current.shortcode }, now);
   }
-  // The category is bound only when the change names one: a stored value is kept in SQL, never read into the Worker
-  // and bound again (an imported value of malformed UTF-8 would come back as replacement characters, past its CHECK).
+  // Kept in SQL: an imported value of malformed UTF-8 bound again would come back past its CHECK.
   const category = changes.category !== undefined && changes.category !== current.category;
   const picker = changes.visibleInPicker === undefined ? current.visible_in_picker : changes.visibleInPicker ? 1 : 0;
   if (category || picker !== current.visible_in_picker) {
@@ -378,8 +341,6 @@ export const updateEmoji = writeOperation.atStoreTime("now")<
 const ADMIN_EMOJI_PAGE = 100;
 const MAX_ADMIN_EMOJI_PAGE = 200;
 
-// GET /admin/emojis: every local emoji, enabled and disabled, in id order (oldest first), a primary-key range after
-// `after`; next continues it while a page is full.
 export const adminEmojis = readOperation<
   { after?: string; limit?: number },
   { emojis: AdminEmoji[]; next: string | null }
@@ -395,9 +356,8 @@ export const adminEmojis = readOperation<
   return { emojis: rows.map(adminEmoji), next: rows.length === size ? (rows.at(-1)?.id ?? null) : null };
 });
 
-// REST::CustomEmojiSerializer (app/serializers/rest/custom_emoji_serializer.rb:8-31) of a local emoji: static_url is
-// url (Kopje makes no still rendition, an accepted risk), and category only when it passes presentedCategory, with
-// featured after it as Mastodon pairs them; featured is false, as no category has a featured emoji.
+// REST::CustomEmojiSerializer (custom_emoji_serializer.rb:8-31). static_url is url: no still rendition is made yet, an
+// accepted risk (docs/threat-model.md, "Media and emoji"), until a client needs a still.
 export type ListedEmoji = {
   shortcode: string;
   url: string;
@@ -405,13 +365,10 @@ export type ListedEmoji = {
   visible_in_picker: true;
 } & ({ category?: never; featured?: never } | { category: string; featured: false });
 
-// GET /api/v1/custom_emojis (Mastodon's CustomEmojisController#index: CustomEmoji.listed, local, enabled and visible in
-// the picker). In shortcode order, through custom_emojis_enabled (Mastodon's order is unspecified). RES-3: at most
-// MAX_ENABLED_EMOJIS rows, each within 1,506 JSON bytes with its separator (docs/threat-model.md), admitted whole
-// within ARRAY_ANSWER_BYTES with no continuation; an entry whose url fails emojiHref is left out (HTML-3).
+// CustomEmojisController#index (CustomEmoji.listed), RES-3 (docs/threat-model.md), HTML-3.
 export const customEmojis = readOperation<{ credential: Credential | null }, Judged<ListedEmoji[]>>(
   (db, { credential }) =>
-    // AUTH-2's anonymous routes: a suspended owner of the token sent is refused.
+    // AUTH-2's anonymous routes.
     unlessSuspended(db, credential, () => {
       const rows = db.all<{ shortcode: string; category: string | null; url: string }>(
         `SELECT e.shortcode, e.category, m.url FROM custom_emojis e INDEXED BY custom_emojis_enabled
@@ -437,8 +394,7 @@ export const customEmojis = readOperation<{ credential: Credential | null }, Jud
     }),
 );
 
-// GET /emojis/:id (Mastodon's EmojisController#show, CustomEmoji.local.find): any local emoji, disabled ones included,
-// as its Emoji object; null for none, or when its url fails emojiHref or its time is not an instant (emojiTag).
+// EmojisController#show (CustomEmoji.local.find): disabled ones included.
 export function localEmojiObjectOf(db: Db, id: string, origin: string): EmojiTag | null {
   const row = db.first<{ id: string; shortcode: string; created_at: string; content_type: string; url: string }>(
     `SELECT e.id, e.shortcode, e.created_at, m.content_type, m.url

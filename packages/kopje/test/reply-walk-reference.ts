@@ -1,14 +1,5 @@
 import type { Shape } from "./reply-thread-helpers";
 
-// A reference of context walks with scans and debts (#1607 D12, over #1592 D2, D3, D6 and D7 with the deferral of
-// section 13), written from the designs' text and not from src/: oracle 1 of the generated test
-// (reply-walk-generated.test.ts). It walks a thread whose every document is served, so a fetch never fails (the
-// designs' premise F), and gives the status steps a walk hands out, in order; it keeps the stored statuses, the scan
-// cursors and every root's debts, which the test compares with the Store's after each walk. What it leaves out, since
-// the generated threads never reach it: failed fetches and their retries, removals, statuses too recent to fetch or
-// the roots of a running refresh (should_not_fetch_replies), private or withdrawn rows, and create walks. Ids are the
-// one input it does not decide: the Store draws a fetched status's id at random, so `idFor` names it.
-
 const WALK_STATUSES = 200;
 const WALK_PAGES = 100;
 const NODE_ATTEMPTS = 2;
@@ -18,7 +9,6 @@ const INSTANCE_ORIGIN = "https://kopje.test";
 export const [ROW, COLLECTION] = [0, 1];
 const [ORDINARY, OWED, PATH] = [0, 1, 2];
 
-// A status as its server serves it: its parent, and its replies collection as served() serves it.
 export type RefDoc = { inReplyTo: string | null; shape: Shape; entries: readonly unknown[]; page: number };
 export type RefStatus = { id: string; uri: string; parentId: string | null; local: boolean };
 export type RefPlace = { page: string | null; offset: number };
@@ -33,10 +23,8 @@ export type RefDebt = {
 export class RefWorld {
   readonly statuses = new Map<string, RefStatus>();
   readonly byId = new Map<string, RefStatus>();
-  // A status's stored public replies, by id in the Store's order (text).
   readonly children = new Map<string, string[]>();
   readonly cursors = new Map<string, string>();
-  // root id → status id → debt.
   readonly debts = new Map<string, Map<string, RefDebt>>();
 
   constructor(readonly docs: ReadonlyMap<string, RefDoc>) {}
@@ -79,7 +67,6 @@ export class RefWorld {
 const keyAfter = (a: readonly number[], b: readonly number[]) =>
   a[0]! !== b[0]! ? a[0]! > b[0]! : a[1]! !== b[1]! ? a[1]! > b[1]! : a[2]! > b[2]!;
 
-// An entry as the reader takes it: an http(s) id (a string, or an object's id), else null, its position kept.
 function entryId(entry: unknown): string | null {
   const id = typeof entry === "string" ? entry : (entry as { id?: unknown } | null)?.id;
   if (typeof id !== "string" || !/^https?:\/\//.test(id)) {
@@ -92,7 +79,6 @@ function entryId(entry: unknown): string | null {
   }
 }
 
-// A URI a walk may record: http(s), not of this instance's origin.
 const walkUri = (uri: string) => /^https?:\/\//.test(uri) && new URL(uri).origin !== INSTANCE_ORIGIN;
 
 type Stage = "status" | "replies" | "collection" | "page";
@@ -106,7 +92,6 @@ type Node = {
   valid: boolean;
   depth: number;
   attempts: number;
-  // The reading: the chain's page (1 the first) and its skip; whether a chain was read.
   page: number;
   skip: number;
   readChain: boolean;
@@ -116,8 +101,6 @@ type Node = {
 
 const pageUri = (status: string, k: number) => `${status}/replies?page=${k}`;
 
-// The pages of a status's collection as served() cuts them, and its chains: the first (all of them in the chain shape),
-// then one a page.
 function chainOf(doc: RefDoc, status: string, k: number): { entries: readonly unknown[]; next: string | null } {
   const size = Math.max(doc.page, 1);
   const pages: (readonly unknown[])[] = [];
@@ -133,13 +116,11 @@ function chainOf(doc: RefDoc, status: string, k: number): { entries: readonly un
   return { entries: pages[k - 1] ?? [], next: k < pages.length ? pageUri(status, k + 1) : null };
 }
 
-// One context walk of `rootUri`, run to its end: the URIs of the status steps it handed out, in order.
 export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: string) => string): string[] {
   const root = world.statuses.get(rootUri)!;
   const debts = world.debtsOf(root.id);
   const epoch = Math.max(0, ...[...debts.values()].map((d) => d.key[0])) + 1;
   const nodes = new Map<string, Node>();
-  // The root is 0, as reply_walks.next_seq starts at 1 with the root recorded.
   let nextSeq = 0;
   let pages = 0;
   let considering = true;
@@ -170,13 +151,9 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
   const rootNode = record(rootUri, ORDINARY);
   rootNode.valid = true;
   const full = () => nodes.size >= WALK_STATUSES;
-  // A next document the walk will not follow: no slot, or its pages spent.
   const stops = () => full() || pages >= WALK_PAGES;
   const statusOf = (node: Node) => world.statuses.get(node.uri);
 
-  // Owes the status to the root: another root's debt at its status and depth is replaced; then a debt is inserted
-  // unless the root owes the status already, which keeps it, but for the resumed reading of an applied collection
-  // debt cut again, re-keyed with its new place.
   const owe = (statusId: string, kind: number, depth: number, key: RefDebt["key"], place: RefPlace, rekey = false) => {
     for (const [other, owed] of world.debts) {
       if (other !== root.id && owed.get(statusId)?.depth === depth) {
@@ -198,13 +175,11 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     }
   };
 
-  // A reading ends: paid, and scan-due once it read a chain.
   const ended = (node: Node) => {
     node.state = "done";
     node.scanDue = node.readChain;
     settle(node, [COLLECTION]);
   };
-  // A reading cut before its end: owed with its place, and scan-due once it read a chain.
   const cut = (node: Node, place: RefPlace) => {
     node.state = "done";
     node.scanDue = node.readChain;
@@ -218,7 +193,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     offset,
   });
 
-  // Records the entries of a chain read at `from`; how many it took (all, unless the walk had no slot for one).
   const recordItems = (node: Node, entries: readonly (string | null)[]): number => {
     for (let i = 0; i < entries.length; i++) {
       const uri = entries[i];
@@ -233,7 +207,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     return entries.length;
   };
 
-  // A chain read: its entries recorded from `skip`; then a re-read past the cap, a next page, or the end.
   const readChain = (node: Node, stage: Stage, page: number) => {
     const doc = world.docs.get(node.uri)!;
     const chain = chainOf(doc, node.uri, page);
@@ -272,7 +245,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     ended(node);
   };
 
-  // A document holding no chain: the skip carries to the next, the collection's first chain.
   const toFirst = (node: Node, stage: Stage) => {
     if (stops()) {
       cut(node, { page: null, offset: node.skip });
@@ -283,7 +255,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     node.attempts = 0;
   };
 
-  // A valid node's reading from its status: from the start, or from its applied collection debt's place.
   const startReading = (node: Node) => {
     const doc = world.docs.get(node.uri)!;
     const place = node.applied?.kind === COLLECTION ? node.applied.place : null;
@@ -326,7 +297,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     }
   };
 
-  // A status step: judged on the stored row's parent (else the document's), stored once its parent is valid.
   const completeStatus = (node: Node) => {
     if (node !== rootNode) {
       const stored = statusOf(node);
@@ -372,7 +342,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     }
   };
 
-  // Charges a node: one of its attempts at its document, and a page at a reading stage; false when it ended instead.
   const charge = (node: Node): boolean => {
     if (node.attempts >= NODE_ATTEMPTS) {
       if (node.stage === "status") {
@@ -393,8 +362,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     return true;
   };
 
-  // A scan of the node: its window after its cursor, wrapping; each eligible row admitted, or owed when the walk is
-  // full; then its cursor moved.
   const scan = (node: Node) => {
     node.scanDue = false;
     const status = statusOf(node)!;
@@ -423,8 +390,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
     }
   };
 
-  // The root's next debt in key order: applied to a node at its status stage, passed for a node past it, else
-  // recorded after its stored path, or dropped or closing considering when the path does not fit.
   const consider = () => {
     if (full() || seen >= WALK_STATUSES) {
       considering = false;
@@ -494,8 +459,6 @@ export function referenceWalk(world: RefWorld, rootUri: string, idFor: (uri: str
 
   const first = (pick: (n: Node) => boolean) => [...nodes.values()].filter(pick).toSorted((a, b) => a.seq - b.seq)[0];
 
-  // The hand-out order of D12's lanes: owed and path nodes pending, an owed node's scan, the next debt, then the
-  // ordinary lane by seq and, with no node pending, an ordinary node's scan.
   const handOut = (): Node | undefined => {
     for (;;) {
       const owedNode = first((n) => n.lane !== ORDINARY && n.state === "pending");

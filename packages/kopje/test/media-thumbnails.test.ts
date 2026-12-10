@@ -46,10 +46,8 @@ import {
 } from "./media-thumbnail-helpers";
 import { DAY_MS, measuredRead, measuredStatements } from "./read-helpers";
 
-// Custom thumbnails of video and audio uploads in the Store (#1828 PR6-1, domain/media-thumbnails.ts): the link
-// predicate on PUT (updateOwnerMedia) and S3 (queueNormalize), the reservation made during an upload (reserveMedia's
-// thumbnailFor), what the owner is shown, and the sweep's release and retention. No route sends a thumbnail yet; each
-// case calls the Store's own methods, as the routes will.
+// Custom thumbnails of video and audio uploads in the Store (domain/media-thumbnails.ts); no route sends one yet, so
+// each case calls the Store's own methods.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -83,7 +81,6 @@ async function getOwn(w: AvWorld, id: string, who: "alice" | "bob" = "alice") {
   return answer.status === "ok" ? answer.value : answer;
 }
 
-// A finished video of alice's with a linked thumbnail.
 async function thumbnailed(w: AvWorld): Promise<{ parent: Up; child: Up }> {
   const parent = await completed(w);
   const child = await imageChild(w);
@@ -122,7 +119,6 @@ describe("PUT's link (updateOwnerMedia's thumbnail, T3)", () => {
       }),
     });
     expect(await getOwn(w, parent.id)).toEqual(answer);
-    // The child is linked and current; the parent's own still stays stored.
     expect(await childRow(w.store, child.id)).toMatchObject({ thumbnail_of: parent.id, gc_at: null });
     const [own] = await sql(w.store, "SELECT preview_url, blurhash FROM media_attachments WHERE id = ?", parent.id);
     expect(own).toEqual({ preview_url: PREVIEW(parent.token), blurhash: VIDEO.preview?.blurhash });
@@ -160,19 +156,16 @@ describe("PUT's link (updateOwnerMedia's thumbnail, T3)", () => {
       expect([label, answer]).toEqual([label, { status: "gone" }]);
       expect(await allMedia(w)).toEqual(before);
     }
-    // The guarded branch ran: the same child with its own token links.
     expect(await updateThumbnail(w, parent, base)).toMatchObject({ status: "ok" });
   });
 
   it("refuses a child linked to another upload, retired or doomed", async () => {
     const w = await avWorld();
     const { parent, child } = await thumbnailed(w);
-    // A second video of alice's, still processing.
     const other = await queued(w);
     expect(await updateThumbnail(w, other, child)).toEqual({ status: "gone" });
     const replacement = await imageChild(w);
     expect(await updateThumbnail(w, parent, replacement)).toMatchObject({ status: "ok" });
-    // `child` is retired now.
     expect(await updateThumbnail(w, other, child)).toEqual({ status: "gone" });
     const doomed = await imageChild(w);
     await sql(w.store, "UPDATE media_attachments SET gc_at = ? WHERE id = ?", DOOMED, doomed.id);
@@ -204,25 +197,20 @@ describe("PUT's link (updateOwnerMedia's thumbnail, T3)", () => {
     const w = await avWorld();
     const child = await imageChild(w);
     const image = await imageChild(w);
-    // An image upload refuses a thumbnail.
     expect(await updateThumbnail(w, image, child)).toEqual({ status: "blank" });
-    // Another account's and a doomed upload are not found.
     const parent = await completed(w);
     expect(await updateThumbnail(w, parent, child, "bob")).toEqual({ status: "not_found" });
     await sql(w.store, "UPDATE media_attachments SET gc_at = ? WHERE id = ?", DOOMED, parent.id);
     expect(await updateThumbnail(w, parent, child)).toEqual({ status: "not_found" });
-    // A failed upload.
     const w2 = await avWorld();
     const broken = await failed(w2, "verifier");
     const c2 = await imageChild(w2);
     expect(await updateThumbnail(w2, broken, c2)).toEqual({ status: "failed" });
     expect(await childRow(w2.store, c2.id)).toMatchObject({ thumbnail_of: null });
-    // A staging upload is its request's.
     const w3 = await avWorld();
     const stagingUp = await staged(w3);
     const c3 = await imageChild(w3);
     expect(await updateThumbnail(w3, stagingUp, c3)).toEqual({ status: "not_found" });
-    // A pending v2 upload before its deadline: linked, shown with the processing mask (D-5).
     const w4 = await avWorld();
     const pending = await queued(w4);
     const c4 = await imageChild(w4);
@@ -273,7 +261,6 @@ describe("PUT's link (updateOwnerMedia's thumbnail, T3)", () => {
     const c3 = await imageChild(w2);
     expect(toStoreUnavailable(await rejectionOf(updateThumbnail(w2, pending, c3)))?.reason).toBe("transient");
     expect(await childRow(w2.store, c3.id)).toMatchObject({ thumbnail_of: null });
-    // A restore after the upload's reservation fails it `restored` (K3): nothing linked.
     await restore(w2.store, await bookmark(w2.store), Date.now());
     const c4 = await imageChild(w2);
     expect(await updateThumbnail(w2, pending, c4)).toEqual({ status: "failed" });
@@ -310,7 +297,6 @@ describe("one current thumbnail a parent (T4), and removal", () => {
       },
     });
     expect(await childRow(w.store, child.id)).toMatchObject({ thumbnail_of: parent.id, url: "" });
-    // Null with none current changes nothing.
     const before = await allMedia(w);
     expect(await updateThumbnail(w, parent, null)).toMatchObject({ status: "ok" });
     expect(await allMedia(w)).toEqual(before);
@@ -376,7 +362,6 @@ describe("thumbnail rows are never the owner's media (T2, MEDIA-1)", () => {
     await check(child.id);
     await updateThumbnail(w, parent, await imageChild(w));
     await check(child.id);
-    // The guarded branch ran: an unlinked image upload is the owner's.
     const free = await imageChild(w);
     expect(await getOwn(w, free.id)).toMatchObject({ status: "ok" });
     const ready = await runInDurableObject(w.store, (_i, state) =>
@@ -429,7 +414,6 @@ describe("reserveMedia's thumbnailFor (T17's Store cases)", () => {
     expect(await reserveFor(w, parent)).toMatchObject({ status: "ok" });
     const [row] = await sql(w.store, "SELECT type, processed FROM media_attachments ORDER BY id DESC LIMIT 1");
     expect(row).toEqual({ type: "image", processed: 0 });
-    // The guarded branch: a plain reservation is refused at the limit.
     const plain = await w.store.reserveMedia(BUILD, {
       credential: w.alice,
       token: fileToken(),
@@ -501,7 +485,6 @@ describe("S3's thumbnail (POST link)", () => {
     expect(first).toEqual({ status: "queued", teardownId: expect.any(String), thumbnail: facts });
     expect(await childRow(w.store, child.id)).toMatchObject({ thumbnail_of: up.id, gc_at: null });
     expect(await charged(w.store)).toBe(1);
-    // A repeat (the pending branch), then while it runs.
     expect(await queue(w, up, up.stagedAt, child)).toEqual(first);
     clock(at(3));
     await w.store.startNormalize(BUILD, { id: up.id, token: up.token, invocation: "inv-1" });
@@ -522,7 +505,6 @@ describe("S3's thumbnail (POST link)", () => {
     expect(await charged(w.store)).toBe(0);
     expect(await held(w.store, up.id)).toMatchObject({ row: null, slot: null });
     expect(await childRow(w.store, child.id)).toMatchObject({ thumbnail_of: null });
-    // The guarded branch: the same child with its token is linked to another upload.
     const up2 = await staged(w);
     clock(at(2));
     expect(await queue(w, up2, up2.stagedAt, child)).toMatchObject({ status: "queued" });
@@ -581,7 +563,6 @@ describe("presenting a thumbnail (T6, T7)", () => {
       const shown = await getOwn(w, parent.id);
       expect([preview, shown]).toEqual([preview, { status: "ok", media: expect.objectContaining(own) }]);
     }
-    // A null blurhash on the child stays null, never the still's.
     await sql(
       w.store,
       "UPDATE media_attachments SET preview_url = ?, blurhash = NULL WHERE id = ?",
@@ -662,8 +643,6 @@ describe("presenting a thumbnail (T6, T7)", () => {
       blurhash: THUMB_BLURHASH,
       icon: { type: "Image", mediaType: "image/webp", url: PREVIEW(child.token) },
     });
-    // A child whose preview the presenter refuses (the parent's own file, a non-http(s) URL): no icon on the Note, and
-    // the parent's own blurhash, as REST shows the parent alone.
     for (const preview of [`https://kopje.test/media/${parent.token}/full.mp4`, "javascript:alert(1)"]) {
       await sql(w.store, "UPDATE media_attachments SET preview_url = ? WHERE id = ?", preview, child.id);
       const refused = await shown();
@@ -671,7 +650,6 @@ describe("presenting a thumbnail (T6, T7)", () => {
       expect(refused.note).not.toHaveProperty("icon");
       expect(refused.note).toMatchObject({ blurhash: VIDEO.preview?.blurhash });
     }
-    // A child with no blurhash: the icon without one, never the still's.
     await sql(
       w.store,
       "UPDATE media_attachments SET preview_url = ?, blurhash = NULL WHERE id = ?",
@@ -725,7 +703,6 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     const { id } = await posted.json<{ id: string }>();
     const deleted = await w.h.request(`/api/v1/statuses/${id}?delete_media=true`, bearer(token, { method: "DELETE" }));
     expect(deleted.status).toBe(200);
-    // The sweeps that follow purge the parent, which dooms the child, and then take it.
     await sweep(w.store);
     await sweep(w.store);
     expect(await childRow(w.store, parent.id)).toBeUndefined();
@@ -798,7 +775,6 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     const before = await allMedia(w);
     await sweep(w.store);
     expect(await allMedia(w)).toEqual(before);
-    // A late discard of the retired child keeps it.
     expect(await w.store.abandonMedia(BUILD, { credential: w.alice, id: a.id })).toEqual({
       status: "ok",
       value: "kept",
@@ -807,8 +783,6 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await childRow(w.store, a.id)).toMatchObject({ url: "", processed: 1 });
   });
 
-  // A retired thumbnail `a` with its served files, and a doomed upload with its files, both due at the next sweep; `run`
-  // sweeps with `bucket`, and `failing(token)` is the bucket refusing to delete any key of `token`.
   async function retiredAndDoomed() {
     const w = await avWorld();
     const { parent, child: a } = await thumbnailed(w);
@@ -888,7 +862,6 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     const b = await imageChild(w);
     await updateThumbnail(w, parent, b);
     expect(await w.store.releasedThumbnails(BUILD, {})).toEqual([{ id: a.id, token: a.token }]);
-    // The restore: A current again, B named by nothing.
     await sql(w.store, "DELETE FROM media_attachments WHERE id = ?", b.id);
     await sql(
       w.store,
@@ -899,13 +872,12 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await w.store.forgetThumbnailFiles(BUILD, { ids: [a.id] })).toBe(0);
     expect(await childRow(w.store, a.id)).toMatchObject({ preview_url: PREVIEW(a.token) });
     expect(await getOwn(w, parent.id)).toMatchObject({ media: { preview_url: PREVIEW(a.token) } });
-    // The guarded branch: retired, it is marked.
     await updateThumbnail(w, parent, null);
     expect(await w.store.forgetThumbnailFiles(BUILD, { ids: [a.id] })).toBe(1);
   });
 
   it("keeps a retired thumbnail's original through THUMBNAIL_KEEP_MS - 1 ms and takes it at the first batch past", async () => {
-    // The point-in-time window (30 days) and a day more (D26).
+    // The point-in-time window (30 days) and a day more.
     expect(THUMBNAIL_KEEP_MS).toBe(31 * 24 * 60 * 60 * 1000);
     const w = await avWorld();
     const { parent, child: a } = await thumbnailed(w);
@@ -923,12 +895,10 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await sql(w.store, "SELECT * FROM media_orphans WHERE media_id = ?", a.id)).toEqual([]);
   });
 
-  // The backup hold of a doomed child (media-gc.ts: the hold is the one write that moves a row off DOOMED_AT, and only a
-  // thumbnail child's): at the front of the queue, it is deferred and the sweep goes on to the rows behind it.
+  // The hold is the one write that moves a row off DOOMED_AT, and only a thumbnail child's (media-gc.ts).
   it("holds a doomed thumbnail the copying backup run holds pending, moving it back, until the run leaves (T12h)", async () => {
     const w = await avWorld();
     const { parent, child } = await thumbnailed(w);
-    // A doomed upload behind the child, which the second call takes.
     const other = await imageChild(w);
     await updateThumbnail(w, parent, null);
     const now = Date.now();
@@ -955,13 +925,11 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await expired()).toEqual([]);
     const [moved] = await sql(w.store, "SELECT gc_at FROM media_attachments WHERE id = ?", child.id);
     expect(Date.parse(moved!.gc_at as string)).toBeGreaterThanOrEqual(now + BACKUP_HOLD_RECHECK_MS);
-    // The held row left the front of the queue: the next call reaches the upload behind it, and claims it.
     expect(await expired()).toEqual([other.id]);
     expect(await sql(w.store, "SELECT gc_at FROM media_attachments WHERE id = ?", other.id)).toEqual([
       { gc_at: SWEPT_AT },
     ]);
     expect(await w.store.purgeMedia(BUILD, { ids: [other.id] })).toBe(1);
-    // Once the run has left its copy stage, the child is taken at its due time.
     await run("done");
     await sql(
       w.store,
@@ -972,8 +940,6 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await expired()).toEqual([child.id]);
   });
 
-  // The hold moves only the held rows (expiredMedia passes its held ids alone): a doomed child of another parent, which
-  // no backup run holds, selected in the same batch is returned and stays DOOMED_AT.
   it("holds only the held child of a batch, returning a doomed child no run holds as doomed", async () => {
     const w = await avWorld();
     const held = await thumbnailed(w);
@@ -1001,9 +967,6 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(moved!.gc_at).not.toBe(DOOMED_AT);
   });
 
-  // T6 (#1843, amendment B2): a held child the sweep claimed earlier keeps SWEPT_AT and its original while the copying
-  // run holds it, the rows behind it are taken in gc_at order, and the release deletes its served files as for any
-  // retired child (releasedThumbnails); once the run leaves its copy stage the child is taken.
   it("keeps a held claimed child claimed and its original, and takes the doomed and claimed rows first (T6)", async () => {
     const w = await avWorld();
     const { parent, child } = await thumbnailed(w);
@@ -1077,8 +1040,7 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     ]);
   });
 
-  // RES-7 (T11): a call examines at most SWEEP_BATCH due rows, however many the hold leaves behind, and the release
-  // list at most SWEEP_BATCH rows: rows read, not only rows returned.
+  // RES-7: rows read, not only rows returned.
   it("reads a bounded number of rows over 1,000 held children and a full release batch", async () => {
     const w = await avWorld();
     const HELD = 1000;
@@ -1092,7 +1054,6 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
       for (let i = 0; i < HELD + 2 * SWEEP_BATCH; i++) {
         const id = String(950_000_000_000_000_000n + BigInt(i));
         const held = i < HELD;
-        // The held children are due first; the rest are replaced children awaiting their release, not yet due.
         run.exec(
           `INSERT INTO media_attachments (id, account_id, type, url, preview_url, file_token, processed, gc_at,
 						thumbnail_of, created_at)
@@ -1116,10 +1077,8 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(expired.output).toEqual([]);
     const [setUp, select, hold] = expired.statements;
     expect(setUp?.rows).toBe(1);
-    // The batch's SWEEP_BATCH due rows and each one's membership seek, whatever the backlog behind them.
     expect(select).toMatchObject({ returned: SWEEP_BATCH });
     expect(select!.rows).toBeLessThanOrEqual(2 * SWEEP_BATCH + 1);
-    // The move of the held rows: each one's key seek and its index entries.
     expect(hold!.rows).toBeLessThanOrEqual(6 * SWEEP_BATCH);
     expect(expired.statements).toHaveLength(3);
     const released = await measuredRead(w.h, releasedThumbnails, {});

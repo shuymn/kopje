@@ -15,15 +15,8 @@ import { singletonStatistics } from "./plan-audit-store";
 import { expectBeside, PlanWitness, STATISTICS } from "./plan-witness";
 import { localAccounts, type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
 
-// RES-7 witnesses of the edges a relationship, an answered follow request and an inbound activity read by their keys
-// (follows_pair, follows_accepted, blocks_pair, mutes_pair, favourites_pair, favourite_likes_uri and
-// favourites_account, notifications_natural, statuses by uri and statuses_unresolved_reply; an Accept's follow, an
-// arriving status's subscribers and an undone interaction's notifications from the local accounts), under the plan
-// audit's singleton statistics and under ANALYZE of the Store as read: the rows they read stay the same as the
-// neighbours they never touch grow on both sides of their keys (accounts whose ids and URIs sort below and above the
-// subject's, their follows, bob's followers among them, blocks, mutes, favourites, Like ids and notifications), and as
-// the viewer's follows and bob's favourites grow. The walks the keys still allow (a remote actor's own follows and
-// blocks by uri) are #1481's: the inbox writes only edges with a local target, but an import does not hold them to it.
+// RES-7: the edges a relationship, an answered follow request and an inbound activity read by their keys stay the
+// same as untouched neighbours grow; a remote actor's own edges by uri, which an import may hold, are still walked.
 
 const VIEWER = "600000000000000001";
 const VIEWER_URI = "https://kopje.test/ap/users/viewer";
@@ -38,12 +31,6 @@ const AT = new Date(NOW).toISOString();
 const FEW = 7_800;
 const MANY = 15_600;
 
-// The viewer and another local account, bob (remote), the viewer's status; then `n` remote accounts on each side of
-// bob's id and URI, each followed by the viewer (a third pending, the rest accepted, with post notifications) and muted
-// by it, each following the viewer (pending) and bob (accepted, with post notifications), followed by bob, and blocking the viewer by uri, each with a status that replies to a status not
-// yet stored and that the viewer and bob favourited (bob by a tracked Like id), each having favourited the viewer's
-// status (by a tracked Like id), and notifications of each kind from each to the viewer and from bob to the other local
-// account.
 async function world(n: number): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
@@ -135,7 +122,6 @@ async function world(n: number): Promise<StoreStub> {
         base,
         at,
       );
-      // The side's statuses.
       const own = `account_id IN (SELECT id FROM accounts WHERE ${range})`;
       sql.exec(`INSERT INTO favourites (account_id, status_id) SELECT ?, id FROM statuses WHERE ${own}`, VIEWER);
       sql.exec(`INSERT INTO favourites (account_id, status_id) SELECT id, ? FROM accounts WHERE ${range}`, STATUS);
@@ -168,7 +154,6 @@ async function world(n: number): Promise<StoreStub> {
         BOB,
       );
     }
-    // Each grown table holds what the world says of it.
     const counts = sql
       .exec<{ likes: number; replies: number; notified: number }>(
         `SELECT (SELECT count(*) FROM favourite_likes) AS likes,
@@ -182,17 +167,12 @@ async function world(n: number): Promise<StoreStub> {
 }
 
 type Case = {
-  // The statements witnessed, and the tables (by their names in them) none of them may scan; `witnessed`, a statement
-  // among them that must have run.
   pattern: RegExp;
   scanned: string[];
   witnessed?: RegExp;
-  // The subject's own rows, on top of the world.
   subject: string[];
   run: (sql: SqlStorage, transact: Transact) => unknown;
-  // What the subject's run answers, in part.
   answer: unknown;
-  // A count the run leaves at 0.
   left?: string;
 };
 
@@ -288,7 +268,7 @@ const CASES: Record<string, Case> = {
     }),
     answer: { applied: true, reason: "undone" },
   },
-  // A typed Undo of a Follow or a Block ends the edge to the account its object names, found by the pair (#1773).
+  // A typed Undo of a Follow or a Block ends the edge to the account its object names, found by the pair.
   "typed Undo of a follow": {
     pattern: /FROM follows INDEXED BY follows_pair|DELETE FROM follows/,
     scanned: ["follows"],
@@ -450,10 +430,8 @@ describe("relationship and inbound edges with grown neighbours (RES-7)", () => {
   );
 });
 
-// Follows sharing one uri (no constraint makes it unique; an import may hold them): an Accept answers the follow of the
-// follower its Follow names, else the oldest; an Undo of a Follow given without a type ends the follow of the target
-// it names, else the oldest, and a typed one only the follow of the local account its object names, whatever its uri.
-// The same under no statistics, the plan audit's singleton ones, and ANALYZE.
+// Follows sharing one uri (no constraint makes it unique; an import may hold them): an Accept answers its named
+// follower's, else the oldest; an untyped Undo ends its target's, else the oldest; a typed one only its object's.
 const SHARED = `${BOB_URI}#shared`;
 const OTHER_URI = "https://kopje.test/ap/users/other";
 const CAROL = "560000000000000000";
@@ -536,7 +514,6 @@ describe("follows sharing one uri", () => {
   it.each(["none", ...STATISTICS] as const)(
     "an Accept answers the named follower's, else the oldest (%s)",
     async (s) => {
-      // The pending follow the older, of the lower or the higher local account.
       expect(
         await shared(
           s,
@@ -569,7 +546,6 @@ describe("follows sharing one uri", () => {
           { follower: VIEWER, target: BOB, state: "accepted" },
         ],
       });
-      // Naming the accepted one's follower: the pending one stays pending.
       expect(
         await shared(
           s,
@@ -607,7 +583,6 @@ describe("follows sharing one uri", () => {
           follows: [{ follower: BOB, target: kept, state: "accepted" }],
         });
       }
-      // A target that has none of them: the oldest.
       expect(await shared(s, rows, undo(BOB_URI))).toMatchObject({
         follows: [{ follower: BOB, target: second, state: "accepted" }],
       });
@@ -638,7 +613,6 @@ describe("follows sharing one uri", () => {
         { follower: BOB, target: CAROL, state: "accepted" },
       ],
     });
-    // A remote account, or one that is not stored: nothing ends.
     for (const named of [CAROL_URI, BOB_URI, "https://kopje.test/ap/users/nobody"]) {
       expect(await shared(s, rows, undo(named, "Follow"))).toEqual({
         reason: "unknown-target",
@@ -648,12 +622,8 @@ describe("follows sharing one uri", () => {
   });
 });
 
-// An Accept whose Follow names no follower answers the oldest of the local accounts' follows of the actor carrying its id
-// (ourFollowById's second lookup, src/domain/inbox.ts), beside main's statement: the same follow under the plan audit's
-// singleton statistics and ANALYZE, read in no more rows under ANALYZE. Among bob's follows: a remote follower's carrying
-// the id, of the lowest id; two local accounts' carrying it, the later-numbered account's of the lower id (2 and 10, so
-// an order of the ids' text picks the other); a local account's without an id; one whose id is the shared one, a NUL
-// byte and more.
+// An Accept whose Follow names no follower answers the oldest local follow carrying its id (ourFollowById), beside
+// main's statement; account ids 2 and 10, so an order of the ids' text would pick the other.
 describe("an Accept's follow by its id alone, beside main's", () => {
   const L3 = "600000000000000003";
   const L4 = "600000000000000004";
@@ -671,7 +641,6 @@ describe("an Accept's follow by its id alone, beside main's", () => {
 
   async function accepted(statistics: (typeof STATISTICS)[number], uri: string) {
     const store = await migratedStore();
-    // VIEWER, OTHER, L3 and L4.
     await localAccounts({ store }, 4, BigInt(VIEWER));
     return runInDurableObject(store, (_instance, state) => {
       const sql = state.storage.sql;
@@ -748,7 +717,6 @@ describe("an Accept's follow by its id alone, beside main's", () => {
     expectBeside(statistics, nul.run);
     expect(nul.run.sides[0]!.mine.result).toEqual([{ id: "30", follower: L4 }]);
 
-    // An id no follow carries: none, the one without an id included.
     const unknown = await accepted(statistics, `${BOB_URI}#unknown`);
     expect(unknown.run.result).toMatchObject({ applied: false, reason: "unknown-follow" });
     expect(unknown.follows).toEqual([

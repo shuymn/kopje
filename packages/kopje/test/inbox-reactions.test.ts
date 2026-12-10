@@ -42,13 +42,10 @@ import { storeReceive, writtenBy } from "./inbox-store-helpers";
 import { copyConfig, dumpViaRpc, importViaRpc, tableSnapshot } from "./ops-helpers";
 import { seedStatus } from "./status-helpers";
 
-// Remote favourites that track their outstanding Like ids (migration 0052_favourite_likes; src/domain/inbox.ts like
-// and undoInteraction): a server that replaces a reaction undoes the old Like and sends a new one, every reaction with
-// its own id, and its deliveries arrive in any order. ID-6, ID-7, VIS-10 and RES-6 (docs/threat-model.md).
+// ID-6, ID-7, VIS-10, RES-6.
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// The tracked Like ids of the favourites of the status `uri`, in the order they were tracked.
 async function tracked(t: Setup, uri: string): Promise<string[]> {
   const rows = await sql<{ uri: string }>(
     t.store,
@@ -59,7 +56,6 @@ async function tracked(t: Setup, uri: string): Promise<string[]> {
   return rows.map((row) => row.uri);
 }
 
-// The rows a refused activity must leave as they were.
 async function state(t: Setup) {
   return {
     favourites: await sql(t.store, "SELECT * FROM favourites ORDER BY id"),
@@ -71,7 +67,6 @@ async function state(t: Setup) {
   };
 }
 
-// The Store's receive, as the Worker calls it once it has verified and parsed the activity (the actor stored).
 function receiver(t: Setup, actor: TestActor) {
   return (activity: InboundActivity, now = NOW): Promise<ReceiveResult> =>
     storeReceive(t.store, actor.uri, activity, now);
@@ -89,14 +84,12 @@ const undoOf = (actor: TestActor, liked: { id: string; object: string }): Inboun
   object: { id: liked.id, type: "Like", actor: actor.uri, object: liked.object },
 });
 
-// An Undo naming its Like by id alone, as a server that does not embed the object sends it.
 const untypedUndoOf = (liked: { id: string }): InboundActivity => ({
   type: "Undo",
   id: `${liked.id}/undo`,
   object: { id: liked.id, type: null, actor: null, object: null },
 });
 
-// Typed (embedded) Undos, untyped ones, or the two in turn.
 const UNDO_STYLES = ["typed", "untyped", "mixed"] as const;
 type UndoStyle = (typeof UNDO_STYLES)[number];
 
@@ -104,7 +97,6 @@ function undoIn(style: UndoStyle, actor: TestActor, liked: { id: string; object:
   return style === "typed" || (style === "mixed" && n % 2 === 0) ? undoOf(actor, liked) : untypedUndoOf(liked);
 }
 
-// The setup most cases share: a Misskey actor, stored by a first Like of an unknown object.
 async function withNeko(): Promise<{ t: Setup; bob: TestActor }> {
   const t = await setup();
   const bob = await misskeyActor(t.web, "9abcdefghi", "neko");
@@ -112,7 +104,6 @@ async function withNeko(): Promise<{ t: Setup; bob: TestActor }> {
   return { t, bob };
 }
 
-// alice's push subscription for favourites, and the pushes recorded so far (the push_deliveries sequence).
 async function favouritePushes(t: Setup): Promise<() => Promise<number>> {
   await sql(
     t.store,
@@ -125,13 +116,11 @@ async function favouritePushes(t: Setup): Promise<() => Promise<number>> {
     0;
 }
 
-// An embedded (typed) or by-id (untyped) Undo; the mixed style is UNDO_STYLES'.
 const EITHER_STYLE = ["typed", "untyped"] as const;
 
 const undoneBoost = (style: (typeof EITHER_STYLE)[number], actor: TestActor, id: string, object: string) =>
   style === "typed" ? { id, type: "Announce", actor: actor.uri, object } : id;
 
-// A local status of alice's, seeded as a fixture (the cases below need many), with its uri.
 async function seededLocal(t: Setup): Promise<string> {
   const id = await seedStatus(t.store, { accountId: ALICE, visibility: "public" });
   return (await sql<{ uri: string }>(t.store, "SELECT uri FROM statuses WHERE id = ?", id))[0]!.uri;
@@ -177,7 +166,6 @@ describe("ID-6, ID-7: Like, EmojiReact and EmojiReaction, through the inbox", ()
       const before = await state(t);
       // ID-6: carol's Undo of bob's Like.
       expect(await t.post(carol, undo(carol, { id: liked.id, type, actor: bob.uri, object: local.uri }))).toBe(202);
-      // The undone id on another origin than the actor's.
       const foreign = `${OTHER}/likes/1`;
       expect(await t.post(bob, undo(bob, { id: foreign, type, actor: bob.uri, object: local.uri }))).toBe(202);
       expect(await state(t)).toEqual({ ...before, accounts: expect.anything() });
@@ -199,7 +187,6 @@ describe("ID-6, ID-7: Like, EmojiReact and EmojiReaction, through the inbox", ()
     const before = await state(t);
     expect(await t.post(bob, likes.at(-1))).toBe(503);
     expect(await state(t)).toEqual(before);
-    // The Undo it waits for frees the room; the redelivered Like is tracked.
     expect(await t.post(bob, undo(bob, likes[0]!.id))).toBe(202);
     expect(await t.post(bob, likes.at(-1))).toBe(202);
     expect(await tracked(t, local.uri)).toEqual(likes.slice(1).map((liked) => liked.id));
@@ -209,8 +196,6 @@ describe("ID-6, ID-7: Like, EmojiReact and EmojiReaction, through the inbox", ()
 });
 
 describe("ID-7: reaction changes in every arrival order", () => {
-  // The model: a Like is outstanding once it arrived, unless its Undo arrived (before or after it). The favourite
-  // exists exactly while one is outstanding; its tracked ids are the outstanding ones, in arrival order.
   function permutations<T>(items: readonly T[]): T[][] {
     return items.length <= 1
       ? [[...items]]
@@ -316,9 +301,6 @@ describe("ID-7: reaction changes in every arrival order", () => {
     expect((await statusRow(t.store, uri))?.favourites_count).toBe(1);
   });
 
-  // A burst of changes (each an Undo of the reaction before and a Like of the next, the last one perhaps removed), in
-  // any arrival order; a 503 is delivered again later, as the sending server retries it. Transient 503s are valid
-  // (five Likes can overtake their Undos); the state once everything is delivered is the last reaction.
   it("ends at the last reaction whatever order a burst arrives in, retrying what was answered 503", async () => {
     const { t, bob } = await withNeko();
     const receive = receiver(t, bob);
@@ -339,7 +321,6 @@ describe("ID-7: reaction changes in every arrival order", () => {
           if (removed) {
             activities.push(undoIn(style, bob, likes.at(-1)!, reactions - 1));
           }
-          // The arrival order: by the generated keys, ties in sending order.
           const queue = activities
             .map((activity, i) => ({ activity, key: keys[i % keys.length]! + i / 100 }))
             .toSorted((a, b) => a.key - b.key)
@@ -368,8 +349,6 @@ describe("ID-7: reaction changes in every arrival order", () => {
 });
 
 describe("ID-7: a tracked Like whose Undo was lost", () => {
-  // The Store's clock (Date in the Durable Object) and the Worker's (`now` of the call) are set apart: the age of a
-  // tracked id is the Store's.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
@@ -386,7 +365,6 @@ describe("ID-7: a tracked Like whose Undo was lost", () => {
     }
     vi.setSystemTime(NOW + 6 * DAY);
     const young = likeOf(bob, uri, "young");
-    // A call whose Worker clock is a month ahead: the id is still stamped with the Store's time.
     expect(await receive(young, NOW + 30 * DAY)).toMatchObject({ applied: true });
     expect(await sql(t.store, "SELECT received_at FROM favourite_likes ORDER BY id")).toEqual([
       { received_at: NOW },
@@ -401,18 +379,13 @@ describe("ID-7: a tracked Like whose Undo was lost", () => {
     const { t, bob } = await withNeko();
     const uri = await seededLocal(t);
     const pushes = await favouritePushes(t);
-    // Three reactions whose Undos never arrived (the sending server gave up), then a young one.
     const { receive, lost, young } = await lostLikes(t, bob, uri);
     expect(await pushes()).toBe(1);
     const fresh = ["a", "b", "c", "d"].map((n) => likeOf(bob, uri, n));
-    // Within the window by the Store's clock the pair waits, 503 and nothing written, though the Worker's clock is
-    // past it.
     vi.setSystemTime(NOW + LIKE_RETIRE_AFTER_MS - 1);
     const waiting = await state(t);
     expect(await receive(fresh[0]!, NOW + 30 * DAY)).toMatchObject({ retry: true, reason: "like-tracking-cap" });
     expect(await state(t)).toEqual(waiting);
-    // Past it by the Store's clock, even for a call the Worker stamped long before (a delayed call), each new Like
-    // retires the earliest aged id and records it as retracted; the aggregate, its count and notification stay.
     vi.setSystemTime(NOW + LIKE_RETIRE_AFTER_MS);
     for (const [i, liked] of fresh.slice(0, 3).entries()) {
       expect(await receive(liked, NOW)).toMatchObject({ applied: true, reason: "favourite-kept" });
@@ -427,14 +400,12 @@ describe("ID-7: a tracked Like whose Undo was lost", () => {
         await sql<{ target_uri: string }>(t.store, "SELECT target_uri FROM inbound_retractions ORDER BY target_uri")
       ).map((row) => row.target_uri),
     ).toEqual(lost.map((l) => l.id).toSorted());
-    // Only young ids are left: the next Like waits.
     const before = await state(t);
     expect(await receive(fresh[3]!)).toMatchObject({ retry: true, reason: "like-tracking-cap" });
     expect(await state(t)).toEqual(before);
     expect((await statusRow(t.store, uri))?.favourites_count).toBe(1);
     expect(await notifications(t.store)).toEqual([{ account_id: ALICE, type: "favourite" }]);
     expect(await pushes()).toBe(1);
-    // The aggregate emptied by the Undos of the rest, a replay of a retired Like does not bring it back.
     for (const liked of [young, ...fresh.slice(0, 3)]) {
       expect(await receive(undoOf(bob, liked))).toMatchObject({ applied: true });
     }
@@ -468,7 +439,6 @@ describe("ID-7: Like ids are unique instance-wide, and bounded", () => {
     expect(await t.post(carol, { ...liked, actor: carol.uri, object: second.uri })).toBe(202);
     expect((await statusRow(t.store, second.uri))?.favourites_count).toBe(0);
     expect(await tracked(t, first.uri)).toEqual([liked.id]);
-    // Carol's Undo of the id records her own tombstone only.
     expect(await t.post(carol, undo(carol, { id: liked.id, type: "Like", actor: carol.uri, object: second.uri }))).toBe(
       202,
     );
@@ -497,7 +467,6 @@ describe("ID-7: Like ids are unique instance-wide, and bounded", () => {
     });
     expect(await tracked(t, inside)).toEqual([at(0)]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM favourites")).toEqual([{ n: 1 }]);
-    // The CHECK measures the same unit, for what an import writes.
     const favourite = (await sql<{ id: number }>(t.store, "SELECT id FROM favourites"))[0]!.id;
     await expect(
       sql(t.store, "INSERT INTO favourite_likes (favourite_id, uri, received_at) VALUES (?, ?, 0)", favourite, at(1)),
@@ -523,12 +492,10 @@ describe("ID-7: Undos at the retraction cap", () => {
     const before = await state(t);
     expect(await t.post(bob, undo(bob, { id: liked.id, type: "Like", actor: bob.uri, object: local.uri }))).toBe(503);
     expect(await t.post(bob, undo(bob, liked.id))).toBe(503);
-    // An untyped Undo of an id nothing stored names may be of a Like on its way.
     expect(await t.post(bob, undo(bob, `${MASTODON}/likes/unknown`))).toBe(503);
     expect(await state(t)).toEqual(before);
     // A pair-shaped id names every generation of a follow and is never recorded (ID-7's documented exception).
     expect(await t.post(bob, undo(bob, `${MASTODON}/follows/a/b`))).toBe(202);
-    // An Undo of a reaction to another server's note is ignored before the cap is read.
     expect(
       await t.post(bob, undo(bob, { id: `${MASTODON}/likes/x`, type: "Like", actor: bob.uri, object: `${OTHER}/n/1` })),
     ).toBe(202);
@@ -548,14 +515,12 @@ describe("ID-7: an Undo of a reaction to a status that is not local", () => {
     await t.post(carol, create(carol, other));
     await t.post(bob, like(bob, `${LOCAL}/ap/o/unknown`));
     const bobId = (await accountId(t.store, bob.uri))!;
-    // Unmatched: an Undo naming a stored remote status, and one naming an unknown note elsewhere.
     const unmatched = `${MASTODON}/likes/unmatched`;
     expect(await t.post(bob, undo(bob, { id: unmatched, type: "Like", actor: bob.uri, object: remote.id }))).toBe(202);
     expect(
       await t.post(bob, undo(bob, { id: `${unmatched}-2`, type: "Like", actor: bob.uri, object: `${OTHER}/n/9` })),
     ).toBe(202);
     expect(await sql(t.store, "SELECT * FROM inbound_retractions")).toEqual([]);
-    // A favourite of each remote status: one id-less (the cutover keeps no remote Like id), one with a tracked id.
     const ids = await sql<{ id: string; uri: string }>(
       t.store,
       "SELECT id, uri FROM statuses WHERE uri IN (?, ?)",
@@ -642,7 +607,6 @@ describe("ID-7: a legacy favourite of a local status (no tracked id)", () => {
     expect(await tracked(t, local.uri)).toEqual([liked.id]);
     expect((await statusRow(t.store, local.uri))?.favourites_count).toBe(1);
     expect(await notifications(t.store)).toEqual([{ account_id: ALICE, type: "favourite" }]);
-    // Tracked now: an Undo of another id naming the status only records that id.
     const other = `${MASTODON}/likes/other`;
     expect(await t.post(bob, undo(bob, { id: other, type: "Like", actor: bob.uri, object: local.uri }))).toBe(202);
     expect(await tracked(t, local.uri)).toEqual([liked.id]);
@@ -652,8 +616,6 @@ describe("ID-7: a legacy favourite of a local status (no tracked id)", () => {
 });
 
 describe("ID-7: a remote favourite stored before 0052_favourite_likes", () => {
-  // As the earlier inbox stored it: one row per actor and status, its Like id in favourites.uri, retained as one of
-  // its outstanding ids until its own Undo.
   async function preUpgrade(t: Setup, bob: TestActor, name?: string) {
     const receive = receiver(t, bob);
     const uri = await seededLocal(t);
@@ -684,7 +646,6 @@ describe("ID-7: a remote favourite stored before 0052_favourite_likes", () => {
     await gone(t, uri);
     expect(await receive(old)).toMatchObject({ applied: false, reason: "retracted" });
     await gone(t, uri);
-    // The typed Undo that a server retries after its untyped one changes nothing more.
     expect(await receive(undoOf(bob, old))).toMatchObject({ applied: false, reason: "retracted" });
   });
 
@@ -703,15 +664,12 @@ describe("ID-7: a remote favourite stored before 0052_favourite_likes", () => {
     expect(await receive(undoOf(bob, other))).toMatchObject({ applied: true, reason: "retraction-recorded" });
     expect((await statusRow(t.store, uri))?.favourites_count).toBe(1);
     expect(await sql(t.store, "SELECT target_uri FROM inbound_retractions")).toEqual([{ target_uri: other.id }]);
-    // The Like that Undo overtook does not apply; the retained id's own Undo ends the favourite.
     expect(await receive(other)).toMatchObject({ applied: false, reason: "retracted" });
     expect(await receive(undoOf(bob, old))).toMatchObject({ applied: true, reason: "undone" });
     await gone(t, uri);
     expect(await receive(old)).toMatchObject({ applied: false, reason: "retracted" });
   });
 
-  // Retained L0, Like L1, Undo L1, then a typed Undo of L2 naming the status that overtakes L2: L0 is still
-  // outstanding, so the favourite, its count and notification stay, and L0 is not tombstoned.
   it("keeps its retained id outstanding after its last tracked one is undone, whatever Undo overtakes a Like", async () => {
     const { t, bob } = await withNeko();
     const { receive, uri, old } = await preUpgrade(t, bob);
@@ -735,11 +693,9 @@ describe("ID-7: a remote favourite stored before 0052_favourite_likes", () => {
         (r) => r.target_uri,
       ),
     ).not.toContain(old.id);
-    // L2 arrives after its Undo and does not apply; replays of L1 do not either.
     expect(await receive(l2!)).toMatchObject({ applied: false, reason: "retracted" });
     expect(await receive(l1!)).toMatchObject({ applied: false, reason: "retracted" });
     expect(await tracked(t, uri)).toEqual([]);
-    // A new reaction is tracked beside L0, and each id's Undo ends only its own.
     const l3 = likeOf(bob, uri, "l3");
     expect(await receive(l3)).toMatchObject({ reason: "favourite-kept" });
     expect(await receive(untypedUndoOf(old))).toMatchObject({ reason: "like-undone" });
@@ -837,7 +793,6 @@ describe("ID-7: an Undo of a boost whose id a tombstone already holds", () => {
     const local = await localStatus(t, { status: "boost me", visibility: "public" });
     const boost = announce(bob, local.uri);
     expect(await t.post(bob, boost)).toBe(202);
-    // A tombstone of the boost's id, as an earlier state could hold it beside the stored boost.
     await sql(
       t.store,
       "INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at) VALUES (?, ?, ?)",
@@ -910,14 +865,12 @@ describe("RES-6: tracked Like ids in bounded deletions", () => {
   it("purges an actor whose favourites each track MAX_TRACKED_LIKES ids, every batch within PURGE_BATCH", async () => {
     const { t, bob } = await withNeko();
     const receive = receiver(t, bob);
-    // 150 favourites through the inbox, 600 tracked ids: more than a batch writes.
     for (let s = 0; s < 150; s++) {
       const uri = await seededLocal(t);
       for (let n = 0; n < MAX_TRACKED_LIKES; n++) {
         expect(await receive(likeOf(bob, uri, `${s}-${n}`))).toMatchObject({ applied: true });
       }
     }
-    // And 100 converted ones of remote statuses, legacy, which the purge reaches in the same window.
     const bobId = (await accountId(t.store, bob.uri))!;
     await sql(
       t.store,
@@ -949,7 +902,6 @@ describe("RES-6: tracked Like ids in bounded deletions", () => {
     const note = mastodonNote(carol);
     await t.post(carol, create(carol, note));
     const statusId = (await sql<{ id: string }>(t.store, "SELECT id FROM statuses WHERE uri = ?", note.id))[0]!.id;
-    // 200 remote favourites of it with 4 tracked ids each (a fixture: inbound Likes are of local statuses only).
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= 200)
@@ -995,7 +947,6 @@ describe("a dump round trip of tracked and legacy favourites", () => {
       bobId,
       legacyOf.id,
     );
-    // A favourite stored before 0052_favourite_likes, its Like id kept in favourites.uri.
     const retained = await localStatus(t, { status: "before the upgrade", visibility: "public" });
     const kept = `${MASTODON}/likes/kept`;
     await sql(
@@ -1016,8 +967,6 @@ describe("a dump round trip of tracked and legacy favourites", () => {
       expect(snapshot[table]).toEqual(source[table]);
     }
     expect(source.favourite_likes).toHaveLength(MAX_TRACKED_LIKES);
-    // Restored, the retained id is still the favourite's outstanding Like: its untyped Undo removes it, and a replay
-    // of the Like is ignored.
     const after = await runInDurableObject(target, (_instance, state) => {
       const run = (activity: InboundActivity) =>
         state.storage.transactionSync(() =>
@@ -1040,7 +989,6 @@ describe("a dump round trip of tracked and legacy favourites", () => {
     });
     expect(after).toEqual({ undone: "undone", replayed: "retracted", left: 0 });
 
-    // A fifth id for the same favourite, in a file built by hand: the trigger refuses its chunk.
     const line = text.split("\n").find((l) => l.startsWith('INSERT INTO "favourite_likes"'))!;
     const fifth = line.replace(/VALUES \(\d+,/, "VALUES (99,").replace(likes[0]!.id, `${likes[0]!.id}-fifth`);
     const crafted = text.replace(`${line}\n`, `${line}\n${fifth}\n`);
@@ -1059,8 +1007,6 @@ describe("DATA-6: favourite and Like ids past 2^53", () => {
     vi.useRealTimers();
   });
 
-  // dave's favourite of the status `uri` at `id`, tracking a Like id at `id`: bob's next favourite and Like ids follow
-  // it. At 2^53 the next, 2^53 + 1, reads as 2^53.
   const TWO_53 = "9007199254740992";
   async function davesAt(t: Setup, uri: string, id = TWO_53) {
     await sql(
@@ -1106,7 +1052,6 @@ describe("DATA-6: favourite and Like ids past 2^53", () => {
     const { t, bob } = await withNeko();
     const uri = await seededLocal(t);
     await favouritePushes(t);
-    // The pushes' sequence at 2^53: the Like's push moves it to 2^53 + 1, which reads as 2^53.
     await sql(t.store, "DELETE FROM sqlite_sequence WHERE name = 'push_deliveries'");
     await sql(
       t.store,
@@ -1119,8 +1064,6 @@ describe("DATA-6: favourite and Like ids past 2^53", () => {
     ).toEqual([{ seq: "9007199254740993" }]);
   });
 
-  // From 2^53 bob's Like ids are 2^53 + 1 to 2^53 + 4, the first read as dave's; from 10^16 - 2 they are 10^16 - 1 and
-  // then 17-digit ids, which sort first as TEXT.
   it.each([TWO_53, "9999999999999998"])("retires its own favourite's earliest aged id, after one at %s", async (id) => {
     const { t, bob } = await withNeko();
     const uri = await seededLocal(t);

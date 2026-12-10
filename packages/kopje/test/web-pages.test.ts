@@ -17,9 +17,7 @@ import { community, post, remoteAccount, seedStatus } from "./status-helpers";
 import { attr, closest, one, parseHtml, query, text } from "./web-dom";
 import { ICON_LINKS, iconLinksOf, olderOf, ORIGIN } from "./web-helpers";
 
-// The public pages: /@user and /@user/:id. VIS-4: an anonymous viewer sees only public and unlisted statuses of
-// local accounts that are not suspended; everything else is the same 404. HTML-1, HTML-3: stored HTML is sanitized at
-// the sink and links are http(s). WEB-2, WEB-3, WEB-5: headers.
+// VIS-4, HTML-1, HTML-3, WEB-2, WEB-3, WEB-5.
 
 const AP = { headers: { accept: "application/activity+json" } };
 
@@ -28,7 +26,6 @@ async function page(h: Awaited<ReturnType<typeof community>>, path: string, init
   return { response, html: await response.text() };
 }
 
-// Every <time> of a page: its datetime, its text and whether it is marked as an instant for the viewer's zone.
 function times(html: string): { datetime: string | null; text: string; local: boolean }[] {
   return query(parseHtml(html), "time").map((time) => ({
     datetime: attr(time, "datetime"),
@@ -42,8 +39,7 @@ function statusPath(status: Record<string, unknown>): string {
 }
 
 describe("public pages: headers (WEB-2, WEB-3, WEB-5)", () => {
-  // The exact policies, as literals, but for the bundle's fingerprinted path, a build value. Public pages, with the
-  // bundle or without, play media; private pages do not (test/web-session.test.ts).
+  // The bundle's fingerprinted path is a build value; private pages play no media (test/web-session.test.ts).
   const SCRIPT_FREE =
     "default-src 'none'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
   const WITH_L1 = `default-src 'none'; script-src https://kopje.test${L1_SCRIPT}; style-src 'self'; img-src 'self' https:; media-src 'self' https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'`;
@@ -56,14 +52,12 @@ describe("public pages: headers (WEB-2, WEB-3, WEB-5)", () => {
     await setSetting(h.store, "terms_of_service", "<p>Terms</p>");
     await setSetting(h.store, "terms_of_service_effective_date", "2026-11-01");
     const pages: [path: string, code: number, l1: boolean][] = [
-      // The profile tabs, the status page and the hashtag page load the bundle.
       ["/@alice", 200, true],
       ["/@alice/with_replies", 200, true],
       ["/@alice/media", 200, true],
       ["/@alice/tagged/walks", 200, true],
       [statusPath(status), 200, true],
       ["/tags/walks", 200, true],
-      // Their 404s, and every other public page, are script-free.
       ["/@nobody", 404, false],
       ["/@alice/999999", 404, false],
       ["/@alice/no-such-page", 404, false],
@@ -85,7 +79,6 @@ describe("public pages: headers (WEB-2, WEB-3, WEB-5)", () => {
       expect(response.headers.get("content-security-policy"), path).toBe(l1 ? WITH_L1 : SCRIPT_FREE);
       expect(response.headers.get("access-control-allow-origin")).toBeNull();
       expect(response.headers.get("vary")).toBe("Accept");
-      // The page loads exactly the script its CSP names, deferred, and nothing inline.
       const scripts = query(parseHtml(await response.text()), "script").map((script) => ({
         src: attr(script, "src"),
         defer: attr(script, "defer") !== null,
@@ -93,7 +86,6 @@ describe("public pages: headers (WEB-2, WEB-3, WEB-5)", () => {
       }));
       expect(scripts, path).toEqual(l1 ? [{ src: L1_SCRIPT, defer: true, body: "" }] : []);
     }
-    // A suspended account's 410 is script-free too.
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ?", new Date(NOW).toISOString());
     const gone = await h.request("/@alice");
     expect(gone.status).toBe(410);
@@ -124,12 +116,11 @@ describe("about page", () => {
     expect(text(one(main, "h1"))).toBe("Kopje <Test>");
     expect(query(main, "p").map(text)).toContain("A test & instance");
     expect(html).toContain("A test &amp; instance");
-    // The rules and their hints, in order, in an ordered list; escaped (HTML-2).
+    // HTML-2.
     const rules = query(one(main, "ol"), "li").map((li) => query(li, "p").map(text));
     expect(rules).toEqual([["Be kind"], ["<b>No spam</b>", "No <ads>"]]);
     expect(html).toContain("&lt;b&gt;No spam&lt;/b&gt;");
     expect(html).not.toContain("<b>No spam");
-    // No contact account: the email alone, a mailto: link in the body font.
     const details = one(main, "dl");
     expect(query(details, "dt").map(text)).toEqual(["Email", "Software"]);
     const email = one(query(details, "dd")[0]!, "a");
@@ -155,12 +146,12 @@ describe("about page", () => {
       ["Software", `Kopje ${nodeInfo.software.version}`, [SOFTWARE_REPOSITORY]],
     ]);
     expect(nodeInfo.software.version).toBe(PACKAGE_VERSION);
-    // A character a URL reserves is percent-encoded in the link (RFC 6068 §6.1), and shown as written.
+    // RFC 6068 §6.1.
     await setSetting(h.store, "contact_email", "Mike&family@example.org");
     const encoded = one(parseHtml((await page(h, "/about")).html), "dl");
     const mail = query(encoded, "a").find((a) => attr(a, "href")?.startsWith("mailto:"))!;
     expect([attr(mail, "href"), text(mail)]).toEqual(["mailto:Mike%26family@example.org", "Mike&family@example.org"]);
-    // An address that is not one plain local part and domain stays text: nothing can add a header.
+    // Nothing can add a header.
     await setSetting(h.store, "contact_email", "a@b.example?bcc=c@d.example");
     const odd = one(parseHtml((await page(h, "/about")).html), "dl");
     expect(query(odd, "a").map((a) => attr(a, "href"))).toEqual(["/@alice", SOFTWARE_REPOSITORY]);
@@ -173,7 +164,6 @@ describe("about page", () => {
     expect(response.status).toBe(200);
     const main = one(parseHtml(html), "main");
     expect(text(one(main, "h1"))).toBe("kopje.test");
-    // No rules, contact, extended description or documents: no list, and the details card with the software alone.
     expect(query(main, "ol")).toEqual([]);
     expect(["h2", "h3"].flatMap((tag) => query(main, tag)).map(text)).toEqual(["Contact and details"]);
     expect(query(main, "dt").map(text)).toEqual(["Software"]);
@@ -196,7 +186,6 @@ describe("about page", () => {
       '<p>About <a href="https://example.com/" rel="nofollow noopener" target="_blank">us</a></p></div>',
     );
     expect(html).not.toContain("alert(1)");
-    // The privacy policy is linked from the page and from the footer; the missing terms nowhere.
     const doc = parseHtml(html);
     for (const part of [one(doc, "main"), one(doc, "footer")]) {
       const policy = query(part, "a").filter((a) => attr(a, "href") === "/privacy-policy");
@@ -221,18 +210,16 @@ describe("document pages", () => {
     expect(policy.response.status).toBe(200);
     expect(text(one(parseHtml(policy.html), "h1"))).toBe("Privacy policy");
     expect(policy.html).toContain(`${safe}</div>`);
-    // The stamp is an instant, but the page loads no bundle and its time of day does not matter: shown as its UTC
-    // calendar date, as Mastodon's page shows only a date.
+    // The page loads no bundle, so a stamp shows as its UTC calendar date, as Mastodon's page shows only a date.
     expect(times(policy.html)).toEqual([{ datetime: "2026-10-01", text: "Oct 1, 2026", local: false }]);
     expect(policy.html).not.toContain("alert(1)");
     await setSetting(h.store, "terms_of_service", raw);
-    // Without its date the terms of service is not available.
     expect((await h.request("/terms-of-service")).status).toBe(404);
     await setSetting(h.store, "terms_of_service_effective_date", "2026-11-01");
     for (const path of ["/terms-of-service", "/terms-of-service/2026-11-01"]) {
       const terms = await page(h, path);
       expect(terms.response.status, path).toBe(200);
-      // The effective date is a calendar date: the same day everywhere, never marked for rewriting.
+      // A calendar date, never marked for rewriting.
       expect(times(terms.html)).toEqual([{ datetime: "2026-11-01", text: calendarDate("2026-11-01"), local: false }]);
       expect(calendarDate("2026-11-01")).toBe("Nov 1, 2026");
       expect(terms.html).toContain(`${safe}</div>`);
@@ -276,11 +263,10 @@ describe("profile page", () => {
     expect(html).toContain("Alice");
     expect(html).toContain("@alice@kopje.test");
     expect(html).toContain("<p>Curiouser and curiouser</p>");
-    // Fields: rel="me" on links (HTML-3: http(s) only), values escaped (HTML-2).
+    // HTML-3: http(s) only; HTML-2.
     expect(html).toContain("<dt>Site</dt>");
     expect(html).toMatch(/<a href="https:\/\/alice\.example\/" rel="me nofollow noopener" target="_blank">/);
     expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
-    // Posts: public, unlisted and the self-thread, newest first.
     expect(html).toContain("first public");
     expect(html).toContain("quiet one");
     expect(html).toContain("thread");
@@ -288,23 +274,21 @@ describe("profile page", () => {
     for (const hidden of ["for followers", "secret", "reply to bob"]) {
       expect(html, hidden).not.toContain(hidden);
     }
-    // The boost (VIS-6): its original under the booster's label, newest first.
+    // VIS-6.
     const boost = query(one(parseHtml(html), "main"), "article")[0]!;
     expect(text(query(boost, "p", "label")[0]!)).toBe("Alice boosted");
     expect(text(boost)).toContain("bob speaks");
     expect(query(boost, "a").map((a) => attr(a, "href"))).toContain(statusPath(bobs));
-    // OpenGraph and the actor.
     expect(html).toContain('<meta property="og:type" content="profile"/>');
     expect(html).toContain('<meta property="og:url" content="https://kopje.test/@alice"/>');
     expect(html).toContain('<meta property="og:image" content="https://kopje.test/assets/avatar.jpg"/>');
     expect(html).toContain(
       '<link rel="alternate" type="application/activity+json" href="https://kopje.test/ap/users/alice"/>',
     );
-    // Exactly one stylesheet, by its fingerprinted name (docs/web-pages.md).
+    // docs/web-pages.md.
     expect([...html.matchAll(/<link rel="stylesheet" href="([^"]*)"/g)].map((m) => m[1])).toEqual([STYLESHEET]);
     expect(STYLESHEET).toMatch(/^\/assets\/kopje\.[0-9a-f]{10}\.css$/);
     expect(iconLinksOf(html)).toEqual(ICON_LINKS);
-    // The header's name with Kopje's mark, decorative.
     expect(html).toContain(
       '<a class="site quiet-link" href="/about"><img src="/assets/favicon-48.png" width="20" height="20" alt=""/><span>kopje.test</span></a>',
     );
@@ -346,7 +330,7 @@ describe("profile page", () => {
     expect(response.status).toBe(200);
     expect(html).toContain("alpha");
     expect(html).toContain("bravo");
-    // The page's own headings, outside its follow dialog.
+    // Outside its follow dialog.
     const headings = query(one(parseHtml(html), "main"), "h2").filter(
       (h2) => closest(h2, (e) => e.tagName === "dialog") === null,
     );
@@ -366,20 +350,17 @@ describe("profile page", () => {
     expect((await page(h, "/@nobody/tagged/cats")).response.status).toBe(404);
   });
 
-  // Mastodon's route serves any segment, and its filter lists the posts of the hashtag the segment normalizes to
-  // (account_statuses_filter.rb:104-112, Tag.find_normalized), none when no hashtag matches (#1888).
+  // Mastodon's account_statuses_filter.rb:104-112 and Tag.find_normalized.
   it("serves any segment within its bound: the posts with its normalized name, or an empty list", async () => {
     const h = await community(["alice"]);
     await post(h, h.users.alice, { status: "#ab alpha" });
     await post(h, h.users.alice, { status: "#cats bravo" });
     const cases: [string, string[]][] = [
-      // Not a hashtag name, and normalizing to ab.
       ["a-b", ["alpha"]],
       ["AB", ["alpha"]],
-      // Keys that are not hashtag names: __ (stored for _ U+0301 _) and digits alone.
+      // __ is stored for _ U+0301 _.
       ["__", []],
       ["1".repeat(MAX_HASHTAG_NAME_LENGTH), []],
-      // Normalizing to nothing, which no hashtag is named.
       ["-", []],
       [encodeURIComponent("<&>\0"), []],
     ];
@@ -391,16 +372,14 @@ describe("profile page", () => {
         segment,
       ).toEqual(listed);
     }
-    // A segment Rails reads as blank (a space): Mastodon's filter then lists every post (AccountStatusesFilter#tagged?);
-    // Kopje's page is the empty list of a name that normalizes to nothing (docs/mastodon-deviations.md).
+    // Rails reads a space as blank, and Mastodon's filter then lists every post (AccountStatusesFilter#tagged?); a
+    // listed deviation (docs/mastodon-deviations.md).
     const blank = await page(h, "/@alice/tagged/%20");
     expect([blank.response.status, ["alpha", "bravo"].filter((word) => blank.html.includes(word))]).toEqual([200, []]);
-    // Past the bound: not found.
     expect((await page(h, `/@alice/tagged/${"1".repeat(MAX_HASHTAG_NAME_LENGTH + 1)}`)).response.status).toBe(404);
   });
 
-  // Mastodon's filter answers Status.none for a name that normalizes to nothing (account_statuses_filter.rb:104-112):
-  // nothing is read, no page follows, and a restored hashtag row of no name is never sought (#1888).
+  // Mastodon's filter answers Status.none (account_statuses_filter.rb:104-112).
   it("reads nothing for a tagged segment that normalizes to no name, on the page and the API", async () => {
     const measure = async (posts: number) => {
       const h = await community(["alice"]);
@@ -414,7 +393,6 @@ describe("profile page", () => {
         alice.id,
         posts,
       );
-      // A restored row naming the newest status's hashtag with no name.
       await sql(
         h.store,
         "INSERT INTO status_tags (status_id, name, public) SELECT max(id), '', 1 FROM statuses WHERE account_id = ?",
@@ -433,7 +411,7 @@ describe("profile page", () => {
       expect([await api.json(), api.headers.get("link")]).toEqual([[], null]);
       return rows;
     };
-    // Past the window a page walks (readWindow), read the same as a few.
+    // readWindow.
     expect(await measure(2040)).toBe(await measure(1));
   }, 60_000);
 
@@ -464,7 +442,6 @@ describe("profile page", () => {
         });
       }
       const carol = await remoteAccount(h.store, "carol");
-      // Newer public statuses of another account with the same hashtag.
       await sql(
         h.store,
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
@@ -515,14 +492,13 @@ describe("profile page", () => {
     for (const unsafe of ["onclick", "onerror", "<iframe", '<img src="x"', "javascript:", "data:image", "alert(1)"]) {
       expect(html, unsafe).not.toContain(unsafe);
     }
-    // The one script is the page's own L1 bundle (docs/web-pages.md).
+    // docs/web-pages.md.
     expect([...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0])).toEqual([`<script defer="" src="${L1_SCRIPT}">`]);
     expect(html).toContain('<p>hi<a rel="nofollow noopener" target="_blank">j</a></p>');
     expect(html).toContain("https://kopje.test/assets/avatar.jpg");
   });
 
-  // HTML-1: the sink keeps the lang the stored HTML declares inside it, a heading's on its strong; the bio and the
-  // content are marked lang="" around it (docs/web-pages.md).
+  // docs/web-pages.md.
   it("keeps the lang of stored HTML at the sink (HTML-1)", async () => {
     const h = await community(["alice"]);
     await sql(h.store, "UPDATE accounts SET note = ?", '<p lang="ja">bio<br lang="en">x</p><h2 lang="fr">y</h2>');
@@ -538,8 +514,7 @@ describe("profile page", () => {
     expect(status).toContain('<p lang="ja">a<span lang="en">b</span></p><p><strong lang="de">t</strong></p>');
   });
 
-  // HTML-1, RES-2: a stored value that sanitizing lengthened past the raw cap is not cut at the sink
-  // (STORED_HTML_LIMIT), nor in the page's description.
+  // HTML-1, RES-2: STORED_HTML_LIMIT; nor in the page's description.
   it("shows stored HTML that sanitizing lengthened past the raw cap", async () => {
     const h = await community(["alice"]);
     const raw = (text: string) => `<p lang='${'"'.repeat(9000)}'>${text}</p>`;
@@ -571,7 +546,7 @@ describe("profile page", () => {
 
   it("serves the actor to an ActivityPub client", async () => {
     const h = await community(["alice"]);
-    // A real public key: the actor document publishes it.
+    // The actor document publishes a real key.
     await sql(h.store, "UPDATE local_accounts SET pubkey = ?", LEGACY.pubkey);
     for (const accept of [
       "application/activity+json",
@@ -637,7 +612,6 @@ describe("profile over ActivityPub", () => {
         expect(actor[hidden], `${path} ${hidden}`).toBeUndefined();
       }
     }
-    // The HTML profile stays 410.
     expect((await h.request("/@ALICE")).status).toBe(410);
   });
 });
@@ -663,18 +637,15 @@ describe("permalink (VIS-4)", () => {
     const { response, html } = await page(h, statusPath(status));
     expect(response.status).toBe(200);
     const article = one(one(parseHtml(html), "main"), "article", "focal");
-    // The content warning: a details whose summary holds the warning, with the content and media inside.
     const cw = one(article, "details", "cw");
     expect(text(query(cw, "summary")[0]!)).toContain("spoilers ahead");
     expect(text(cw)).toContain("the <reply>");
     expect(html).toContain("the &lt;reply&gt;");
-    // Sensitive media inside a details of its own; the alt text is the description, escaped.
     const image = one(one(cw, "details", "sensitive"), "img");
     expect(attr(image, "src")).toBe(media.preview_url);
     expect(attr(image, "alt")).toBe("a <plain> square");
     expect(html).toContain('alt="a &lt;plain&gt; square"');
     expect((await h.request(pathOf(media.url))).status).toBe(200);
-    // The reply-to line: the catalogue text and a link to the parent, by its local path.
     const replyTo = one(article, "p", "reply-to");
     expect(text(replyTo)).toBe("In reply to @alice");
     expect(query(replyTo, "a").map((a) => [attr(a, "href"), text(a)])).toEqual([
@@ -682,7 +653,6 @@ describe("permalink (VIS-4)", () => {
     ]);
     expect(html).toContain('<meta property="og:type" content="article"/>');
     expect(html).toContain('<meta property="og:description" content="spoilers ahead"/>');
-    // A sensitive status shows no image in its preview.
     expect(html).not.toContain("og:image");
     expect(html).toContain(`<link rel="alternate" type="application/activity+json" href="${String(status.uri)}"/>`);
   });
@@ -716,7 +686,7 @@ describe("permalink (VIS-4)", () => {
     paths.push(`/@alice/${bobs.id}`);
     const remote = await seedStatus(h.store, { accountId: carol, visibility: "public" });
     paths.push(`/@alice/${remote}`, "/@alice/not-an-id");
-    // Where Mastodon serves its web app's shell, the same 404 with `noindex` (test/web-robots.test.ts).
+    // Where Mastodon serves its web app's shell (test/web-robots.test.ts).
     const missingShell = await page(h, "/@carol@carol.example/100000000000000001");
     expect(missingShell.response.status).toBe(404);
     for (const [path, expected] of [
@@ -752,7 +722,7 @@ describe("permalink (VIS-4)", () => {
       "UPDATE statuses SET legacy_id = '3f1c2b9e-0000-4000-8000-000000000001' WHERE id = ?",
       status.id,
     );
-    // The target uses the stored username, never the request's spelling (WEB-4).
+    // WEB-4.
     const moved = await h.request("/@ALICE/3f1c2b9e-0000-4000-8000-000000000001");
     expect(moved.status).toBe(301);
     expect(moved.headers.get("location")).toBe(statusPath(status));

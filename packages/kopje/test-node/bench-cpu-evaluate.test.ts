@@ -17,9 +17,7 @@ import {
   WINDOW_SLACK_MS,
 } from "../bench/migration-cpu/evaluate.mjs";
 
-// The release screen's judgement of one path (bench/migration-cpu/evaluate.mjs) and its coverage names
-// (bench/migration-cpu/coverage.mjs): the threshold's edges, binding and completeness, the final state, the record's
-// verdict, and the tables a range names. test/bench-cpu-harness.test.ts holds the oracle to the kernel itself.
+// bench/migration-cpu/evaluate.mjs and coverage.mjs; test/bench-cpu-harness.test.ts holds the oracle to the kernel.
 
 const RUN = "0123456789abcdef0123456789abcdef";
 const OTHER = "fedcba9876543210fedcba9876543210";

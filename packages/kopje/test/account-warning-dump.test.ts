@@ -5,10 +5,6 @@ import { seedAccount, sql } from "./api-helpers";
 import { migratedStore } from "./helpers";
 import { accessAdminStore, copyConfig, dumpViaRpc, importViaRpc } from "./ops-helpers";
 
-// Account warnings in dumps (docs/dump-format.md "Stored bounds"): a warning and its moderation_warning notification
-// round-trip with the id counter, and an import is held to the CHECKs and triggers of 0062_account_warnings (refused
-// with their names).
-
 const STAMP = "2026-10-12T01:02:03.004Z";
 const NOTIFIED = "2026-10-12T05:06:07.008Z";
 const STATUS = "300000000000000001";
@@ -38,7 +34,6 @@ async function source() {
       NOTIFIED,
     );
   }
-  // A third warning deleted: the counter is past every row.
   await sql(
     store,
     "INSERT INTO account_warnings (target_account_id, action, created_at) VALUES (?, 'none', ?)",
