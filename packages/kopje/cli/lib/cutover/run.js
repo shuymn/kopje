@@ -85,15 +85,18 @@ export function parseBaseTime(value) {
 }
 
 /**
- * The output directory: an existing directory that is not a symbolic link, or a new one (mode 0700), holding neither
- * output yet.
+ * The output directory: an existing directory that is not a symbolic link, or a new one (mode 0700), holding none of
+ * the outputs yet. With `create` false, a missing directory is left missing.
  * @param {string} outDir
  */
-function prepareOutput(outDir, names = [DUMP_FILE, MANIFEST_FILE]) {
+export function prepareOutput(outDir, names = [DUMP_FILE, MANIFEST_FILE], create = true) {
   let info = null;
   try {
     info = lstatSync(outDir);
   } catch {
+    if (!create) {
+      return;
+    }
     mkdirSync(outDir, { recursive: true, mode: 0o700 });
     info = lstatSync(outDir);
   }
