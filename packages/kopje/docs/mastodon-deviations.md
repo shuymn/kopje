@@ -470,9 +470,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - A local account converted at the cutover may hold a route username, 1 to 255 of `A-Z a-z 0-9 . _ ~ -` (not `.` or
   `..`), such as `a.b`, `-a` or `a~b`, where Mastodon's local usernames are `[a-z0-9_]` and at most 30 characters
   (`account.rb:86,138`, v5.0.0). Its actor, collections, pins and profile page are served and its links name it whole;
-  lookup, mentions, an account search's exact match, an interaction target and the `contact_username` setting address
-  only Mastodon's remote format (ASCII letters, digits, `_`, `.` and `-`, neither `.` nor `-` first or last, up to 255
-  characters), so `-a` or `a~b` has no handle they resolve (threat model ID-5).
+  other places that find an account by its username keep their own rules, so account lookup by handle, for one,
+  resolves no handle for `-a` or `a~b` (threat model ID-5).
 - An account whose handle another account has taken (stored username `! <id>`, as Mastodon's `invalidate_username!`
   writes it) shows `invalid_handle`, its id as `username` and `<id>@handle.invalid` as `acct`, as Mastodon 4.7 does, and
   lookup finds it by that placeholder only; Mastodon's lookup also matches the stored username
