@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { sql } from "./api-helpers";
-import { ALICE, DAVE, localStatus, setup, type Setup } from "./inbox-status-helpers";
+import { bearer, sql } from "./api-helpers";
+import { AP, LOCAL } from "./inbox-helpers";
+import { ALICE, collectionId, DAVE, localCollection, localStatus, setup, type Setup } from "./inbox-status-helpers";
 
 // ID-5: a local account holding a route username (isRouteUsername) has every document under its stored actor id
 // served, in the stored spelling alone.
 
 const T = "2026-11-19T00:00:00.000Z";
-const LOCAL = "https://kopje.test";
-const AP_GET = { headers: { accept: "application/activity+json" } };
-const C = "500000000000000001";
-const D = "500000000000000002";
+const AP_GET = { headers: { accept: AP } };
+const C = collectionId(1);
+const D = collectionId(2);
 const I = "600000000000000001";
 const J = "600000000000000002";
 const STAMP = "0123456789abcdef0123456789abcdef";
@@ -19,15 +19,6 @@ const STAMP = "0123456789abcdef0123456789abcdef";
 // pins a public and a followers-only post.
 async function world(): Promise<Setup> {
   const t = await setup();
-  const collection = (id: string, owner: string) =>
-    sql(
-      t.store,
-      `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
-			VALUES (?, ?, 1, 'c', 0, 1, ?3, ?3)`,
-      id,
-      owner,
-      T,
-    );
   const item = (id: string, of: string, member: string) =>
     sql(
       t.store,
@@ -38,8 +29,8 @@ async function world(): Promise<Setup> {
       member,
       T,
     );
-  await collection(C, ALICE);
-  await collection(D, DAVE);
+  await localCollection(t, ALICE, 1, "c");
+  await localCollection(t, DAVE, 2, "c");
   await item(I, C, DAVE);
   await item(J, D, ALICE);
   const quoted = await localStatus(t, { status: "quoted", visibility: "public" });
@@ -57,10 +48,7 @@ async function world(): Promise<Setup> {
   );
   for (const visibility of ["public", "private"]) {
     const pinned = await localStatus(t, { status: visibility, visibility });
-    const response = await t.request(`/api/v1/statuses/${pinned.id}/pin`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${t.tokens.alice}` },
-    });
+    const response = await t.request(`/api/v1/statuses/${pinned.id}/pin`, bearer(t.tokens.alice, { method: "POST" }));
     expect(response.status).toBe(200);
   }
   return t;

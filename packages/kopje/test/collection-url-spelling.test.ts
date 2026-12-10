@@ -1,13 +1,11 @@
-import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { mayNameCollection, resolvedCollection } from "../src/domain/collections";
+import { mayNameCollection } from "../src/domain/collections";
 import { isUrlQuery } from "../src/domain/remote-statuses";
 import { rubyStrip } from "../src/platform/strip";
-import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { ALICE, setup, type Setup } from "./inbox-status-helpers";
+import { ALICE, resolveCollection, setup, type Setup } from "./inbox-status-helpers";
 
 // Mastodon's Addressable gives `https:host/…`, `https:/host/…` and `https:\\host\…` no host, so they name nothing
 // (docs/mastodon-deviations.md, Search and Collections). Search reads a URL query as SearchService#url_query? does.
@@ -55,10 +53,7 @@ describe("a collection URL's spelling (#1815)", () => {
   }
 
   async function resolved(t: Setup, url: string) {
-    const credential = { tokenHash: await sha256Hex(t.tokens.dave), scope: "read", now: NOW } as never;
-    const answer = await runInDurableObject(t.store, (_instance, state) =>
-      resolvedCollection.run(state.storage.sql, { credential, url, present: { origin: LOCAL } }),
-    );
+    const answer = await resolveCollection(t, url);
     expect(answer.status).toBe("ok");
     const { named, collection } = (answer as { value: { named: boolean; collection: { id: string } | null } }).value;
     return { named, collection: collection?.id ?? null };

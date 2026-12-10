@@ -7,7 +7,7 @@ import { jsonBytes } from "../src/domain/answer-budget";
 import type { VisibleStatusId } from "../src/domain/audience";
 import { contextOf } from "../src/domain/auth";
 import { taggedCollectionsOf } from "../src/domain/collection-presenter";
-import { resolvedCollection, taggedCollections, writeTaggedCollections } from "../src/domain/collections";
+import { taggedCollections, writeTaggedCollections } from "../src/domain/collections";
 import { deleteStatusBatch, PURGE_BATCH, purgeBatch } from "../src/domain/inbox";
 import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
 import { resolveInteraction } from "../src/domain/interaction";
@@ -47,12 +47,15 @@ import { MASTODON, mastodonActor } from "./inbox-helpers";
 import {
   ALICE,
   AS,
+  collectionId,
   create,
   DAVE,
   followed,
+  localCollection,
   localStatus,
   mastodonNote,
   type Note,
+  resolveCollection,
   setup,
   type Setup,
   update,
@@ -76,22 +79,7 @@ import { postsTab } from "./web-helpers";
 const T = "2026-11-19T00:00:00.000Z";
 const LOCAL = "https://kopje.test";
 
-const collectionId = (n: number) => String(500000000000000000n + BigInt(n));
 const accountId = (n: number) => String(700000000000000000n + BigInt(n));
-
-async function localCollection(t: Setup, owner: string, n: number): Promise<string> {
-  await sql(
-    t.store,
-    `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
-		VALUES (?, ?, 1, ?, 0, 1, ?, ?)`,
-    collectionId(n),
-    owner,
-    `local ${n}`,
-    T,
-    T,
-  );
-  return collectionId(n);
-}
 
 // An owner Kopje stores, never fetched here.
 async function remoteOwner(t: Setup, n: number, uri: string): Promise<string> {
@@ -1613,10 +1601,7 @@ describe("rows no writer produces (7-T9)", () => {
     }
     expect(await served(t, [l])).toEqual([{ status: 200, id: l }]);
     expect(await tagged(t, await posted(t, `${LOCAL}/ap/users/dave/collections/${L}`))).toEqual([]);
-    const credential = { tokenHash: await sha256Hex(t.tokens.dave), scope: "read", now: NOW } as never;
-    const answer = await runInDurableObject(t.store, (_instance, state) =>
-      resolvedCollection.run(state.storage.sql, { credential, url: `${l}.json`, present: { origin: LOCAL } }),
-    );
+    const answer = await resolveCollection(t, `${l}.json`);
     expect(answer).toMatchObject({ status: "ok", value: { named: true, collection: { id: L } } });
   });
 
