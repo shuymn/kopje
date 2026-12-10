@@ -3833,10 +3833,11 @@ them together.
   widened visibility or HTML cut by the sanitizer unless accepted; the shared sanitizer is pinned by a hand-written
   expectation. _Enforced (main):_ `test-node/cutover-convert.test.ts` ("the check fails on damage"),
   `test-node/cutover-safety.test.ts` ("HTML is never cut silently"), `test/cutover-import.test.ts`.
-  - Records are compared as exact values keyed by AP URIs: content, source, raw, edits (each stored attachment field
-    but an unresolved id's digits), attachments (each field of a shown attachment), profiles, keys,
-    recipients per status, reply links, remote proxy aliases, the notification counter, relationships with their
-    preferences, list policies, settings and client scopes.
+  - Records are compared as exact values keyed by AP URIs: content, source, raw, edits (every `status_edits` row, its
+    attachments' stored fields included but the digits of an id that names no row), attachments (position, owner, type,
+    URL, preview URL, description, meta, BlurHash and focus of each shown attachment), profiles, keys, recipients per
+    status, reply links, remote proxy aliases, the notification counter, relationships with their preferences, list
+    policies, settings and client scopes.
 - **DATA-13: conversion reports carry aggregates only, on failure too.** What the commands print and the manifest holds
   are counts, fixed codes and messages, SHA-256 digests and table checksums; never rows, keys, emails, URIs, the domain
   (only its digest) or KEK values, which the CLI also redacts. An untrusted name (a table, an object type) appears only

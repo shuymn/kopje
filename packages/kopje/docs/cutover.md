@@ -231,8 +231,9 @@ the conversion leaves out because legacy never showed them, or showed them only 
 
 - notifications owned by a remote account (`notifications:owner-remote`): legacy notified the author of a boosted or
   liked status whoever it was, but listed only a local user's own notifications;
-- attachments of a status without a `url` (`attachments:without-url`), and ones that are not objects
-  (`attachments:not-an-object`): legacy showed an attachment only by its `url`;
+- attachments of a status's current version that are neither JSON objects nor arrays (`attachments:not-an-object`), or
+  that have no `url` and take no legacy image (`attachments:without-url`): legacy showed an attachment only by its
+  `url`;
 - statuses whose author is not among the exported accounts (`statuses:unknown-author`): legacy reached them only by
   fetching the author live when one was shown; and with them the boosts of such statuses
   (`reblogs:unknown-account-or-status`) and the parent link of replies to them (the reply keeps its `inReplyTo` URI);
@@ -242,21 +243,24 @@ Read `conversion.dropped` in the manifest before passing the flag: every code th
 
 **BlurHash and focus.** Legacy kept a remote object whole, so a remote attachment's `blurhash` and `focalPoint` are
 carried as Kopje's inbox reads them, for the attachments the inbox would store: an invalid BlurHash is dropped, the
-focus is clamped, and a version without a `focalPoint` keeps the focus the previous version gave an attachment of the
-same URL. A local image has none until `media-rebuild` makes its BlurHash (runbook step 8).
+focus is clamped, and one whose `focalPoint` is absent or unreadable keeps the focus of the previous version's
+attachment of the same URL that the inbox would store. A local status's attachments carry neither; `media-rebuild` makes
+the BlurHash of an image `--images` moved (runbook step 8).
 
-An earlier version's snapshot carries them only where the conservative bound of what `/history` may present
-(`HISTORY_ANSWER_BYTES`, from `ACCOUNT_OCCURRENCE_JSON_MAX`, `EDIT_ENTRY_JSON_MAX` and `EDIT_FRAME_JSON_MAX` per
-version) shows the whole history fits, and the snapshot with them stays within `EDIT_MEDIA_BYTES`. Otherwise the history
-is written without them, though it may fit, counted per version as `edits:media-values-left-out`, so no version is cut
-and no snapshot reads as empty. An answer that returns several statuses within one byte budget and has no continuation
-(`/context`) can return fewer of them than before, as when a status is received directly.
+An edited status's snapshots (its `status_edits` rows, the current version's included) carry them only where the
+conservative bound of what `/history` may present (`HISTORY_ANSWER_BYTES`, from `ACCOUNT_OCCURRENCE_JSON_MAX`,
+`EDIT_ENTRY_JSON_MAX` and `EDIT_FRAME_JSON_MAX` per version) shows the whole history fits, and the snapshot with them
+stays within `EDIT_MEDIA_BYTES`. Past the history bound every snapshot of the status is written without them, though the
+history may fit; past `EDIT_MEDIA_BYTES` only that snapshot is. Each snapshot that leaves a valid value out counts once
+under `edits:media-values-left-out`, so carried values cut no version and empty no snapshot. An answer that returns
+several statuses within one byte budget and has no continuation (`/context`) can return fewer of them than without the
+carried values, as when a status is received directly.
 
 **Differences from legacy.** A version with more than `MAX_STATUS_MEDIA` attachments is kept whole, and the API shows
 the first four stored, as for a status received directly and on Mastodon; legacy showed all. The four the inbox would
-store can differ from those when a link card comes first: the fifth stored then holds its BlurHash and focus unshown. An
-attachment URL holding a C0 control, DEL or U+FFFD is kept as legacy stored it and shows as none, where legacy showed it
-and a status received directly shows it normalized.
+store can differ from those, as when a link card comes first: an attachment stored past the fourth then holds a BlurHash
+and focus the API does not present. An attachment URL holding a C0 control, DEL or U+FFFD is kept as legacy stored it
+and shows as none, where legacy showed it.
 
 ## Verification
 
@@ -288,20 +292,21 @@ Any missing, extra or changed record FAILs: missing or rewritten content, a drop
 or added, a widened visibility, a dropped reply link and a count difference all do (DATA-12). Content over the
 sanitizer's limit fails unless `--accept-truncation` is given (`truncation.overLimit`), and rows the conversion drops
 fail unless `--accept-deletions` is given (`dropped`), the current version's attachments the conversion drops among
-them. An earlier version's attachments (`status_edits.media_json`) fail `edits` unless they are in exactly the canonical
-JSON form the conversion writes, since the history reads them with SQLite's JSON functions.
+them. A snapshot's attachments (`status_edits.media_json`) fail `edits` unless they are in exactly the canonical JSON
+form the conversion writes, since the history reads them with SQLite's JSON functions.
 
-Not compared: the digits of a snapshot attachment's id that names no media row, which depend on the order the
-conversion draws ids in (they change that history entry's API `id` and its `/media_proxy` URLs, which answer 404 either
-way; an id changed to name a row FAILs); a version's `created_at` (only `published_at` is a compared time); and of a row
-no status shows, its description, type, BlurHash, position and meta beyond its sizes. A row with only a file token is
-compared without its owner and status, one with only a legacy id without its preview and sizes, and rows that share a
-URL and position share one `media_focus` record. The dump's size limit applies to the converted dump, which carried
-values make larger.
+Not compared: the 18 digits of a snapshot entry's id that names no media row, which depend on the order the conversion
+draws ids in (they change that snapshot entry's API `id` and, under `reject_media`, its `/media_proxy` URLs, which
+answer 404 either way; an id changed to name a row or to any other form FAILs); a version's `created_at` (only
+`published_at` is a compared time); and of a row no status shows, its description, type, BlurHash, position and meta
+beyond its sizes. Of such rows, one with only a file token is compared without its owner and status, one with only a
+legacy id without its preview, served type and sizes, and one with neither is in no record unless it has a focus; and
+such rows that share a URL and position share one `media_focus` record. The dump's size limit applies to the converted
+dump, which carried values make larger.
 
-Run it twice in a cutover: on the converted dump before importing, and on a `kopje-admin dump` of the Store after the
-import. The second needs `--base-time` with the manifest's `baseTime` (`base-time-required`), since a dump of the
-Store records its own time.
+Run it twice in a cutover, with the release that converted the dump: on the converted dump before importing, and on a
+`kopje-admin dump` of the Store after the import. The second needs `--base-time` with the manifest's `baseTime`
+(`base-time-required`), since a dump of the Store records its own time.
 
 **Remote domains with a port or trailing dots.** The converter stores a remote account's domain as the Worker does,
 without the port or trailing dots of its actor id's host; ids that differ only by those are one address, and the later
