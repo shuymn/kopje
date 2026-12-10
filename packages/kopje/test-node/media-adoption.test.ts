@@ -22,6 +22,7 @@ describe("the attachments the inbox adopts", () => {
       [{ index: 0, url: "https://m.example/single" }],
       [],
       [],
+      [],
     ]);
   });
 });

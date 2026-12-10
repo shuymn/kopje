@@ -711,12 +711,14 @@ describe("a focalPoint in legacy media (#1767, #1778)", () => {
       ["1.mp4", 1, 0, 1],
       ["2.png", 0.5, -0.25, 1],
     ]);
+    expect(db.prepare("SELECT count(*) AS n FROM media_attachments").get()?.n).toBeGreaterThan(rows.length);
     expect(
       db
         .prepare("SELECT count(*) AS n FROM media_attachments WHERE focus_given = 0 AND (focus_x <> 0 OR focus_y <> 0)")
         .get()?.n,
     ).toBe(0);
     // The earlier version of r0's note shows the attachment its edit removed (m/3.png), with its focalPoint.
+    expect(db.prepare("SELECT count(*) AS n FROM status_edits WHERE media_json LIKE '%/m/3.png%'").get()?.n).toBe(1);
     const earlier = JSON.parse(
       String(db.prepare("SELECT media_json FROM status_edits WHERE media_json LIKE '%/m/3.png%'").get()?.media_json),
     ) as { meta: unknown }[];
@@ -1257,6 +1259,10 @@ const CRAFTED = {
 const EARLIER = "media_json LIKE '%/c/3.png%'";
 const NOW_SNAPSHOT = "media_json LIKE '%/c/6.png%'";
 const ROW = (n: number | string) => `url = '${C(n)}'`;
+const UNNAMED_ID = "111111111111111111";
+const UNNAMED_ROW = `INSERT INTO media_attachments (id, account_id, status_id, position, type, url, created_at, shown)
+  SELECT ${UNNAMED_ID}, account_id, status_id, 0, 'image', '${C("unnamed")}', created_at, 0 FROM media_attachments
+  WHERE ${ROW(1)}`;
 
 describe("what the check compares of attachments and versions (#1786)", () => {
   let exportPath: string;
@@ -1316,6 +1322,29 @@ describe("what the check compares of attachments and versions (#1786)", () => {
       snapshot("$[0].id", `(SELECT CAST(id AS TEXT) FROM media_attachments WHERE ${ROW("2.mp4")})`),
       "edits",
     ],
+    [
+      "(a) an entry naming a row of its status names the row at that position of another status",
+      snapshot(
+        "$[0].id",
+        `(SELECT CAST(id AS TEXT) FROM media_attachments WHERE shown = 1 AND position = 0 AND status_id IS NOT NULL
+          AND status_id <> (SELECT status_id FROM media_attachments WHERE ${ROW(1)}) LIMIT 1)`,
+      ),
+      "edits",
+    ],
+    [
+      "(a) an entry that names no row names a row no status shows, without a file token",
+      snapshot(
+        "$[1].id",
+        "(SELECT CAST(id AS TEXT) FROM media_attachments WHERE status_id IS NULL AND file_token IS NULL LIMIT 1)",
+      ),
+      "edits",
+    ],
+    [
+      "(a) an entry that names no row names a row of its status no version shows, with neither a token nor a legacy id",
+      `${UNNAMED_ROW}; ${snapshot("$[1].id", `'${UNNAMED_ID}'`)}`,
+      "edits",
+    ],
+    ["(a) an entry that names no row is given 17 digits", snapshot("$[1].id", "'12345678901234567'"), "edits"],
     [
       "(a) an entry that names no row names one of another status",
       snapshot("$[1].id", "(SELECT CAST(id AS TEXT) FROM media_attachments WHERE url LIKE '%image-1%')"),
@@ -1381,6 +1410,17 @@ describe("what the check compares of attachments and versions (#1786)", () => {
     expect(failing(result.categories)).toEqual([]);
     expect(result.ok).toBe(true);
   });
+
+  it("passes a row no status shows with neither a file token nor a legacy id, and FAILs media_focus on its focus", async () => {
+    const added = await verify(exportPath, await tampered(dumpPath, UNNAMED_ROW));
+    expect(failing(added.categories)).toEqual([]);
+    expect(added.ok).toBe(true);
+    const focused = await verify(
+      exportPath,
+      await tampered(dumpPath, `${UNNAMED_ROW}; UPDATE media_attachments SET focus_given = 1 WHERE id = ${UNNAMED_ID}`),
+    );
+    expect(failing(focused.categories)).toEqual(["media_focus"]);
+  });
 });
 
 describe("an attachment's type and the attachments a conversion drops (#1786)", () => {
@@ -1442,6 +1482,17 @@ describe("an attachment's type and the attachments a conversion drops (#1786)", 
     expect(versions).toEqual([["", C(1)], [C(1)]]);
   });
 
+  it("counts an array in the current version's attachments as one without a URL, on both sides", async () => {
+    const exportPath = await exportOf({ level: 39, media: { remote: { current: [[], { url: C(1) }] } } });
+    const { manifest, dumpPath } = await convert(exportPath, { acceptDeletions: true });
+    const dropped = (manifest.conversion as { dropped: Record<string, number> }).dropped;
+    expect(dropped).toEqual({ "attachments:without-url": 1 });
+    const result = await verify(exportPath, dumpPath, true);
+    expect(result.report.dropped).toEqual({ ...dropped, accepted: true });
+    expect(failing(result.categories)).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
   // Follow-up: the converter shows the image under its own URL, and the check has no row for it.
   it("counts no deletion for a local attachment without a URL that names an image, and FAILs attachments", async () => {
     const exportPath = await exportOf({ level: 39, media: { local: ([, image2]) => [{ id: image2 }] } });
@@ -1476,7 +1527,7 @@ describe("the two sides of the check", () => {
   const specifiers = (file: string) =>
     [
       ...readFileSync(fileURLToPath(new URL(`../cli/lib/cutover/${file}`, import.meta.url)), "utf8").matchAll(
-        /^\s*(?:import|export)\b[^;"=(]*"([^"]+)"/gm,
+        /^\s*(?:import|export)\b[^;"'=(]*["']([^"']+)["']/gm,
       ),
     ].map((m) => m[1]);
 
@@ -1643,6 +1694,27 @@ describe("a remote attachment's BlurHash and focus (#1778)", () => {
     expect((await verify(exportPath, dumpPath)).ok).toBe(true);
   });
 
+  it("keeps a focus through a blank and an unreadable focalPoint of the same URL, and writes an explicit 0, 0", async () => {
+    const { exportPath, dumpPath, rows, versions } = await carried({
+      remote: {
+        versions: [
+          { attachment: [at(C("k"), { focalPoint: [0.5, -0.25] })] },
+          { attachment: [at(C("k"), { focalPoint: "" })] },
+        ],
+        current: [at(C("k"), { focalPoint: [true, 0] }), at(C("z"), { focalPoint: [0, 0] })],
+      },
+    });
+    expect(rows.map((r) => [r.url, ...focusOfRow(r)])).toEqual([
+      ["k.png", 0.5, -0.25, 1],
+      ["z.png", 0, 0, 1],
+    ]);
+    expect(versions.map((v) => v[0]?.meta?.focus)).toEqual(versions.map(() => ({ x: 0.5, y: -0.25 })));
+    expect(versions).toHaveLength(3);
+    const result = await verify(exportPath, dumpPath);
+    expect(failing(result.categories)).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
   it("gives local media none, whatever its legacy object holds", async () => {
     const exportPath = await exportOf({
       level: 39,
@@ -1673,6 +1745,11 @@ describe("a remote attachment's BlurHash and focus (#1778)", () => {
       "two rows of one URL swap their focus",
       `UPDATE media_attachments SET focus_x = CASE focus_x WHEN 0.4 THEN 0.2 ELSE 0.4 END,
         focus_y = CASE focus_y WHEN 0.4 THEN 0.2 ELSE 0.4 END WHERE url LIKE '%/c/d.png'`,
+      "attachments",
+    ],
+    [
+      "a carried row's focus_y alone",
+      "UPDATE media_attachments SET focus_y = 0.25 WHERE url LIKE '%/c/a.png'",
       "attachments",
     ],
     [

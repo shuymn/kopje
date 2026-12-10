@@ -130,15 +130,20 @@ function fakeFetch(answers: Record<string, Answer>) {
   return { fetch, calls };
 }
 
-async function exportFixture(focalPoints = false) {
-  return exportOf(space.dir, { level: 39, imagesAccount: ACCOUNT, focalPoints });
+async function exportFixture(focalPoints = false, earlierImage?: string) {
+  return exportOf(space.dir, {
+    level: 39,
+    imagesAccount: ACCOUNT,
+    focalPoints,
+    ...(earlierImage === undefined ? {} : { earlierImage }),
+  });
 }
 
 async function downloaded(
   answers: Record<string, Answer> = FILES,
-  extra: { token?: string; focalPoints?: boolean | undefined } = {},
+  extra: { token?: string; focalPoints?: boolean | undefined; earlierImage?: string | undefined } = {},
 ) {
-  const exportPath = await exportFixture(extra.focalPoints);
+  const exportPath = await exportFixture(extra.focalPoints, extra.earlierImage);
   const outDir = join(space.dir, "images");
   const { fetch, calls } = fakeFetch(answers);
   const result = await exportImages({
@@ -389,10 +394,16 @@ describe("images-export", () => {
 
 describe("convert and verify-conversion with --images", () => {
   async function converted(
-    extra: { answers?: Record<string, Answer>; acceptMissingImages?: boolean; focalPoints?: boolean } = {},
+    extra: {
+      answers?: Record<string, Answer>;
+      acceptMissingImages?: boolean;
+      focalPoints?: boolean;
+      earlierImage?: string;
+    } = {},
   ) {
     const { exportPath, outDir: imagesDir } = await downloaded(extra.answers ?? FILES, {
       focalPoints: extra.focalPoints,
+      earlierImage: extra.earlierImage,
     });
     const result = await convert(space.dir, exportPath, {
       imagesDir,
@@ -844,5 +855,33 @@ describe("convert and verify-conversion with --images", () => {
       expect(result.ok, sql).toBe(false);
       expect(failing(result.categories), sql).toEqual(categories);
     }
+  }, 60_000);
+
+  it("FAILs edits when an entry names the other image only an earlier version of its status shows", async () => {
+    const { ok, dumpPath, exportPath, imagesDir } = await converted({ earlierImage: "image-3" });
+    expect(ok).toBe(true);
+    const db = await opened(dumpPath);
+    const unshown = db
+      .prepare(
+        "SELECT CAST(id AS TEXT) AS id, status_id, file_token FROM media_attachments WHERE shown = 0 ORDER BY url",
+      )
+      .all();
+    db.close();
+    expect(unshown).toHaveLength(2);
+    expect(unshown[0]!.status_id).toBe(unshown[1]!.status_id);
+    expect(unshown.every((r) => typeof r.file_token === "string")).toBe(true);
+    const [first, other] = unshown.map((r) => String(r.id));
+    const untouched = await verify(exportPath, dumpPath, { acceptDeletions: true, imagesDir });
+    expect(failing(untouched.categories)).toEqual([]);
+    expect(untouched.ok).toBe(true);
+    const damaged = await tampered(
+      space.dir,
+      dumpPath,
+      `UPDATE status_edits SET media_json = replace(media_json, '"id":"${first}"', '"id":"${other}"')
+        WHERE media_json LIKE '%"id":"${first}"%'`,
+    );
+    const result = await verify(exportPath, damaged, { acceptDeletions: true, imagesDir });
+    expect(result.ok).toBe(false);
+    expect(failing(result.categories)).toEqual(["edits"]);
   }, 60_000);
 });

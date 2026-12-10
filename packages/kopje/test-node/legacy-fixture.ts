@@ -64,6 +64,9 @@ export type FixtureOptions = {
   // 'before' and then 'after'; the unlisted status shows image-1 again. Bob's header is then
   // the upstream default, and his first status shows an image of another account.
   imagesAccount?: string;
+  // With imagesAccount, one more image the edited status's first version shows after image-9, so that version shows
+  // two images its second does not.
+  earlierImage?: string;
   // More of alice's domain blocks, spelled as legacy never stored them: 'spam.example.' (the same block as
   // 'Spam.Example' once normalized), 'Upper.Example', 'trailing.example.', 'bücher.example', and 'not a domain'.
   domainBlockSpellings?: boolean;
@@ -216,6 +219,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
     before0016,
     loneSurrogates = false,
     imagesAccount,
+    earlierImage,
     domainBlockSpellings = false,
     directMessages = false,
     addressed = 0,
@@ -820,6 +824,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
                 name: "first",
                 focalPoint: focalPoints ? [-0.25, -0.5] : undefined,
               },
+              ...(earlierImage === undefined ? [] : [{ type: "Image", url: `${images}/${earlierImage}/usercontent` }]),
             ],
       published: iso(150),
     };

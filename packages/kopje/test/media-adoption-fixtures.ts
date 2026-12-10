@@ -28,6 +28,7 @@ export const ADOPTION_INPUTS: unknown[] = [
   ],
   image("https://m.example/single"),
   [image(at("https://m.example/", ADOPTION_URL_LENGTH + 1))],
+  [image(" ".repeat(ADOPTION_URL_LENGTH + 1) + "https://m.example/a.png")],
   undefined,
 ];
 
