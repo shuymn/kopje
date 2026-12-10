@@ -1895,10 +1895,10 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 and RES-2 in [threat-model.md](threat-model.md))
 
 - An activity that carries a Linked Data signature (a `signature` object) is read as received, as every other activity
-  is. Mastodon 4.7 reads it as its compaction under `full_context`, patched toward the body as received
-  (`JsonLdHelper#patch_for_forwarding!`), and as received only where its JSON-LD limits (1,000 values; no `@graph`,
-  `@included` or `@reverse`) or the compaction refuse it. Compacting would add JSON-LD processing to every signed
-  activity before its HTTP signature is verified, and its readers would read a form other than the one the author
+  is. Mastodon 4.7 reads it as its compaction under `full_context` (`JsonLdHelper#compact`), patched toward the body as
+  received (`JsonLdHelper#patch_for_forwarding!`), and as received only where its JSON-LD limits (1,000 values; no
+  `@graph`, `@included` or `@reverse`) or the compaction refuse it. Compacting would add JSON-LD processing to every
+  signed activity before its HTTP signature is verified, and its readers would read a form other than the one the author
   proof verifies. `src/federation/ld-signed-body.ts` holds the rules, and `test/fixtures/ld-signed/` Mastodon's own
   reading of each form (`test/inbox-signed-forms.test.ts`). This is weighed again when a sender is seen writing one of
   the differing forms, or when the fixtures re-captured at a release of any supported series no longer read the same.
@@ -1911,9 +1911,13 @@ and RES-2 in [threat-model.md](threat-model.md))
     `QuoteRequest`, a `Delete` naming its status by such an `atomUri` or an `Add` of such a `Hashtag`, nor reads such a
     status's sensitivity, hashtags, emojis, quote or poll voters, or such an actor's fields or settings. Where the
     compaction keeps such a value under the name, Kopje reads less, but marks a status `sensitive` wherever Mastodon may
-    and in three forms where it does not.
+    and in three forms where it does not: `sensitive` typed `@id` and given an integer `0`; a definition Mastodon's
+    library refuses (`xsd:boolean`) with a false value (`false`, `0`, `"false"`, `"0"`); and typed `@id` with two
+    equal values (`[false, false]`).
   - An activity's `type`, and that of the activity an `Undo`, `Reject` or `Accept` embeds, given as an absolute IRI is
-    read as its compacted name only in a closed body shape whose compaction Kopje can show succeeds, and as given
+    read as its compacted name only in a closed body shape whose compaction Kopje can show succeeds (under the
+    ActivityStreams context, alone or with security/v1's, without a proof, within 1,000 values as received and once
+    compacted), and as given
     elsewhere, where such an activity applies less (an `Undo` of a block so typed leaves the block). A status's or a
     mention's `type` given as an IRI is always read as given, so such a status is refused and such a mention is read as
     absent, where Mastodon reads the compacted type.
@@ -1921,40 +1925,52 @@ and RES-2 in [threat-model.md](threat-model.md))
     activity for the signer, a text is empty where Mastodon stores the array's JSON, and an `inReplyTo`, `object`,
     `target` or `instrument` is absent or refused where Mastodon's job raises. After an array the compaction shortened
     (`to: [null]`) the patch stops, and Mastodon reads the later members as single values and applies what Kopje
-    refuses, but in a retraction.
+    refuses, but in a retraction. The shortened array itself Kopje reads as sent: an embedded actor's `inbox: [null]`
+    is read, where Mastodon's `[]` drops the update.
+  - Where Mastodon gives up a compaction Kopje cannot show it gives up (an expansion that raises, a proof key starting
+    with `@`, more than `PROOF_CONTEXT_LIMIT` contexts, a proof elsewhere than at the top), Mastodon reads the body as
+    received and Kopje reads less.
   - A retraction (`Reject`, `Undo`, `Block` or `Delete`) is read as the compaction writes it wherever Kopje shows the
     compaction writes each value as given. A member Kopje reads (`id`, `type`, `actor`, `object`) that it cannot read
     as Mastodon does refuses the activity (ID-6), so where Mastodon applies such an `Undo` or `Reject`, Kopje reads
-    less. An applied `Undo` ends only what its signer did or holds, so this grants nothing its signer could not send
-    directly.
+    less. An `id` of the activity or of the object it undoes that is not on its actor's origin is refused all the same
+    (ID-6), where Mastodon's `Undo` of a block reads neither. An applied `Undo` ends only what its signer did or holds,
+    so this grants nothing its signer could not send directly.
   - A plain `Delete` whose `object` is an array is refused; Mastodon's inbox raises on it (`inboxes_controller.rb`
     `unknown_affected_account?`) and answers 500 at each retry. An `actor` of two values, and an `Undo` whose undone
     `object` or type is an array, are refused, as Mastodon's job raises (`undo.rb`); an `actor` of `null` alone is
     refused too, where Mastodon applies the activity for the signer.
 - An LD-signed activity is ignored (answered 202) unless nothing Kopje reads from it has another meaning in Mastodon's
-  reading: its contexts must keep each ActivityStreams term and `full_context` property at that meaning, set no
-  keyword, use only preloaded context URLs that keep those meanings, and use plain names as keys (a retraction may give
-  a node reference as `{"@id": …}`). Mastodon reads such an activity by its JSON-LD meaning, which can address it to
-  others than its literal `to`, `cc` and mentions; reading it as written could show it to viewers Mastodon would not,
-  or apply what Mastodon would not. A node whose types or `@set` Mastodon's JSON-LD library cannot sort or read is
-  ignored too: Mastodon then applies nothing, or reads the body as received, where Kopje reads less. Accepted,
-  2026-11-16.
+  reading: its contexts must keep each ActivityStreams term and `full_context` property at that meaning, give no other
+  name one of those meanings or a keyword's, set no keyword, use only preloaded context URLs that keep those meanings,
+  and use plain names as keys. Mastodon reads such an activity by its JSON-LD meaning, which can address it to others
+  than its literal `to`, `cc` and mentions; reading it as written could show it to viewers Mastodon would not, or apply
+  what Mastodon would not. A node whose types or `@set` Mastodon's JSON-LD library cannot sort or read is ignored too:
+  Mastodon then applies nothing, or reads the body as received, where Kopje reads less. Accepted, 2026-11-16.
+  - A retraction may give a node reference as `{"@id": …}` alone, under a name typed `@id`, where it is an http(s) IRI
+    the compaction writes as given. Elsewhere such a retraction is ignored and leaves what Mastodon's ends: a reference
+    beside another key (a `Delete`'s status stays), under a name not typed `@id`, or of an IRI the compaction writes
+    compact (`as:Public`).
 - An LD-signed activity is ignored as well (answered 202) where it holds anything Mastodon (3.5 to 5.0) and Fedify 2.4.5
-  do not write (a key with a control character or starting with `@` that is no keyword, a repeated context URL, an
-  inline definition those senders do not write, a type that is neither a plain term nor an absolute IRI, more than four
-  proofs, or a proof whose context does not name ActivityStreams): each form where Ruby's json-ld and jsonld.js part
-  lies outside what those senders write, so none is read. Where Mastodon applies something of such an activity, Kopje
-  applies nothing: one typed as a compact IRI (`as:Undo`), so such a retraction leaves what Mastodon's ends; one with
-  another sender's definitions, so Misskey's LD-signed relay deliveries are ignored; and a status whose context
-  redefines `sensitive`. Every captured body of those senders passes, and so does each Mastodon actor context from 3.5.0
-  to 4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted, 2026-11-17.
-- Mastodon 5.0 removed `patch_for_forwarding!` (`app/helpers/json_ld_helper.rb` at v5.0.0), so its handlers read a
-  one-element array as its element. Given so, Mastodon 5.0 applies what Kopje refuses (the activity's `type`; the
-  `object` of a `Follow`, `Block`, `Like`, `Announce`, `Add`, `Remove`, `QuoteRequest`, `Undo` or `Reject`; a
-  `target` or `instrument`; the `object` or `type` of the `Block` an `Undo` names), stores a status's `content`,
-  `summary`, `name` or `inReplyTo` that Kopje drops, and fetches a `Move` target (`move.rb`). A `Question` with one
-  `oneOf` option is a poll here, where 5.0's job raises. No captured payload of Mastodon 4.6.11 to 5.0.0 or Fedify 2.4.5
-  and 2.4.6 uses these forms. Accepted, 2026-12-06.
+  (which writes Kopje's own LD-signed deletions) do not write: each form where Ruby's json-ld and jsonld.js part lies
+  outside what those senders write, so none is read. Every captured body of those senders passes, and so does each
+  Mastodon actor context from 3.5.0 to 4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted, 2026-11-17.
+  - Such forms are a key with a control character or starting with `@` that is no keyword, a repeated context URL, an
+    inline definition those senders do not write, a type that is neither a plain term (ASCII letters, digits, `_`, `-`,
+    not starting with a digit or `-`) nor an absolute IRI without a space or control character, a proof that is not an
+    object of string members whose context names ActivityStreams, and more than four proofs.
+  - Where Mastodon applies something of such an activity, Kopje applies nothing: one typed, or with its object typed,
+    as a compact IRI (`as:Undo`, `as:Note`), so such a retraction leaves what Mastodon's ends; one with another
+    sender's definitions, so Misskey's LD-signed relay deliveries are ignored; and a status whose context redefines
+    `sensitive`.
+- Mastodon 5.0 removed `patch_for_forwarding!` (`app/helpers/json_ld_helper.rb`,
+  `app/services/activitypub/process_activity_service.rb` at v5.0.0), so its handlers read a one-element array as its
+  element. Given so, Mastodon 5.0 applies what Kopje refuses (the activity's `type`; the `object` of a `Follow`,
+  `Block`, `Like`, `Announce`, `Add`, `Remove`, `QuoteRequest`, `Undo` or `Reject`; a `target` or `instrument`; the
+  `object` or `type` of the `Block` an `Undo` names), stores a status's `content`, `summary`, `name` or `inReplyTo` that
+  Kopje drops, and fetches a `Move` target (`move.rb`) where Kopje reads none. A `Question` with one `oneOf` option is a
+  poll here, where 5.0's job raises. No captured payload of Mastodon 4.6.11 to 5.0.0 or Fedify 2.4.5 and 2.4.6 uses
+  these forms. Accepted, 2026-12-06.
 - An LD-signed `Update(Person)` whose context leaves `featuredCollections` undefined (Mastodon before 4.6.12 and 4.7.6
   sends one at every profile edit) is read as a blank node neither reads (mastodon#41728). Mastodon then clears the
   account's collections URL and ignores the owner's `Add` and `Remove` of a collection until a later document names one;
@@ -1962,6 +1978,9 @@ and RES-2 in [threat-model.md](threat-model.md))
   owner removes does not stay on a local member's account (`test/inbox-actor-collections-url.test.ts`). Past
   `PROOF_CONTEXT_LIMIT` (RES-6), or where the compaction raises, Kopje keeps its URL where Mastodon may read the
   received one. Accepted, 2026-12-05.
+  - A received value that names no collection (null, a number, a relative reference) clears the URL, as the member's
+    absence does. A body whose compaction passes Mastodon's JSON-LD limits both read as received,
+    `featuredCollections` included.
 - A remote status's `url` is the first `Link` of its `url` whose `mediaType` is `text/html`, else its first value (a
   string or a Link's `href`). Mastodon's `url_to_href` (`json_ld_helper.rb:46-61`) takes the first value of a list that
   begins with a string, else the first Link whose `mimeType` (not `mediaType`) is absent or `text/html`, or none, so it
@@ -1976,34 +1995,44 @@ and RES-2 in [threat-model.md](threat-model.md))
   fraction or exponent (`0.0`, `0e0`) leaves the status unmarked, where Mastodon's Float marks it: `JSON.parse` does
   not tell it from `0`. Accepted, 2026-11-17.
 - A JSON text from a remote server whose string token holds an unpaired surrogate escape is refused as JSON that does
-  not parse, wherever it sits (`src/platform/json-bounds.ts`), and an inbound activity so refused applies nothing.
-  Mastodon 4.7.5's parser (json 2.21.2) refuses a lone high surrogate alike but keeps a lone low one (`\udc00`) as
-  invalid UTF-8 (`test/fixtures/json-surrogates/`), so Mastodon accepts what Kopje refuses where the value is not
-  stored: an inbox body whose only such token a later duplicate key replaces (`process_activity_service.rb:9`), a
-  fetched actor or status holding one in a member it does not store (`json_ld_helper.rb:366-374`), a JSON-LD context
-  holding one outside `@context`, a WebFinger answer holding one in `aliases` (`webfinger.rb:15`), an oEmbed document
-  (`fetch_oembed_service.rb:96`), where Kopje falls back to the page's OpenGraph, and a page's JSON-LD script
-  (`link_details_extractor.rb:108`), where Kopje reads the next one. Accepted, 2026-11-17.
+  not parse, wherever it sits (`src/platform/json-bounds.ts`), and an inbound activity so refused applies nothing (on
+  spool replay and in the cutover rollback's drain too). Mastodon 4.7.5's parser (json 2.21.2) refuses a lone high
+  surrogate alike but keeps a lone low one (`\udc00`) as invalid UTF-8 (`test/fixtures/json-surrogates/`). Accepted,
+  2026-11-17.
+  - Mastodon accepts what Kopje refuses where the value is not stored: an inbox body whose only such token a later
+    duplicate key replaces (`process_activity_service.rb:9`), a fetched actor or status holding one in a member it does
+    not store (`json_ld_helper.rb:366-374`; it stores nothing where a stored member holds one, as PostgreSQL refuses
+    it: a name, a summary, a key's PEM at `process_account_service.rb:265`, a status's content), a JSON-LD context
+    holding one outside `@context` (json-ld 3.3.2 refuses one in a term definition, `context.rb:666`), a WebFinger
+    answer holding one in `aliases` (`webfinger.rb:15`), an oEmbed document (`fetch_oembed_service.rb:96`), where
+    Kopje falls back to the page's OpenGraph, and a page's JSON-LD script (`link_details_extractor.rb:108`), where
+    Kopje reads the next one.
   - The reverse for a card: Mastodon makes none from an oEmbed document holding one in a member it stores
     (`fetch_link_card_service.rb:32`) or from a script holding one in the headline (`link_details_extractor.rb:164`),
     where Kopje still makes the card from the page's other data.
 - An inbox body that does not parse as JSON is answered 202 once its signature is checked (401 without a valid one),
   and nothing is applied. Mastodon parses an ActivityStreams body as request parameters before any signature check
   (`config/initializers/mime_types.rb:3`; actionpack 8.1.3.1, `params_wrapper.rb:294`) and answers 400
-  (`parameters.rb:98`, `request/utils.rb:41`), or 500 when invalid UTF-8 sits only in a key (`parameter_filter.rb:140`).
+  (`parameters.rb:98`, `request/utils.rb:41`, `request.rb:438`), or 500 when invalid UTF-8 sits only in a key
+  (`parameter_filter.rb:140`, from `params_wrapper.rb:302`).
   A Mastodon sender drops a delivery answered 400 as one answered 202 (`json_ld_helper.rb:380-382`) and retries one
   answered 500. Accepted, 2026-11-17.
-- Bytes that are not UTF-8 make an inbound activity or a JSON-LD context JSON that does not parse (the signature is
-  verified over the bytes as received), and an oEmbed document is refused for the page's OpenGraph; a fetched document
-  or WebFinger answer is read with each sequence as U+FFFD. Mastodon answers such an inbox body 400 or 500 (previous
-  entry), but passes one whose invalid bytes only a later duplicate key's member holds, reads a context served as
-  UTF-8 holding them outside `@context` (and refuses one without a charset, `request.rb:270-291`), keeps the bytes of a
-  fetched document, storing nothing where PostgreSQL would store them (a name, a summary, a status's content), and makes
-  an oEmbed card unless a stored member holds them. Accepted, 2026-11-17.
+- Bytes that are not UTF-8 make an inbound activity or a JSON-LD context JSON that does not parse (on spool replay and
+  in the cutover rollback's drain too; the signature is verified over the bytes as received), and an oEmbed document is
+  refused for the page's OpenGraph; a fetched document or WebFinger answer is read with each sequence as U+FFFD.
+  Accepted, 2026-11-17.
+  - Mastodon answers such an inbox body 400 or 500 (previous entry), but its parsing passes one whose invalid bytes
+    only a later duplicate key's member holds (whether it applies a signed one is not verified), which Kopje refuses.
+  - Mastodon reads a context served as UTF-8 holding them outside `@context`, refuses one holding them in a term
+    definition (json-ld 3.3.2, `context.rb:666`) and one without a charset (`request.rb:270-291`; MultiJson's
+    `json_gem.rb:42-45`), keeps the bytes of a fetched document, storing nothing where PostgreSQL would store them (a
+    name, a summary, a status's content), and makes an oEmbed card unless a stored member holds them.
 - An actor whose `inbox` is not blank but names no http(s) URL with a host is stored without a personal inbox, as
   Mastodon 4.7.7 stores `''` for one its Addressable parser refuses (`process_account_service.rb:223,235-245` at
-  v4.7.7), and reached only through a usable `sharedInbox`. The parsers differ at the edges (a port above 65,535), and
-  Mastodon 5.0 refuses such an account (`app/models/account.rb:135`); Kopje keeps the reading of 4.7, a supported
+  v4.7.7), and reached only through a usable `sharedInbox`. The parsers differ at the edges: Addressable 2.9.2 (4.7.7)
+  keeps a port above 65,535, which Kopje and Addressable 2.10.0 (5.0) refuse, and 2.10.0 keeps some Kopje refuses
+  (`https://999.999.999.999/inbox`). Mastodon 5.0 refuses to create such an account, or to change a stored one's inbox
+  to `''` (`app/models/account.rb:135`); Kopje keeps the reading of 4.7, a supported
   series, so an actor 4.7 servers know stays known. Accepted, 2026-12-06.
 
 ### Delivery recipients
@@ -2013,13 +2042,16 @@ and RES-2 in [threat-model.md](threat-model.md))
 
 - A follower or voter is reached at its shared inbox, else its personal inbox, only when that one value is text of 1
   to `REACH_INBOX_BYTES` UTF-8 bytes without NUL (`src/domain/audience.ts`), with no fallback to the personal one.
-  Only an import or a restored dump holds one outside it, and such a follower or voter gets nothing Kopje sends to
-  followers or voters; an addressed account still reads the inbox whole. Mastodon delivers to `preferred_inbox_url`
+  Kopje stores at most `INBOX_URL_LIMIT` bytes of an actor document's inbox, so only an import or a restored dump holds
+  one outside it, and such a follower or voter gets nothing Kopje sends to followers or voters; a retraction still
+  reaches an inbox that received what it withdraws, through its recorded delivery target, and an addressed account
+  still reads the inbox whole. Mastodon delivers to `preferred_inbox_url`
   whatever its length. Targets staged before the upgrade keep their inboxes, but a moderation job's do not (below).
   Accepted, 2026-11-17.
 - A local account's suspension and unsuspension `Update` (Mastodon's `AccountReachFinder`,
   `app/lib/account_reach_finder.rb`) reads each inbox, its staged rows included, by the same rule, and such an account
-  gets neither it nor a block's collection `Remove`. Such an inbox takes no place in a capped source, so each source
+  gets neither it nor a block's collection `Remove`. Such an inbox takes no place in a capped source (the recently
+  mentioned, followed and requested accounts, `RECENT_LIMIT` inboxes each in `src/domain/suspension.ts`), so each source
   reaches as many inboxes as Mastodon's. Accepted, 2026-11-17.
 
 ### Delivery bodies
@@ -2029,8 +2061,9 @@ and RES-2 in [threat-model.md](threat-model.md))
 - Kopje POSTs a `Create` or `Update` of a local `Note` or `Question` with the object inline, as Mastodon does. When an
   inbox answers 413 to a public or unlisted one, Kopje POSTs it once more in the same attempt with the object given by
   its id (`/ap/o/<id>`), which the receiver fetches as it then is, an edit or a deletion since included; Mastodon gives
-  the delivery up. An attempt sends at most three POSTs. Misskey 2026.11.0 refuses an inbox body over 64 KiB with 413
-  and fetches an object given by id (`ActivityPubServerService.ts`, `ApInboxService.ts`). Accepted limits:
+  the delivery up. An attempt sends at most three POSTs: the reference form keeps the signature scheme that got the 413,
+  and a draft-cavage one answered 400 or 401 gets its RFC 9421 retry. Misskey 2026.11.0 refuses an inbox body over 64
+  KiB with 413 and fetches an object given by id (`ActivityPubServerService.ts`, `ApInboxService.ts`). Accepted limits:
   - followers-only, direct and limited posts are still given up with 413, since `/ap/o/<id>` serves none of them;
   - Misskey without signed fetches (`signToActivityPubGet` off) reads at most 256 KiB of the Note;
   - Misskey keeps a Note whose `Delete` arrives between its fetch and its store of the Note;
@@ -2057,17 +2090,21 @@ and RES-2 in [threat-model.md](threat-model.md))
 - A host is marked unavailable on the 7th distinct UTC day its deliveries failed since its last success, as Mastodon's
   tracker marks it, but only a failure the host caused counts: a name with no address or only non-public ones, a
   POST's answer neither 2xx nor permanent, a fetch's network error, or a timeout that ran the POST's whole time.
-  Mastodon counts every failure of its job, its own resolver's and signer's included. A permanent answer (4xx but 401,
+  Mastodon counts every failure of its job, its own resolver's and signer's included; Kopje counts no other lookup
+  failure (a SERVFAIL or a lookup timeout, which Mastodon's `Resolv` reads as no address), no signing failure, no
+  timeout the lease's deadline cut and no exhausted budget. A permanent answer (4xx but 401,
   408 and 429, and 501) neither counts nor clears. A host is the inbox's host in lowercase punycode without its
   trailing dots.
 - A delivery that succeeds, an activity the Store receives from an actor whose stored inbox is on the host, and the
-  operator's restart clear it, a stop included, as Mastodon 4.7.5 clears the verified signer's inbox host on every POST
-  (`inboxes_controller.rb:77`, `delivery_failure_tracker.rb:21-24`): an actor naming an inbox on a host it does not
-  control clears that host in both (RES-5's accepted gap). Accepted, 2026-11-17.
+  operator's restart clear it, a stop included, as Mastodon 4.7.5 clears the verified signer's inbox host on every POST,
+  an activity it then ignores included (`inboxes_controller.rb:77`, `delivery_failure_tracker.rb:21-24`, `:48`), and
+  stores an actor's inbox on any host (`process_account_service.rb:235-245`): an actor naming an inbox on a host it does
+  not control clears that host in both (RES-5's accepted gap). Accepted, 2026-11-17.
 - While a host is unavailable, its deliveries but `Follow`s (Mastodon's `bypass_availability`) are written and kept
   given up `host unavailable`, where Mastodon skips the work and writes nothing. The operator may retry them
   (`kopje-admin deliveries retry`), and they are sent once the host is available. A lease taken before the mark is sent
-  once, as Mastodon's started job.
+  once, as Mastodon's started job. A target written given up does not count toward the backlog, and a failed attempt
+  (a lease taken before the mark included) is given up, not retried, its shared-inbox fallback untried.
 - A failing host that is not unavailable is forgotten `HOST_IDLE_DAYS` after its last counted day. At most
   `MAX_DELIVERY_HOSTS` hosts are kept: past it a new host's failures are not counted, and a stop of a new host takes the
   place of the available host of the oldest counted day, or is refused when every kept host is unavailable. Mastodon
@@ -2085,18 +2122,23 @@ and RES-2 in [threat-model.md](threat-model.md))
   (`process_account_service.rb`). Permanent tombstones, the wildcard ones included, would grow without bound.
 - An `Undo` that arrives before its `Like`, `Announce`, `Follow` or `Block` is kept as long, so the late activity is
   ignored. Mastodon remembers such an `Undo` for 6 hours (`delete_later!`, `activity.rb:102-104`;
-  `undo.rb:28,79,99,112,124`) and applies the activity when it arrives after them; a late `Block` there still ends the
-  follows between the two accounts and rejects a pending request (`block.rb:14-18`), and here changes nothing. The
-  retraction's one lifetime keeps an undone activity from coming back (ID-7). Accepted, 2026-11-29.
+  `undo.rb:28,79,99,112,124`) and applies the activity when it arrives after them; a late `Block` there, even within the
+  6 hours, still ends the follows between the two accounts and rejects a pending request before it consults that record
+  (`block.rb:14-18`), and here changes nothing. The retraction's one lifetime keeps an undone activity from coming back
+  (ID-7). Accepted, 2026-11-29.
 - A `Delete` of an object Kopje does not hold is recorded for its sender only. In Mastodon, which checks only that the
   object's host is the sender's (`delete.rb`), another actor's `Delete` leaves a `Tombstone` that also blocks the
   author's later `Create`.
 - An `Update` replaces the content only when its `updated` is newer than the stored version (the last accepted
   `updated`, else `edited_at`, else `published`); an equal or missing one on a never-edited status is the implicit
-  update (Mastodon's `handle_implicit_update!`). Mastodon takes any `Update` naming an `updated` as an explicit edit of
-  a status without `edited_at` (`process_status_update_service.rb:30`), where Kopje takes one equal to `published` as
-  implicit, so with `sensitive: ""` it refreshes the poll and quote here, where Mastodon refuses it whole, and with any
-  other `sensitive` Mastodon applies its content.
+  update (Mastodon's `handle_implicit_update!`): it refreshes the poll, the quote policy and the untrusted counts, and
+  records a changed stamp of the same quoted status (not of an accepted self-quote). One missing for an edited status
+  changes nothing (`process_status_update_service.rb:32-34`).
+- Mastodon takes any `Update` naming an `updated` as an explicit edit of a status without `edited_at`
+  (`process_status_update_service.rb:30`), where Kopje takes one equal to `published` as implicit and changes nothing
+  for an earlier one (a `Create` stores no `edited_at` when `updated` is missing or equals `published`,
+  `create.rb:112`). So with `sensitive: ""` the equal one refreshes the poll and quote here, where Mastodon's `NOT NULL`
+  refuses it whole, and with any other `sensitive` Mastodon applies its content.
 - Mastodon moves `edited_at` only on a significant edit (`process_status_update_service.rb`), so after a newer
   metadata-only `Update` it applies an older content `Update`: an author editing A, then B, then A again, whose final A
   arrives before B, ends at B there. Mastodon's behaviour is an ordering bug. A tag-only `Update` is metadata-only and
@@ -2104,22 +2146,25 @@ and RES-2 in [threat-model.md](threat-model.md))
   Mastodon replaces them again.
 - A remote status's `favourites_count` and `reblogs_count` are, as in Mastodon, the untrusted `likes.totalItems` and
   `shares.totalItems` its server gives, moved with each favourite and boost Kopje stores (`status.rb:324-341`). Kopje
-  moves an untrusted count by how far the status's own count moves when counted again, where Mastodon adds or takes
-  one each; they differ only where the own count was stale. A status stored before migration `0114_untrusted_counts`,
-  or carried over by the cutover, has none until its next `Update` or refetch. A `totalItems` written as a JSON
-  integer too large for a double is read as no count, clearing a stored one, where Mastodon reads the exact integer
-  and clamps it to 100,000,000, or 0 when negative. Accepted, 2026-11-17.
+  moves an untrusted count by how far the status's own count moves when counted again, where Mastodon adds or takes one
+  each; they differ only where the own count was stale. An own count an import stored as text moves it by nothing. A
+  status stored before migration `0114_untrusted_counts`, or carried over by the cutover, has none until its next
+  `Update` or refetch. A `totalItems` written as a JSON integer too large for a double is read as no count, clearing a
+  stored one, where Mastodon reads the exact integer and clamps it to 100,000,000, or 0 when negative. Accepted,
+  2026-11-17.
 - The answer to `POST /api/v1/statuses/:id/unfavourite` and `/unreblog` of a remote status with an untrusted count
   shows its counts after the change, as a read afterwards does. Mastodon's answer shows the untrusted count before it
   (`status_serializer.rb:95-101`), which moves only in the later `UnfavouriteWorker` or `RemovalWorker`. Accepted,
   2026-11-18.
 - A stored status Kopje fetches again is applied as its author's `Update`, as in Mastodon
-  (`fetch_remote_status_service.rb:48`), but one fetched because it was not stored (a boost's original, a quoted
-  status) that a delivery stored meanwhile keeps the stored version, where Mastodon applies the fetched one.
+  (`fetch_remote_status_service.rb:48`), but one fetched because it was not stored (a boost's original, a quoted status,
+  an `Add`, a quote request's instrument) that a delivery stored meanwhile keeps the stored version, where Mastodon
+  applies the fetched one.
 - A public or unlisted status a pin sync or a replies walk (not its root) fetches is removed, with no retraction, when
-  its URI answers 404 without a redirect, as Mastodon's `fetch_status` (`fetch_remote_status_service.rb:86-98`). Kopje
-  hides it first and removes it in batches, so an `Update` arriving meanwhile goes with it, where Mastodon's would
-  create a recent status again.
+  its URI answers 404 without a redirect, as Mastodon's `fetch_status` (`fetch_remote_status_service.rb:86-98`). A 410,
+  a redirected 404 and a private status's 404 remove nothing, and search removes nothing
+  (`resolve_url_service.rb:38-61`). Kopje hides it first and removes it in batches, so an `Update` arriving meanwhile
+  goes with it, where Mastodon's would create a recent status again.
 - An `Update` whose `updated` is more than five minutes (`VERSION_SKEW_MS`) ahead of the Worker's clock when the
   delivery is processed (on replay, the replay's time) is ignored and answered 202, which Mastodon's delivery worker
   takes as delivered; Mastodon has no such check. It stores a significant edit's future `edited_at` and then refuses
@@ -2157,8 +2202,10 @@ and RES-2 in [threat-model.md](threat-model.md))
 - A Mastodon author may revoke a local account's pending quote, sending the stamp's `Delete`
   (`revoke_quote_service.rb:42` in v4.7.5), and their server then accepts the quote's first `QuoteRequest` under that
   stamp (`quote_request.rb:31-32`). When the `Delete` arrives first, Kopje refuses an `Accept` naming the stamp while
-  the retraction lasts (ID-7) and the quote stays pending; a Mastodon quoter applies it (`accept.rb:49`). The refusal
-  keeps a forged or replayed `Accept` of a retracted stamp from taking effect. Accepted, 2026-11-11.
+  the retraction lasts (ID-7) and the quote stays pending; a Mastodon quoter applies it (`accept.rb:49`). The quoted
+  server meanwhile holds it accepted and serves its stamp; no quote held the stamp, so it is not revoked for good and an
+  `Accept` arriving after the retraction expires applies. The refusal keeps a forged or replayed `Accept` of a
+  retracted stamp from taking effect. Accepted, 2026-11-11.
 - An `Accept` whose `result` is longer than `ACTIVITY_ID_LIMIT` bytes is ignored, and the quote stays pending; Mastodon
   stores any. Every later Note of the quoting status carries the stamp, which would carry its activities toward the
   bound inboxes accept (RES-3). Accepted, 2026-11-30.
@@ -2194,9 +2241,10 @@ in [threat-model.md](threat-model.md))
   a verified stamp changes. A self-quote needs no approval (FEP-044f, and Mastodon's own comment at `:43`). Accepted,
   2026-11-16.
 - A status that arrives again while its quote's verification is in flight, or waits to retry, is answered by that
-  verification, not a fetch of its own; Mastodon verifies at each `Update` (`process_status_update_service.rb:60`,
-  `:348`). So when the stamp's answer changes between such `Update`s, Kopje may notify once more or once less than
-  Mastodon. Accepted, 2026-11-16.
+  verification, not a fetch of its own, and the wait runs out as it was; Mastodon verifies at each `Update`
+  (`process_status_update_service.rb:60`, `:348`). Kopje's notification of that verification's move follows the first of
+  those `Update`s, as Mastodon's first verification is the one that moves the state. So when the stamp's answer changes
+  between such `Update`s, Kopje may notify once more or once less than Mastodon. Accepted, 2026-11-16.
 - When a remote post that quotes a local post with an approval is edited to quote another post, Kopje retires the
   approval but sends no `Delete` of it, where Mastodon 4.7.5 sends one to the servers both posts reach
   (`RevokeQuoteService`, `process_status_update_service.rb:362`). Neither Mastodon nor Kopje edits a quote's target,
@@ -2211,21 +2259,25 @@ in [threat-model.md](threat-model.md))
 - Kopje forwards only once the author's own proof verifies, an RsaSignature2017 Linked Data Signature or an FEP-8b32
   proof; Mastodon's `forwardable?` checks only that a `signature` is present, so it forwards an unverified LD signature
   and never an FEP-8b32 proof alone.
-- The body goes as received, the same bytes to every inbox; Mastodon sends its processed document (compacted JSON-LD
+- The body goes as received, the same bytes to every inbox (a relayed dual-signed Fedify `Delete` without its
+  `signature`, below); Mastodon sends its processed document (compacted JSON-LD
   after `patch_for_forwarding!`). A status's `Delete` whose signature Mastodon drops as unsafe to forward is not
   forwarded at all (`forwarder.rb:10-12`, `delete.rb:51`); only a stamp's `Delete` goes on without it (`delete.rb:61`).
 - Each local booster or quoter forwards it to its own followers and to the inboxes that received its boost or quoting
-  status, signed with its own key. Mastodon signs once, with the replied-to local account's key or else the first
-  sharer's, and sends to the followers of every local sharer and of the replied-to account, less the author's inbox. So
+  status, or may still, signed with its own key. Mastodon signs once, with the replied-to local account's key or else
+  the first sharer's (reboosters before quoters), sends to the followers of every local sharer and of the replied-to
+  account, less the author's inbox, and reads no receipts. So
   a server may get one POST per local sharer, and the author's server may get it back, but no server learns of another
   owner's boost or quote from a forward (NET-2, VIS-3). Accepted, 2026-11-29.
 - A quote in any state forwards, as in Mastodon (`forwarder.rb:30-32`), but a direct or limited quoting status forwards
-  only to the inboxes it was delivered to, never its author's followers, who may not see it; Mastodon sends a direct
-  quote's forward to its quoter's followers.
+  only to the inboxes it was delivered to, never its author's followers, who may not see it, nor an inbox whose delivery
+  of it is still in flight or never succeeded (VIS-3); Mastodon sends a direct quote's forward to its quoter's
+  followers.
 - A quoting status whose removal has begun forwards nothing, a reported or preserved one included, where Mastodon
   forwards through it (`remove_status_service.rb:53`, `:162-164`).
-- At most `MAX_FORWARD_OWNERS` owners forward, through at most `MAX_FORWARD_QUOTES` quoting statuses
-  (`src/domain/inbox.ts`), and nothing is forwarded for a body over `FORWARD_BODY_MAX` bytes as serialized or holding a
+- At most `MAX_FORWARD_OWNERS` owners forward, through at most `MAX_FORWARD_QUOTES` quoting statuses (boosters first,
+  then quote owners, by account id; the first quotes by status id across all owners; logged when passed;
+  `src/domain/inbox.ts`), and nothing is forwarded for a body over `FORWARD_BODY_MAX` bytes as serialized or holding a
   number JSON cannot carry; Mastodon has no such caps. They bound what one inbound `Delete` may record (RES-4, RES-6).
   Accepted, 2026-11-29.
 - A boost forwards only when it is kept and neither direct nor limited, since its booster's followers may not see it;
@@ -2246,9 +2298,10 @@ in [threat-model.md](threat-model.md))
   profiles ID-1 defines (`src/federation/author-proof.ts`). Mastodon verifies a signature whatever the body's context
   and keys, refusing only unsupported JSON-LD features and, from 4.7.7, an ambiguous structure or a body its safe
   canonicalization refuses, such as one with a key left undefined (`app/lib/activitypub/linked_data_signature.rb:12-34`
-  at v4.7.7). So a relayed `Delete` from Misskey, or forwarded by a Mastodon whose `full_context` differs from 4.4 to
-  5.0's, is dropped with 202, and an author's own `Delete` in such a form applies but is not forwarded. Adding a profile
-  is a change of its own. Accepted, 2026-11-13. Mastodon 4.7 also verifies an `mldsa44-jcs-2024` proof and a proof with
+  at v4.7.7; `app/helpers/json_ld_helper.rb`). So a relayed `Delete` from Misskey, or forwarded by a Mastodon whose
+  `full_context` differs from 4.4 to 5.0's, is dropped with 202, and an author's own `Delete` in such a form applies
+  but is not forwarded. Adding a profile is a change of its own. Accepted, 2026-11-13.
+- Mastodon 4.7 also verifies an `mldsa44-jcs-2024` proof and a proof with
   `expires` (`object_integrity_proof.rb:7`, `:19`); Kopje treats either as not verifying, as no sender of a profile
   writes them and its verifier (Fedify 2.4.5) lacks the ML-DSA-44 suite and judges `expires` at its own clock, where
   Mastodon judges it at receipt. Accepted, 2026-11-15.
@@ -2262,8 +2315,10 @@ in [threat-model.md](threat-model.md))
 - An author's own stamp `Delete` in a forwarded `@context` that leaves `interactingObject` undefined revokes the local
   quote and sends its `Update` without the stamp, but forwards no `Delete`, since it is not proven. Mastodon 4.7.7
   forwards it with its signature removed (`process_activity_service.rb:64-76`, `activity/delete.rb:57-65` at v4.7.7).
-  Mastodon's serializers define `interactingObject` from 4.5.10 (`context_helper.rb` `quote_authorizations`). Accepted,
-  2026-12-06.
+  Mastodon's serializers define `interactingObject` from 4.5.10 (`context_helper.rb` `quote_authorizations`). Mastodon
+  forwards a stamp `Delete` through the quoting status's local sharers with no `forwardable?` check
+  (`Activity::Delete#revoke_quote`), and one before 4.5.10, its `full_context` lacking the stamp's terms, drops
+  Mastodon's stamp signature. Accepted, 2026-12-06.
 - The local boosts still get their `Undo(Announce)`, after the forwarded `Delete`; Mastodon's `RemoveStatusService`
   sends none for them.
 
@@ -2295,10 +2350,10 @@ Mastodon booster or quoter keeps the signature when it forwards it (`safe_for_fo
 - When the author's key cannot sign the `Delete`, the DELETE answers 503 and the status stays, so a later DELETE can
   send a proven `Delete`. Mastodon removes the status in the request and signs in its job, which raises and is
   retried. Accepted, 2026-11-13.
-- An imported public or unlisted status whose uri or author's actor id can never be signed (not an http or https URL
-  with no fragment, nor an absolute IRI to jsonld) is deleted with its `Delete` unsigned and addressed as the status
-  was, and the reason is logged (`kopje.delivery.delete_unsigned`); Mastodon's ids are always its own URLs. Accepted,
-  2026-11-13.
+- An imported public or unlisted status whose uri or author's actor id can never be signed (not an http or https URL in
+  the spelling URL serializing gives it, with no fragment, nor an absolute IRI to jsonld) is deleted with its `Delete`
+  unsigned and addressed as the status was, and the reason is logged (`kopje.delivery.delete_unsigned`); Mastodon's ids
+  are always its own URLs. Accepted, 2026-11-13.
 - The `Undo(Announce)` of a public or unlisted boost is unsigned; Mastodon signs it through the same path, though it
   forwards only a `Delete`, a reply's `Create` and an `Update`, never an `Undo` (`activity/delete.rb:51,61`,
   `activity/create.rb:491-495`, `process_status_update_service.rb:473-475`). Accepted, 2026-11-13.
