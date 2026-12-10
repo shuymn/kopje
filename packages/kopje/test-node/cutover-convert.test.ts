@@ -406,12 +406,11 @@ describe("convert and verify-conversion", () => {
       ["a follow loses its languages", "UPDATE follows SET languages = NULL", "follows"],
       ["a favourite loses its Like record", "UPDATE favourites SET uri = NULL", "favourites"],
       ["a block loses its Block record", "UPDATE blocks SET uri = NULL", "blocks"],
-      // No converted row has a focus (a legacy focalPoint is not carried), so any column of one is a FAIL: a focus is
-      // shown where focus_given is 1, so an attachment given one shows a focus its server never sent.
+      // A focus is shown where focus_given is 1, so an attachment given one shows a focus its server never sent.
       [
         "an attachment gains a focus",
         "UPDATE media_attachments SET focus_given = 1 WHERE status_id IS NOT NULL",
-        "media_focus",
+        "attachments",
       ],
       // An image no status shows (image-2, kept by its URL, without sizes) takes one, column by column.
       ...["focus_x = 0.5", "focus_y = -0.5", "focus_given = 1"].map((set): [string, string, string] => [
@@ -708,8 +707,8 @@ describe("a focalPoint in legacy media (#1767)", () => {
     expect(failing(verified.categories)).toEqual([]);
     expect(verified.ok).toBe(true);
     for (const [sql, categories] of [
-      ["UPDATE media_attachments SET focus_x = 0.5 WHERE url LIKE '%/m/2.png'", ["media_focus"]],
-      ["UPDATE media_attachments SET focus_given = 1 WHERE url LIKE '%.mp4'", ["media_focus"]],
+      ["UPDATE media_attachments SET focus_x = 0.5 WHERE url LIKE '%/m/2.png'", ["attachments"]],
+      ["UPDATE media_attachments SET focus_given = 1 WHERE url LIKE '%.mp4'", ["attachments"]],
       ["UPDATE media_attachments SET focus_y = -0.25 WHERE url LIKE '%/image-2/%'", ["media_focus"]],
       // A version given a focus: a key the conversion does not write.
       [
@@ -1189,5 +1188,265 @@ describe("a remote actor's flags (#1747)", () => {
     const { ok, report } = await verify(exportPath, await tampered(dumpPath, sql));
     expect(ok).toBe(false);
     expect((report as { categories: Record<string, { changed: number }> }).categories.accounts?.changed).toBe(1);
+  });
+});
+
+// #1786: the check compares every value a converted attachment and version hold (docs/cutover.md, "Verification").
+const C = (n: number | string) => `https://files.remote.example/c/${n}.png`;
+const LONG = `https://files.remote.example/c/${"l".repeat(2100)}.png`;
+// r0's note: five attachments now (the fifth stored, not presented), and an earlier version that shows the first with
+// its own description and size, one the note no longer shows, and one whose URL is past its stored bound.
+const CRAFTED = {
+  remote: {
+    current: [
+      { type: "Document", mediaType: "image/png", url: C(1), width: 640, height: 480, name: "one" },
+      { type: "Document", mediaType: "video/mp4", url: C("2.mp4") },
+      ...[4, 5, 6].map((n) => ({ type: "Document", mediaType: "image/png", url: C(n) })),
+    ],
+    versions: [
+      {
+        attachment: [
+          { type: "Document", mediaType: "image/png", url: C(1), width: 10, height: 20, name: "old" },
+          { type: "Document", mediaType: "image/png", url: C(3) },
+          { type: "Document", mediaType: "image/png", url: LONG },
+        ],
+      },
+    ],
+  },
+};
+const EARLIER = "media_json LIKE '%/c/3.png%'";
+const NOW_SNAPSHOT = "media_json LIKE '%/c/6.png%'";
+const ROW = (n: number | string) => `url = '${C(n)}'`;
+
+describe("what the check compares of attachments and versions (#1786)", () => {
+  let exportPath: string;
+  let dumpPath: string;
+  beforeEach(async () => {
+    exportPath = await exportOf({ level: 39, media: CRAFTED });
+    const converted = await convert(exportPath);
+    expect(converted.ok).toBe(true);
+    dumpPath = converted.dumpPath;
+  });
+
+  it("converts the crafted note as stored, five attachments and the earlier ones' ids by the rows they name", async () => {
+    const db = await opened(dumpPath);
+    const versions = db
+      .prepare(
+        `SELECT media_json FROM status_edits WHERE status_id = (SELECT status_id FROM media_attachments WHERE ${ROW(1)})
+          ORDER BY id`,
+      )
+      .all()
+      .map((r) => JSON.parse(String(r.media_json)) as Record<string, unknown>[]);
+    const rows = db
+      .prepare(
+        `SELECT CAST(id AS TEXT) AS id, position, type FROM media_attachments WHERE url LIKE '%/c/%' ORDER BY position`,
+      )
+      .all();
+    db.close();
+    expect(rows.map((r) => [r.position, r.type])).toEqual([
+      [0, "image"],
+      [1, "video"],
+      [2, "image"],
+      [3, "image"],
+      [4, "image"],
+    ]);
+    const [earlier, current] = versions;
+    expect(earlier!.map((m) => [m.id === rows[0]!.id, m.url, m.preview_url, m.meta, m.description])).toEqual([
+      [true, C(1), C(1), { original: { width: 10, height: 20 } }, "old"],
+      [false, C(3), C(3), null, null],
+      [false, null, null, null, null],
+    ]);
+    expect(rows.some((r) => r.id === earlier![1]!.id || r.id === earlier![2]!.id)).toBe(false);
+    expect(current!.map((m) => m.id)).toEqual(rows.map((r) => r.id));
+    expect(failing((await verify(exportPath, dumpPath)).categories)).toEqual([]);
+  });
+
+  // Each changes one value the conversion writes to another the Store accepts. (a): today's check passes it; (b): today
+  // refuses it for another reason (the snapshot's form, or a focus on any row), and only the new comparison refuses it
+  // now.
+  const snapshot = (path: string, value: string, where = EARLIER) =>
+    `UPDATE status_edits SET media_json = json_set(media_json, '${path}', ${value}) WHERE ${where}`;
+  const removed = (path: string, where = EARLIER) =>
+    `UPDATE status_edits SET media_json = json_remove(media_json, '${path}') WHERE ${where}`;
+  for (const [name, sql, category] of [
+    ["(a) an entry's type", snapshot("$[0].type", "'video'"), "edits"],
+    ["(a) an entry gains a BlurHash", snapshot("$[0].blurhash", "'LEHV6nWB2yk8pyo0adR*.7kCMdnj'"), "edits"],
+    [
+      "(a) an entry names another row of its status",
+      snapshot("$[0].id", `(SELECT CAST(id AS TEXT) FROM media_attachments WHERE ${ROW("2.mp4")})`),
+      "edits",
+    ],
+    [
+      "(a) an entry that names no row names one of another status",
+      snapshot("$[1].id", "(SELECT CAST(id AS TEXT) FROM media_attachments WHERE url LIKE '%image-1%')"),
+      "edits",
+    ],
+    ...["remote_url", "preview_remote_url", "text_url"].map((key): [string, string, string] => [
+      `(a) an entry's ${key} becomes a URL`,
+      snapshot(`$[0].${key}`, "'https://x.example/a.png'"),
+      "edits",
+    ]),
+    ["(a) an entry's description becomes empty", snapshot("$[1].description", "''"), "edits"],
+    ["(a) an entry's blurhash key is removed", removed("$[0].blurhash"), "edits"],
+    ["(a) an entry's remote_url key is removed", removed("$[0].remote_url"), "edits"],
+    ["(a) an entry's url key is removed where it is none", removed("$[2].url"), "edits"],
+    ["(a) an entry's preview_url key is removed where it is none", removed("$[2].preview_url"), "edits"],
+    [
+      "(a) two keys are swapped",
+      `UPDATE status_edits SET media_json = replace(media_json, '"remote_url":null,"preview_remote_url":null',
+        '"preview_remote_url":null,"remote_url":null') WHERE ${EARLIER}`,
+      "edits",
+    ],
+    ["(a) a meta gains a key", snapshot("$[0].meta.small", "NULL"), "edits"],
+    ["(a) the fifth entry's type", snapshot("$[4].type", "'video'", NOW_SNAPSHOT), "edits"],
+    ["(a) a version gains a poll", `UPDATE status_edits SET poll_options = '["a","b"]' WHERE ${EARLIER}`, "edits"],
+    ["(b) an entry gains a focus", snapshot("$[0].meta.focus", `json('{"x":0.5,"y":0.5}')`), "edits"],
+    // The version that shows the row names it by its position too.
+    ["(a) a row's position", `UPDATE media_attachments SET position = 7 WHERE ${ROW(6)}`, "edits attachments"],
+    [
+      "(a) a row's owner",
+      `UPDATE media_attachments SET account_id = (SELECT id FROM accounts WHERE uri LIKE '%/users/r4')
+        WHERE ${ROW(1)}`,
+      "attachments",
+    ],
+    ["(a) a row's type", `UPDATE media_attachments SET type = 'video' WHERE ${ROW(1)}`, "attachments"],
+    ["(a) a row's preview", `UPDATE media_attachments SET preview_url = '${C(9)}' WHERE ${ROW(1)}`, "attachments"],
+    [
+      "(a) a row's meta",
+      `UPDATE media_attachments SET meta = '{"original":{"width":1,"height":1}}' WHERE ${ROW(1)}`,
+      "attachments",
+    ],
+    [
+      "(a) a row's BlurHash",
+      `UPDATE media_attachments SET blurhash = 'LEHV6nWB2yk8pyo0adR*.7kCMdnj' WHERE ${ROW(1)}`,
+      "attachments",
+    ],
+    ["(b) a row's focus_x", `UPDATE media_attachments SET focus_x = 0.5 WHERE ${ROW(1)}`, "attachments"],
+    ["(b) a row's focus_given", `UPDATE media_attachments SET focus_given = 1 WHERE ${ROW(1)}`, "attachments"],
+    [
+      "an image no status shows takes a focus",
+      "UPDATE media_attachments SET focus_x = 0.5 WHERE status_id IS NULL AND legacy_ap_o IS NOT NULL",
+      "media_focus",
+    ],
+  ] as const) {
+    it(`FAILs only ${category} when ${name}`, async () => {
+      const result = await verify(exportPath, await tampered(dumpPath, sql));
+      expect(result.ok).toBe(false);
+      expect(failing(result.categories)).toEqual(category.split(" "));
+    });
+  }
+
+  it("passes an entry naming no row that is given other digits naming none (D2)", async () => {
+    const result = await verify(exportPath, await tampered(dumpPath, snapshot("$[1].id", "'123456789012345678'")));
+    expect(failing(result.categories)).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("an attachment's type and the attachments a conversion drops (#1786)", () => {
+  it("types a local attachment as the converter does: an image's on its first use, by id or URL", async () => {
+    const elsewhere = "https://files.example/elsewhere.png";
+    const exportPath = await exportOf({
+      level: 39,
+      media: {
+        local: ([image1]) => [
+          { id: { id: image1 }, url: elsewhere },
+          { id: image1, url: elsewhere },
+        ],
+      },
+    });
+    const { ok, dumpPath } = await convert(exportPath);
+    expect(ok).toBe(true);
+    const db = await opened(dumpPath);
+    const types = db
+      .prepare(`SELECT type FROM media_attachments WHERE url = '${elsewhere}' ORDER BY position`)
+      .all()
+      .map((r) => r.type);
+    db.close();
+    expect(types).toEqual(["image", "unknown"]);
+    const result = await verify(exportPath, dumpPath);
+    expect(failing(result.categories)).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("refuses dropped attachments of the current version in both commands until --accept-deletions", async () => {
+    const exportPath = await exportOf({
+      level: 39,
+      media: {
+        remote: {
+          current: ["not an object", { type: "Document", mediaType: "image/png" }, { url: C(1) }],
+          versions: [{ attachment: [{ type: "Document", name: "no URL" }, { url: C(1) }] }],
+        },
+      },
+    });
+    const stopped = await convert(exportPath);
+    expect(stopped.ok).toBe(false);
+    const accepted = await convert(exportPath, { acceptDeletions: true, out: "accepted" });
+    const dropped = (accepted.manifest.conversion as { dropped: Record<string, number> }).dropped;
+    expect(dropped).toEqual({ "attachments:not-an-object": 1, "attachments:without-url": 1 });
+    const refused = await verify(exportPath, accepted.dumpPath);
+    expect(failing(refused.categories)).toEqual([]);
+    expect(refused.ok).toBe(false);
+    expect(refused.report.dropped).toEqual({ ...dropped, accepted: false });
+    expect((await verify(exportPath, accepted.dumpPath, true)).ok).toBe(true);
+    const db = await opened(accepted.dumpPath);
+    const versions = db
+      .prepare(
+        `SELECT media_json FROM status_edits WHERE status_id = (SELECT status_id FROM media_attachments WHERE ${ROW(1)})
+          ORDER BY id`,
+      )
+      .all()
+      .map((r) => (JSON.parse(String(r.media_json)) as { url: string }[]).map((m) => m.url));
+    expect(db.prepare(`SELECT position FROM media_attachments WHERE ${ROW(1)}`).all()).toEqual([{ position: 2 }]);
+    db.close();
+    expect(versions).toEqual([["", C(1)], [C(1)]]);
+  });
+
+  // Follow-up: the converter shows the image under its own URL, and the check has no row for it.
+  it("counts no deletion for a local attachment without a URL that names an image, and FAILs attachments", async () => {
+    const exportPath = await exportOf({ level: 39, media: { local: ([, image2]) => [{ id: image2 }] } });
+    const { ok, manifest, dumpPath } = await convert(exportPath);
+    expect(ok).toBe(true);
+    expect((manifest.conversion as { dropped: Record<string, number> }).dropped).toEqual({});
+    const result = await verify(exportPath, dumpPath);
+    expect(result.report.dropped).toEqual({ accepted: false });
+    expect(failing(result.categories)).toEqual(["attachments"]);
+  });
+
+  it("passes a local status whose earlier version shows an image it no longer does, without --images", async () => {
+    const exportPath = await exportOf({ level: 39, imagesAccount: "OperatorAccount0123" });
+    const { ok, dumpPath } = await convert(exportPath, { acceptDeletions: true });
+    expect(ok).toBe(true);
+    const db = await opened(dumpPath);
+    const earlier = db
+      .prepare("SELECT media_json FROM status_edits WHERE media_json LIKE '%image-9%'")
+      .all()
+      .map((r) => JSON.parse(String(r.media_json)) as { id: string; url: string }[]);
+    const named = db.prepare("SELECT count(*) AS n FROM media_attachments WHERE url LIKE '%image-9%'").get();
+    db.close();
+    expect(earlier).toHaveLength(1);
+    expect(named?.n).toBe(0);
+    const result = await verify(exportPath, dumpPath, true);
+    expect(failing(result.categories)).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("the two sides of the check", () => {
+  const specifiers = (file: string) =>
+    [
+      ...readFileSync(fileURLToPath(new URL(`../cli/lib/cutover/${file}`, import.meta.url)), "utf8").matchAll(
+        /^\s*(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gms,
+      ),
+    ].map((m) => m[1]);
+
+  it("derives the expected side from node: modules and the Worker's runtime alone", () => {
+    expect(specifiers("verify-expect.js").filter((s) => !s?.startsWith("node:"))).toEqual(["./kopje-runtime.js"]);
+  });
+
+  // The Workers suites load the actual side into a Store's isolate (test/cutover-import.test.ts).
+  it("reads the actual side without Node or TypeScript modules", () => {
+    expect(specifiers("verify-actual.js")).toEqual(["./dump-parse.js"]);
+    expect(specifiers("dump-parse.js")).toEqual(["../format.js"]);
   });
 });

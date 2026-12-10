@@ -579,7 +579,7 @@ describe("convert and verify-conversion with --images", () => {
         "media_focus",
       ],
       ["UPDATE media_attachments SET focus_given = 1 WHERE shown = 0", "media_focus"],
-      ["UPDATE media_attachments SET focus_given = 1 WHERE description = 'after'", "media_focus"],
+      ["UPDATE media_attachments SET focus_given = 1 WHERE description = 'after'", "attachments"],
       // A version's image given a focus beside its sizes, which read as before: a key the conversion does not write.
       [
         `UPDATE status_edits SET media_json = json_set(media_json, '$[0].meta.focus', json('{"x":0.25,"y":0.5}'))
@@ -812,7 +812,7 @@ describe("convert and verify-conversion with --images", () => {
       ["UPDATE media_attachments SET content_type = 'image/jpeg' WHERE file_token IS NOT NULL", ["media_files"]],
       [
         'UPDATE media_attachments SET meta = \'{"original":{"width":1,"height":1}}\' WHERE file_token IS NOT NULL',
-        ["media_files"],
+        ["attachments", "media_files"],
       ],
       // What an edit's versions show (status_edits.media_json): a URL, a preview, a description, a size, an image.
       ["UPDATE status_edits SET media_json = replace(media_json, '/full.png', '/small.png')", ["edits"]],

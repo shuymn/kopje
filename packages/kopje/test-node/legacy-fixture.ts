@@ -89,6 +89,13 @@ export type FixtureOptions = {
   // edit removed; the unattached image-2 [-0.5, 0.75]; alice's avatar [0.1, 0.2]; and with imagesAccount, in the
   // edited status's first version, image-8 [0.25, 0.5] and image-9 [-0.25, -0.5].
   focalPoints?: boolean;
+  // Attachments the media tests craft: r0's note's (the current version's, and earlier versions' oldest first, each
+  // with its own content; these replace focalPoints' version of the note), and the public note's, given the ids of
+  // the local images image-1, image-2 and image-3 in that order.
+  media?: {
+    remote?: { current: unknown; versions?: { attachment: unknown; content?: string }[] };
+    local?: (images: string[]) => unknown;
+  };
 };
 
 export type LegacyFixture = {
@@ -217,6 +224,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
     extraActors = [],
     remoteProperties = {},
     focalPoints = false,
+    media,
   } = options;
   const images = imagesAccount === undefined ? IMAGES : `https://imagedelivery.net/${imagesAccount}`;
   if (before0016 !== undefined && level < 16) {
@@ -461,7 +469,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
     return properties;
   };
   const attachedImage = image(1, true);
-  image(2, false);
+  const unattachedImage = image(2, false);
   const hiddenImage = image(3, true);
 
   const outbox = (actor: string, object: string, minutes: number, to: string[], cc: string[]) => {
@@ -488,7 +496,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
     cc: string[];
     mastodonId: string;
     tags?: unknown[];
-    attachment?: unknown[] | undefined;
+    attachment?: unknown;
     inReplyTo?: Note;
     urlTail?: string;
     sensitive?: boolean;
@@ -551,7 +559,7 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
     cc: string[];
     mastodonId: string;
     tags?: unknown[];
-    attachment?: unknown[];
+    attachment?: unknown;
     inReplyTo?: Note;
     summary?: string;
     lostOriginal?: boolean;
@@ -646,9 +654,21 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
       // A single pass leaves U+1100 U+1161 U+11A8, which composes to U+AC01.
       { type: "Hashtag", name: "#\u1100-\u1161-\u11A8", href: "https://remote.example/tags/x" },
     ],
-    attachment: r0Attachments,
+    attachment: media?.remote === undefined ? r0Attachments : media.remote.current,
   });
-  if (focalPoints) {
+  for (const [i, version] of (media?.remote?.versions ?? []).entries()) {
+    insert("object_revisions", {
+      object_id: r0Post.id,
+      properties: JSON.stringify({
+        type: "Note",
+        id: r0Post.uri,
+        content: version.content ?? "<p>こんにちは</p>",
+        attachment: version.attachment,
+      }),
+      cdate: cdate(101 + i / 100),
+    });
+  }
+  if (focalPoints && media?.remote === undefined) {
     insert("object_revisions", {
       object_id: r0Post.id,
       properties: JSON.stringify({
@@ -678,7 +698,10 @@ export async function buildLegacyFixture(options: FixtureOptions): Promise<Legac
     cc: [`${alice}/followers`],
     mastodonId: snowflake(110, 3),
     tags: [{ type: "Hashtag", name: "#Wildebeest", href: `${ORIGIN}/tags/wildebeest` }],
-    attachment: [attachedImage],
+    attachment:
+      media?.local === undefined
+        ? [attachedImage]
+        : media.local([attachedImage.id, unattachedImage.id, hiddenImage.id]),
   });
   if (has("note_hashtags")) {
     // Names as legacy took them from the text after #: a number sign left in them goes when the name is normalized,

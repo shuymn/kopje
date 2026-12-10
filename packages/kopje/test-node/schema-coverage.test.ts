@@ -254,7 +254,6 @@ const NOT_CONVERTED: Record<string, string> = {
     "marks a retraction Kopje recorded (a local boost's Undo, a remote status's Delete); legacy has none",
 };
 
-const ID = "assigned by the converter; records are keyed by AP URIs, never by assigned ids";
 const TIME = "row time (legacy cdate or the base time); only published_at is compared";
 const COUNTER = "recomputed from carried rows, which are compared";
 const ACCOUNT_COUNTER = `local: ${COUNTER}; remote: 0 until its collection sync learns it (the totalItems it reports)`;
@@ -325,15 +324,11 @@ const NOT_VERIFIED: Record<string, string> = {
   "local_accounts.links_attempts": DEFAULT,
   "local_accounts.verified_links": DEFAULT,
   "local_accounts.unverified_links": DEFAULT,
-  "media_attachments.blurhash": DEFAULT,
   "media_attachments.created_at": TIME,
   "media_attachments.gc_at": DEFAULT,
-  "media_attachments.id": ID,
   "media_attachments.processed": "always 1: converted media needs no processing",
   "media_attachments.scheduled_status_id": DEFAULT,
   "media_attachments.thumbnail_of": DEFAULT,
-  "media_attachments.type":
-    "classified from an attachment's type and mediaType, which legacy kept no class of; URL and description are compared",
   "mutes.created_at": TIME,
   "mutes.id": DEFAULT,
   "notifications.created_at": TIME,
@@ -347,7 +342,6 @@ const NOT_VERIFIED: Record<string, string> = {
   "oauth_clients.created_at": TIME,
   "status_edits.created_at": TIME,
   "status_edits.id": DEFAULT,
-  "status_edits.poll_options": DEFAULT,
   "statuses.application_id": DEFAULT,
   "statuses.client_key": "Idempotency-Key, read only to answer a client's retried post with the status it made",
   "statuses.created_at": TIME,

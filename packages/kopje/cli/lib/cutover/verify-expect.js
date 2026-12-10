@@ -30,6 +30,7 @@ import {
   storedInstanceSetting,
   storedMediaDescription,
   storedMediaLink,
+  storedMediaMeta,
   storedMediaUrl,
   storedProfileUrl,
   storedStatusUrl,
@@ -72,6 +73,36 @@ function ref(value) {
     return typeof v.id === "string" ? v.id : typeof v.href === "string" ? v.href : null;
   }
   return null;
+}
+
+// The image an attachment names by its id, as the converter reads one: a string, or an object's id, else its href.
+/** @param {unknown} value @returns {string | null} */
+function imageRef(value) {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const v = /** @type {Json} */ (value);
+    const id = v.id ?? v.href;
+    return typeof id === "string" ? id : null;
+  }
+  return null;
+}
+
+// An attachment's type as the converter stores it: by its type, else by its media type's top level.
+/** @param {Json} element */
+function attachmentType(element) {
+  const mime = typeof element.mediaType === "string" ? element.mediaType : "";
+  for (const [type, name] of /** @type {const} */ ([
+    ["image", "Image"],
+    ["video", "Video"],
+    ["audio", "Audio"],
+  ])) {
+    if (element.type === name || mime.startsWith(`${type}/`)) {
+      return type;
+    }
+  }
+  return "unknown";
 }
 
 /** @param {unknown} value @returns {string | null} */
@@ -273,27 +304,6 @@ const MASTODON_MISSING_AVATAR =
   "https://raw.githubusercontent.com/mastodon/mastodon/main/public/avatars/original/missing.png";
 
 /**
- * @param {unknown} meta
- */
-function metaSizes(meta) {
-  if (typeof meta !== "object" || meta === null) {
-    return null;
-  }
-  const m =
-    /** @type {{ original?: { width?: unknown, height?: unknown } | null, small?: { width?: unknown, height?: unknown } | null }} */ (
-      meta
-    );
-  /** @type {unknown[]} */
-  const sizes = [
-    m.original?.width ?? null,
-    m.original?.height ?? null,
-    m.small?.width ?? null,
-    m.small?.height ?? null,
-  ];
-  return sizes;
-}
-
-/**
  * The thread of each status, from the reply records alone, each status walked once: a status that replies to no status
  * carried takes the conversation its stored object names, else the inReplyTo it names, else its own URI, and each
  * reply below it takes its thread; a status in a cycle of replies, or below one, takes the same as a start would.
@@ -373,6 +383,10 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   let localUsernameNotRouteCount = 0;
   /** @type {Record<string, number>} */
   const dropped = {};
+  /** @param {string} code */
+  const drop = (code) => {
+    dropped[code] = (dropped[code] ?? 0) + 1;
+  };
   /** @param {string} category @param {string} key @param {unknown} value */
   const put = (category, key, value) => {
     const records = (out[category] ??= {});
@@ -457,14 +471,14 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
    * The files of the media row with this key showing a resolved image (registered in media_files), or the kept URL.
    * @param {ReturnType<typeof resolveImage>} resolved
    * @param {string} key
-   * @returns {{ url: string | null, preview: string | null, meta: unknown[] | null } | undefined}
+   * @returns {{ url: string | null, preview: string | null, meta: number[] | null, token: string | null } | undefined}
    */
   const filesOf = (resolved, key) => {
     if (resolved.gone) {
       return undefined;
     }
     if (resolved.imageId === null) {
-      return { url: resolved.url, preview: null, meta: null };
+      return { url: resolved.url, preview: null, meta: null, token: null };
     }
     const { entry } = resolved;
     const token = createHmac("sha256", entry.secret).update(key).digest("base64url");
@@ -474,6 +488,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
       url: mediaUrl(`https://${domain}`, token, "full", `image/${extension}`),
       preview: mediaUrl(`https://${domain}`, token, "small", `image/${extension}`),
       meta: [fullWidth, fullHeight, ...within(fullWidth, fullHeight, 640)],
+      token,
     };
     put("media_files", token, [files.url, files.preview, `image/${extension}`, files.meta]);
     return files;
@@ -574,7 +589,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   // Statuses.
   /** @type {Map<string, string>} object id -> status URI */
   const statusUri = new Map();
-  const objects = all("SELECT * FROM objects");
+  const objects = all("SELECT * FROM objects ORDER BY rowid");
   for (const o of objects) {
     if (!STATUS_TYPES.has(String(o.type)) || !known(o.original_actor_id)) {
       continue;
@@ -591,28 +606,74 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   }
   const byUri = new Set(statusUri.values());
   /**
-   * @typedef {{ imageId: string | null, link: string, url: string | null, preview: string | null, description: string,
-   *   meta: unknown[] | null }} Shown
+   * @typedef {{ position: number, imageId: string | null, url: string | null, preview: string | null, type: string,
+   *   description: string, meta: string | null }} Shown
    */
   // A media row's url as the Worker stores it (src/platform/stored-bounds.ts): a mapped image's is built, any other
   // is '' past its bound.
   /** @param {string | null} imageId @param {string | null} url */
   const rowUrl = (imageId, url) => (imageId === null && url !== null ? storedMediaUrl(url) : url);
-  // An edit's attachment as its snapshot stores it: URLs past their bound are none, the description is cut.
-  /** @param {string | null} url @param {string | null} preview @param {string} description @param {unknown} meta */
-  const snapshot = (url, preview, description, meta) => [
-    storedMediaLink(url),
-    storedMediaLink(preview),
-    storedMediaDescription(description),
-    meta,
-  ];
+  // An attachment of a version's snapshot, as the converter writes one: its id as the row it names (verify-actual.js),
+  // its URLs none past their bound, its meta none past its bound, and its description cut, none when empty.
+  /**
+   * @param {string} id @param {string} type @param {string | null} url @param {string | null} preview
+   * @param {string | null} meta @param {string} description
+   */
+  const snapshot = (id, type, url, preview, meta, description) => {
+    const storedMeta = storedMediaMeta(meta);
+    const shownDescription = storedMediaDescription(description);
+    return {
+      id,
+      type,
+      url: storedMediaLink(url),
+      preview_url: storedMediaLink(preview),
+      remote_url: null,
+      preview_remote_url: null,
+      text_url: null,
+      meta: storedMeta === null ? null : /** @type {unknown} */ (JSON.parse(storedMeta)),
+      description: shownDescription === "" ? null : shownDescription,
+      blurhash: null,
+    };
+  };
   /** @type {Map<string, Shown[]>} status URI -> its attachments now */
   const currentMedia = new Map();
-  /** @param {Json} element the size an attachment declares, as legacy stored it */
+  // The size an attachment declares, as legacy stored it; a mapped image's sizes, as its files have them.
+  /** @param {Json} element */
   const sized = (element) =>
     typeof element.width === "number" && typeof element.height === "number" && element.width > 0 && element.height > 0
-      ? { original: { width: element.width, height: element.height } }
+      ? JSON.stringify({ original: { width: element.width, height: element.height } })
       : null;
+  /** @param {number[]} sizes */
+  const mappedMeta = ([width, height, smallWidth, smallHeight]) =>
+    JSON.stringify({ original: { width, height }, small: { width: smallWidth, height: smallHeight } });
+  // A local attachment that names a local Image, by id, else by its URL, is that image's on the image's first use, in
+  // the converter's order: export order.
+  /** @type {Set<string>} */
+  const localImageIds = new Set();
+  /** @type {Map<string, string>} */
+  const imageByLink = new Map();
+  for (const o of objects) {
+    if (o.type === "Image" && o.local === 1) {
+      localImageIds.add(String(o.id));
+      const own = href(parse(o.properties).url);
+      if (own !== null && !imageByLink.has(own)) {
+        imageByLink.set(own, String(o.id));
+      }
+    }
+  }
+  /** @type {Set<string>} */
+  const usedImages = new Set();
+  /** @param {Json} element @param {string | null} link */
+  const takesImage = (element, link) => {
+    const candidate = imageRef(element.id);
+    const byId = candidate !== null && localImageIds.has(candidate) ? candidate : null;
+    const found = byId ?? (link === null ? null : (imageByLink.get(link) ?? null));
+    if (found === null || usedImages.has(found)) {
+      return false;
+    }
+    usedImages.add(found);
+    return true;
+  };
   /** @type {Map<string, string[]>} */
   const statusApiIds = new Map();
   const prefix = `https://${domain}/ap/o/`;
@@ -740,13 +801,23 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
         put("aliases", id.slice(prefix.length), uri);
       }
     }
-    // Each attachment with a URL, at its position: what the status shows now (also the last version of its edits).
+    // Each attachment at its position: what the status shows now (also the last version of its edits). One that is
+    // not an object, or has no URL, is dropped, counted; one without a URL that is a local image's first use keeps no
+    // row here and is not counted, where the converter shows the image under its own URL.
     /** @type {Shown[]} */
     const shown = [];
     many(p.attachment).forEach((a, position) => {
+      if (typeof a !== "object" || a === null) {
+        drop("attachments:not-an-object");
+        return;
+      }
       const element = /** @type {Json} */ (a);
-      const link = typeof a === "object" && a !== null ? href(element.url) : null;
+      const link = href(element.url);
+      const image = isLocal && takesImage(element, link);
       if (link === null) {
+        if (!image) {
+          drop("attachments:without-url");
+        }
         return;
       }
       const resolved = isLocal ? resolveImage(link, false) : { gone: false, url: link, imageId: null };
@@ -754,23 +825,38 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
         /** @type {ReturnType<typeof resolveImage>} */ (resolved),
         `attachment\n${uri}\n${position}`,
       );
-      if (files !== undefined) {
-        shown.push({
-          imageId: resolved.gone ? null : resolved.imageId,
-          link,
-          url: files.url,
-          preview: files.preview ?? files.url,
-          description: text(element.name) || text(element.description) || text(element.summary),
-          meta: files.meta ?? metaSizes(sized(element)),
-        });
+      if (files === undefined) {
+        return;
       }
+      const declared = attachmentType(element);
+      shown.push({
+        position,
+        imageId: resolved.gone ? null : resolved.imageId,
+        url: files.url,
+        preview: files.preview,
+        type: declared === "unknown" && (image || files.meta !== null) ? "image" : declared,
+        description: text(element.name) || text(element.description) || text(element.summary),
+        meta: files.meta === null ? sized(element) : mappedMeta(files.meta),
+      });
     });
     currentMedia.set(uri, shown);
     if (shown.length > 0) {
       put(
         "attachments",
         uri,
-        shown.map((m) => [rowUrl(m.imageId, m.url), storedMediaDescription(m.description)]),
+        shown.map((m) => [
+          m.position,
+          author,
+          m.type,
+          rowUrl(m.imageId, m.url),
+          storedMediaLink(m.preview),
+          storedMediaDescription(m.description),
+          storedMediaMeta(m.meta),
+          null,
+          0,
+          0,
+          0,
+        ]),
       );
     }
     statusApiIds.set(String(o.mastodon_id), [...(statusApiIds.get(String(o.mastodon_id)) ?? []), uri]);
@@ -850,25 +936,37 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
         const same = now.find((m) =>
           resolved.imageId === null ? m.imageId === null && m.url === (link ?? "") : m.imageId === resolved.imageId,
         );
-        // The URLs are the row's; the description (and a kept image's declared size) are this version's.
+        // The row's id, type and URLs; the description (and a kept image's declared size) are this version's.
         const description = text(element.name) || text(element.description) || text(element.summary);
         if (same !== undefined) {
           return [
             snapshot(
+              `row:${same.position}`,
+              same.type,
               same.url,
-              same.preview,
+              same.preview ?? same.url,
+              same.imageId === null ? sized(element) : same.meta,
               description,
-              same.imageId === null ? metaSizes(sized(element)) : same.meta,
             ),
           ];
         }
         if (resolved.imageId === null) {
-          return [snapshot(link ?? "", link ?? "", description, metaSizes(sized(element)))];
+          return [snapshot("none", attachmentType(element), link ?? "", link ?? "", sized(element), description)];
         }
-        const files = /** @type {{ url: string, preview: string, meta: unknown[] }} */ (
+        const files = /** @type {{ url: string, preview: string, meta: number[], token: string }} */ (
           filesOf(resolved, `edit\n${uri}\n${resolved.imageId}`)
         );
-        return [snapshot(files.url, files.preview, description, files.meta)];
+        const declared = attachmentType(element);
+        return [
+          snapshot(
+            `unshown:${files.token}`,
+            declared === "unknown" ? "image" : declared,
+            files.url,
+            files.preview,
+            mappedMeta(files.meta),
+            description,
+          ),
+        ];
       });
     history.set(uri, [
       ...(history.get(uri) ?? []),
@@ -876,14 +974,17 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
         content(p.content),
         bounded(text(p.spoiler_text) || text(p.summary), SPOILER_BYTES),
         p.sensitive === true ? 1 : 0,
+        null,
         media,
       ],
     ]);
   }
   for (const [uri, versions] of history) {
     const current = /** @type {unknown[]} */ (JSON.parse(out.statuses?.[uri] ?? "[]"));
-    const media = (currentMedia.get(uri) ?? []).map((m) => snapshot(m.url, m.preview, m.description, m.meta));
-    put("edits", uri, [...versions, [current[1], current[3], current[4], media]]);
+    const media = (currentMedia.get(uri) ?? []).map((m) =>
+      snapshot(`row:${m.position}`, m.type, m.url, m.preview ?? m.url, m.meta, m.description),
+    );
+    put("edits", uri, [...versions, [current[1], current[3], current[4], null, media]]);
   }
 
   // Boosts, with the audience of their outbox row as exported.
