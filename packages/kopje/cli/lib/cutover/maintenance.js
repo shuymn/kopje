@@ -229,11 +229,7 @@ export async function checkMaintenanceWorker({ exportPath, domain, workerDir, en
   }
 }
 
-// The directory is made only once the snapshot passed every check (`create`), so a stop leaves nothing on disk.
-/**
- * @param {string} outDir
- * @param {boolean} create
- */
+/** @param {string} outDir @param {boolean} create */
 function prepareOutput(outDir, create) {
   let info = null;
   try {
