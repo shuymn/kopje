@@ -124,7 +124,7 @@ export const claimFieldLinks = writeOperation<{ now: number }, FieldLinksClaim>(
 				l.links_claim + 1 AS next,
 				(SELECT ${usernameSql("u.username")} FROM accounts u WHERE u.id = l.account_id AND typeof(u.username) = 'text'
 					AND length(CAST(u.username AS BLOB)) BETWEEN 1 AND ${USERNAME_LIMIT}
-					AND instr(CAST(u.username AS BLOB), x'00') = 0 AND u.username NOT GLOB '*[^A-Za-z0-9_.-]*'
+					AND instr(CAST(u.username AS BLOB), x'00') = 0 AND u.username NOT GLOB '*[^A-Za-z0-9_.~-]*'
 					AND CAST(${usernameSql("u.username")} AS BLOB) = CAST(u.username AS BLOB)) AS username,
 				${availableJoinedSql("a", "l")} AS available
 			FROM local_accounts l JOIN accounts a ON a.id = l.account_id WHERE l.account_id = ?`,
