@@ -252,6 +252,10 @@ describe("outputs", () => {
   });
 });
 
+// Replaces `from` with `to` in every file of the export; returns how many files held it.
+const replacedIn = (exportPath: string, from: string, to: string) =>
+  rewriteExport(exportPath, (text) => (text.includes(from) ? text.replaceAll(from, to) : undefined));
+
 describe("HTML is never cut silently", () => {
   it("stops on content over the sanitizer limit unless truncation is accepted; verify fails likewise", async () => {
     const exportPath = await exportOf(space.dir, { level: 39 });
@@ -305,10 +309,6 @@ describe("HTML is never cut silently", () => {
     expect(refused.report).toMatchObject({ truncation: { overLimit: 1, accepted: false } });
     expect((await verify(exportPath, accepted.dumpPath, { acceptTruncation: true })).ok).toBe(true);
   });
-
-  // Replaces `from` with `to` in every file of the export; returns how many files held it.
-  const replacedIn = (exportPath: string, from: string, to: string) =>
-    rewriteExport(exportPath, (text) => (text.includes(from) ? text.replaceAll(from, to) : undefined));
 
   it("stops on status text over its bounds unless truncation is accepted, and stores it cut as the Worker does", async () => {
     const exportPath = await exportOf(space.dir, { level: 39 });
@@ -468,15 +468,15 @@ async function renamedRows(dumpPath: string, spelling: string, from = "alice") {
 
 // An export, and a copy of it (the same keys) with alice renamed `spelling`.
 async function renamed(spelling: string, base?: string) {
-  const tag = `${spelling.length > 32 ? `${spelling.slice(0, 8)}-${spelling.length}` : spelling}${base === undefined ? "" : "-again"}`;
+  const tag = spelling.length > 32 ? `${spelling.slice(0, 8)}-${spelling.length}` : spelling;
   const before = base ?? (await exportOf(space.dir, { level: 39 }, `before-${tag}`));
   const exportPath = join(space.dir, `export-${tag}`);
   await cp(before, exportPath, { recursive: true });
-  const swap = (from: string, to: string) =>
-    rewriteExport(exportPath, (text) => (text.includes(from) ? text.replaceAll(from, to) : undefined));
-  expect(await swap("/ap/users/alice", `/ap/users/${spelling}`)).toBeGreaterThan(0);
-  expect(await swap('"preferredUsername":"alice"', `"preferredUsername":"${spelling}"`)).toBeGreaterThan(0);
-  return { before, exportPath, tag };
+  expect(await replacedIn(exportPath, "/ap/users/alice", `/ap/users/${spelling}`)).toBeGreaterThan(0);
+  expect(
+    await replacedIn(exportPath, '"preferredUsername":"alice"', `"preferredUsername":"${spelling}"`),
+  ).toBeGreaterThan(0);
+  return { before, exportPath };
 }
 
 describe("a local username that is the instance domain", () => {
@@ -509,8 +509,8 @@ describe("a local username that is the instance domain", () => {
 describe("a local username that is not a route username", () => {
   for (const spelling of ["-a", "a.", "a~b", "b".repeat(255)]) {
     it(`converts and verifies ${spelling.length > 32 ? `${spelling.length} letters` : spelling}`, async () => {
-      const { exportPath, tag } = await renamed(spelling);
-      const converted = await convert(space.dir, exportPath, { out: `out-${tag}` });
+      const { exportPath } = await renamed(spelling);
+      const converted = await convert(space.dir, exportPath);
       expect(converted.ok).toBe(true);
       expect((converted.manifest.conversion as { problems: Record<string, number> }).problems).toEqual({});
       expect((await verify(exportPath, converted.dumpPath)).report).toMatchObject({
