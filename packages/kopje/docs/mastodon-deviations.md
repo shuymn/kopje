@@ -2878,8 +2878,9 @@ and RES-2 in [threat-model.md](threat-model.md))
   reading of each form (`test/inbox-signed-forms.test.ts`). This is weighed again when a sender is seen writing one of
   the differing forms, or when the fixtures re-captured at a release of any supported series no longer read the same.
   Accepted, 2026-11-16.
-  - What Mastodon 4.6.11 to 5.0.0 and Fedify 2.4.5 LD-sign Kopje reads as Mastodon 4.7.7 does, but an `EmojiReact`,
-    which Kopje reads as a favourite and Mastodon not at all, and the `featuredCollections` below.
+  - What the captured Mastodon 4.6.11, 4.7.5, 4.7.7 and 5.0.0 and Fedify 2.4.5 LD-sign Kopje reads as Mastodon 4.7.7
+    does, but an `EmojiReact`, which Kopje reads as a favourite and Mastodon not at all, and the `featuredCollections`
+    below.
   - A name `full_context` defines that the body's contexts leave undefined (`QuoteRequest`, `Hashtag`, `sensitive`,
     `quote`, `atomUri`, `votersCount`, …), or define otherwise, is read by neither, so neither applies such a
     `QuoteRequest`, a `Delete` naming its status by such an `atomUri` or an `Add` of such a `Hashtag`, nor reads such a
@@ -2888,19 +2889,21 @@ and RES-2 in [threat-model.md](threat-model.md))
     and in three forms where it does not.
   - A `type` given as an absolute IRI is read as its compacted name only in a closed body shape whose compaction Kopje
     can show succeeds, and as given elsewhere, where such an activity applies less (an `Undo` of a block so typed leaves
-    the block) and such a status is refused.
+    the block), such a status is refused and such a mention is read as absent.
   - A member given as a one-element array is read as unsigned: an `actor` is refused where Mastodon applies the
     activity for the signer, a text is empty where Mastodon stores the array's JSON, and an `inReplyTo`, `object`,
     `target` or `instrument` is absent or refused where Mastodon's job raises. After an array the compaction shortened
-    (`to: [null]`) the patch stops, and Mastodon reads the later members as single values.
+    (`to: [null]`) the patch stops, and Mastodon reads the later members as single values and applies what Kopje
+    refuses, but in a retraction.
   - A retraction (`Reject`, `Undo`, `Block` or `Delete`) is read as the compaction writes it wherever Kopje shows the
     compaction writes each value as given. A member Kopje reads (`id`, `type`, `actor`, `object`) that it cannot read
     as Mastodon does refuses the activity (ID-6), so where Mastodon applies such an `Undo` or `Reject`, Kopje reads
     less. An applied `Undo` ends only what its signer did or holds, so this grants nothing its signer could not send
     directly.
   - A plain `Delete` whose `object` is an array is refused; Mastodon's inbox raises on it (`inboxes_controller.rb`
-    `unknown_affected_account?`) and answers 500 at each retry. An `actor` of two values or of `null` alone, and an
-    `Undo` whose undone `object` or type is an array (`undo.rb` raises), are refused.
+    `unknown_affected_account?`) and answers 500 at each retry. An `actor` of two values, and an `Undo` whose undone
+    `object` or type is an array, are refused, as Mastodon's job raises (`undo.rb`); an `actor` of `null` alone is
+    refused too, where Mastodon applies the activity for the signer.
 - An LD-signed activity is ignored (answered 202) unless nothing Kopje reads from it has another meaning in Mastodon's
   reading: its contexts must keep each ActivityStreams term and `full_context` property at that meaning, set no
   keyword, use only preloaded context URLs that keep those meanings, and use plain names as keys (a retraction may give
@@ -2910,12 +2913,13 @@ and RES-2 in [threat-model.md](threat-model.md))
   ignored too: Mastodon then applies nothing, or reads the body as received, where Kopje reads less. Accepted,
   2026-11-16.
 - An LD-signed activity is ignored as well (answered 202) where it holds anything Mastodon (3.5 to 5.0) and Fedify 2.4.5
-  do not write, where Ruby's json-ld and jsonld.js part (an odd key, a repeated context URL, an inline definition those
-  senders do not write, an odd type or proof). Where Mastodon applies something of such an activity, Kopje applies
-  nothing: one typed as a compact IRI (`as:Undo`), so such a retraction leaves what Mastodon's ends; one with another
-  sender's definitions, so Misskey's LD-signed relay deliveries are ignored; and a status whose context redefines
-  `sensitive`. Every captured body of those senders passes, and so does each Mastodon actor context from 3.5.0 to
-  4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted, 2026-11-17.
+  do not write (an odd key, a repeated context URL, an inline definition those senders do not write, an odd type or
+  proof): each form where Ruby's json-ld and jsonld.js part lies outside what those senders write, so none is read.
+  Where Mastodon applies something of such an activity, Kopje applies nothing: one typed as a compact IRI (`as:Undo`),
+  so such a retraction leaves what Mastodon's ends; one with another sender's definitions, so Misskey's LD-signed relay
+  deliveries are ignored; and a status whose context redefines `sensitive`. Every captured body of those senders passes,
+  and so does each Mastodon actor context from 3.5.0 to 4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted,
+  2026-11-17.
 - Mastodon 5.0 removed `patch_for_forwarding!` (`app/helpers/json_ld_helper.rb` at v5.0.0), so its handlers read a
   one-element array as its element. Given so, Mastodon 5.0 applies what Kopje refuses (the activity's `type`; the
   `object` of a `Follow`, `Block`, `Like`, `Announce`, `Add`, `Remove`, `QuoteRequest`, `Undo` or `Reject`; a
@@ -2950,6 +2954,9 @@ and RES-2 in [threat-model.md](threat-model.md))
   holding one outside `@context`, a WebFinger answer holding one in `aliases` (`webfinger.rb:15`), an oEmbed document
   (`fetch_oembed_service.rb:96`), where Kopje falls back to the page's OpenGraph, and a page's JSON-LD script
   (`link_details_extractor.rb:108`), where Kopje reads the next one. Accepted, 2026-11-17.
+  - The reverse for a card: Mastodon makes none from an oEmbed document holding one in a member it stores
+    (`fetch_link_card_service.rb:32`) or from a script holding one in the headline (`link_details_extractor.rb:164`),
+    where Kopje still makes the card from the page's other data.
 - An inbox body that does not parse as JSON is answered 202 once its signature is checked (401 without a valid one),
   and nothing is applied. Mastodon parses an ActivityStreams body as request parameters before any signature check
   (`config/initializers/mime_types.rb:3`; actionpack 8.1.3.1, `params_wrapper.rb:294`) and answers 400
@@ -3069,8 +3076,9 @@ and RES-2 in [threat-model.md](threat-model.md))
   `shares.totalItems` its server gives, moved with each favourite and boost Kopje stores (`status.rb:324-341`). Kopje
   moves an untrusted count by how far the status's own count moves when counted again, where Mastodon adds or takes
   one each; they differ only where the own count was stale. A status stored before migration `0114_untrusted_counts`,
-  or carried over by the cutover, has none until its next `Update` or refetch. A `totalItems` past a double's range
-  (`1e400`) is read as no count, clearing a stored one, where Mastodon clamps the exact integer. Accepted, 2026-11-17.
+  or carried over by the cutover, has none until its next `Update` or refetch. A `totalItems` written as a JSON
+  integer too large for a double is read as no count, clearing a stored one, where Mastodon reads the exact integer
+  and clamps it to 100,000,000, or 0 when negative. Accepted, 2026-11-17.
 - The answer to `POST /api/v1/statuses/:id/unfavourite` and `/unreblog` of a remote status with an untrusted count
   shows its counts after the change, as a read afterwards does. Mastodon's answer shows the untrusted count before it
   (`status_serializer.rb:95-101`), which moves only in the later `UnfavouriteWorker` or `RemovalWorker`. Accepted,
@@ -3097,10 +3105,10 @@ and RES-2 in [threat-model.md](threat-model.md))
     seeks no favourite (`try_undo_like`), so Akkoma's unfavourites and unreactions end nothing there;
   - a typed `Undo` of a `Like` under an id the favourite does not track keeps it while another tracked id is
     outstanding, where Mastodon ends the sender's favourite whatever the id;
-  - a typed `Undo` of a `Like` of a remote status ends the sender's favourite the cutover carried over, where Mastodon
-    seeks only a local status;
-  - Kopje requires the undone activity's id as a string on the sender's origin (Mastodon, Misskey, GoToSocial and
-    Akkoma each embed one) and, where it names an actor, the sender;
+  - a typed `Undo` of a `Like` of a remote status ends the sender's favourite the cutover carried over, as it is the
+    sender's own and the sender asked to end it, where Mastodon seeks only a local status;
+  - Kopje requires what Mastodon's typed `Undo` does not read: the undone activity's id as a string on the sender's
+    origin (Mastodon, Misskey, GoToSocial and Akkoma each embed one) and, where it names an actor, the sender;
   - a reference given as a string is read as one whatever it holds, where Mastodon's `String#[]` makes one whose IRI
     contains `type` end nothing.
 
@@ -3303,8 +3311,8 @@ The follow takes the acceptance as its time, as the `Follow` Mastodon creates th
   `GET /api/v1/accounts/:id/followers` and `/following`, the public follow lists, the ActivityPub `followers` and
   `following` collections, and the newest accepted follows `GET /api/v2/suggestions` reads. Mastodon creates a new
   `Follow` with a new id, so it sorts as the newest. Kopje keeps the request's row, since a new one would end what the
-  row's deletion ends (the follower's list membership and endorsement) and move the page cursors past it. Accepted,
-  2026-11-30.
+  row's deletion ends (the follower's list membership and endorsement, and the handshake replays of the pair) and move
+  the page cursors past it. Accepted, 2026-11-30.
 
 ### Follow requests from an account that blocks the local one
 
