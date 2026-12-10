@@ -1,19 +1,8 @@
 import { hostDomain, normalizeDomain } from "./domain-name";
 import { STATUS_URI_LIMIT } from "./identity-bounds";
+import { httpUrl } from "./media-adoption";
 
-// A stored URL as it may be emitted to clients and peers (HTML-3): parsed, absolute, and http: or https:, else null.
-// Applied at the presenters, so imported and federated values are covered whatever was stored.
-export function httpUrl(value: string | null): URL | null {
-  if (value === null) {
-    return null;
-  }
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
-  } catch {
-    return null;
-  }
-}
+export { httpUrl };
 
 // Whether `text` is written as an http(s) URL: it begins `http://` or `https://`, in any letter case (Mastodon's
 // SearchService#url_query?, read case-insensitively: docs/mastodon-deviations.md, Search).

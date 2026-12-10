@@ -11,6 +11,7 @@ import { isStorableSnapshot, type Snapshot } from "./platform/store-kernel";
 export { requestHandleRefreshes } from "./domain/handle-refreshes";
 export { backfillConversations } from "./domain/conversation-rows";
 export { languageOf } from "./domain/language";
+export { focusOf } from "./domain/media-focus";
 export { normalizeSearchText } from "./domain/search-text";
 export { hashtagObjectName, normalizeTag } from "./domain/tag-name";
 export { blockedDomain, hostDomain } from "./platform/domain-name";
@@ -28,10 +29,18 @@ export {
   withinIdentityBound,
 } from "./platform/identity-bounds";
 export { sniffImageType } from "./platform/image-bytes";
+export { adoptedMedia } from "./platform/media-adoption";
 export { mediaUrl } from "./platform/media-files";
 export {
+  ACCOUNT_OCCURRENCE_JSON_MAX,
+  EDIT_ENTRY_JSON_MAX,
+  EDIT_FRAME_JSON_MAX,
+  EDIT_MEDIA_BYTES,
+  HISTORY_ANSWER_BYTES,
   INSTANCE_DOCUMENTS,
   isBlank,
+  MAX_STATUS_MEDIA,
+  storedBlurhash,
   storedDisplayName,
   storedInstanceSetting,
   storedMediaDescription,

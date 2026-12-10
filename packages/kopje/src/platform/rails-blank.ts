@@ -1,6 +1,8 @@
 // Rails' String#blank? (/\A[[:space:]]*\z/, Onigmo's [[:space:]] being White_Space): U+0085 is blank, U+FEFF is not.
+export const RAILS_BLANK = /^\p{White_Space}*$/u;
+
 export function railsBlank(value: string): boolean {
-  return /^\p{White_Space}*$/u.test(value);
+  return RAILS_BLANK.test(value);
 }
 
 // Unicode's White_Space code points (PropList.txt): what railsBlank's \p{White_Space} matches.
