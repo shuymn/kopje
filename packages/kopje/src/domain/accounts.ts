@@ -865,9 +865,9 @@ function addressRow(
   db: Db,
   username: string,
   domain: string | null,
-  route = false,
+  route?: boolean,
 ): (AccountRow & { stored_username: string; found: number }) | undefined {
-  if (!(route && domain === null ? isRouteUsername(username) : isRemoteUsername(username))) {
+  if (!(route === true && domain === null ? isRouteUsername(username) : isRemoteUsername(username))) {
     return undefined;
   }
   return domain === null
@@ -925,7 +925,7 @@ export function accountByLookup(
   username: string,
   domain: string | null,
   present: Present,
-  route = false,
+  route?: boolean,
 ): Account | null {
   if (domain !== INVALID_HANDLE_DOMAIN) {
     const row = addressRow(db, username, domain, route);
@@ -950,7 +950,7 @@ export const lookupAccount = readOperation<
       username,
       domain === null ? null : (normalizeDomain(domain) ?? domain.toLowerCase()),
       presentFor(present, viewerId),
-      route === true,
+      route,
     ),
   ),
 );
