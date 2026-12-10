@@ -44,12 +44,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "OAuth").
 
-- Breaking for the cutover tools: `kopje-admin maintenance-worker` and `convert` stop with
-  `accounts:local-username-not-route`, and `verify-conversion` fails, on a legacy local account whose username is longer
-  than 255 characters or holds a character outside `A-Z a-z 0-9 . _ ~ -` (or is `.` or `..`). `maintenance-worker` stops
-  before it writes anything, while legacy still serves: rename the account in legacy, which changes its actor id, and
-  export again. A Store converted earlier keeps such an account as it is; [docs/cutover.md](docs/cutover.md), "Local
-  usernames", gives a read-only query that lists them (#1888).
+- Breaking for the cutover tools: `kopje-admin maintenance-worker` stops with `accounts:local-username-not-route`,
+  `convert` with `conversion-refused` (the count under `accounts:local-username-not-route` in `conversion.problems`),
+  and `verify-conversion` fails, on a legacy local account whose username is not a route username: empty, longer than
+  255 characters, `.` or `..`, or holding a character outside `A-Z a-z 0-9 . _ ~ -`. An export that fails earlier stops
+  with that failure's report. `maintenance-worker` stops before it writes anything, while legacy still serves: rename
+  the account in legacy, which changes its actor id, and export again. A Store converted earlier keeps such an account
+  as it is; [docs/cutover.md](docs/cutover.md), "Local usernames", gives a read-only query that lists them (#1888).
 
 - The cutover carries a remote attachment's BlurHash and focus into the converted status, and into its earlier versions
   where the history's bounds can show they fit; a version without a focalPoint keeps the previous version's focus
@@ -67,13 +68,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - `verify-conversion` compares each stored field of a shown attachment and of an earlier version's attachments (but the
   digits of an id that names no row), and an earlier version's poll, and requires `--accept-deletions` when the
   conversion dropped attachments (#1786). Run it with the release that converted the dump.
-- A local account converted with a username of `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its collections,
+- A local account converted with a username holding `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its collections,
   collection items, feature authorizations and quote authorizations served under its actor id, its followers-only pins
-  given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and its collections
-  tagged and found by URL; the rollback drain takes it among the accounts. Those document routes, the pins' ids and the
-  drain took only `[A-Za-z0-9_]` usernames of at most 64 characters, and the forward only Mastodon's format. The
-  `.json` form of such an owner's collection URL is now read as the collection wherever a collection URL is read:
-  tagging, search and a report naming it (#1811).
+  given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and its collections tagged
+  and found by URL; the rollback drain takes it among the accounts. Those document routes, the pins' ids and the drain
+  took only `[A-Za-z0-9_]` usernames of at most 64 characters, and the forward only a username of Mastodon's remote
+  syntax, 1 to 255 characters (ASCII letters, digits, `_`, `.` and `-`, neither `.` nor `-` first or last). The `.json`
+  form of such an owner's collection URL is now read as the collection wherever a collection URL is read: tagging,
+  search and a report naming it (#1811).
 - Every `/@` link of a local account whose username is a route username holding `~` names it whole; one longer than
   42 characters was cut, so its links could open another account. A username longer than 255 characters, which an
   earlier cutover could convert, is still cut (#1888).

@@ -4,9 +4,6 @@
   "constraints": {
     "pnpm": "12"
   },
-  "mise": {
-    "enabled": false
-  },
   "github-actions": {
     "managerFilePatterns": ["/^deploy/ci/[^/]+\\.ya?ml$/"]
   },
