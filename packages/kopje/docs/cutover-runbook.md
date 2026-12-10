@@ -281,7 +281,10 @@ wrangler pages deploy <work>/maintenance --project-name <project> --branch <bran
 ```
 
 `maintenance-worker` refuses unless one KEK unwraps every local key and every actor document it renders publishes
-exactly that actor's legacy public key. The worker it writes:
+exactly that actor's legacy public key. It also refuses a local username that is not a route username
+(`accounts:local-username-not-route`, [cutover.md](cutover.md), "Local usernames") before it writes anything, while
+legacy still serves: deploy nothing, re-enable the legacy workflows and builds (step 1), rename the account in legacy,
+and plan the window again. The worker it writes:
 
 - serves the actor documents and WebFinger answers exactly as Kopje will serve them after the import;
 - spools every inbox POST to `KOPJE_QUEUE` in Kopje's spool format, refusing what Kopje would refuse (404, 415, 413
@@ -623,6 +626,8 @@ measures how long they take on the real data and proves the conversion passes be
      `wrangler pages dev <work>/maintenance` (request an actor and post a signed request to an inbox).
 3. Exercise the rollback on the temporary Worker: `cutover reset --yes` after its import, and a drain into a test Queue
    and a test dead-letter queue bound as `LEGACY_QUEUE` and `LEGACY_DLQ`.
+   A local username that is not a route username stops `convert` and `maintenance-worker` here
+   (`accounts:local-username-not-route`); rename it in legacy before the window, which changes its actor id.
 4. Write down the numbers: export bytes, the duration of each command, the import's chunk count, the Store's size
    (`kopje-admin capacity`). Downtime is about steps 3 and 4 plus these, plus steps 7 to 9.
 5. Delete the temporary Worker, its Queues and its Store (`wrangler delete <temporary worker>`), and the exports.

@@ -509,6 +509,44 @@ describe("dump", () => {
     }
   }, 120_000);
 
+  // ID-5: an earlier cutover could convert a local username outside isRouteUsername; its Store's backup restores as
+  // it is (#1811).
+  it("round-trips a local username of 256 letters and its actor id byte for byte", async () => {
+    const source = await seeded(0);
+    const long = "b".repeat(256);
+    const read = (store: StoreStub) =>
+      runInDurableObject(store, (_instance, state) =>
+        state.storage.sql
+          .exec<{ username: string; uri: string }>(
+            "SELECT hex(username) AS username, hex(uri) AS uri FROM accounts WHERE domain IS NULL AND username = ?",
+            long,
+          )
+          .toArray(),
+      );
+    await runInDurableObject(source, (_instance, state) => {
+      const id = state.storage.sql
+        .exec<{ id: string }>("SELECT id FROM accounts WHERE domain IS NULL LIMIT 1")
+        .one().id;
+      state.storage.sql.exec(
+        "UPDATE accounts SET username = ?, uri = 'https://kopje.test/ap/users/' || ? WHERE id = ?",
+        long,
+        long,
+        id,
+      );
+    });
+    const before = await read(source);
+    expect(before).toHaveLength(1);
+    const { text } = await dumpViaRpc(source);
+    const restored = await migratedStore();
+    await copyConfig(source, restored);
+    expect((await importViaRpc(restored, text)).report).toMatchObject({ ok: true, problems: [] });
+    expect(await read(restored)).toEqual(before);
+    const again = await migratedStore();
+    await copyConfig(source, again);
+    await importViaRpc(again, (await dumpViaRpc(restored)).text);
+    expect(await read(again)).toEqual(before);
+  }, 120_000);
+
   it("round-trips moved_to_account_id (0060), and refuses one past its bound on import", async () => {
     const source = await seeded(0);
     const [mover, target] = await runInDurableObject(source, (_instance, state) => {

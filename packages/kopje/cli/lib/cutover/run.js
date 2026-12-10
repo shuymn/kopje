@@ -386,13 +386,14 @@ export async function verifyConversion(options) {
       acceptDeletions: options.acceptDeletions,
     });
     const dump = readFileSync(options.dumpPath, "utf8");
-    const { records, overLimit, images, dropped, identities, localUsernameIsDomain } = expectedFromLegacy(db, {
-      originalActorIds,
-      source: addressing,
-      notificationSequence: source.notificationSequence,
-      images: options.imagesDir === undefined ? undefined : imagesFor(options.imagesDir, localDomain(db)),
-      baseTime: conversionBaseTime(dump, options.baseTime),
-    });
+    const { records, overLimit, images, dropped, identities, localUsernameIsDomain, localUsernameNotRoute } =
+      expectedFromLegacy(db, {
+        originalActorIds,
+        source: addressing,
+        notificationSequence: source.notificationSequence,
+        images: options.imagesDir === undefined ? undefined : imagesFor(options.imagesDir, localDomain(db)),
+        baseTime: conversionBaseTime(dump, options.baseTime),
+      });
     db.close();
     const actual = actualFromDump(dump);
     const report = /** @type {Record<string, unknown> & { result: string }} */ (
@@ -403,9 +404,9 @@ export async function verifyConversion(options) {
       report.result = "FAIL";
     }
     // Identities the Worker would refuse, which the conversion refuses: no dump carries one. A local username that is
-    // the domain would hold the instance actor's handle (ID-5).
-    report.identities = { overBound: identities, localUsernameIsDomain };
-    if (identities > 0 || localUsernameIsDomain > 0) {
+    // the domain would hold the instance actor's handle, and one that is not a route username is not served (ID-5).
+    report.identities = { overBound: identities, localUsernameIsDomain, localUsernameNotRoute };
+    if (identities > 0 || localUsernameIsDomain > 0 || localUsernameNotRoute > 0) {
       report.result = "FAIL";
     }
     // Rows the conversion leaves out, counted here on their own: a dump made with --accept-deletions passes only

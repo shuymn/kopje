@@ -43,9 +43,26 @@ afterAll(async () => {
 });
 
 async function generate(
-  options: { domain?: string; keks?: { alice: string; bob: string }; env?: Record<string, string> } = {},
+  options: {
+    domain?: string;
+    keks?: { alice: string; bob: string };
+    env?: Record<string, string>;
+    alice?: string;
+  } = {},
 ) {
   const fixture = await buildLegacyFixture({ level: 39, keks: options.keks });
+  const { alice } = options;
+  if (alice !== undefined) {
+    let swapped = 0;
+    for (const [table, text] of fixture.texts) {
+      const next = text
+        .replaceAll("/ap/users/alice", `/ap/users/${alice}`)
+        .replaceAll('"preferredUsername":"alice"', `"preferredUsername":"${alice}"`);
+      swapped += next === text ? 0 : 1;
+      fixture.texts.set(table, next);
+    }
+    expect(swapped).toBeGreaterThan(0);
+  }
   const exportPath = await writeExport(space.dir, fixture.texts);
   const outDir = join(space.dir, "pages");
   const result = await maintenanceWorker({
@@ -114,6 +131,21 @@ describe("kopje-admin maintenance-worker", () => {
     expect(ok).toBe(false);
     expect(report.stop).toMatchObject({ code: "domain-differs" });
     await expect(readFile(join(outDir, WORKER_FILE))).rejects.toThrow(/ENOENT/);
+  });
+
+  // ID-5: before any snapshot is written, so the legacy instance still serves; the conversion refuses it too.
+  it("refuses a local username that is not a route username, and writes nothing", async () => {
+    const { ok, report, outDir } = await generate({ alice: "b".repeat(256) });
+    expect(ok).toBe(false);
+    expect(report.stop).toEqual({ code: "accounts:local-username-not-route", detail: { accounts: 1 } });
+    await expect(readFile(join(outDir, WORKER_FILE))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("writes the snapshot of a local username of 255 letters", async () => {
+    expect(await generate({ alice: "b".repeat(255) })).toMatchObject({
+      ok: true,
+      report: { result: "written", actors: 2 },
+    });
   });
 
   it("refuses keys no single KEK unwraps (DATA-14)", async () => {

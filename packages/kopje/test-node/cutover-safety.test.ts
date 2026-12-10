@@ -444,40 +444,42 @@ describe("HTML is never cut silently", () => {
 // ID-5: a local account whose username is the instance domain, in any case (local usernames are looked up without
 // case), would hold the instance actor's handle, so the conversion stops on it and verification fails on it, each on
 // its own reading of the export. The report names it by its code alone (DATA-13: no URI or domain).
-describe("a local username that is the instance domain", () => {
-  // alice's username, and her actor id in every text column, renamed in a converted dump.
-  const renamedRows = async (dumpPath: string, spelling: string) => {
-    const db = await opened(dumpPath);
-    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all() as { name: string }[];
-    const statements = [
-      "UPDATE accounts SET username = '" + spelling + "' WHERE domain IS NULL AND username = 'alice';",
-    ];
-    for (const { name } of tables) {
-      const columns = db.prepare(`SELECT name, type FROM pragma_table_info('${name}')`).all() as {
-        name: string;
-        type: string;
-      }[];
-      for (const column of columns.filter((c) => c.type.toUpperCase() === "TEXT")) {
-        statements.push(
-          `UPDATE "${name}" SET "${column.name}" = replace("${column.name}", '/ap/users/alice', '/ap/users/${spelling}') WHERE instr("${column.name}", '/ap/users/alice') > 0;`,
-        );
-      }
+// A local username's spelling, and her actor id in every text column, renamed in a converted dump.
+async function renamedRows(dumpPath: string, spelling: string, from = "alice") {
+  const db = await opened(dumpPath);
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all() as { name: string }[];
+  const statements = [
+    "UPDATE accounts SET username = '" + spelling + "' WHERE domain IS NULL AND username = '" + from + "';",
+  ];
+  for (const { name } of tables) {
+    const columns = db.prepare(`SELECT name, type FROM pragma_table_info('${name}')`).all() as {
+      name: string;
+      type: string;
+    }[];
+    for (const column of columns.filter((c) => c.type.toUpperCase() === "TEXT")) {
+      statements.push(
+        `UPDATE "${name}" SET "${column.name}" = replace("${column.name}", '/ap/users/${from}', '/ap/users/${spelling}') WHERE instr("${column.name}", '/ap/users/${from}') > 0;`,
+      );
     }
-    db.close();
-    return statements.join("\n");
-  };
-  // An export, and a copy of it (the same keys) with alice renamed `spelling`.
-  const renamed = async (spelling: string) => {
-    const before = await exportOf(space.dir, { level: 39 }, `before-${spelling}`);
-    const exportPath = join(space.dir, `export-${spelling}`);
-    await cp(before, exportPath, { recursive: true });
-    const swap = (from: string, to: string) =>
-      rewriteExport(exportPath, (text) => (text.includes(from) ? text.replaceAll(from, to) : undefined));
-    expect(await swap("/ap/users/alice", `/ap/users/${spelling}`)).toBeGreaterThan(0);
-    expect(await swap('"preferredUsername":"alice"', `"preferredUsername":"${spelling}"`)).toBeGreaterThan(0);
-    return { before, exportPath };
-  };
+  }
+  db.close();
+  return statements.join("\n");
+}
 
+// An export, and a copy of it (the same keys) with alice renamed `spelling`.
+async function renamed(spelling: string, base?: string) {
+  const tag = `${spelling.length > 32 ? `${spelling.slice(0, 8)}-${spelling.length}` : spelling}${base === undefined ? "" : "-again"}`;
+  const before = base ?? (await exportOf(space.dir, { level: 39 }, `before-${tag}`));
+  const exportPath = join(space.dir, `export-${tag}`);
+  await cp(before, exportPath, { recursive: true });
+  const swap = (from: string, to: string) =>
+    rewriteExport(exportPath, (text) => (text.includes(from) ? text.replaceAll(from, to) : undefined));
+  expect(await swap("/ap/users/alice", `/ap/users/${spelling}`)).toBeGreaterThan(0);
+  expect(await swap('"preferredUsername":"alice"', `"preferredUsername":"${spelling}"`)).toBeGreaterThan(0);
+  return { before, exportPath, tag };
+}
+
+describe("a local username that is the instance domain", () => {
   for (const spelling of ["kopje.test", "Kopje.TEST"]) {
     it(`stops the conversion and fails verification for ${spelling}`, async () => {
       const { before, exportPath } = await renamed(spelling);
@@ -500,6 +502,49 @@ describe("a local username that is the instance domain", () => {
       expect(checked.report).toMatchObject({ result: "FAIL", identities: { overBound: 0, localUsernameIsDomain: 1 } });
     });
   }
+});
+
+// ID-5: a local username the actor route and its collection routes serve, and every link names whole (isRouteUsername);
+// the conversion stops on any other and verification fails on it.
+describe("a local username that is not a route username", () => {
+  for (const spelling of ["-a", "a.", "a~b", "b".repeat(255)]) {
+    it(`converts and verifies ${spelling.length > 32 ? `${spelling.length} letters` : spelling}`, async () => {
+      const { exportPath, tag } = await renamed(spelling);
+      const converted = await convert(space.dir, exportPath, { out: `out-${tag}` });
+      expect(converted.ok).toBe(true);
+      expect((converted.manifest.conversion as { problems: Record<string, number> }).problems).toEqual({});
+      expect((await verify(exportPath, converted.dumpPath)).report).toMatchObject({
+        result: "PASS",
+        identities: { overBound: 0, localUsernameIsDomain: 0, localUsernameNotRoute: 0 },
+      });
+    });
+  }
+
+  it("stops the conversion and fails verification for 256 letters", async () => {
+    const long = "b".repeat(256);
+    const { before, exportPath } = await renamed(long);
+    const stopped = await convert(space.dir, exportPath, { out: "out-256" });
+    expect(stopped.ok).toBe(false);
+    expect((stopped.manifest.conversion as { problems: Record<string, number> }).problems).toEqual({
+      "accounts:local-username-not-route": 1,
+    });
+    // A dump that matches the 256-letter export row for row: the same export with 255 letters converted, then the
+    // username and its actor id extended by one letter in place, so only the new count fails.
+    const shorter = await renamed("b".repeat(255), before);
+    const converted = await convert(space.dir, shorter.exportPath, { out: "out-255-for-256" });
+    expect(converted.ok).toBe(true);
+    const matching = await tampered(
+      space.dir,
+      converted.dumpPath,
+      await renamedRows(converted.dumpPath, long, "b".repeat(255)),
+    );
+    const checked = await verify(exportPath, matching);
+    expect(failing(checked.categories)).toEqual([]);
+    expect(checked.report).toMatchObject({
+      result: "FAIL",
+      identities: { overBound: 0, localUsernameIsDomain: 0, localUsernameNotRoute: 1 },
+    });
+  });
 });
 
 describe("size preflight", () => {

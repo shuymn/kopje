@@ -134,6 +134,12 @@ async function renderSnapshot({ exportPath, domain, env, bundleDir, report }) {
     if (summary.domain !== domain.toLowerCase()) {
       throw new ExportError("domain-differs");
     }
+    // Before any snapshot is written, so the legacy instance still serves while the operator renames it: the cutover's
+    // convert refuses the same account (ID-5).
+    const notRoute = summary.problems["accounts:local-username-not-route"];
+    if (notRoute !== undefined) {
+      throw new ExportError("accounts:local-username-not-route", { accounts: notRoute });
+    }
     const snapshot = await renderer.renderMaintenanceSnapshot({
       domain: summary.domain,
       sql: (/** @type {string} */ query, /** @type {import("node:sqlite").SQLInputValue[]} */ params) =>
