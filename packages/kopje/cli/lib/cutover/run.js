@@ -84,11 +84,7 @@ export function parseBaseTime(value) {
   return ms;
 }
 
-/**
- * The output directory: an existing directory that is not a symbolic link, or a new one (mode 0700), holding none of
- * the outputs yet. With `create` false, a missing directory is left missing.
- * @param {string} outDir
- */
+/** @param {string} outDir */
 export function prepareOutput(outDir, names = [DUMP_FILE, MANIFEST_FILE], create = true) {
   let info = null;
   try {
