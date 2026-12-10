@@ -219,12 +219,12 @@ starts without them.
 **Stops.** The converter writes no dump when it finds rows it cannot carry over (`conversion.problems`: rows in tables
 legacy never wrote, unknown object types, duplicate URIs, identities the Worker would never store, such as a remote
 actor id that is not an http or https URL or is longer than 2,048 bytes, a status or boost URI longer than 4,096 bytes
-or a remote username outside Mastodon's remote format (ASCII letters, digits, `_`, `.` and `-`, neither `.` nor `-`
-first or last, up to 255 characters), a local account whose username is the instance domain
-(`accounts:local-username-is-domain`; rename it in legacy first), a local account whose username is not a route username
-(`accounts:local-username-not-route`: empty, longer than 255 characters, `.` or `..`, or outside `A-Z a-z 0-9 . _ ~ -`;
-see Local usernames), and the like), when rows reference accounts or statuses that do not exist and `--accept-deletions`
-is not given (`conversion.dropped`), or when no single KEK candidate unwraps every key.
+or a remote username outside Kopje's remote username rule (Mastodon's remote syntax, 1 to 255 characters: ASCII
+letters, digits, `_`, `.` and `-`, neither `.` nor `-` first or last), a local account whose username is the instance
+domain (`accounts:local-username-is-domain`; rename it in legacy first), a local account whose username is not a route
+username (`accounts:local-username-not-route`: empty, longer than 255 characters, `.` or `..`, or outside `A-Z a-z 0-9 .
+_ ~ -`; see Local usernames), and the like), when rows reference accounts or statuses that do not exist and
+`--accept-deletions` is not given (`conversion.dropped`), or when no single KEK candidate unwraps every key.
 
 **What `--accept-deletions` drops.** Besides the rows bridge migrations remove (Steps), `conversion.dropped` counts rows
 the conversion leaves out because legacy never showed them, or showed them only through what is also left out:
@@ -304,9 +304,10 @@ characters `A-Z a-z 0-9 . _ ~ -`, and not `.` or `..`. `maintenance-worker` (run
 `_worker.js` (one written from an earlier export): it reads that file first, and without it stops with `failed`.
 `maintenance-worker` stops before it creates its output directory, so the legacy instance is still serving and nothing
 is left to deploy: rename the account in legacy and export again, which changes its actor id (its remote followers
-follow the old one). Lookup, mentions, an account search's exact match, an interaction target and the `contact_username`
-setting still address only usernames in Mastodon's remote format, so an account named `-a` or `a~b` is served but has no
-handle they resolve.
+follow the old one). Account lookup, the resolution of a local account URL in search, an interaction's account target
+and the `contact_username` setting take only a username within Kopje's remote username rule, so an account named `-a` or
+`a~b` is served but has no handle they resolve. The tools read the username as the last segment of the legacy actor id,
+and an export that also breaks another rule may stop at that rule first, with its report.
 
 These ids are served for an account whose stored actor id is `https://<domain>/ap/users/<username>` byte for byte. In a
 cutover, `maintenance-worker`'s snapshot check establishes it: the actor document it renders carries that id, and an

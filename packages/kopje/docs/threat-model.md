@@ -280,19 +280,21 @@ against their own instance. TLS is assumed between all parties.
     or the public pages"), `test-node/cutover-safety.test.ts` ("a local username that is the instance domain"),
     `test/dump-import.test.ts` ("a local username that is the instance domain").
   - A local username's spelling in a path is a route username (`isRouteUsername`: RFC 3986 unreserved characters, 1 to
-    255, not `.` or `..`), the actor route's own class. The collection routes, a local collection's address, the quote
-    stamp and the rewrite of followers-only pins to bare ids read it on the raw path, in its stored spelling alone. The
-    profile page's ActivityPub forward reads the decoded handle, drops an optional local domain, and finds the account
+    255, not `.` or `..`). The collection routes, a local collection's address, the quote stamp and the rewrite of
+    followers-only pins to bare ids read it on the raw path, in its stored spelling alone. The profile page's
+    ActivityPub forward reads the decoded handle, drops an optional local domain, and finds the account
     case-insensitively before it builds the actor path from the stored username. The rollback drain takes it too, and
     the cutover converts no other, stopping before the maintenance snapshot is written. WebFinger answers `acct:` for a
-    route username, one outside Mastodon's remote format (`isRemoteUsername`, Mastodon's `USERNAME_RE`) included;
-    account lookup, mentions, an account search's exact match, an interaction target and the `contact_username` setting
-    keep Mastodon's remote format, so a route username such as `-a` has no handle they resolve. A Store converted by an
-    earlier release, or restored from such a Store's dump, may hold another username, whose collection ids answer 404,
-    whose actor answers at the path Fedify's router takes for it after the URL parser, if any (`a+b` only as `a%2Bb`),
-    and which WebFinger may or may not find by `acct:` (`a+b` yes, `a@b` no), or a stored actor id not canonical for its
-    username (`a%2Db` for `a-b`): the canonical path of a collection of it shown to the fetcher answers 200 with the
-    stored id, whose own GET stays 404 (`docs/cutover.md`, "Local usernames"). _Enforced (main):_
+    route username, one outside Kopje's remote username rule (`isRemoteUsername`: Mastodon's remote syntax, 1 to 255
+    characters) included. The rule widens no place that takes an account by handle: account lookup, the resolution of a
+    local account URL in search, an interaction's account target and the `contact_username` setting require
+    `isRemoteUsername`, so a route username such as `-a` has no handle they resolve; mentions and account search keep
+    their own readers. A Store converted by an earlier release, or restored from such a Store's dump, may hold another
+    username, whose collection ids answer 404, whose actor answers at the path Fedify's router takes for it after the
+    URL parser, if any (`a+b` only as `a%2Bb`), and which WebFinger may or may not find by `acct:` (`a+b` yes, `a@b`
+    no), or a stored actor id not canonical for its username (`a%2Db` for `a-b`): an ActivityPub GET of a collection of
+    it shown to the fetcher, at the path with the stored username, answers 200 with an id built from the stored actor
+    id, and a GET of that id answers 404 (`docs/cutover.md`, "Local usernames"). _Enforced (main):_
     `src/platform/identity-bounds.ts`, `src/federation/routes.ts`, `src/platform/collection-address.ts`;
     `test/local-username-routes.test.ts` ("has every document served under its stored actor id, and none in another
     case", "serves no document of an owner holding 256 letters"), `test-node/route-username.test.ts` ("is exactly a
@@ -2854,11 +2856,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     (HTML-1).
   - Scans by index, with no backtracking pattern: stripping, a card's CDATA lines, parameter nesting, data URIs, a
     host's trailing dots and usernames (`isRouteUsername` an anchored class test of at most 255 characters, after a
-    `[^/]+` capture linear in the path). _Enforced (main):_ `src/platform/strip.ts`, `src/platform/rails-params.ts`,
-    `src/platform/data-uri.ts`, `src/platform/domain-name.ts`, `src/platform/identity-bounds.ts`;
-    `test/accounts.test.ts`, `test/polls.test.ts`, `test/error-pages.test.ts`, `test/link-details.test.ts`,
-    `test/param-shapes.test.ts`, `test-node/cutover-convert.test.ts`, `test/host-trailing-dots.test.ts`,
-    `test/username.test.ts`, `test/interaction.test.ts`.
+    `[^/]+` capture linear in the path, which RES-1 bounds for a request). _Enforced (main):_ `src/platform/strip.ts`,
+    `src/platform/rails-params.ts`, `src/platform/data-uri.ts`, `src/platform/domain-name.ts`,
+    `src/platform/identity-bounds.ts`; `test/accounts.test.ts`, `test/polls.test.ts`, `test/error-pages.test.ts`,
+    `test/link-details.test.ts`, `test/param-shapes.test.ts`, `test-node/cutover-convert.test.ts`,
+    `test/host-trailing-dots.test.ts`, `test/username.test.ts`, `test/interaction.test.ts`.
   - Interaction policies: each half of a `canQuote` or `canFeature` is read whole, as Mastodon reads it, within
     `MAX_JSON_NODES`. _Enforced (main):_ `src/federation/remote-status.ts`, `src/domain/remote-actors.ts`;
     `test/quote-authoring.test.ts`, `test/feature-approval.test.ts`.

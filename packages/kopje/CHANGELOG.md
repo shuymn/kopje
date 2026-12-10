@@ -60,14 +60,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
-- A local account converted with a username of `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its collections,
-  collection items, feature authorizations and quote authorizations served under its actor id, its followers-only pins
-  given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and its collections tagged
-  and found by URL; the rollback drain takes it among the accounts. Those document routes, the pins' ids and the drain
-  took only `[A-Za-z0-9_]` usernames of at most 64 characters, and the forward only Mastodon's remote format (ASCII
-  letters, digits, `_`, `.` and `-`, neither `.` nor `-` first or last, up to 255 characters). The `.json` form of such
-  an owner's collection URL is now read as the collection wherever a collection URL is read: tagging, search and a
-  report naming it (#1811).
+- A local account converted with a username holding `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its
+  collections, collection items, feature authorizations and quote authorizations served under its actor id, its
+  followers-only pins given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and
+  its collections tagged and found by URL; the rollback drain takes it among the accounts. Those document routes, the
+  pins' ids and the drain took only `[A-Za-z0-9_]` usernames of at most 64 characters, and the forward only a username
+  of Mastodon's remote syntax within 255 characters (ASCII letters, digits, `_`, `.` and `-`, neither `.` nor `-` first
+  or last). The `.json` form of such an owner's collection URL is now read as the collection wherever a collection URL
+  is read: tagging, search and a report naming it (#1811).
 - Every `/@` link of a local account whose username is a route username holding `~` names it whole; one longer than
   42 characters was cut, so its links could open another account. A username longer than 255 characters, which an
   earlier cutover could convert, is still cut (#1888).
