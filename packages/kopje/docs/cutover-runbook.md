@@ -284,9 +284,10 @@ wrangler pages deploy <work>/maintenance --project-name <project> --branch <bran
 exactly that actor's legacy public key. It also refuses a local username that is not a route username
 (`accounts:local-username-not-route`, [cutover.md](cutover.md), "Local usernames") before it writes anything, while
 legacy still serves: deploy nothing, re-enable the legacy workflows and builds (step 1), rename the account in legacy,
-and plan the window again. The stop gives only the number of such accounts; this lists their actor ids from the export
-(`sqlite3` also reports the generated columns of other tables as errors, which leave `users` complete; where the
-export is several files, read the one that holds `users`):
+which changes its actor id (its remote followers follow the old one), and plan the window again. The stop gives only the
+number of such accounts; this lists their actor ids from the export (`sqlite3` also reports the generated columns of
+other tables as errors, which leave `users` complete; where the export is several files, read the one that holds
+`users`):
 
 ```sh
 sqlite3 -cmd ".read <work>/export-m/export.sql" :memory: "SELECT actor_id FROM (SELECT actor_id, replace(actor_id, rtrim(actor_id, replace(actor_id, '/', '')), '') AS u FROM users) WHERE length(u) NOT BETWEEN 1 AND 255 OR u IN ('.', '..') OR u GLOB '*[^A-Za-z0-9._~-]*'"
@@ -636,9 +637,11 @@ measures how long they take on the real data and proves the conversion passes be
    - `maintenance-worker` and `maintenance-worker-check`, and the generated worker run locally with
      `wrangler pages dev <work>/maintenance` (request an actor and post a signed request to an inbox).
 
-   A local username that is not a route username stops `maintenance-worker` and `convert` here
-   (`accounts:local-username-not-route`) and fails `verify-conversion` (`identities.localUsernameNotRoute`; find it on
-   this export as the cutover's step 3 shows): rename it in legacy before the window, which changes its actor id.
+   A local username that is not a route username stops `maintenance-worker` here (`accounts:local-username-not-route`)
+   and `convert` (`conversion-refused`, with `accounts:local-username-not-route` in `conversion.problems`), and fails
+   `verify-conversion` (`identities.localUsernameNotRoute`; find it on this export as the cutover's step 3 shows):
+   rename it in legacy before the window, which changes its actor id. An export that fails earlier stops with that
+   failure's report ([cutover.md](cutover.md), "Local usernames").
 
 3. Exercise the rollback on the temporary Worker: `cutover reset --yes` after its import, and a drain into a test Queue
    and a test dead-letter queue bound as `LEGACY_QUEUE` and `LEGACY_DLQ`.

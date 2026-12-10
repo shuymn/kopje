@@ -219,11 +219,12 @@ starts without them.
 **Stops.** The converter writes no dump when it finds rows it cannot carry over (`conversion.problems`: rows in tables
 legacy never wrote, unknown object types, duplicate URIs, identities the Worker would never store, such as a remote
 actor id that is not an http or https URL or is longer than 2,048 bytes, a status or boost URI longer than 4,096 bytes
-or a remote username outside Mastodon's remote format, a local account whose username is the instance domain
-(`accounts:local-username-is-domain`; rename it in legacy first), a local account whose username is not a route
-username (`accounts:local-username-not-route`: longer than 255 characters or outside `A-Z a-z 0-9 . _ ~ -`; see Local
-usernames), and the like), when rows reference accounts or statuses that do not exist and `--accept-deletions` is not
-given (`conversion.dropped`), or when no single KEK candidate unwraps every key.
+or a remote username outside Kopje's remote username rule (Mastodon's remote syntax, 1 to 255 characters: ASCII
+letters, digits, `_`, `.` and `-`, neither `.` nor `-` first or last), a local account whose username is the instance
+domain (`accounts:local-username-is-domain`; rename it in legacy first), a local account whose username is not a route
+username (`accounts:local-username-not-route`: empty, longer than 255 characters, `.` or `..`, or outside `A-Z a-z 0-9 .
+_ ~ -`; see Local usernames), and the like), when rows reference accounts or statuses that do not exist and
+`--accept-deletions` is not given (`conversion.dropped`), or when no single KEK candidate unwraps every key.
 
 **What `--accept-deletions` drops.** Besides the rows bridge migrations remove (Steps), `conversion.dropped` counts rows
 the conversion leaves out because legacy never showed them, or showed them only through what is also left out:
@@ -303,8 +304,10 @@ characters `A-Z a-z 0-9 . _ ~ -`, and not `.` or `..`. `maintenance-worker` (run
 `_worker.js` (one written from an earlier export): it reads that file first, and without it stops with `failed`.
 `maintenance-worker` stops before it creates its output directory, so the legacy instance is still serving and nothing
 is left to deploy: rename the account in legacy and export again, which changes its actor id (its remote followers
-follow the old one). Lookup and mentions still address only usernames in Mastodon's format, so an account named `-a`
-or `a~b` is served but has no handle they resolve.
+follow the old one). Other places that find an account by its username keep their own rules: account lookup by handle,
+for one, takes only a username within Kopje's remote username rule, so an account named `-a` or `a~b` is served but has
+no handle it resolves. The tools read the username as the last segment of the legacy actor id, and an export that fails
+earlier stops there, with that stop's report.
 
 These ids are served for an account whose stored actor id is `https://<domain>/ap/users/<username>` byte for byte. In a
 cutover, `maintenance-worker`'s snapshot check establishes it: the actor document it renders carries that id, and an
@@ -319,9 +322,9 @@ profile can pass), with no code of its own: compare the longest local username's
 A Store converted by an earlier release, or restored from such a Store's dump, may hold another local username (an
 earlier cutover converted one of 256 or more characters) or a local actor id not spelled as `https://<domain>/ap/users/`
 and the username. Nothing rewrites them. Such an account's collection ids may answer 404, its `/@` links may be cut,
-opening nothing or another account, and its actor answers only at the path the URL parser keeps for the username (one of
-256 letters as written, `a+b` only as `a%2Bb`). This read-only query lists the first 100 by id with the reason and the
-total, never the name:
+opening nothing or another account, and its actor answers only at the path Fedify's router takes for the username after
+the URL parser, if any (one of 256 letters as written, `a+b` only as `a%2Bb`, `.` and `..` at none). This read-only
+query lists the first 100 by id with the reason and the total, never the name:
 
 ```sh
 kopje-admin sql "SELECT id, reason, count(*) OVER () AS total FROM (SELECT a.id, CASE WHEN typeof(a.username) <> 'text' THEN 'not-text' WHEN instr(CAST(a.username AS BLOB), x'00') > 0 THEN 'nul' WHEN length(CAST(a.username AS BLOB)) > 255 THEN 'longer-than-255' WHEN a.username = '' THEN 'empty' WHEN a.username IN ('.', '..') THEN 'dot-segment' WHEN a.username GLOB '*[^A-Za-z0-9._~-]*' THEN 'outside-unreserved' WHEN CAST(a.uri AS BLOB) IS NOT CAST('https://' || d.value || '/ap/users/' || a.username AS BLOB) THEN 'actor-uri-mismatch' END AS reason FROM accounts a CROSS JOIN instance_settings d ON d.name = 'domain' WHERE a.domain IS NULL) WHERE reason IS NOT NULL ORDER BY id LIMIT 100"
