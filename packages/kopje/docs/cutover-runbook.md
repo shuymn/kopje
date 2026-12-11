@@ -283,12 +283,14 @@ wrangler pages deploy <work>/maintenance --project-name <project> --branch <bran
 `maintenance-worker` refuses unless one KEK unwraps every local key and every actor document it renders publishes
 exactly that actor's legacy public key. It also refuses a local username that is not a route username
 (`accounts:local-username-not-route`, [cutover.md](cutover.md), "Local usernames") before it writes anything, while
-legacy still serves; an export that fails earlier stops with that failure's report instead. When it reports
-`accounts:local-username-not-route`, or stops with another report and the query below lists an account: deploy nothing,
-re-enable the legacy workflows and builds (step 1), rename the account in legacy, which changes its actor id (its remote
-followers follow the old one), and plan the window again. The stop gives only the number of such accounts; this lists
-their actor ids from the export (`sqlite3` also reports the generated columns of other tables as errors, which leave
-`users` complete; where the export is several files, read the one that holds `users`):
+legacy still serves; an export that fails earlier stops with that failure's report instead. Whichever report stopped
+it, an account the query below lists in this instance's export is one the cutover refuses: deploy nothing, re-enable the
+legacy workflows and builds (step 1), rename the account in legacy, which changes its actor id (its remote followers
+follow the old one), and plan the window again. The username report gives only the number of such accounts; the query
+lists their actor ids from the export (`sqlite3` also reports the generated columns of other tables as errors, which
+leave `users` complete; where the export is several files, read the one that holds `users`; an export below migration
+level 0019 has no `users` table, so there put `(SELECT id AS actor_id FROM actors WHERE email IS NOT NULL)` in place of
+`users`):
 
 ```sh
 sqlite3 -cmd ".read <work>/export-m/export.sql" :memory: "SELECT actor_id FROM (SELECT actor_id, replace(actor_id, rtrim(actor_id, replace(actor_id, '/', '')), '') AS u FROM users) WHERE length(u) NOT BETWEEN 1 AND 255 OR u IN ('.', '..') OR u GLOB '*[^A-Za-z0-9._~-]*'"
