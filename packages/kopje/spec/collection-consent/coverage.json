@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "bfe96a6d5cd58f247136281ac1af12ec6cf3c84e",
+  "confirmed": "ad39de7365672dc38ea7e2b08c647cb90b1632ef",
   "files": [
     {
       "path": "src/store.ts",
@@ -12,7 +12,7 @@
       "path": "src/domain/inbox.ts",
       "functions": ["receiveActivity", "startActorDeletion", "purgeBatch"],
       "spec": "CollectionConsent.tla RecvRes and Touch: which of CollectionConsentKopje.tla's operators an inbound activity runs, when it is ignored, and that every valid push of R's collections outdates a read under way, a no-op one included; OwnerGone and KPurge: an actor Delete writes R's tombstone and runs the first purge batch in its own transaction, which reaches C or not, and later batches purge the rest",
-      "blob": "537f014f3e3c031b5482c0cf8bc681a09e99e8df"
+      "blob": "b1a9a06b75e1e2cad4eb1aedc9a9285faa475e58"
     },
     {
       "path": "src/federation/inbound.ts",
@@ -130,7 +130,7 @@
       "path": "src/domain/retractions.ts",
       "functions": ["isRetracted", "isDeleted", "recordDeletedObject", "canRetract", "retract"],
       "spec": "CollectionConsentKopje.tla ret (ID-7 retractions and the cap's 503) and rk (R's tombstone, checked by ApplyFetch and ApplyRead)",
-      "blob": "55aae51df78711f6f1634ad241ea45d646c7238e"
+      "blob": "abc8c48e70ad9524bf1bb1b510e306642e44308d"
     },
     {
       "path": "src/domain/delivery-hosts.ts",
