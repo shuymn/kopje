@@ -1383,6 +1383,15 @@ describe("rows no writer produces (7-T9)", () => {
     ]);
   });
 
+  it("presents Y alike in a status's tags and on its own read, its url its uri", async () => {
+    const { t, Y, S, uriOf } = await restored();
+    const tags = (await t.api<Status>(`/api/v1/statuses/${S}`, "dave")).body.tagged_collections;
+    const own = (
+      await t.api<{ collection: { id: string; uri: string; url: string } }>(`/api/v1/collections/${Y}`, "dave")
+    ).body.collection;
+    expect({ tag: tags.find(({ id }) => id === Y)?.url, own: own.url }).toEqual({ tag: uriOf.Y, own: uriOf.Y });
+  });
+
   // 0xC0 and three continuation bytes, which the CHECK admits as one character, read as four U+FFFD: twice what
   // COLLECTION_JSON_MAX charges a description.
   it("leaves out a restored collection whose text reads past its writer's bounds", async () => {

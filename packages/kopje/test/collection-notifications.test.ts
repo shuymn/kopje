@@ -14,8 +14,10 @@ import {
   severCollections,
 } from "../src/domain/collections";
 import { PURGE_BATCH, purgeBatch } from "../src/domain/inbox";
+import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
 import { FALLBACK_JSON_MAX } from "../src/domain/notification-fallback";
-import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
+import { listGroupedNotifications } from "../src/domain/notification-groups";
+import { listNotifications, MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { completePush, confirmPush } from "../src/domain/push";
 import { MAX_STORED_COLLECTIONS, MAX_STORED_ITEMS } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
@@ -24,6 +26,7 @@ import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 import { accessAdminStore, copyConfig, dumpViaRpc, importViaRpc } from "./ops-helpers";
 import { CONSERVATIVE_JSON } from "./presented-maxima";
+import { measuredStatements } from "./read-helpers";
 import { community, remoteAccount, type User } from "./status-helpers";
 
 const T = "2026-10-11T00:00:00.000Z";
@@ -273,6 +276,55 @@ describe("presentation, fallback and push titles (2-T7)", () => {
     expect((await call(h, "POST", `/api/v1/accounts/${bob.id}/block`, alice)).status).toBe(200);
     expect((await rows(h, "collection_update")).map((r) => r.id)).toEqual([row!.id]);
     expect(await presented()).toBeNull();
+  });
+
+  it("reads the instance's domain once for a page's remote collections, on v1 and v2", async () => {
+    const { h, carol } = await world();
+    const owner = await remoteAccount(h.store, "owner");
+    for (let n = 1; n <= 3; n++) {
+      const id = String(500000000000000000n + BigInt(n));
+      await sql(
+        h.store,
+        `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, uri, created_at, updated_at)
+				VALUES (?1, ?2, 0, 'c', 0, 1, ?3, ?4, ?4)`,
+        id,
+        owner,
+        `https://remote.example/c/${n}`,
+        T,
+      );
+      await sql(
+        h.store,
+        `INSERT INTO notifications (account_id, type, from_account_id, collection_id, created_at)
+				VALUES (?, 'collection_update', ?, ?, ?)`,
+        carol.id,
+        owner,
+        id,
+        T,
+      );
+    }
+    const credential = { tokenHash: await sha256Hex(carol.token), scope: "read" as const, now: NOW };
+    const page = {
+      credential,
+      page: { limit: 40 },
+      types: [],
+      excludeTypes: [],
+      includeFiltered: false,
+      present: { origin: "https://kopje.test" },
+    };
+    const domainReads = (statements: { query: string }[]) =>
+      statements.filter(({ query }) => query.replace(/\s+/g, " ").trim() === INSTANCE_DOMAIN_SQL).length;
+    const v1 = await measuredStatements(h, listNotifications, { ...page, accountId: null });
+    const v2 = await measuredStatements(h, listGroupedNotifications, {
+      ...page,
+      groupedTypes: null,
+      expandAccounts: "full",
+    });
+    const shown = (output: unknown) =>
+      JSON.stringify(output).match(/"uri":"https:\/\/remote\.example\/c\/\d"/g)?.length;
+    expect({
+      v1: [shown(v1.output), domainReads(v1.statements)],
+      v2: [shown(v2.output), domainReads(v2.statements)],
+    }).toEqual({ v1: [3, 1], v2: [3, 1] });
   });
 
   // RES-3: a collection notification adds no shape to "Maxima of presented units" (docs/threat-model.md).

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
@@ -213,5 +214,102 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
     }
     expect((await collectionRows(t)).map((row) => row.uri)).not.toContain(unknown.id);
     expect((await collectionRows(t)).map((row) => row.uri)).not.toContain(forged.id);
+  });
+});
+
+// HTML-3: rows a writer stored present their ids as stored; the presenter judges them as the writer did.
+describe("a remote collection's ids as presented", () => {
+  type Owner = Awaited<ReturnType<typeof featuredOwner>>;
+  const add = (owner: Owner, object: unknown) => ({
+    "@context": AS,
+    type: "Add",
+    actor: owner.uri,
+    target: owner.featuredCollections,
+    object,
+  });
+
+  // The collection the owner's Add stores, read back with how its list and its own read present it.
+  async function added(extra: Record<string, unknown>) {
+    const t = await setup();
+    const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
+    serveCollections(t.web, owner, [[]]);
+    const ownerId = await storedOwner(t, owner);
+    await syncAll(t);
+    const sent = collection(owner, [], extra);
+    expect(await t.post(owner, add(owner, sent))).toBe(202);
+    const [stored] = await sql<{ id: string; uri: string; url: string | null }>(
+      t.store,
+      "SELECT id, uri, url FROM collections WHERE account_id = ?",
+      ownerId,
+    );
+    const list = await t.api<{ collections: Presented[] }>(`/api/v1/accounts/${ownerId}/collections`);
+    const own = await t.api<{ collection: Presented }>(`/api/v1/collections/${stored!.id}`);
+    const links = ({ uri, url }: Presented) => ({ uri, url });
+    return { sent, stored: stored!, presented: [list.body.collections.map(links), [links(own.body.collection)]] };
+  }
+
+  it("presents ids the writer stored outside their normalized form byte for byte", async () => {
+    const uri = "https://MASTODON.example:443/users/owner/collections/a\\b";
+    const { stored, presented } = await added({ id: uri });
+    expect(stored.uri).toBe(uri);
+    expect(new URL(uri).href).not.toBe(uri);
+    expect(presented).toEqual([[{ uri, url: stored.url }], [{ uri, url: stored.url }]]);
+  });
+
+  it("presents a stored url other than the uri as stored", async () => {
+    const url = "https://Pages.example:443/@owner/c\\1";
+    const { sent, stored, presented } = await added({ url });
+    expect([stored.uri, stored.url]).toEqual([sent.id, url]);
+    expect(presented).toEqual([[{ uri: sent.id, url }], [{ uri: sent.id, url }]]);
+  });
+
+  it("presents the uri as the url of a collection stored without one", async () => {
+    const { sent, stored, presented } = await added({ url: undefined });
+    expect([stored.uri, stored.url]).toEqual([sent.id, null]);
+    expect(presented).toEqual([[{ uri: sent.id, url: sent.id }], [{ uri: sent.id, url: sent.id }]]);
+  });
+
+  // The first named limit: actorUriSql reads an owner's actor id past ACTOR_URI_LIMIT, or one not TEXT, as no id, so
+  // no origin, and the row stays readable by its id.
+  it("presents uri '' for a collection whose owner's actor id is past ACTOR_URI_LIMIT or not TEXT, keeping the row", async () => {
+    const t = await setup();
+    const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
+    serveCollections(t.web, owner, [[]]);
+    const ownerId = await storedOwner(t, owner);
+    await syncAll(t);
+    const long = `${owner.uri}/${"a".repeat(ACTOR_URI_LIMIT)}`;
+    await sql(t.store, "UPDATE accounts SET uri = ? WHERE id = ?", long, ownerId);
+    const fetched = collection({ ...owner, uri: long }, [], {
+      id: `${owner.uri}/collections/long`,
+      url: `${owner.uri.replace("/users/", "/@")}/collections/long`,
+    });
+    t.web.serve(fetched.id, { "@context": AS, ...fetched });
+    const found = await search(t, fetched.id);
+    expect((await collectionRows(t)).map((row) => row.uri)).toEqual([fetched.id]);
+    const id = (await sql<{ id: string }>(t.store, "SELECT id FROM collections WHERE uri = ?", fetched.id))[0]!.id;
+    const presented = async () =>
+      [
+        ...(await t.api<{ collections: Presented[] }>(`/api/v1/accounts/${ownerId}/collections`)).body.collections,
+        (await t.api<{ collection: Presented }>(`/api/v1/collections/${id}`)).body.collection,
+      ].map((c) => [c.id, c.uri, c.url]);
+    expect(found.collections.map((c) => [c.id, c.uri, c.url])).toEqual([[id, "", fetched.url]]);
+    expect(await presented()).toEqual([
+      [id, "", fetched.url],
+      [id, "", fetched.url],
+    ]);
+    await sql(t.store, "UPDATE accounts SET uri = CAST(? AS BLOB) WHERE id = ?", owner.uri, ownerId);
+    expect(await presented()).toEqual([
+      [id, "", fetched.url],
+      [id, "", fetched.url],
+    ]);
+  });
+
+  it("answers a search for a stored collection whose id is off its owner's origin with uri ''", async () => {
+    const { t, listed } = await world();
+    const moved = `${OTHER}/c/1`;
+    await sql(t.store, "UPDATE collections SET uri = ? WHERE uri = ?", moved, listed.id);
+    t.web.serve(moved, { "@context": AS, ...listed, id: moved });
+    const found = await search(t, moved);
+    expect(found.collections.map((c) => [c.uri, c.url])).toEqual([["", listed.url]]);
   });
 });

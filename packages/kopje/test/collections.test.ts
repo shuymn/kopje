@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { Db } from "../src/db/sql";
 import { ANSWER_BYTES, jsonBytes } from "../src/domain/answer-budget";
 import type { Collection, CollectionItem } from "../src/domain/collection-presenter";
 import {
@@ -10,6 +11,7 @@ import {
   RETIRED_ROWS_PER_ROUND,
   showCollection,
 } from "../src/domain/collections";
+import { streamedNotification } from "../src/domain/notifications";
 import { ACTOR_URI_LIMIT } from "../src/domain/profile-bounds";
 import { MAX_TAG_LENGTH, TAG_NAME_BYTES } from "../src/domain/status-bounds";
 import { TREND_LANGUAGES } from "../src/domain/trend-languages";
@@ -20,6 +22,7 @@ import {
   COLLECTION_URI_BYTES,
   COLLECTION_URL_BYTES,
   LOCAL_USERNAME_BYTES,
+  MAX_STORED_COLLECTIONS,
 } from "../src/platform/stored-bounds";
 import { type ApiHarness, bearer, json, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
@@ -1060,5 +1063,240 @@ describe("collections: maxima", () => {
     expect(COLLECTION_JSON_MAX - jsonBytes(collection)).toBe(1);
     const frame = jsonBytes({ collection: {}, accounts: [] }) - 2;
     expect(COLLECTION_JSON_MAX + frame + 26 * (CONSERVATIVE_JSON.account + 1)).toBeLessThan(ANSWER_BYTES);
+    // A restore's widest text, which decodes past what the bound charges, presents within it (RES-3).
+    await sql(
+      h.store,
+      "UPDATE collections SET name = CAST(?1 AS TEXT), description = CAST(?2 AS TEXT) WHERE id = ?3",
+      widest(COLLECTION_NAME_LENGTH.remote),
+      widest(COLLECTION_DESCRIPTION_LENGTH.remote),
+      id,
+    );
+    const restored = (await shownAtLongOrigin(h, id)).collection;
+    expect(restored.uri).toBe(collection.uri);
+    expect(jsonBytes(restored)).toBeLessThanOrEqual(COLLECTION_JSON_MAX);
+    // An account's list holds at most MAX_STORED_COLLECTIONS, and in_collections 80 a page (IN_COLLECTIONS_MAX_LIMIT).
+    const list = jsonBytes({ collections: [] });
+    expect(MAX_STORED_COLLECTIONS * (COLLECTION_JSON_MAX + 1) + list).toBeLessThan(ANSWER_BYTES);
+    expect(80 * (COLLECTION_JSON_MAX + 1) + list).toBeLessThan(ANSWER_BYTES);
+  });
+});
+
+// Rows a restore writes past the writer's checks (docs/dump-format.md), presented by one rule on every surface.
+describe("collections: restored remote rows (HTML-3, RES-3)", () => {
+  type Shown = Pick<Collection, "uri" | "url" | "name" | "description">;
+  const fields = ({ uri, url, name, description }: Collection): Shown => ({ uri, url, name, description });
+  const hexOf = (text: string) =>
+    [...new TextEncoder().encode(text)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const restore = (h: ApiHarness, id: string, column: "name" | "description", hex: string) =>
+    sql(h.store, `UPDATE collections SET ${column} = CAST(unhex(?1) AS TEXT) WHERE id = ?2`, hex, id);
+  const NAME_JSON = 6 * COLLECTION_NAME_LENGTH.remote + 2;
+  const DESCRIPTION_JSON = 6 * COLLECTION_DESCRIPTION_LENGTH.remote + 2;
+
+  // Each collection `ids` names gets an accepted item of bob's and a collection_update notification to him.
+  async function addressed(h: ApiHarness, bob: User, ids: string[]) {
+    for (const [n, id] of ids.entries()) {
+      await seedItem(h, id, n, {
+        account_id: bob.id,
+        object_uri: null,
+        state: 1,
+        uri: `https://remote.example/i/${n}`,
+      });
+      await sql(
+        h.store,
+        `INSERT INTO notifications (account_id, type, from_account_id, collection_id, created_at)
+				SELECT ?1, 'collection_update', account_id, id, ?2 FROM collections WHERE id = ?3`,
+        bob.id,
+        T,
+        id,
+      );
+    }
+  }
+
+  // What each surface presents to bob of the collections `ids` and their owners' lists.
+  async function surfaces(h: ApiHarness, bob: User, ids: string[]) {
+    const keyed = (collections: Collection[]) =>
+      Object.fromEntries(
+        collections.filter((c) => ids.includes(c.id)).map((c) => [c.id, fields(c)] as const),
+      ) as Record<string, Shown>;
+    const single: Collection[] = [];
+    for (const id of ids) {
+      const shown = await call(h, "GET", `/api/v1/collections/${id}`, bob.token);
+      expect(shown.status, shown.text).toBe(200);
+      single.push(shown.body.collection);
+    }
+    const owners = await sql<{ account_id: string }>(
+      h.store,
+      "SELECT DISTINCT account_id FROM collections WHERE id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(ids),
+    );
+    const listed: Collection[] = [];
+    for (const { account_id } of owners) {
+      listed.push(
+        ...(await call(h, "GET", `/api/v1/accounts/${account_id}/collections?limit=50`, bob.token)).body.collections,
+      );
+    }
+    const memberships = await call(h, "GET", `/api/v1/accounts/${bob.id}/in_collections?limit=40`, bob.token);
+    const v1 = (await h.request("/api/v1/notifications?limit=40", bearer(bob.token))).json<
+      { collection?: Collection }[]
+    >();
+    const v2 = (await h.request("/api/v2/notifications?limit=40", bearer(bob.token))).json<{
+      notification_groups: { collection?: Collection }[];
+    }>();
+    const notifications = await sql<{ id: number }>(
+      h.store,
+      "SELECT id FROM notifications WHERE account_id = ? AND type = 'collection_update'",
+      bob.id,
+    );
+    const streamed = await runInDurableObject(h.store, (_instance, state) =>
+      notifications.flatMap(({ id }) => {
+        const viewer = { accountId: bob.id, now: new Date(NOW).toISOString() };
+        const presented = streamedNotification(new Db(state.storage.sql), viewer, String(id), {
+          origin: "https://kopje.test",
+        });
+        return presented?.collection === undefined ? [] : [presented.collection];
+      }),
+    );
+    return {
+      single: keyed(single),
+      listed: keyed(listed),
+      inCollections: keyed(memberships.body.collections),
+      v1: keyed((await v1).flatMap((n) => (n.collection === undefined ? [] : [n.collection]))),
+      v2: keyed((await v2).notification_groups.flatMap((g) => (g.collection === undefined ? [] : [g.collection]))),
+      streamed: keyed(streamed),
+    };
+  }
+
+  it("presents a uri only when it passes its writer's check, and a url only when storable, else the uri", async () => {
+    const h = await community(["alice", "bob"]);
+    const { alice, bob } = h.users;
+    const owner = await remoteAccount(h.store, "owner");
+    // An owner on the instance's domain: a remote's collection restored into a Store configured as that domain.
+    const w = await remoteAccount(h.store, "w", "kopje.test");
+    const U = (n: number) => `https://remote.example/c/${n}`;
+    const local = `https://kopje.test/ap/users/alice/collections/${collectionId(8)}`;
+    const ids = [
+      await seedCollection(h, owner, 1, { uri: "https://[" }),
+      await seedCollection(h, owner, 2, { uri: "https://[2", url: "https://remote.example/@owner/c/2" }),
+      await seedCollection(h, owner, 3, { url: "https://[" }),
+      await seedCollection(h, owner, 4, { uri: "https://other.example/c/1" }),
+      await seedCollection(h, owner, 5, { url: "https://elsewhere.example/c/5" }),
+      await seedCollection(h, owner, 6),
+      await seedCollection(h, owner, 7),
+      await seedCollection(h, alice.id, 8, { local: 0, uri: local }),
+      await seedCollection(h, w, 9, { uri: "https://kopje.test/users/w/collections/9" }),
+      await seedCollection(h, w, 10, {
+        uri: "https://kopje.test/users/w/collections/10",
+        url: "https://kopje.test/@w/collections/10",
+      }),
+    ];
+    const widest = (n: number) => `${"01".repeat(n - 1)}c0${"80".repeat(3 * n)}`;
+    await restore(h, ids[5]!, "name", widest(COLLECTION_NAME_LENGTH.remote));
+    await restore(h, ids[5]!, "description", widest(COLLECTION_DESCRIPTION_LENGTH.remote));
+    await restore(h, ids[6]!, "description", "c0808080".repeat(COLLECTION_DESCRIPTION_LENGTH.remote));
+    await addressed(h, bob, ids);
+    const shown = (n: number, uri: string, url: string, text: Partial<Shown> = {}): [string, Shown] => [
+      collectionId(n),
+      { uri, url, name: `c${n}`, description: null, ...text },
+    ];
+    const expected = Object.fromEntries([
+      shown(1, "", ""),
+      shown(2, "", "https://remote.example/@owner/c/2"),
+      shown(3, U(3), U(3)),
+      shown(4, "", ""),
+      shown(5, U(5), "https://elsewhere.example/c/5"),
+      shown(6, U(6), U(6), { name: `${"\u0001".repeat(COLLECTION_NAME_LENGTH.remote - 1)}�` }),
+      shown(7, U(7), U(7)),
+      shown(8, "", ""),
+      shown(9, "", ""),
+      shown(10, "", "https://kopje.test/@w/collections/10"),
+    ]);
+    const presented = await surfaces(h, bob, ids);
+    expect(presented).toEqual({
+      single: expected,
+      listed: expected,
+      inCollections: expected,
+      v1: expected,
+      v2: expected,
+      streamed: expected,
+    });
+    // The text rows decode past their bounds as stored, so the guarded branches ran.
+    const [read] = await sql<{ name: string; description: string }>(
+      h.store,
+      "SELECT name, description FROM collections WHERE id = ?",
+      ids[5]!,
+    );
+    expect([jsonBytes(read!.name), jsonBytes(read!.description)]).toEqual([
+      6 * (COLLECTION_NAME_LENGTH.remote - 1) + 3 * (3 * COLLECTION_NAME_LENGTH.remote + 1) + 2,
+      6 * (COLLECTION_DESCRIPTION_LENGTH.remote - 1) + 3 * (3 * COLLECTION_DESCRIPTION_LENGTH.remote + 1) + 2,
+    ]);
+    for (const id of [ids[5]!, ids[6]!]) {
+      const single = (await call(h, "GET", `/api/v1/collections/${id}`, bob.token)).body.collection;
+      expect(jsonBytes(single)).toBeLessThanOrEqual(COLLECTION_JSON_MAX);
+    }
+  });
+
+  it("keeps a name or description within its escaped-JSON bound, cutting a name and dropping a description past it", async () => {
+    const h = await community(["bob"]);
+    const { bob } = h.users;
+    const owner = await remoteAccount(h.store, "owner");
+    const name = COLLECTION_NAME_LENGTH.remote;
+    const description = COLLECTION_DESCRIPTION_LENGTH.remote;
+    const picks = "<p>Our picks</p>".padEnd(description - 1, "a");
+    const cases: { column: "name" | "description"; hex: string; json: number; shown: string | null }[] = [
+      { column: "name", hex: "01".repeat(name), json: NAME_JSON, shown: "\u0001".repeat(name) },
+      {
+        column: "name",
+        hex: `${"01".repeat(name - 2)}61c0808080`,
+        json: NAME_JSON + 1,
+        shown: `${"\u0001".repeat(name - 2)}a�`,
+      },
+      {
+        column: "name",
+        hex: `${"01".repeat(name - 1)}c08080`,
+        json: NAME_JSON + 3,
+        shown: `${"\u0001".repeat(name - 1)}�`,
+      },
+      {
+        column: "name",
+        hex: `${"61".repeat(name - 1)}c080`,
+        json: name - 1 + 6 + 2,
+        shown: `${"a".repeat(name - 1)}��`,
+      },
+      { column: "name", hex: "efbfbd", json: 5, shown: "�" },
+      {
+        column: "description",
+        hex: "01".repeat(description),
+        json: DESCRIPTION_JSON,
+        shown: "\u0001".repeat(description),
+      },
+      {
+        column: "description",
+        hex: `${"01".repeat(description - 2)}61c0808080`,
+        json: DESCRIPTION_JSON + 1,
+        shown: null,
+      },
+      { column: "description", hex: `${"01".repeat(description - 1)}c08080`, json: DESCRIPTION_JSON + 3, shown: null },
+      { column: "description", hex: `${hexOf(picks)}c080`, json: description - 1 + 6 + 2, shown: `${picks}��` },
+      { column: "description", hex: "efbfbd", json: 5, shown: "�" },
+    ];
+    const ids: string[] = [];
+    for (const [n, { column, hex }] of cases.entries()) {
+      const id = await seedCollection(h, owner, n);
+      await restore(h, id, column, hex);
+      ids.push(id);
+    }
+    const stored = await sql<{ name: string; description: string | null }>(
+      h.store,
+      "SELECT name, description FROM collections WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+      JSON.stringify(ids),
+    );
+    expect(stored.map((row, n) => jsonBytes(row[cases[n]!.column]))).toEqual(cases.map((c) => c.json));
+    const listed = (await call(h, "GET", `/api/v1/accounts/${owner}/collections?limit=50`, bob.token)).body.collections;
+    const byId = new Map(listed.map((c) => [c.id, c]));
+    expect(ids.map((id, n) => byId.get(id)?.[cases[n]!.column])).toEqual(cases.map((c) => c.shown));
+    for (const [n, id] of ids.entries()) {
+      const single = (await call(h, "GET", `/api/v1/collections/${id}`, bob.token)).body.collection;
+      expect(single[cases[n]!.column]).toEqual(cases[n]!.shown);
+    }
   });
 });
