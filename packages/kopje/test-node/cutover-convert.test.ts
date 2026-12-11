@@ -1557,6 +1557,12 @@ describe("the two sides of the check", () => {
     expect(specifiers(file("verify-expect.js")).filter((s) => !s.startsWith("node:"))).toEqual(["./kopje-runtime.js"]);
   });
 
+  it("loads the runtime from the Worker's sources or its bundle, never a module of the conversion", () => {
+    const loaded = specifiers(file("kopje-runtime.js")).filter((s) => !s.startsWith("node:"));
+    expect(loaded.filter((s) => s === COMPUTED)).toHaveLength(1);
+    expect(loaded.filter((s) => s !== COMPUTED && !/^\.\.\/\.\.\/\.\.\/src\/[\w/-]+\.ts$/.test(s))).toEqual([]);
+  });
+
   describe("refuses a module the expected side may not import", () => {
     guardFixtures(
       outsideExpected,
@@ -1584,6 +1590,7 @@ describe("the two sides of the check", () => {
   it("reads the actual side without Node or TypeScript modules", () => {
     expect(specifiers(file("verify-actual.js"))).toEqual(["./dump-parse.js"]);
     expect(specifiers(file("dump-parse.js"))).toEqual(["../format.js"]);
+    expect(specifiers(file("../format.js"))).toEqual([]);
   });
 });
 
