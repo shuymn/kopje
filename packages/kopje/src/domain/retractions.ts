@@ -75,9 +75,9 @@ export function edgeSameSql(id: string): string {
 			ELSE CAST(uri AS BLOB) = CAST(${id} AS BLOB) END AS same`;
 }
 
-// The stored uri of a seeked edge as a string, only to classify it (its origin, a Follow's pair shape), never to
-// compare, count or copy it: the pair seek's for text; for long, the whole value, read once (docs/threat-model.md,
-// RES-3, says who holds one); none otherwise.
+// The stored uri of a seeked edge as a string, to classify it (its origin, a Follow's pair shape), and to name it in
+// the Reject of a Block ending a follow; its byte comparison and its retraction stay in SQL. The pair seek's for text;
+// for long, the whole value, read once (docs/threat-model.md, RES-3, says who holds one); none otherwise.
 export function edgeIdOf(db: Db, table: StoredEdge["table"], edge: SeekedEdge): string | undefined {
   if (edge.form === "text") {
     return edge.uri ?? undefined;
