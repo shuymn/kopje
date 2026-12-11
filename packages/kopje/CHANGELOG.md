@@ -77,10 +77,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
-- Restore step 5 in [docs/backup.md](docs/backup.md) puts the originals into the bucket bound to `MEDIA` in the
-  restore target's `wrangler.jsonc`, where it named the fixed bucket `kopje-media` (#2048). After an import refused with
-  `push-backlog-invalid`, the guide resets that import, waits for the source's count, checks a later backup's
-  `dump.createdAt` and restores it as a new restore ("After a `push-backlog-invalid` refusal").
+- The restore guide ([docs/backup.md](docs/backup.md), "Restore") uses a placeholder for the restore target's `MEDIA`
+  bucket in step 5, where it named the fixed bucket `kopje-media` (#2048). It documents resetting an import refused
+  with `push-backlog-invalid` and checking a candidate backup's `dump.createdAt` before continuing the restore ("After
+  a `push-backlog-invalid` refusal").
 - Restore steps 2 and 3 in [docs/backup.md](docs/backup.md) let `backup-verify` exit 3, which it does only for
   originals the index marks `pending` or `absent`, without ending the `set -euo pipefail` session; status 1 still
   stops it. Step 6 keeps the stop on `media-rebuild`'s 3 and says which report allows going on to publication without
