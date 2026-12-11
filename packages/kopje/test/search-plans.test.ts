@@ -50,7 +50,8 @@ type Flow = keyof typeof FLOWS;
 const BYTE_CUT = normalized(`rtrim(pda.domain, '.'), ${uriHostSql("pda.uri")}`);
 const CHARACTER_CUT = normalized(`rtrim(pda.domain, '.'), ${MAIN_URI_HOST("pda.uri")}`);
 const unpinned = (text: string, pins: readonly string[]) =>
-  normalized(pins.reduce((sql, pin) => sql.replace(pin, ""), normalized(text)))
+  pins
+    .reduce((sql, pin) => sql.replace(pin, ""), normalized(text))
     .replaceAll(BYTE_CUT, CHARACTER_CUT)
     .replace("LIMIT ?4)), public(id)", "LIMIT ?4) ), public(id)");
 

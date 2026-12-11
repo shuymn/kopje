@@ -1,14 +1,13 @@
-import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { Relationship } from "../src/domain/accounts";
 import { uriHostSql } from "../src/domain/audience";
 import { sha256Hex } from "../src/security/tokens";
-import { type ApiHarness, bearer, json, sql } from "./api-helpers";
+import { type ApiHarness, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { toHex, uriHostStatement, type UriHostRow } from "./domain-walk-reference";
 import { BUILD, runStoreJobs } from "./helpers";
-import { community, getJson, remoteAccount, remoteFollows, type User } from "./status-helpers";
+import { act, community, domainBlock, getJson, remoteAccount, remoteFollows, type User } from "./status-helpers";
 
 // VIS-15: a user's domain block matches an account by its actor id's host as the instance's block walk reads it
 // (uriHostSql), also on a restored id that is not valid UTF-8.
@@ -18,10 +17,9 @@ type Hosts = { host: string; main: string };
 const asText = (text: string) => new TextEncoder().encode(text);
 
 async function hostsOf(h: ApiHarness, uri: Uint8Array): Promise<Hosts> {
-  const row = await runInDurableObject(h.store, (_instance, state) =>
-    state.storage.sql.exec<UriHostRow>(uriHostStatement(uriHostSql), toHex(uri)).one(),
-  );
-  return { host: row.host, main: row.main };
+  const rows = await sql<UriHostRow>(h.store, uriHostStatement(uriHostSql), toHex(uri));
+  expect(rows).toHaveLength(1);
+  return { host: rows[0]!.host, main: rows[0]!.main };
 }
 
 async function restored(h: ApiHarness, alice: User, uri: Uint8Array): Promise<string> {
@@ -109,7 +107,7 @@ describe("a user's domain block of a restored actor id with a stray continuation
   it("ends the follow and marks the relationship on a block of the byte cut's host", async () => {
     const { h, alice, r } = await schemeWorld();
     expect(await domainBlocking(h, alice, r)).toBe(false);
-    const blocked = await h.request("/api/v1/domain_blocks", bearer(alice.token, json({ domain: BLOCKED })));
+    const blocked = await act(h, alice, "/api/v1/domain_blocks", { domain: BLOCKED });
     expect(blocked.status).toBe(200);
     expect(await following(h, alice, r)).toEqual([{ n: 0 }]);
     expect(await domainBlocking(h, alice, r)).toBe(true);
@@ -150,7 +148,7 @@ describe("the actor host a user's domain block reads of a valid UTF-8 id (VIS-15
     const r = await restored(h, alice, asText(id));
     expect(await hostsOf(h, asText(id))).toEqual({ host: toHex(asText(host)), main: toHex(asText(host)) });
     expect(await domainBlocking(h, alice, r)).toBe(false);
-    await restoredBlock(h, alice, toHex(asText(host)));
+    await domainBlock(h.store, alice.id, host);
     expect(await domainBlocking(h, alice, r)).toBe(true);
   });
 });
