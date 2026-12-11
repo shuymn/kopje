@@ -3005,7 +3005,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     needed, since URL parsing of a prefix can differ from that of the whole (a percent-encoded dot segment, or a host,
     cut at the prefix's end). Comparison, counting and the retraction stay in SQL. At the row limit (8 MB) the read is
     the whole stored id, and an id that is not UTF-8 materializes at most 11 bytes a stored byte (its UTF-16 string and
-    its URL serialization). _Enforced (main):_ `test/inbox-follow-edge-row-limit.test.ts`. Two limits follow:
+    its URL serialization). _Enforced (main):_ `test/inbox-follow-edge-row-limit.test.ts`. Not verified: that this stays
+    within the isolate's memory for an id near the row limit that is not UTF-8, which is parsed twice; the test measures
+    bytes, not the heap, and only data originating in a restore or a modified source holds such an id. Two limits
+    follow:
     - a `Block` ending a follow whose stored id's JSON form passes 1 MiB is ignored (`id-past-bound`) with nothing
       written, since its `Reject` would name the id;
     - an inbound `Block`, a `Move`, a local block and a local unfollow fail with nothing written when the local
