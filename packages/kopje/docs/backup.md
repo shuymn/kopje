@@ -409,11 +409,19 @@ Each step names its shell, so that no command reaches the wrong instance.
    if test -f "$dump.import.json"; then kopje-admin import-reset dump.kopje --yes; else echo 'no saved import'; fi
    ```
 
-   Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. If it
-   prints `no saved import`, this section gives no command: reset the noted import over the API, with a request that
-   names its id, as [dump-format.md](dump-format.md) describes ("Import protocol", "Reset", and "Recovering a token
-   import whose session was lost" for an import begun with `--import-token`). The Store refuses a request that names
-   another import (`import-not-found`) and changes nothing; if that is the answer, the noted import is no longer the
+   Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. This
+   command resets the import the saved file names, and the Store's current import if the file goes missing while
+   it runs, so use it only while no one else works in this directory or on this Store; otherwise reset as the next
+   paragraph says.
+
+   If it prints `no saved import`, this section gives no command: reset the noted import over the API, with a
+   request that names its id, as [dump-format.md](dump-format.md) describes ("Import protocol", "Reset", and
+   "Recovering a token import whose session was lost" for an import begun with `--import-token`). Send it to the
+   refusing Store's admin URL, with `CF-Access-Client-Id` and `CF-Access-Client-Secret` of that Store's service
+   token if the host is behind Access; for a lost token session, also send the Store's `IMPORT_TOKEN` as
+   `Kopje-Import-Token` and `abandonStale: true` in the body. Repeat the same request while its answer has `done`
+   false, and after `resetAfter` if it answers `import-not-idle`. The Store refuses a request that names another
+   import (`import-not-found`) and changes nothing; if that is the answer, the noted import is no longer the
    Store's, so stop and find out what is. Go on when the request answers `"done": true`.
 
 2. **Read the source's count** in another new shell, bound to the source with its Access service token (`capacity`
