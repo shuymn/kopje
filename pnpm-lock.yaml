@@ -121,8 +121,8 @@ catalogs:
       specifier: 1.0.9
       version: 1.0.9
     tla-ts:
-      specifier: 0.0.10
-      version: 0.0.10
+      specifier: 0.0.12
+      version: 0.0.12
     typescript:
       specifier: 7.0.2
       version: 7.0.2
@@ -274,7 +274,7 @@ importers:
         version: 1.0.9
       tla-ts:
         specifier: 'catalog:'
-        version: 0.0.10
+        version: 0.0.12
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -2085,9 +2085,6 @@ packages:
       picomatch:
         optional: true
 
-  fflate@0.8.3:
-    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
-
   form-data-encoder@1.7.2:
     resolution: {integrity: sha512-qfqtYan3rxrnCk1VYaA4H+Ms9xdpPqvLZa6xmMgFvhO32x7/3J/ExcTd6qpxM0vH2GdMI+poehyBZvqfMTto8A==}
 
@@ -2721,8 +2718,8 @@ packages:
     resolution: {integrity: sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A==}
     engines: {node: '>=14.0.0'}
 
-  tla-ts@0.0.10:
-    resolution: {integrity: sha512-Ki4mbMjn3Gq8BjxlRVUISDQJCwZlPUsj3cSgg365eckHpoZMbqi3v0vRZ1ZPNcWfcRMzvC8S9lERtOQlNTD30A==}
+  tla-ts@0.0.12:
+    resolution: {integrity: sha512-jlQrXhTwdKBPGbIg6g9DFb9zTb9GVx+9RhrBGI9vLWi2Jm9J5Sg3WZUJ37yIjAuFy8fyfNo1mKM4r1R/avY5+g==}
     hasBin: true
 
   tr46@0.0.3:
@@ -4204,8 +4201,6 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
-  fflate@0.8.3: {}
-
   form-data-encoder@1.7.2: {}
 
   form-data@4.0.6:
@@ -5093,10 +5088,9 @@ snapshots:
 
   tinyrainbow@3.2.0: {}
 
-  tla-ts@0.0.10:
+  tla-ts@0.0.12:
     dependencies:
       '@typescript/typescript6': 6.0.2
-      fflate: 0.8.3
 
   tr46@0.0.3: {}
 
