@@ -239,7 +239,12 @@ describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => 
       let undo = false;
       const watched = storeSqlView(state.storage.sql, (query, ...params) => {
         statement = query;
-        undo = params.some((param) => typeof param === "string" && param.includes('"type":"Undo"'));
+        undo = params.some(
+          (param) =>
+            typeof param === "string" &&
+            param.startsWith("{") &&
+            (JSON.parse(param) as { activity?: { type?: unknown } }).activity?.type === "Undo",
+        );
         return state.storage.sql.exec(query, ...params);
       });
       const attempt = (bytes: number | null): Attempt => {
