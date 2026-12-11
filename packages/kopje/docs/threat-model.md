@@ -184,9 +184,11 @@ against their own instance. TLS is assumed between all parties.
     spool time on replay, OPS-1).
   - A proof counts only on a body in a sender profile (`PROFILES` in `src/federation/author-proof.ts`; literal JSON,
     Fedify's preloaded contexts) whose `Delete` has exactly the literal id, one actor and one object. The profiles:
-    Mastodon's status `Delete` (4.4 to 4.7) and stamp `Delete` (4.5.10 to 4.7), signed by `LinkedDataSignature#sign!`;
+    Mastodon's status `Delete` (4.4 to 5.0) and stamp `Delete` (4.5.10 to 5.0), signed by `LinkedDataSignature#sign!`;
     Kopje's own status and stamp `Delete`; either as a Mastodon 4.4 to 4.7 holding a boost or quote forwards it,
-    compacted under its `full_context`; and a `Delete` Fedify 2.4.5 or 2.4.6 signs with one `eddsa-jcs-2022` FEP-8b32
+    compacted under its `full_context`, or as a 5.0 forwards one another server relayed to it, compacted and not
+    patched, so `to` may be the single value `as:Public` (5.0 forwards the author's own as received); and a `Delete`
+    Fedify 2.4.5 or 2.4.6 signs with one `eddsa-jcs-2022` FEP-8b32
     proof, alone (`fedifyProof*`) or followed by an RsaSignature2017 over the body and the proof (`fedifyBoth*`).
     `mldsa44-jcs-2024` is in none. Any other form is a proof that does not verify: a relay from Misskey, or from a
     Mastodon release whose context differs, is dropped (202); an author's own `Delete` in such a form applies but
