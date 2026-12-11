@@ -305,16 +305,18 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    [After a `push-backlog-invalid` refusal](#after-a-push-backlog-invalid-refusal) below.
 
 5. **Put the originals back** into the media bucket of the Store you imported into. Replace `<media-bucket>` with
-   the `bucket_name` bound to `MEDIA` in that Store's `wrangler.jsonc`, and run Wrangler in that Store's Cloudflare
-   account: set `CLOUDFLARE_ACCOUNT_ID` to it, and run it where no `wrangler.jsonc` is found in the directory or above
-   it, since that file's `account_id` takes precedence:
+   the `bucket_name` bound to `MEDIA` in that Store's `wrangler.jsonc`, and `<config>` with that file's absolute
+   path. Without `--config`, Wrangler uses a configuration file it finds in the directory or above it, whichever
+   instance that belongs to. If the Store's file sets no `account_id`, set `CLOUDFLARE_ACCOUNT_ID` to the Store's
+   Cloudflare account; if it deploys a named environment, add `--env <name>` to the put:
 
    ```sh
    bash -eu <<'EOF'   # bash whatever the shell; -e stops at the first put that fails
    shopt -s nullglob   # no originals: the loop runs zero times, and the count decides
    n=0
    for f in media/originals/*; do
-     wrangler r2 object put "<media-bucket>/originals/$(basename "$f")" --file "$f" --remote </dev/null
+     wrangler r2 object put "<media-bucket>/originals/$(basename "$f")" --file "$f" --remote \
+       --config '<config>' </dev/null
      n=$((n + 1))
    done
    want=$(jq '[.objects[] | select(.state == "copied")] | length' media-index.json)
