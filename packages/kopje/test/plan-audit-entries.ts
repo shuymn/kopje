@@ -68,7 +68,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "c is remoteAttachmentSql's subquery over one account's attachment, at most MAX_REMOTE_FIELDS entries (src/domain/account-columns.ts)",
   },
   {
-    id: "4c72a11f372f3fd7",
+    id: "2ef6182833c7580b",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -79,7 +79,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'the account search\'s candidates (findAccountIds, src/domain/accounts.ts): the newest accounts are read newest first up to ACCOUNT_RECENT_LIMIT (5,000), and every local account is one: local accounts are operator-sized (docs/threat-model.md, "Deployment assumptions")',
   },
   {
-    id: "5c154c1c4bea5ad9",
+    id: "33b44a26702d4765",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -90,7 +90,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'the account search\'s candidates (findAccountIds, src/domain/accounts.ts): the newest accounts are read newest first up to ACCOUNT_RECENT_LIMIT (5,000), and every local account is one: local accounts are operator-sized (docs/threat-model.md, "Deployment assumptions")',
   },
   {
-    id: "8165f12d390984ea",
+    id: "b635c96ba4724c73",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -101,7 +101,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'the account search\'s candidates (findAccountIds, src/domain/accounts.ts): the newest accounts are read newest first up to ACCOUNT_RECENT_LIMIT (5,000), and every local account is one: local accounts are operator-sized (docs/threat-model.md, "Deployment assumptions")',
   },
   {
-    id: "4be8cf0bbcdb2a1a",
+    id: "e75faac747e71aec",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -281,7 +281,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     issue: "#1468 group 7",
   },
   {
-    id: "f7ab7a6ba5decdc0",
+    id: "1c341b5035aa28e4",
     scans: [
       "instance_domain_blocks: SCAN main.instance_domain_blocks USING COVERING INDEX instance_domain_blocks_suspend",
     ],
@@ -291,7 +291,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "SUSPEND_BLOCKS_SQL (src/domain/audience.ts) occurs once, but the flattened quote state repeats the expression that holds it, so the plan prints its one scalar subquery three times and the fragment allowance (test/plan-audit-allowances.ts) does not stand for it: EXISTS reads the first entry of the partial index instance_domain_blocks_suspend (migration 0046_instance_domain_blocks)",
   },
   {
-    id: "de6b7c7cd6e7cf53",
+    id: "80ddcf665b3d84cd",
     scans: [
       "?: SCAN ps",
       "instance_domain_blocks: SCAN main.instance_domain_blocks USING COVERING INDEX instance_domain_blocks_suspend",
@@ -325,7 +325,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     issue: "#1468 group 9",
   },
   {
-    id: "9b15f99c5e5cd0f1",
+    id: "64d521c28005576a",
     scans: ["?: SCAN ps"],
     site: "src/domain/audience.ts#recipientsFor < src/domain/deliveries.ts#targetsOf < src/domain/deliveries.ts#enqueueActivity < src/domain/activities.ts#recordOutbound < src/domain/statuses.ts#writePost",
     disposition: "deliberate",
@@ -333,7 +333,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "ps is ruledSql's recursive CTE over a follower's domain suffixes (src/domain/audience.ts: its two keys, each walked from its last MAX_BLOCK_LABELS labels, so of at most MAX_BLOCK_LABELS - 1 rows, and only within DNS_NAME_UTF8_BYTES bytes, a longer one covered unwalked; test/domain-suffix-walk.test.ts), which the classifier cannot bind under byInbox's derived tables, where the fragment's `accounts ps` shares its name",
   },
   {
-    id: "22a02733ddb96ebf",
+    id: "ae2cfbbeb59b91a8",
     scans: ["statuses: SCAN s"],
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
@@ -341,7 +341,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
-    id: "3032ecc41f5fff63",
+    id: "86760e5b54c0b4b6",
     scans: ["?: SCAN s"],
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
@@ -349,7 +349,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
-    id: "2281846e0b5850c3",
+    id: "80dd151c88976b7e",
     scans: ["statuses: SCAN s"],
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
@@ -357,7 +357,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
-    id: "a583bb991edab369",
+    id: "7e425e056f2eadc8",
     scans: ["statuses: SCAN s"],
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
@@ -365,7 +365,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
-    id: "de7f94b3a2f67fa0",
+    id: "53b8d07d83ff4f53",
     scans: ["statuses: SCAN s"],
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
@@ -373,7 +373,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
-    id: "41519ee0347ed116",
+    id: "1f82fb68dede5aeb",
     scans: ["statuses: SCAN s"],
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
@@ -381,7 +381,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
-    id: "e21b31de2144a91d",
+    id: "6d276bf516b72e2a",
     scans: ["statuses: SCAN s"],
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.union in statusReads",
     disposition: "deliberate",
@@ -389,7 +389,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
-    id: "0e03606dc769b23f",
+    id: "a989db07dc2a098d",
     scans: ["?: SCAN ps"],
     site: "src/domain/audience.ts#recipientsFor < src/domain/deliveries.ts#targetsOf < src/domain/deliveries.ts#enqueueActivity < src/domain/activities.ts#recordOutbound < src/domain/polls.ts#recordPollUpdate",
     disposition: "deliberate",
@@ -404,7 +404,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     issue: "#1468 group 6",
   },
   {
-    id: "f8b0eb0e7266a432",
+    id: "5cb83b10ad6172ce",
     scans: [
       "follows: SCAN fo USING COVERING INDEX follows_accepted",
       "quotes: SCAN e_tq",
@@ -433,7 +433,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     issue: "#1468 group 6",
   },
   {
-    id: "8469b7ffbdf3c6d9",
+    id: "50d1e506879ff70e",
     scans: ["follows: SCAN f"],
     site: "src/domain/blocks.ts#cleanupBatch < src/domain/blocks.ts#<anonymous> < src/domain/job-attempts.ts#<anonymous>",
     disposition: "pending",
@@ -637,7 +637,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     issue: "#1468 group 8",
   },
   {
-    id: "41333e174d8ff5fe",
+    id: "e7052459af06cee5",
     scans: ["accounts: SCAN accounts USING INDEX accounts_directory_new"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
@@ -645,7 +645,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "the directory's window: a partial index of the discoverable accounts that have not moved (migration 0126_directory_unmoved) in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:33-36, the LIMIT ?1 at :67 bound at :70; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:685, and an offset past 400 answers nothing, directory.ts:60)",
   },
   {
-    id: "6e8a45a8a7da76bd",
+    id: "6c8fe96f80079c2e",
     scans: ["accounts: SCAN accounts USING INDEX accounts_directory_local_active"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
@@ -653,7 +653,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "the directory's window: a partial index of the discoverable accounts that have not moved (migration 0126_directory_unmoved) in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:33-36, the LIMIT ?1 at :67 bound at :70; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:685, and an offset past 400 answers nothing, directory.ts:60)",
   },
   {
-    id: "35f7f5fd3ca4af33",
+    id: "7463018a69ab63f4",
     scans: ["accounts: SCAN accounts USING INDEX accounts_directory_local_new"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
@@ -661,7 +661,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "the directory's window: a partial index of the discoverable accounts that have not moved (migration 0126_directory_unmoved) in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:33-36, the LIMIT ?1 at :67 bound at :70; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:685, and an offset past 400 answers nothing, directory.ts:60)",
   },
   {
-    id: "0a3dfa916a76dd9b",
+    id: "1f33a4a79599453e",
     scans: ["accounts: SCAN accounts USING INDEX accounts_directory_active"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
@@ -1364,7 +1364,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'a job or round traversal (remote-suspension.ts#<anonymous> in remoteModerationRound); each round is bounded by its batch (docs/engineering.md, "Ordering, rounds and fences")',
   },
   {
-    id: "8cc1276ef908f075",
+    id: "9cceaa0c3b40811d",
     scans: ["statuses: SCAN statuses USING INDEX statuses_public"],
     site: "src/domain/search.ts#searchHashtags < src/domain/search.ts#<anonymous> in search < src/domain/auth.ts#<anonymous> in guarded",
     disposition: "deliberate",
@@ -1516,7 +1516,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'a job or round traversal (job-attempts.ts#<anonymous> in isolated); each round is bounded by its batch (docs/engineering.md, "Ordering, rounds and fences")',
   },
   {
-    id: "6431d1940cb9216b",
+    id: "0649a62986255152",
     scans: ["follows: SCAN fo USING COVERING INDEX follows_accepted"],
     site: "src/domain/tags.ts#tagHistory < src/domain/tags.ts#<anonymous> in presentTags < src/domain/tags.ts#presentTags < src/domain/search.ts#searchHashtags < src/domain/search.ts#<anonymous> in search",
     disposition: "deliberate",
@@ -1525,7 +1525,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     witness: "test/other-request-plans.test.ts",
   },
   {
-    id: "bb7af9a602ecf40a",
+    id: "3f36b038bcf0551e",
     scans: ["follows: SCAN fo USING COVERING INDEX follows_accepted"],
     site: "src/domain/tags.ts#tagHistory < src/domain/tags.ts#<anonymous> in presentTags < src/domain/tags.ts#presentTags < src/domain/tags.ts#presentTag < src/domain/tags.ts#<anonymous> in tagWrite",
     disposition: "deliberate",
@@ -1597,7 +1597,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     reason: "the trend lists hold at most 250 rows each (trend_tags_cap, trend_statuses_cap, migration 0057_trends)",
   },
   {
-    id: "9738d41de17d7a25",
+    id: "d87952d788d5a7a2",
     scans: [
       "follows: SCAN fo USING COVERING INDEX follows_accepted",
       "quotes: SCAN s_tq",
@@ -1610,7 +1610,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     reason: "trend rounds read the bounded trend pools (src/domain/trends.ts)",
   },
   {
-    id: "412cc790bfb128c5",
+    id: "f476edeb0f6ceda5",
     scans: [
       "follows: SCAN fo USING COVERING INDEX follows_accepted",
       "quotes: SCAN s_tq",

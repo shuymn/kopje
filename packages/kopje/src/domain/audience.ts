@@ -231,8 +231,8 @@ export function mutesSql(owner: string, x: string, now: string, notifications = 
 // as substr does (an id without `://` keeps substr's start at its third character); the host is its bytes before the
 // first `/` or `:`, cut from the part with a `/` appended, since substr of an empty BLOB is NULL where an empty host
 // is ''. On valid UTF-8 it is the host character positions give, byte for byte. It keys the domain-block
-// walk (accountKeysSql) and the recipient hosts of a delivery's provenance (RECIPIENT_COLUMNS), which the send-time
-// check walks (deliveries.ts sendRefused).
+// walk (accountKeysSql), a user's domain blocks (inDomainSql) and the recipient hosts of a delivery's provenance
+// (RECIPIENT_COLUMNS), which the send-time check walks (deliveries.ts sendRefused).
 export function uriHostSql(uri: string): string {
   const scheme = `instr(CAST(${uri} AS BLOB), x'3A2F2F')`;
   const rest = `(CASE WHEN ${scheme} THEN ${afterBytesSql(uri, `${scheme} + 2`)}
@@ -241,22 +241,13 @@ export function uriHostSql(uri: string): string {
   return `rtrim(lower(substr(CAST(${rest} || '/' AS BLOB), 1, min(${end("/", "2F")}, ${end(":", "3A")}) - 1)), '.')`;
 }
 
-// The host of an actor id by character positions, main's cut, for inDomainSql's comparison with an account's own
-// domain blocks, which is not a walk key: on a restored id with a stray continuation run it can differ from uriHostSql's
-// byte cut.
-function uriTextHostSql(uri: string): string {
-  const rest = `substr(${uri}, instr(${uri}, '://') + 3)`;
-  const hostPort = `substr(${rest}, 1, instr(${rest} || '/', '/') - 1)`;
-  return `rtrim(lower(substr(${hostPort}, 1, instr(${hostPort} || ':', ':') - 1)), '.')`;
-}
-
 // Whether the remote account row `a` lives on `domain`, an expression for a normalized domain (lowercase, punycode, no
 // trailing dot: how domain blocks are stored): by its stored domain (its canonical address's) or by the host of its
 // actor id, so neither a confirmed domain elsewhere nor another spelling of the host lets an account escape a block of
 // the server it lives on. Exactly, without subdomains (Mastodon's AccountDomainBlock). Only the account's side is
 // normalized, so a stored domain is compared as it is and found through its index.
 export function inDomainSql(a: string, domain: string): string {
-  return `(${a}.domain IS NOT NULL AND ${domain} IN (rtrim(${a}.domain, '.'), ${uriTextHostSql(`${a}.uri`)}))`;
+  return `(${a}.domain IS NOT NULL AND ${domain} IN (rtrim(${a}.domain, '.'), ${uriHostSql(`${a}.uri`)}))`;
 }
 
 // ---- Instance domain blocks (R38, VIS-30; migration 0046_instance_domain_blocks)
