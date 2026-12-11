@@ -400,7 +400,11 @@ Each step names its shell, so that no command reaches the wrong instance.
    bash shell in the directory of the refused attempt (`restore-backup` the first time) and bind it to the Store that
    refused it, with the credentials its import used: the Store's Access service token whenever its admin host is
    behind Access, and nothing more for an import begun with `--import-token`, since the import saved its session next
-   to the dump. Then check for that saved file and reset:
+   to the dump.
+
+   Run the block below only while no one else works in this directory or on this Store until the reset is done;
+   otherwise skip it and reset by the import's id, as the paragraph after it says. The block checks for the saved
+   file and resets:
 
    ```sh
    export KOPJE_ADMIN_URL='<admin URL of the refusing Store>'
@@ -409,20 +413,20 @@ Each step names its shell, so that no command reaches the wrong instance.
    if test -f "$dump.import.json"; then kopje-admin import-reset dump.kopje --yes; else echo 'no saved import'; fi
    ```
 
-   Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. This
-   command resets the import the saved file names, and the Store's current import if the file goes missing while
-   it runs, so use it only while no one else works in this directory or on this Store; otherwise reset as the next
-   paragraph says.
+   Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. The
+   command resets the import the saved file names; if the file is absent when the command reads it, it resets the
+   Store's current import instead, which is why it needs the Store and the directory to itself.
 
-   If it prints `no saved import`, this section gives no command: reset the noted import over the API, with a
-   request that names its id, as [dump-format.md](dump-format.md) describes ("Import protocol", "Reset", and
-   "Recovering a token import whose session was lost" for an import begun with `--import-token`). Send it to the
-   refusing Store's admin URL, with `CF-Access-Client-Id` and `CF-Access-Client-Secret` of that Store's service
-   token if the host is behind Access; for a lost token session, also send the Store's `IMPORT_TOKEN` as
-   `Kopje-Import-Token` and `abandonStale: true` in the body. Repeat the same request while its answer has `done`
-   false, and after `resetAfter` if it answers `import-not-idle`. The Store refuses a request that names another
-   import (`import-not-found`) and changes nothing; if that is the answer, the noted import is no longer the
-   Store's, so stop and find out what is. Go on when the request answers `"done": true`.
+   If you skipped the block, or it prints `no saved import`, this section gives no command: reset the noted import
+   over the API, with a request that names its id, as [dump-format.md](dump-format.md) describes ("Import
+   protocol", "Reset", and "Recovering a token import whose session was lost"). Send it to the refusing Store's
+   admin URL, with `CF-Access-Client-Id` and `CF-Access-Client-Secret` of that Store's service token if the host
+   is behind Access. For an import begun with `--import-token`, also send the `session` value of the saved file as
+   `Kopje-Import-Session`; if that session is lost, send the Store's `IMPORT_TOKEN` as `Kopje-Import-Token` and
+   `abandonStale: true` in the body instead. Repeat the same request while its answer has `done` false, and after
+   `resetAfter` if it answers `import-not-idle`. The Store refuses a request that names another import
+   (`import-not-found`) and changes nothing; if that is the answer, the Store found no matching import to reset,
+   so stop and check the Store and the noted id. Go on when the request answers `"done": true`.
 
 2. **Read the source's count** in another new shell, bound to the source with its Access service token (`capacity`
    accepts no import token). The time is printed only after a successful count:
