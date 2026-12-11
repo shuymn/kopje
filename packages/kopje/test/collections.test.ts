@@ -1024,6 +1024,8 @@ describe("collections: maxima", () => {
     const h = await community(["alice"]);
     const owner = await remoteAccount(h.store, "owner");
     const quoted = (bytes: number) => `https://${'"'.repeat(bytes - "https://".length)}`;
+    // A restored owner's actor id, past what actor ingest admits, on the origin of the widest id.
+    await sql(h.store, "UPDATE accounts SET uri = ? WHERE id = ?", quoted(COLLECTION_URI_BYTES), owner);
     const id = await seedCollection(h, owner, 0, {
       name: escaped(COLLECTION_NAME_LENGTH.remote),
       description: escaped(COLLECTION_DESCRIPTION_LENGTH.remote),

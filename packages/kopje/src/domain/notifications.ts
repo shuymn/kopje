@@ -15,7 +15,7 @@ import {
   type WithVisibleStatus,
 } from "./audience";
 import { currentCredentialSql, type UserContext, userReadOperation, userWriteOperation } from "./auth";
-import { type Collection, notifiedCollection } from "./collection-presenter";
+import { type Collection, type DomainOf, domainReader, notifiedCollection } from "./collection-presenter";
 import { addToConversation } from "./conversations";
 import { isIntegerKey } from "./ids";
 import { jobDueSql, nextJob, NOTIFICATION_CLEARS, NOTIFICATION_DISMISSALS, runJobItem } from "./job-attempts";
@@ -320,6 +320,7 @@ function* notificationStream(
   viewer: UserContext,
   present: PresentInput & Pick<PresentOptions, "proper">,
   fallback: ReadonlySet<string>,
+  domainOf: DomainOf,
 ): Generator<Notification | undefined, undefined> {
   const statusIds = [...new Set(rows.flatMap((row) => (row.status_id === null ? [] : [row.status_id])))];
   const shared = presentation(db, statusIds, { ...present, viewer });
@@ -336,7 +337,7 @@ function* notificationStream(
       row.report_id === null ? undefined : presentReport(db, row.report_id, presentFor(present, viewer.accountId));
     const warning = warningOf(db, row, viewer.accountId, account);
     const collection = COLLECTION_TYPES.has(row.type)
-      ? notifiedCollection(db, row.id, viewer.accountId, present.origin)
+      ? notifiedCollection(db, row.id, viewer.accountId, present.origin, domainOf)
       : null;
     if (
       account === undefined ||
@@ -460,13 +461,14 @@ export const listNotifications = userReadOperation<ListNotificationsInput, Page<
       size,
     );
     const shown = windowPage(windowOf(candidates, size), rows, (row) => row.id, page.limit, ascending);
+    const domainOf = domainReader(db);
     return admittedPage(
       shown,
       ascending,
       (row) => row.id,
       (traversal) =>
         admit(
-          notificationStream(db, traversal, viewer, input.present, fallbackSet(input.fallbackTypes)),
+          notificationStream(db, traversal, viewer, input.present, fallbackSet(input.fallbackTypes), domainOf),
           STATUS_ARRAY_ANSWER_BYTES,
           true,
         ),
@@ -540,7 +542,7 @@ function notificationById(
     id,
     viewer.now,
   );
-  return notificationStream(db, rows, viewer, present, fallback).next().value ?? null;
+  return notificationStream(db, rows, viewer, present, fallback, domainReader(db)).next().value ?? null;
 }
 
 export const dismissNotification = userWriteOperation<{ id: string }, boolean>((db, { id }, { accountId }) => {

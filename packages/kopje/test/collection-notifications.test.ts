@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { jsonBytes } from "../src/domain/answer-budget";
-import { notifiedCollection } from "../src/domain/collection-presenter";
+import { domainReader, notifiedCollection } from "../src/domain/collection-presenter";
 import {
   addCollectionItem,
   COLLECTION_JSON_MAX,
@@ -265,11 +265,10 @@ describe("presentation, fallback and push titles (2-T7)", () => {
     expect((await call(h, "PATCH", `/api/v1/collections/${collection}`, alice, { name: "renamed" })).status).toBe(200);
     const [row] = await rows(h, "collection_update");
     const presented = () =>
-      runInDurableObject(
-        h.store,
-        (_instance, state) =>
-          notifiedCollection(new Db(state.storage.sql), String(row!.id), bob.id, "https://kopje.test")?.id ?? null,
-      );
+      runInDurableObject(h.store, (_instance, state) => {
+        const db = new Db(state.storage.sql);
+        return notifiedCollection(db, String(row!.id), bob.id, "https://kopje.test", domainReader(db))?.id ?? null;
+      });
     expect(await presented()).toBe(collection);
     expect((await call(h, "POST", `/api/v1/accounts/${bob.id}/block`, alice)).status).toBe(200);
     expect((await rows(h, "collection_update")).map((r) => r.id)).toEqual([row!.id]);
