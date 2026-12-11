@@ -262,8 +262,10 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    when every file matches but the backup lacks originals the dump references, listing each as
    `missing: originals/<id> (pending|absent)`; see the media recovery guarantee above. `|| [ $? -eq 3 ]` lets only
    that status through, so read the `missing:` lines before going on. Restoring without those originals leaves their
-   rows without served files, reported as `original-missing` in step 6. A `pending` original comes with a later
-   backup; to wait for it, restore that backup instead. An `absent` one comes with none.
+   rows without served files, and step 6 reports them as `original-missing`. A later backup copies an original its
+   dump still references once that original is in the source's R2 bucket: one marked `pending` was not copied yet,
+   and one marked `absent` was not in R2 when this backup looked. To restore such an original, restore a backup whose
+   index marks it `copied` instead.
 
 3. **Download and decrypt the originals** the verified index marks `copied`. Local paths come only from the validated
    18-digit id, into a new directory:
@@ -331,23 +333,33 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    neither publishes nor leaves maintenance while one runs:
 
    ```sh
-   kopje-admin media-rebuild --dry-run || [ $? -eq 3 ]   # what it would make, and the rows it cannot
-   kopje-admin media-rebuild || [ $? -eq 3 ]
+   kopje-admin media-rebuild --dry-run   # what it would make, and the rows it cannot
    ```
 
    It re-encodes each local media row whose served files are missing and skips the rest, so it can be run again at any
    time; a run the command stopped waiting for holds its lease for 10 minutes from its last renewal. Each rebuilt row
    counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two). It exits 0 when every row
-   is served, and 3 with the rows that need a decision, which `|| [ $? -eq 3 ]` lets through to be read. Go on to
-   step 7 when `stopped` is null and every problem is `original-missing` for an original step 2 listed as missing;
-   otherwise act on the list below and run it again:
+   is served or would be. Otherwise it exits 3, which ends the restore session, after printing its report (JSON) or,
+   for a refusal, only a message. Go on when it exited 0, or when its report has `stopped` null and every entry of
+   `problems` is `original-missing` for an id step 2 listed as missing. After a 3, open a new bash shell with
+   `set -euo pipefail` in the restore directory, export the target's `KOPJE_ADMIN_URL`, `CF_ACCESS_CLIENT_ID` and
+   `CF_ACCESS_CLIENT_SECRET` again, and go on. Then rebuild:
 
-   - `original-missing` (`pending` or `absent` in the index);
+   ```sh
+   kopje-admin media-rebuild
+   ```
+
+   The same condition decides whether to go on to step 7. In any other case, act on what it printed and run it again:
+
+   - `original-missing` for an original the index marks `copied`: step 5 put it into another bucket or account;
    - `type-mismatch` (the original is not of the type the row's URLs name);
    - `failed` (Images could not re-encode it);
-   - a stop on the Images quota (9422) or the monthly budget: run it again once the allowance is back;
-   - `no-progress`, after three calls in a row made none, with the resume cursor and the last reason (`deadline` or
-     `lease-overrun`): run it again later.
+   - `stopped` on the Images quota (9422) or the monthly budget: run it again once the allowance is back;
+   - `stopped` with `retry` (the media processor or Images failed for a moment), or `no-progress`, after three calls
+     in a row made none, with the resume cursor and the last reason (`deadline` or `lease-overrun`): run it again
+     later;
+   - a message without a report: the Store accepts writes (`maintenance on` first), the rebuild is settling (run it
+     again when the message says), or another rebuild holds the lease (run it again later).
 
    A video or audio row's file is the original itself, checked again by the output verifier. A video's still preview
    is made by the media processor while `MEDIA_UPLOAD_MONTHLY_JOBS` has a job left this month (one job and three
