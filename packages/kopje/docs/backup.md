@@ -36,14 +36,16 @@ the dump keeps but the index leaves out (only a current one is copied). Each ent
 - `copied`, with the object holding it, its size and SHA-256 before and after encryption, and the run that copied it.
   That may be an earlier run: an original is copied once per bucket and recipient set.
 - `pending`: not copied yet. A backup copies at most 2,000 originals; the rest go into the next one.
-- `absent`: not in R2 when the backup looked for it, for example because it was deleted after the dump.
+- `absent`: not in R2 when the backup looked for it, for example because it was deleted after the dump. A later
+  backup whose dump still references it looks again when it reaches it.
 
 ### Media recovery guarantee
 
 A complete backup restores exactly the originals its index marks `copied`, each verifiable against the index. The
 index's digest is in the manifest. The manifest's `media` counts (`required`, `copied`, `pending`, `absent`) say how
 much of the dump's media that is, and `kopje-admin backup-verify` reports every original that is missing. A backup can
-be complete and still lack originals: `pending` ones are copied by later backups, and `absent` ones cannot be.
+be complete and still lack originals: a later backup copies a `pending` or `absent` one only if its dump still
+references it and the original is in R2 when that backup reaches it.
 
 A video's or an audio file's custom thumbnail is indexed and restored like any upload while current; a backup taken
 after it was replaced or removed does not bring it back.
@@ -232,7 +234,8 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
 
    ```sh
    set -euo pipefail
-   mkdir restore-backup && cd restore-backup      # fails if it exists
+   mkdir restore-backup      # fails if it exists
+   cd restore-backup
    aws s3 cp "s3://BUCKET/<manifest key>" manifest.json.age
    # Exits non-zero, and stops the session, unless the digest equals the recorded manifestSha256.
    echo "<manifestSha256>  manifest.json.age" | shasum -a 256 -c -
@@ -250,16 +253,20 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    aws s3 cp "s3://BUCKET/$(jq -r .mediaIndex.key manifest.json)" media-index.json.age
    age -d -i ../kopje-backup-key.txt -o dump.kopje dump.kopje.age
    age -d -i ../kopje-backup-key.txt -o media-index.json media-index.json.age
-   kopje-admin backup-verify manifest.json dump.kopje --encrypted dump.kopje.age --index media-index.json
+   kopje-admin backup-verify manifest.json dump.kopje --encrypted dump.kopje.age --index media-index.json \
+     || [ $? -eq 3 ]
    ```
 
    `backup-verify` stops at the first mismatch. It checks the index's size and digest against the manifest, then
    every entry: a source must be exactly `originals/<18-digit id>`, and a copied object must be named under the
    `media/` prefix of the run that copied it. An index that fails is never used.
 
-   The command exits `0` when everything matches and `1` at the first mismatch. It exits `3` when every file matches
-   but the backup lacks originals the dump references. Each missing original is listed as
-   `missing: originals/<id> (pending|absent)`; see the media recovery guarantee above.
+   The command exits `0` when everything matches and `1` at the first mismatch, which ends the session. It exits `3`
+   when every file matches but the backup lacks originals the dump references, listing each as
+   `missing: originals/<id> (pending|absent)`; see the media recovery guarantee above. `|| [ $? -eq 3 ]` lets only
+   that status through, so read the `missing:` lines before going on. This backup supplies only the originals its
+   index marks `copied`; to recover a missing one, restore a backup whose index marks it `copied` instead. Restored
+   without it, step 6 reports `original-missing` for each row it would rebuild from that original.
 
 3. **Download and decrypt the originals** the verified index marks `copied`. Local paths come only from the validated
    18-digit id, into a new directory:
@@ -274,8 +281,12 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
      aws s3 cp "s3://BUCKET/$key" "media/encrypted/$id.age"
      age -d -i ../kopje-backup-key.txt -o "media/originals/$id" "media/encrypted/$id.age"
    done
-   kopje-admin backup-verify manifest.json --index media-index.json --media media
+   kopje-admin backup-verify manifest.json --index media-index.json --media media || [ $? -eq 3 ]
    ```
+
+   It checks the expected local file of each entry the index marks `copied`, so one that never arrived fails, and
+   lists the index's missing entries again: as in step 2, status `1` ends the session and status `3` goes on without
+   them.
 
 4. **Import** into an empty Store whose `kopje-admin catalog` shows the manifest's `schema.migrations`. Run the same
    Kopje version, or deploy it first, with `MAINTENANCE=full` before the instance is exposed, and keep it until you
@@ -290,35 +301,27 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    The import checks the dump's own trailer again (table checksums, statement count and body SHA-256) and verifies
    the rows in the Store; see [dump-format.md](dump-format.md).
 
-   If verification fails with `push-backlog-invalid`, the dump recorded more than 1,000 (`MAX_PUSH_BACKLOG`) rows in
-   `push_deliveries`, and the failed target holds them until it is reset. A source instance reaches that many only
-   through an import under an earlier version, or a point-in-time restore to such a state, and may have fallen within
-   the bound since the dump was taken. The failed `import` has ended the `set -euo pipefail` session: start a new
-   shell in the directory that holds `dump.kopje`, set `KOPJE_ADMIN_URL` and the credentials for the target again,
-   and run `kopje-admin import-reset dump.kopje --yes` (it reads the session the import saved beside the dump, so an
-   import begun with `--import-token` is reset the same way). That dump still holds more than the bound, so
-   restore another backup instead. Return to the directory that holds `kopje-backup-key.txt` and start again at
-   step 1 with a new, empty directory in place of `restore-backup`. At step 4, before `kopje-admin catalog`, set
-   `KOPJE_ADMIN_URL` and the credentials for the restore target again: the reset target, which keeps its migrations,
-   if it shows the manifest's `schema.migrations`, otherwise an empty Store that does.
+   If verification fails with `push-backlog-invalid`, the dump holds more than 1,000 (`MAX_PUSH_BACKLOG`) rows in
+   `push_deliveries`, and no import of it can pass. Follow
+   [After a `push-backlog-invalid` refusal](#after-a-push-backlog-invalid-refusal) below.
 
-   On the running source instance, `kopje-admin capacity` shows the `push_deliveries` row count. While `VAPID_JWK`
-   is set it falls as pushes are sent or dropped, and it falls when the instance's users dismiss notifications or
-   revoke sessions, each only their own. Note the time at which `capacity` shows at most 1,000, and restore a
-   completed backup whose manifest has a `dump.createdAt` later than that: a backup can finish later with a dump it
-   took earlier, so wait for a later run if none qualifies. If the source is itself restored to an earlier state
-   afterwards, check `capacity` again. A `kopje-admin dump <file>` of the instance taken after that time passes the
-   row count check too, but steps 1 to 3, 5 and 6 take the originals from a backup's manifest and media index, which
-   a manual dump does not have. With neither another backup nor the source instance, no command repairs the dump.
-
-5. **Put the originals back** into the media bucket:
+5. **Put the originals back** into the media bucket of the Store you imported into, from the restore directory.
+   Replace `<config>` with the absolute path of that Store's deployment configuration: without `--config`, Wrangler
+   uses a configuration file it finds in the directory or above it. For a named environment, add `--env <name>` to
+   the put; for a top-level deployment, unset `CLOUDFLARE_ENV` in the shell and in any `.env` or `.env.local` of the
+   restore directory, which Wrangler otherwise reads as the environment. Replace `<media-bucket>` with the
+   `bucket_name` bound to `MEDIA` in that environment, or at the top level without one (an environment inherits no
+   bindings). Check that the effective `account_id` (the environment's, else the top level's) is the Store's account;
+   only when the configuration sets none, export `CLOUDFLARE_ACCOUNT_ID` with it. If the `MEDIA` binding has a
+   `jurisdiction`, add `--jurisdiction <jurisdiction>` to the put:
 
    ```sh
    bash -eu <<'EOF'   # bash whatever the shell; -e stops at the first put that fails
    shopt -s nullglob   # no originals: the loop runs zero times, and the count decides
    n=0
    for f in media/originals/*; do
-     wrangler r2 object put "kopje-media/originals/$(basename "$f")" --file "$f" --remote </dev/null
+     wrangler r2 object put "<media-bucket>/originals/$(basename "$f")" --file "$f" --remote \
+       --config '<config>' </dev/null
      n=$((n + 1))
    done
    want=$(jq '[.objects[] | select(.state == "copied")] | length' media-index.json)
@@ -340,20 +343,34 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
 
    ```sh
    kopje-admin media-rebuild --dry-run   # what it would make, and the rows it cannot
-   kopje-admin media-rebuild
    ```
 
    It re-encodes each local media row whose served files are missing and skips the rest, so it can be run again at any
    time; a run the command stopped waiting for holds its lease for 10 minutes from its last renewal. Each rebuilt row
-   counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two). It exits 0 when every row
-   is served, and 3 with the rows that need a decision:
+   counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two). It exits 0 when it
+   reports no problem and no stop, 1 on an error such as a refused credential, 2 on a usage error such as an unset
+   `KOPJE_ADMIN_URL`, and 3 otherwise, after printing its report (JSON) or, for a refusal, only a message. Any of
+   these but 0 ends the restore session; after it, open a new bash shell with `set -euo pipefail` in the restore
+   directory and export the target's `KOPJE_ADMIN_URL`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` again
+   (and Wrangler's account settings of step 5, if you repeat step 5). Go on after a 0, or after a 3 whose report has
+   `stopped` null and only `original-missing` problems for ids step 2 listed as missing. Then rebuild:
 
-   - `original-missing` (`pending` or `absent` in the index);
+   ```sh
+   kopje-admin media-rebuild
+   ```
+
+   The same condition decides whether to go on to step 7, in a new shell set up the same way after a nonzero status.
+   In any other case, read the report and any message, act on them, and run it again:
+
+   - `original-missing` for an original the index marks `copied`: the target's bound bucket lacks it; check step 5's
+     bucket and account and run step 5 again;
    - `type-mismatch` (the original is not of the type the row's URLs name);
-   - `failed` (Images could not re-encode it);
-   - a stop on the Images quota (9422) or the monthly budget: run it again once the allowance is back;
-   - `no-progress`, after three calls in a row made none, with the resume cursor and the last reason (`deadline` or
-     `lease-overrun`): run it again later.
+   - `failed` (the original or its output was refused, or Images could not re-encode it);
+   - `stopped` on the Images quota (9422) or the monthly budget: run it again once the allowance is back;
+   - `stopped` with `retry` (the media processor or Images failed for a moment), or `no-progress`, after three calls
+     in a row made none, with the resume cursor and the last reason it was given: run it again later;
+   - status 3 with a message and no report: the Store accepts writes (`maintenance on` first), the rebuild is
+     settling (run it again when the message says), or the rebuild lease is not free (run it again later).
 
    A video or audio row's file is the original itself, checked again by the output verifier. A video's still preview
    is made by the media processor while `MEDIA_UPLOAD_MONTHLY_JOBS` has a job left this month (one job and three
@@ -367,6 +384,97 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    kopje-admin publish --yes        # with --import-token while the Store has no admin access
    ```
 
-   Then deploy with `MAINTENANCE=off`.
+   Then deploy that Store with `MAINTENANCE=off`, with the same configuration, environment and account as step 5.
 
 Restore drills into a scratch instance follow the same steps; a drill that is not meant to serve is never published.
+
+### After a `push-backlog-invalid` refusal
+
+A source instance holds more than 1,000 `push_deliveries` rows only after an import under an earlier version, or a
+point-in-time restore to such a state, and its count may have fallen since the dump was taken. These steps reset the
+refused import, wait until the source holds at most 1,000 rows, and check that a backup's dump was taken after that.
+Each step names its shell, so that no command reaches the wrong instance.
+
+1. **Reset the refused import.** The failed `kopje-admin import` exited with status 1, which ended the
+   `set -euo pipefail` session. Note the id it printed (`import <id> begun`, or `resuming import <id>`). Open a new
+   bash shell in the directory of the refused attempt (`restore-backup` the first time) and bind it to the Store that
+   refused it, with the credentials its import used: the Store's Access service token whenever its admin host is
+   behind Access, and nothing more for an import begun with `--import-token`, since the import saved its session next
+   to the dump.
+
+   Run the block below only while no one else works in this directory or on this Store until the reset is done;
+   otherwise skip it and reset by the import's id, as the paragraph after it says. The block checks for the saved
+   file and resets:
+
+   ```sh
+   export KOPJE_ADMIN_URL='<admin URL of the refusing Store>'
+   export CF_ACCESS_CLIENT_ID='<client id>' CF_ACCESS_CLIENT_SECRET='<client secret>'   # behind Access
+   dump=dump.kopje
+   if test -f "$dump.import.json"; then kopje-admin import-reset dump.kopje --yes; else echo 'no saved import'; fi
+   ```
+
+   Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. The
+   command resets the import the saved file names; if the file is absent when the command reads it, it resets the
+   Store's current import instead, which is why it needs the Store and the directory to itself.
+
+   If you skipped the block, or it prints `no saved import`, this section gives no command: reset the noted import
+   over the API, with a request that names its id, as [dump-format.md](dump-format.md) describes ("Import
+   protocol", "Reset", and "Recovering a token import whose session was lost"). Send it to the refusing Store's
+   admin URL, with `CF-Access-Client-Id` and `CF-Access-Client-Secret` of that Store's service token if the host
+   is behind Access. For an import begun with `--import-token`, also send the `session` value of the saved file as
+   `Kopje-Import-Session`; if that session is lost, send the Store's `IMPORT_TOKEN` as `Kopje-Import-Token` and
+   `abandonStale: true` in the body instead. Repeat the same request while its answer has `done` false, and after
+   `resetAfter` if it answers `import-not-idle`. The Store refuses a request that names another import
+   (`import-not-found`) and changes nothing; if that is the answer, the Store found no matching import to reset,
+   so stop and check the Store and the noted id. Go on when the request answers `"done": true`.
+
+2. **Read the source's count** in another new shell, bound to the source with its Access service token (`capacity`
+   accepts no import token). The time is printed only after a successful count:
+
+   ```sh
+   set -o pipefail
+   export KOPJE_ADMIN_URL='<admin URL of the source>'
+   export CF_ACCESS_CLIENT_ID='<client id>' CF_ACCESS_CLIENT_SECRET='<client secret>'
+   kopje-admin capacity | grep -w push_deliveries && date -u +%Y-%m-%dT%H:%M:%SZ
+   ```
+
+   Go on when the count is at most 1,000, and note the time printed, on a clock synchronized with the source's.
+   Every release that queues pushes (since 0.1.0-rc.4) queues none past 1,000 on a Store holding at most that many, so
+   the count passes 1,000 again only through an import or a point-in-time restore of the source; after either,
+   repeat this step. If the count is still above 1,000, repeat the count later. Rows leave as the source's push
+   worker sends or gives up each delivery, which it does only while `VAPID_JWK` is valid and the instance is in
+   neither kind of maintenance (the maintenance fields of `kopje-admin health`), and as users dismiss notifications
+   or remove push subscriptions.
+
+3. **Note a backup**, in the source's shell: its manifest key and SHA-256 from `lastSuccess` of
+   `kopje-admin health` (it may exit 1 for another failing check and still show `lastSuccess`), or from an entry
+   `kopje.backup.succeeded` in the source's Workers Logs.
+
+4. **Download it and check its dump's time.** Open a new bash shell in the directory that holds
+   `kopje-backup-key.txt`, with the backup bucket's read settings (endpoint, region and credentials) set again. Run
+   restore step 1 there with the noted key and digest and a new directory name in place of `restore-backup`, then,
+   in the same shell:
+
+   ```sh
+   jq -e --arg seen '<the noted time>' '.dump.createdAt > $seen' manifest.json
+   ```
+
+   When it prints `true`, go on at restore step 2 in that directory. `false` ends the session: the dump was taken
+   before that time, or in the same second (a backup can finish later with a dump it took earlier). Note a later
+   backup at step 3 and repeat this step with another new directory.
+
+5. **Import into an empty Store** at restore step 4: the reset Store, or another empty Store that meets restore step
+   4's requirements. Before the first command that reaches it, bind this shell to that Store with its own URL and
+   credentials. A reset keeps the Store's configuration and migrations; a Store reset after a token import is still
+   without usable admin access, and takes the import token as
+   [dump-format.md](dump-format.md), "Import protocol", describes.
+
+If this import is refused with `push-backlog-invalid` too, that establishes only that this dump held more than 1,000
+rows, not when the source last did. Check that the count and the authenticated manifest came from the same source,
+whether the source was imported into or restored after the reading, and that the clock that printed the time was not
+behind the source's; then start this section again for the import just refused.
+
+A fresh `kopje-admin dump <new file>` started in the source's shell after the reading, while the source still holds
+at most 1,000 rows, also passes this check (an existing file name may resume an older dump). Import it into an empty
+Store with that Store's credentials, as [dump-format.md](dump-format.md), "Import protocol", describes; it has no
+manifest or media index, so none of its originals are restored.
