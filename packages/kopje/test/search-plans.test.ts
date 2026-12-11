@@ -1,8 +1,10 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { uriHostSql } from "../src/domain/audience";
 import { search, type SearchRequest, type SearchType } from "../src/domain/search";
 import { NOW } from "./app-helpers";
+import { MAIN_URI_HOST } from "./domain-walk-reference";
 import { migratedStore } from "./helpers";
 import { HIGH, LOW, seedViewerBetween, VIEWER } from "./plan-accounts";
 import { statementId } from "./plan-audit";
@@ -43,12 +45,14 @@ const FLOWS = {
 >;
 type Flow = keyof typeof FLOWS;
 
-// main's hashtag statement also kept the space its empty mention term left.
+// main's statement read a user's domain block by the actor host's character cut, and its hashtag statement also kept
+// the space its empty mention term left.
+const BYTE_CUT = normalized(`rtrim(pda.domain, '.'), ${uriHostSql("pda.uri")}`);
+const CHARACTER_CUT = normalized(`rtrim(pda.domain, '.'), ${MAIN_URI_HOST("pda.uri")}`);
 const unpinned = (text: string, pins: readonly string[]) =>
-  normalized(pins.reduce((sql, pin) => sql.replace(pin, ""), normalized(text))).replace(
-    "LIMIT ?4)), public(id)",
-    "LIMIT ?4) ), public(id)",
-  );
+  normalized(pins.reduce((sql, pin) => sql.replace(pin, ""), normalized(text)))
+    .replaceAll(BYTE_CUT, CHARACTER_CUT)
+    .replace("LIMIT ?4)), public(id)", "LIMIT ?4) ), public(id)");
 
 type Shape = { own: number; library: number; others: number };
 const BASE: Shape = { own: 40, library: 40, others: 40 };
