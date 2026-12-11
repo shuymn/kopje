@@ -1165,11 +1165,7 @@ function undoRelationship(
     }
     return ignored("retracted");
   }
-  // The edge's uri is classified whole, read only within ACTIVITY_ID_LIMIT bytes, the bound of a stored activity id;
-  // its bytes stay in SQL (an import's may be malformed UTF-8, which decodes lossily): whether it is the undone id is
-  // compared there, and its retraction is copied from the row (retractEdge). A uri past the bound (RES-3 says who
-  // holds one) is not read, so never recorded nor taken for a pair id: the edge ends, and the undone id is recorded
-  // under the usual rule (docs/threat-model.md, accepted risks).
+  // ID-7, RES-3: an edge uri past ACTIVITY_ID_LIMIT bytes is not read here, so no retraction is copied from it.
   const edge = db.first<{ id: string; unnamed: number; same: number; uri: string | null }>(
     `SELECT CAST(id AS TEXT) AS id, uri IS NULL AS unnamed, coalesce(CAST(uri AS BLOB) = CAST(?3 AS BLOB), 0) AS same,
 			CASE WHEN length(CAST(uri AS BLOB)) <= ?4 THEN CAST(uri AS TEXT) END AS uri
@@ -1289,9 +1285,7 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
     ACTIVITY_ID_LIMIT,
   );
   if (accepted !== undefined) {
-    // The ended follow's generation must be recorded, or the Block changes nothing (ID-7): a pair id needs no record
-    // (retractFollow's rule), and an id of another origin or not TEXT cannot be. The id is read once, and the Reject
-    // names it as read; one whose JSON form is past the inbox body bound ends no follow and records no Reject (RES-3).
+    // ID-7, RES-3: the id is read once and the Reject names it as read, unless its JSON form passes INBOX_BODY_LIMIT.
     const value = edgeIdOf(db, "follows", accepted);
     if (accepted.form !== "none") {
       if (value === undefined) {
