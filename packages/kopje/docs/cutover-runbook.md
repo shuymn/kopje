@@ -270,8 +270,8 @@ wrangler queues info <legacy-queue>
 
 Freeze account and profile changes from here until publication: tell the local users not to edit profiles, rotate
 keys or sign up. Take a fresh export, write the maintenance worker from it, check it, and deploy it as the production
-deployment. (If a full export is slow, the rows of `d1_migrations`, `actors`, `users` and `sqlite_sequence` are enough:
-export those, and the other tables with `--no-data`, into the same directory.)
+deployment. (If a full export is slow, the rows of `d1_migrations`, `actors`, `users` where the export has that table,
+and `sqlite_sequence` are enough: export those, and the other tables with `--no-data`, into the same directory.)
 
 ```sh
 export_d1 <work>/export-m
@@ -284,13 +284,14 @@ wrangler pages deploy <work>/maintenance --project-name <project> --branch <bran
 exactly that actor's legacy public key. It also refuses a local username that is not a route username
 (`accounts:local-username-not-route`, [cutover.md](cutover.md), "Local usernames") before it writes anything, while
 legacy still serves; an export that fails earlier stops with that failure's report instead. Whichever report stopped
-it, an account the query below lists in this instance's export is one the cutover refuses: deploy nothing, re-enable the
-legacy workflows and builds (step 1), rename the account in legacy, which changes its actor id (its remote followers
-follow the old one), and plan the window again. The username report gives only the number of such accounts; the query
-lists their actor ids from the export (`sqlite3` also reports the generated columns of other tables as errors, which
-leave `users` complete; where the export is several files, read the one that holds `users`; an export below migration
-level 0019 has no `users` table, so there put `(SELECT id AS actor_id FROM actors WHERE email IS NOT NULL)` in place of
-`users`):
+it, an account the query below lists in this instance's export is one the cutover refuses (after `domain-differs`, first
+confirm that the export and `--domain` are this instance's): deploy nothing, re-enable the legacy workflows and builds
+(step 1), rename the account in legacy, which changes its actor id (its remote followers follow the old one), and plan
+the window again. The username report gives only the number of such accounts; the query lists their actor ids from the
+export, apart from one that holds a NUL byte (`sqlite3` also reports the generated columns of other tables as errors,
+which leave `users` complete; where the export is several files, read the one that holds `users`; an export below
+migration level 0019 has no `users` table, so there put `(SELECT id AS actor_id FROM actors WHERE email IS NOT NULL)` in
+place of `users` and read the file that holds `actors`):
 
 ```sh
 sqlite3 -cmd ".read <work>/export-m/export.sql" :memory: "SELECT actor_id FROM (SELECT actor_id, replace(actor_id, rtrim(actor_id, replace(actor_id, '/', '')), '') AS u FROM users) WHERE length(u) NOT BETWEEN 1 AND 255 OR u IN ('.', '..') OR u GLOB '*[^A-Za-z0-9._~-]*'"
