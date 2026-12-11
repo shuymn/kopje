@@ -1245,17 +1245,19 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
   });
 
   // A name is cut at its code-point bound, as an account's display name; a description, sanitized HTML, is kept within
-  // its escaped-JSON bound, which also bounds its decoded UTF-8, as an account's note.
-  it("cuts a name at its code-point bound, and keeps a description within its escaped-JSON bound, else null", async () => {
+  // its stored byte bound and its escaped-JSON bound after decoding, else null.
+  it("cuts a name at its code-point bound, and keeps a description within its byte and escaped-JSON bounds, else null", async () => {
     const h = await community(["bob"]);
     const { bob } = h.users;
     const owner = await remoteAccount(h.store, "owner");
     const name = COLLECTION_NAME_LENGTH.remote;
     const description = COLLECTION_DESCRIPTION_LENGTH.remote;
+    const RAW = 4 * description;
     const picks = "<p>Our picks</p>".padEnd(description - 1, "a");
     const F = "\uFFFD";
-    // `width`: the stored value's decoded code points for a name, its escaped-JSON bytes for a description.
-    const cases: { column: "name" | "description"; hex: string; width: number; shown: string | null }[] = [
+    const astral = "\u{10000}";
+    // `width`: a name's decoded code points; a description's decoded UTF-8 bytes and escaped-JSON bytes.
+    const cases: { column: "name" | "description"; hex: string; width: number | number[]; shown: string | null }[] = [
       { column: "name", hex: "01".repeat(name), width: name, shown: "\u0001".repeat(name) },
       {
         column: "name",
@@ -1281,24 +1283,46 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
       {
         column: "description",
         hex: "01".repeat(description),
-        width: DESCRIPTION_JSON,
+        width: [description, DESCRIPTION_JSON],
         shown: "\u0001".repeat(description),
       },
       {
         column: "description",
         hex: `${"01".repeat(description - 2)}61c0808080`,
-        width: DESCRIPTION_JSON + 1,
+        width: [description + 11, DESCRIPTION_JSON + 1],
         shown: null,
       },
-      { column: "description", hex: `${"01".repeat(description - 1)}c08080`, width: DESCRIPTION_JSON + 3, shown: null },
-      { column: "description", hex: `${hexOf(picks)}c080`, width: description - 1 + 6 + 2, shown: `${picks}${F}${F}` },
+      {
+        column: "description",
+        hex: `${"01".repeat(description - 1)}c08080`,
+        width: [description + 8, DESCRIPTION_JSON + 3],
+        shown: null,
+      },
+      {
+        column: "description",
+        hex: `${hexOf(picks)}c080`,
+        width: [description - 1 + 6, description - 1 + 6 + 2],
+        shown: `${picks}${F}${F}`,
+      },
+      {
+        column: "description",
+        hex: hexOf(astral.repeat(description)),
+        width: [RAW, RAW + 2],
+        shown: astral.repeat(description),
+      },
+      {
+        column: "description",
+        hex: `${hexOf(astral.repeat(description - 2))}e38182c080`,
+        width: [RAW + 1, RAW + 3],
+        shown: null,
+      },
       {
         column: "description",
         hex: "c0808080".repeat(description / 2),
-        width: DESCRIPTION_JSON,
-        shown: F.repeat(2 * description),
+        width: [(3 * RAW) / 2, DESCRIPTION_JSON],
+        shown: null,
       },
-      { column: "description", hex: "efbfbd", width: 5, shown: F },
+      { column: "description", hex: "efbfbd", width: [3, 5], shown: F },
     ];
     const ids: string[] = [];
     for (const [n, { column, hex }] of cases.entries()) {
@@ -1312,7 +1336,11 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
       JSON.stringify(ids),
     );
     expect(
-      stored.map((row, n) => (cases[n]!.column === "name" ? [...row.name].length : jsonBytes(row.description))),
+      stored.map((row, n) =>
+        cases[n]!.column === "name"
+          ? [...row.name].length
+          : [new TextEncoder().encode(row.description!).length, jsonBytes(row.description)],
+      ),
     ).toEqual(cases.map((c) => c.width));
     const listed = (await call(h, "GET", `/api/v1/accounts/${owner}/collections?limit=50`, bob.token)).body.collections;
     const byId = new Map(listed.map((c) => [c.id, c]));

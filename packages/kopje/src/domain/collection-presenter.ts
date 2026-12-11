@@ -255,9 +255,13 @@ export function collectionUri(row: CollectionOwner & Pick<CollectionRow, "id" | 
   return row.local === 1 ? localCollectionUri(row.owner_uri, row.id) : (row.uri ?? "");
 }
 
-// RES-3, as presentedNote: sanitized HTML, which a cut could leave with an open tag.
+// RES-3: the stored CHECK's byte bound and the escaped-JSON bound, after decoding. Sanitized HTML, which a cut could
+// leave with an open tag.
 function presentedCollectionDescription(stored: string | null, bound: number): string | null {
-  return stored === null || ENCODER.encode(JSON.stringify(stored)).length <= 6 * bound + 2 ? stored : null;
+  return stored === null ||
+    (ENCODER.encode(stored).length <= 4 * bound && ENCODER.encode(JSON.stringify(stored)).length <= 6 * bound + 2)
+    ? stored
+    : null;
 }
 
 // HTML-3
