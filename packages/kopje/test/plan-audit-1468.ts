@@ -515,7 +515,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "domain-cleanup selected edges",
     sites: ["src/domain/blocks.ts#cleanupBatch"],
     status: "observed",
-    ids: ["8469b7ffbdf3c6d9"],
+    ids: ["002747f07546577c"],
   },
   {
     group: 6,
@@ -630,7 +630,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "the trending statuses page (found by the audit)",
     sites: ["src/domain/trends.ts#trendingStatuses"],
     status: "observed",
-    ids: ["f8b0eb0e7266a432"],
+    ids: ["5cb83b10ad6172ce"],
   },
   {
     group: 7,

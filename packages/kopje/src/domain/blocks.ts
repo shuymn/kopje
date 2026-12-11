@@ -329,7 +329,7 @@ function isLocalDomain(db: Db, domain: string): boolean {
 }
 
 // DATA-6: an imported id may pass 2^53.
-type Cleanup = { domain_block_id: string; account_id: string; domain: string; bound: string; cursor: string };
+type Cleanup = { domain_block_id: string; account_id: string; bound: string; cursor: string };
 
 // By id, whoever's follows they are, so rows read are bounded however few match.
 function cleanupBatch(db: Db, cleanup: Cleanup, now: number): boolean {
@@ -349,10 +349,10 @@ function cleanupBatch(db: Db, cleanup: Cleanup, now: number): boolean {
 			FROM follows f CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX}
 				ON a.id = IIF(f.account_id = ?1, f.target_account_id, f.account_id)
 			WHERE f.id > CAST(?3 AS INTEGER) AND f.id <= CAST(?4 AS INTEGER) AND ?1 IN (f.account_id, f.target_account_id)
-				AND ${inDomainSql("a", "?2")}
+				AND ${inDomainSql("a", "(SELECT d.domain FROM domain_blocks d WHERE d.id = CAST(?2 AS INTEGER))")}
 			ORDER BY f.id`,
       cleanup.account_id,
-      cleanup.domain,
+      cleanup.domain_block_id,
       cleanup.cursor,
       last,
     );
@@ -386,7 +386,7 @@ function nextCleanup(db: Db, now: number): (Cleanup & { attempts: number }) | un
   return next === undefined
     ? undefined
     : db.first<Cleanup & { attempts: number }>(
-        `SELECT CAST(c.domain_block_id AS TEXT) AS domain_block_id, d.account_id, d.domain,
+        `SELECT CAST(c.domain_block_id AS TEXT) AS domain_block_id, d.account_id,
 					CAST(c.bound AS TEXT) AS bound, CAST(c.cursor AS TEXT) AS cursor, c.attempts
 				FROM domain_block_cleanups c JOIN domain_blocks d ON d.id = c.domain_block_id
 				WHERE c.domain_block_id = CAST(? AS INTEGER)`,
@@ -432,7 +432,7 @@ export const blockDomain = userWriteOperation<{ domain: string; now: number }, D
         bound,
         now,
       );
-      const cleanup = { domain_block_id: created.id, account_id: accountId, domain, bound, cursor: "0", attempts: 0 };
+      const cleanup = { domain_block_id: created.id, account_id: accountId, bound, cursor: "0", attempts: 0 };
       cleanupItem(db, cleanup, now);
     }
     return { status: "ok" };
