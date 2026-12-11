@@ -77,6 +77,9 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- Restore step 5 in [docs/backup.md](docs/backup.md) puts the originals into the bucket bound to `MEDIA` in the
+  restore target's `wrangler.jsonc`, where it named the fixed bucket `kopje-media` (#2048). What to do after an import
+  refused with `push-backlog-invalid` is now a numbered procedure ("After a `push-backlog-invalid` refusal").
 - `verify-conversion` compares a shown attachment's position, owner, type, URL, preview URL, description, meta, BlurHash
   and focus, and the attachments and poll of every version in the edit history (an attachment's id by the row it names
   and not by its digits), and requires `--accept-deletions` when the conversion dropped attachments (#1786). Run it with
