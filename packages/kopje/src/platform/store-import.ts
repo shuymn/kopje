@@ -269,7 +269,7 @@ export function localUsernameDomainProblem(sql: SqlStorage, domain: string | nul
   return `accounts: the username of local account ${row.id} is the instance domain, which is the instance actor's WebFinger handle; rename the account first`;
 }
 
-// RES-4: the problem of more pushes than Kopje's writer ever leaves, from the rows verification counted, or null.
+// RES-4: the problem of more pushes than Kopje's writer ever leaves, from the rows a scan of every table counted.
 export function pushBacklogProblem(results: readonly TableResult[]): string | null {
   const rows = results.find((result) => result.name === "push_deliveries")?.rows ?? 0;
   return rows > MAX_PUSH_BACKLOG

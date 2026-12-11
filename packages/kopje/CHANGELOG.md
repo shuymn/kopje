@@ -25,7 +25,7 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Changed
 
-- Breaking: importing a dump refuses one whose `push_deliveries` holds more than `MAX_PUSH_BACKLOG` rows
+- Breaking: importing a dump refuses one whose `push_deliveries` holds more than 1,000 (`MAX_PUSH_BACKLOG`) rows
   (`push-backlog-invalid`), so in a Store whose import passed this check one statement deletes at most that many
   pushes. A Store that an earlier version imported with more keeps them, and its dumps and backups now fail this check
   ([docs/backup.md](docs/backup.md), "Restore"). No migration; `wrangler.jsonc`: unchanged.

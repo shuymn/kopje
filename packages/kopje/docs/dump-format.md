@@ -164,8 +164,9 @@ unavailable host, the lane `''` or one whose host (`laneHostSql`) is the row's o
 (`delivery_hosts: more than 10000`, the trigger `delivery_hosts_cap`). A dump carries them as they are, so a restored
 Store keeps its unavailable hosts and resumes a drain from its cursor.
 
-Web Push (migration `0002_web_push`): verification refuses an import whose `push_deliveries` holds more than
-`MAX_PUSH_BACKLOG` rows, pending and leased, with `push-backlog-invalid`, and the import needs a reset. Kopje's writer
+Web Push (migration `0002_web_push`): when verification has scanned every table and counted more than
+`MAX_PUSH_BACKLOG` rows in `push_deliveries`, pending and leased, it refuses the import with `push-backlog-invalid`, and
+the import needs a reset. A row check that refuses the import earlier reports its own problem instead. Kopje's writer
 never leaves more, and the table does not change while a dump holds its lease, so a dump of a Store only Kopje's writer
 filled passes this check. A Store that an earlier version imported with more, or a point-in-time restore to such a
 state, keeps them, and every dump of it fails this check ([backup.md](backup.md), "Restore"). The bound accepted for a
@@ -654,7 +655,8 @@ bytes it receives:
 - Verify refuses a boost of a boost (`statuses: a boost of a boost …`): no Kopje writer starts such a chain, and a
   deletion or purge that meets one cannot remove it (its job parks: RES-6 in [threat-model.md](threat-model.md)). The
   import fails and needs a reset. A Store restored before the check keeps one it holds.
-- Verify refuses more than `MAX_PUSH_BACKLOG` pushes (`push-backlog-invalid`, "Stored bounds"). The statements that
+- After the row checks, once every table is scanned, verify refuses more than `MAX_PUSH_BACKLOG` pushes
+  (`push-backlog-invalid`, "Stored bounds"). The statements that
   delete a notification's or a subscription's pushes without a row limit (a dismissal, an unsubscription, a token's or
   a collection's deletion) rely on that count.
 - A reset that unlinks rows stops the call after one such step, bounded the same way.

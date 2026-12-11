@@ -3096,9 +3096,13 @@ describe("push backlog (RES-4)", () => {
   }
 
   async function overBound(): Promise<{ text: string }> {
+    return dumpViaRpc(await overBoundStore());
+  }
+
+  async function overBoundStore(): Promise<StoreStub> {
     const store = await source(MAX_PUSH_BACKLOG + 1, MAX_PUSH_BACKLOG + 1);
     expect(await pushRows(store)).toBe(MAX_PUSH_BACKLOG + 1);
-    return dumpViaRpc(store);
+    return store;
   }
 
   const emptied = async (store: StoreStub) =>
@@ -3108,7 +3112,7 @@ describe("push backlog (RES-4)", () => {
 				(SELECT count(*) FROM push_subscriptions) AS subscriptions`,
     );
 
-  it("refuses a dump of more than MAX_PUSH_BACKLOG pushes as push-backlog-invalid until a reset (Access)", async () => {
+  it("refuses a dump counted past MAX_PUSH_BACKLOG pushes as push-backlog-invalid until a reset (Access)", async () => {
     const { text } = await overBound();
     const target = await migratedStore();
     const { id, report } = await importViaRpc(target, text);
@@ -3121,6 +3125,7 @@ describe("push backlog (RES-4)", () => {
       progress: expect.objectContaining({ state: "failed" }),
     });
     expect(await target.publish(BUILD, ACCESS)).toMatchObject({ ok: false, code: "import-exists" });
+    expect(toStoreUnavailable(await rejectionOf(target.setupState(BUILD)))?.reason).toBe("import-in-progress");
     expect(await resetImport(target, id)).toMatchObject({ ok: true, done: true });
     expect(await emptied(target)).toEqual([{ pushes: 0, notifications: 0, subscriptions: 0 }]);
   }, 120_000);
@@ -3157,6 +3162,25 @@ describe("push backlog (RES-4)", () => {
       if (step.ok && step.done) break;
     }
     expect(await emptied(target)).toEqual([{ pushes: 0, notifications: 0, subscriptions: 0 }]);
+  }, 120_000);
+
+  it("reports only a row check's problem when it refuses the dump before every table is scanned", async () => {
+    const store = await overBoundStore();
+    await runInDurableObject(store, (_instance, state) =>
+      state.storage.sql.exec(
+        `INSERT INTO statuses (id, uri, account_id, reblog_of_id, visibility, published_at)
+				VALUES (?, 'https://remote.test/announce/chain', ?, ?, 'public', '2026-10-12T00:00:00.000Z')`,
+        String(110_000_000_000_000_020n),
+        BOB,
+        String(110_000_000_000_000_012n),
+      ),
+    );
+    const { text } = await dumpViaRpc(store);
+    const target = await migratedStore();
+    const { id, report } = await importViaRpc(target, text);
+    expect(report).toMatchObject({ ok: false, tables: [], problems: [expect.stringContaining("a boost of a boost")] });
+    expect(await target.importProgress(BUILD, ACCESS, id)).toMatchObject({ progress: { state: "failed" } });
+    expect(await pushRows(target)).toBe(MAX_PUSH_BACKLOG + 1);
   }, 120_000);
 
   it("restores MAX_PUSH_BACKLOG pushes that notify wrote, as dumped", async () => {

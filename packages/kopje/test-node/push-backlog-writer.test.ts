@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // RES-4 (docs/dump-format.md, "Stored bounds"): a new file naming the table asks again whether Kopje's one writer still
-// keeps the bound an import is held to. A table name built at run time is not seen.
+// keeps the bound an import is held to. Only literal INSERT or REPLACE INTO with a bare or double-quoted name is seen.
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 

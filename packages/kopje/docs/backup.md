@@ -290,17 +290,19 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    The import checks the dump's own trailer again (table checksums, statement count and body SHA-256) and verifies
    the rows in the Store; see [dump-format.md](dump-format.md).
 
-   If verification fails with `push-backlog-invalid`, the source instance holds more than `MAX_PUSH_BACKLOG` pushes,
-   which only an import under an earlier version, or a point-in-time restore to such a state, can have left
-   (`kopje-admin capacity` there shows `push_deliveries`). On the failed target, run
-   `kopje-admin import-reset <file> --yes` and import another backup that passes; importing the same file again fails
-   the same way.
+   If verification fails with `push-backlog-invalid`, the dump applied to the failed target holds more than 1,000
+   (`MAX_PUSH_BACKLOG`) waiting pushes. Only an import under an earlier version, or a point-in-time restore to such a
+   state, leaves an instance with that many, and the running source instance may have fallen within the bound since
+   the dump was taken. On the failed target, run `kopje-admin import-reset <file> --yes` from the directory that holds
+   `<file>` (an import begun with `--import-token` is reset with the session saved in `<file>.import.json`). Importing
+   the same file again fails the same way: restore another backup instead, starting again from its manifest (step 1).
 
-   If the source instance still runs, its count falls as pushes are sent while `VAPID_JWK` is set. Dismissing
-   notifications or revoking sessions lowers it only by the signed-in user's own rows, and each such request deletes
-   their pushes in one statement. Once `capacity` shows at most `MAX_PUSH_BACKLOG`, take a dump with
-   `kopje-admin dump` (or wait for the next day's backup) and import that. With neither another backup nor the source
-   instance, no command repairs the dump.
+   On the running source instance, `kopje-admin capacity` shows `push_deliveries`. The count falls as pushes are sent
+   while `VAPID_JWK` is set, and when its users dismiss notifications or revoke sessions, each only their own; run
+   `capacity` again afterwards. Once it shows at most 1,000, restore the next day's backup from its manifest. A
+   `kopje-admin dump <file>` of the instance imports at this step too, but steps 1 to 3, 5 and 6 take the originals
+   from a backup's manifest and media index, which a manual dump does not have. With neither another backup nor the
+   source instance, no command repairs the dump.
 
 5. **Put the originals back** into the media bucket:
 

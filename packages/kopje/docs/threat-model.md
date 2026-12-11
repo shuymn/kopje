@@ -3123,14 +3123,14 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     stays pending for the account to authorize by hand. _Enforced (main):_ `test/unlock-accepts.test.ts`.
   - Web Push: _Enforced (main):_ the deliveries' schedule and limit; a push older than 48 hours is dropped; a 4xx but
     408 and 429 deletes the subscription and its pushes, as Mastodon 4.5 does; nothing is claimed in maintenance or
-    without a `VAPID_JWK`; a notification's pushes take only the room left under `MAX_PUSH_BACKLOG`, and an import of a
-    dump holding more fails verification (`push-backlog-invalid`, DATA-3). So in a Store only Kopje's writer filled, or
-    one whose import passed this check, one statement deletes at most `MAX_PUSH_BACKLOG` pushes, directly (a local
-    unboost) or by a cascade; this bounds no other row it deletes. A Store an earlier version imported with more, or a
-    point-in-time restore to such a state, keeps its count: its deletes are bounded only by that count, no new push is
-    created until it falls below the bound, and its dumps fail verification (RES-4). `src/domain/push.ts`,
-    `src/jobs/push.ts`, `src/platform/store-import.ts`; `test/push-send.test.ts`, `test/dump-import.test.ts` ("push
-    backlog (RES-4)").
+    without a `VAPID_JWK`; a notification's pushes take only the room left under `MAX_PUSH_BACKLOG`, and an import fails
+    verification when it has scanned every table and counted more (`push-backlog-invalid`, DATA-3). So in a Store only
+    Kopje's writer filled, or one whose import passed this check, one statement deletes at most `MAX_PUSH_BACKLOG`
+    pushes, directly (a local unboost) or by a cascade; this bounds no other row it deletes. A Store an earlier version
+    imported with more, or a point-in-time restore to such a state, keeps its count: its deletes are bounded only by
+    that count, no new push is created until it falls below the bound, and its dumps fail verification (RES-4).
+    `src/domain/push.ts`, `src/jobs/push.ts`, `src/platform/store-import.ts`; `test/push-send.test.ts`,
+    `test/dump-import.test.ts` ("push backlog (RES-4)").
 - **RES-6: one request cannot trigger unbounded work.** An inbound activity has fixed limits on dereferences,
   recipients, collection expansion and notifications. Delivery backlog and concurrency are bounded. Anonymous app
   registration, inbox spooling and media transformations have rate or storage budgets with a visible refusal.
@@ -3311,8 +3311,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     (VIS-3); its job's batches take the rest within `PURGE_BATCH`. A favourite's tracked `Like` ids are at most
     `MAX_TRACKED_LIKES`. _Enforced (main):_ `test/local-delete.test.ts`, `test/inbox-reactions.test.ts`.
   - A user's unboost writes at most 1,361 rows, its `Undo` an intent alone, every read a key seek; its job stages the
-    targets and deletes the receipts a batch at a time. An unboost of an original whose removal runs is refused (ID-7).
-    _Enforced (main):_ `removeReblog` in `src/domain/statuses.ts`; `test/unboost.test.ts`.
+    targets and deletes the receipts a batch at a time. The bound counts its notification's pushes as RES-5's Web Push
+    item bounds them, so it holds where that item's condition does. An unboost of an original whose removal runs is
+    refused (ID-7). _Enforced (main):_ `removeReblog` in `src/domain/statuses.ts`; `test/unboost.test.ts`.
   - Deletion jobs are durable (`inbound_jobs`), continued by the Queue and cron; a round runs at most 4 batches of
     `PURGE_BATCH` rows (RES-5). A boost of a boost cannot be removed by these batches, so restore refuses a dump holding
     one ([dump-format.md](dump-format.md), "Bounded work") and a Store already holding one parks the job. A remote boost
@@ -3689,10 +3690,11 @@ them together.
   unavailable and no key is made", "refuses a VAPID_JWK without its private key as misconfiguration (DATA-2)").
 - **DATA-3: dumps are exact and verified.** A dump keeps exact bytes and storage classes. Import accepts only exact
   template statements with bound literals, into an empty Store with the same schema, and verification recomputes the
-  digests from the imported rows. Verification refuses a dump whose `push_deliveries` holds more than
-  `MAX_PUSH_BACKLOG` rows (`push-backlog-invalid`). A failed import keeps the rows it applied and its failed record: the
-  Store refuses domain operations and publication, answers a repeated verification with the same report, and
-  `import-reset` deletes the rows children first in bounded steps, returning the Store to before the import with its
+  digests from the imported rows. When verification has scanned every table and counted more than
+  `MAX_PUSH_BACKLOG` rows in `push_deliveries`, it refuses the import (`push-backlog-invalid`); a row check that refuses
+  earlier reports its own problem instead. An import recorded as failed, as these refusals leave it, keeps the rows it
+  applied: the Store refuses domain operations and publication, answers a repeated verification with the same report,
+  and `import-reset` deletes the rows children first in bounded steps, returning the Store to before the import with its
   configuration kept. _Enforced (main):_ `src/platform/store-dump.ts`, `src/platform/store-import.ts`,
   `docs/dump-format.md`; `test/dump-import.test.ts`, `test/ops-regressions.test.ts`, `test/dump-format.test.ts`.
 - Of `kopje_state` an import restores only the names the dump declares, and refuses any not among the Store's
