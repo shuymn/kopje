@@ -26,9 +26,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 ### Changed
 
 - Breaking: importing a dump refuses one whose `push_deliveries` holds more than 1,000 (`MAX_PUSH_BACKLOG`) rows
-  (`push-backlog-invalid`), so in a Store whose import passed this check one statement deletes at most that many
-  pushes. A Store that an earlier version imported with more keeps them, and its dumps and backups now fail this check
-  ([docs/backup.md](docs/backup.md), "Restore"). No migration; `wrangler.jsonc`: unchanged.
+  (`push-backlog-invalid` when every table was scanned), so in a Store whose import passed this check one statement
+  deletes at most that many pushes. A Store that an earlier version imported with more keeps them, and a dump or
+  backup taken while it holds more is now refused ([docs/backup.md](docs/backup.md), "Restore"). No migration;
+  `wrangler.jsonc`: unchanged.
 - An LD-signed activity is read as Mastodon 4.7.7 reads it, its `full_context` defining `featuredCollections`. An
   `Update(Person)` from Mastodon before 4.6.12 and 4.7.6, whose context leaves that term undefined, no longer gives the
   account's collections URL; Kopje keeps the one it has (the actor document the same request fetched, else the stored

@@ -169,9 +169,9 @@ Web Push (migration `0002_web_push`): when verification has scanned every table 
 the import needs a reset. A row check that refuses the import earlier reports its own problem instead. Kopje's writer
 never leaves more, and the table does not change while a dump holds its lease, so a dump of a Store only Kopje's writer
 filled passes this check. A Store that an earlier version imported with more, or a point-in-time restore to such a
-state, keeps them, and every dump of it fails this check ([backup.md](backup.md), "Restore"). The bound accepted for a
-migration list is kept: a release that lowers `MAX_PUSH_BACKLOG` defines with it how existing Stores and earlier dumps
-reach the lower bound.
+state, keeps them, and a dump taken while it holds more is refused, with `push-backlog-invalid` when every table was
+scanned ([backup.md](backup.md), "Restore"). The bound accepted for a migration list is kept: a release that lowers
+`MAX_PUSH_BACKLOG` defines with it how existing Stores and earlier dumps reach the lower bound.
 
 An `outbound_activities.body` is checked as JSON only (`json_valid`). The `Delete` of a public or unlisted status (VIS-3
 in [threat-model.md](threat-model.md)) is stored signed: `activity` is the body as its author signed it, sent byte for
