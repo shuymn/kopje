@@ -435,9 +435,11 @@ restore target, and shell S only to the running source.
    kopje-admin import dump.kopje --import-token
    ```
 
-   Go on when `jq` prints `true` and the import prints `import verified`. If it is refused with
-   `push-backlog-invalid` again, the source's count rose after you noted it: start again at step 1 of this list, in
-   the directory of this attempt.
+   Go on when `jq` prints `true` and the import prints `import verified`. Once the source holds at most 1,000 rows,
+   it never queues more than that, so a second `push-backlog-invalid` has one of two causes. The source was restored
+   to an earlier state after you noted the time; or your clock was behind the source's, so the noted time precedes
+   the reading and an earlier dump passed the check. Start again at step 1 of this list, in the directory of this
+   attempt, and at step 3 note the time from a synchronized clock after any restore of the source.
 
 6. **Finish** with restore steps 5 to 7 against the Store you imported into. Step 5 puts the originals into that
    Store's `MEDIA` bucket, in its Cloudflare account.
