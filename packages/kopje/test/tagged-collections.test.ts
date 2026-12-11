@@ -1375,21 +1375,14 @@ describe("rows no writer produces (7-T9)", () => {
     return { t, X, Y, Z, S, uriOf: { Y: `${MASTODON}/users/x/collections/2`, Z: `${M}/users/z/collections/3` } };
   }
 
-  it("presents Y alone, with its uri for the url no writer would store", async () => {
+  it("presents Y alone, with its uri for the url no writer would store, as its own read does", async () => {
     const { t, Y, S, uriOf } = await restored();
     const { body } = await t.api<Status>(`/api/v1/statuses/${S}`, "dave");
     expect(body.tagged_collections.map(({ id, uri, url }) => ({ id, uri, url }))).toEqual([
       { id: Y, uri: uriOf.Y, url: uriOf.Y },
     ]);
-  });
-
-  it("presents Y alike in a status's tags and on its own read, its url its uri", async () => {
-    const { t, Y, S, uriOf } = await restored();
-    const tags = (await t.api<Status>(`/api/v1/statuses/${S}`, "dave")).body.tagged_collections;
-    const own = (
-      await t.api<{ collection: { id: string; uri: string; url: string } }>(`/api/v1/collections/${Y}`, "dave")
-    ).body.collection;
-    expect({ tag: tags.find(({ id }) => id === Y)?.url, own: own.url }).toEqual({ tag: uriOf.Y, own: uriOf.Y });
+    const own = await t.api<{ collection: { url: string } }>(`/api/v1/collections/${Y}`, "dave");
+    expect(own.body.collection.url).toBe(uriOf.Y);
   });
 
   // 0xC0 and three continuation bytes, which the CHECK admits as one character, read as four U+FFFD: twice what

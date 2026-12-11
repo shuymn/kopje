@@ -19,6 +19,7 @@ import { ACTOR_URI_LIMIT } from "../src/domain/profile-bounds";
 import { MAX_TAG_LENGTH, TAG_NAME_BYTES } from "../src/domain/status-bounds";
 import { TREND_LANGUAGES } from "../src/domain/trend-languages";
 import { handleScheduled } from "../src/jobs/scheduled";
+import { toHex } from "../src/platform/hex";
 import {
   COLLECTION_DESCRIPTION_LENGTH,
   COLLECTION_NAME_LENGTH,
@@ -928,19 +929,20 @@ describe("collections: R45", () => {
 const NAME_JSON = 6 * COLLECTION_NAME_LENGTH.remote + 2;
 const DESCRIPTION_JSON = 6 * COLLECTION_DESCRIPTION_LENGTH.remote + 2;
 
+// `n` - 1 characters JSON escapes to six bytes, then one malformed character the CHECK counts once and the read
+// decodes to a U+FFFD per byte: the widest a restored row decodes to.
+const widest = (n: number) => {
+  const bytes = new Uint8Array(4 * n);
+  bytes.fill(0x01, 0, n - 1);
+  bytes.set(new Uint8Array(malformed(3 * n + 1)), n - 1);
+  return bytes.buffer;
+};
+const widestJson = (n: number) => 6 * (n - 1) + 3 * (3 * n + 1);
+
 describe("collections: maxima", () => {
   const LONG_ORIGIN = `https://${"h".repeat(253 - ".example".length)}.example`;
   const language = [...TREND_LANGUAGES].reduce((a, b) => (b.length > a.length ? b : a));
   const escaped = (n: number) => "\u0001".repeat(n);
-  // `n` - 1 characters JSON escapes to six bytes, then one malformed character the CHECK counts once and the read
-  // decodes to a U+FFFD per byte: the widest a restored row decodes to.
-  const widest = (n: number) => {
-    const bytes = new Uint8Array(4 * n);
-    bytes.fill(0x01, 0, n - 1);
-    bytes.set(new Uint8Array(malformed(3 * n + 1)), n - 1);
-    return bytes.buffer;
-  };
-  const widestJson = (n: number) => 6 * (n - 1) + 3 * (3 * n + 1);
   const tag = "\u{20000}".repeat(MAX_TAG_LENGTH);
 
   async function shownAtLongOrigin(h: ApiHarness, id: string) {
@@ -1091,16 +1093,13 @@ describe("collections: maxima", () => {
   });
 });
 
-// Rows a restore writes past the writer's checks (docs/dump-format.md), presented by one rule on every surface.
 describe("collections: restored remote rows (HTML-3, RES-3)", () => {
   type Shown = Pick<Collection, "uri" | "url" | "name" | "description">;
   const fields = ({ uri, url, name, description }: Collection): Shown => ({ uri, url, name, description });
-  const hexOf = (text: string) =>
-    [...new TextEncoder().encode(text)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hexOf = (text: string) => toHex(new TextEncoder().encode(text));
   const restore = (h: ApiHarness, id: string, column: "name" | "description", hex: string) =>
     sql(h.store, `UPDATE collections SET ${column} = CAST(unhex(?1) AS TEXT) WHERE id = ?2`, hex, id);
 
-  // Each collection `ids` names gets an accepted item of bob's and a collection_update notification to him.
   async function addressed(h: ApiHarness, bob: User, ids: string[]) {
     for (const [n, id] of ids.entries()) {
       await seedItem(h, id, n, {
@@ -1120,7 +1119,6 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
     }
   }
 
-  // What each surface presents to bob of the collections `ids` and their owners' lists.
   async function surfaces(h: ApiHarness, bob: User, ids: string[]) {
     const keyed = (collections: Collection[]) =>
       Object.fromEntries(
@@ -1178,7 +1176,6 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     const owner = await remoteAccount(h.store, "owner");
-    // An owner on the instance's domain, judged when the collection is presented, however its row was stored.
     const w = await remoteAccount(h.store, "w", "kopje.test");
     const U = (n: number) => `https://remote.example/c/${n}`;
     const local = `https://kopje.test/ap/users/alice/collections/${collectionId(8)}`;
@@ -1197,9 +1194,8 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
         url: "https://kopje.test/@w/collections/10",
       }),
     ];
-    const widest = (n: number) => `${"01".repeat(n - 1)}c0${"80".repeat(3 * n)}`;
-    await restore(h, ids[5]!, "name", widest(COLLECTION_NAME_LENGTH.remote));
-    await restore(h, ids[5]!, "description", widest(COLLECTION_DESCRIPTION_LENGTH.remote));
+    await restore(h, ids[5]!, "name", toHex(widest(COLLECTION_NAME_LENGTH.remote)));
+    await restore(h, ids[5]!, "description", toHex(widest(COLLECTION_DESCRIPTION_LENGTH.remote)));
     await restore(h, ids[6]!, "description", "c0808080".repeat(COLLECTION_DESCRIPTION_LENGTH.remote));
     await addressed(h, bob, ids);
     const shown = (n: number, uri: string, url: string, text: Partial<Shown> = {}): [string, Shown] => [
@@ -1227,15 +1223,14 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
       v2: expected,
       streamed: expected,
     });
-    // The text rows decode past their bounds as stored, so the guarded branches ran.
     const [read] = await sql<{ name: string; description: string }>(
       h.store,
       "SELECT name, description FROM collections WHERE id = ?",
       ids[5]!,
     );
     expect([jsonBytes(read!.name), jsonBytes(read!.description)]).toEqual([
-      6 * (COLLECTION_NAME_LENGTH.remote - 1) + 3 * (3 * COLLECTION_NAME_LENGTH.remote + 1) + 2,
-      6 * (COLLECTION_DESCRIPTION_LENGTH.remote - 1) + 3 * (3 * COLLECTION_DESCRIPTION_LENGTH.remote + 1) + 2,
+      widestJson(COLLECTION_NAME_LENGTH.remote) + 2,
+      widestJson(COLLECTION_DESCRIPTION_LENGTH.remote) + 2,
     ]);
     for (const id of [ids[5]!, ids[6]!]) {
       const single = (await call(h, "GET", `/api/v1/collections/${id}`, bob.token)).body.collection;
@@ -1243,8 +1238,6 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
     }
   });
 
-  // A name is cut at its code-point bound, as an account's display name; a description, sanitized HTML, is kept within
-  // its stored byte bound and its escaped-JSON bound after decoding, else null.
   it("cuts a name at its code-point bound, and keeps a description within its byte and escaped-JSON bounds, else null", async () => {
     const h = await community(["bob"]);
     const { bob } = h.users;

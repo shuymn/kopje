@@ -11,6 +11,7 @@ import {
   COLLECTION_URL_BYTES,
   cutCodePoints,
 } from "../platform/stored-bounds";
+import { jsonBytes } from "./answer-budget";
 import { collectionFoundSql, collectionItemShownSql, collectionShownSql, collectionViewerSql } from "./audience";
 import { type ConfiguredDomain, configuredDomain, onConfiguredDomain } from "./instance-domain";
 import { actorUriSql } from "./profile-bounds";
@@ -80,7 +81,6 @@ function withinRemoteText(row: { name: string; description: string | null }): bo
 
 export type DomainOf = () => ConfiguredDomain;
 
-// Only configuredDomain makes the domain, so no request's origin can reach a decision.
 export function domainReader(db: Db): DomainOf {
   let domain: ConfiguredDomain | undefined;
   return () => (domain ??= configuredDomain(db));
@@ -255,11 +255,10 @@ export function collectionUri(row: CollectionOwner & Pick<CollectionRow, "id" | 
   return row.local === 1 ? localCollectionUri(row.owner_uri, row.id) : (row.uri ?? "");
 }
 
-// RES-3: the stored CHECK's byte bound and the escaped-JSON bound, after decoding. Sanitized HTML, which a cut could
-// leave with an open tag.
-function presentedCollectionDescription(stored: string | null, bound: number): string | null {
-  return stored === null ||
-    (ENCODER.encode(stored).length <= 4 * bound && ENCODER.encode(JSON.stringify(stored)).length <= 6 * bound + 2)
+// RES-3; kept whole or not at all, since a cut could split markup.
+function presentedCollectionDescription(stored: string | null): string | null {
+  const bound = COLLECTION_DESCRIPTION_LENGTH.remote;
+  return stored === null || (ENCODER.encode(stored).length <= 4 * bound && jsonBytes(stored) <= 6 * bound + 2)
     ? stored
     : null;
 }
@@ -286,9 +285,7 @@ export function presentCollection(
     id: row.id,
     uri,
     name: local ? row.name : cutCodePoints(row.name, COLLECTION_NAME_LENGTH.remote),
-    description: local
-      ? row.description
-      : presentedCollectionDescription(row.description, COLLECTION_DESCRIPTION_LENGTH.remote),
+    description: local ? row.description : presentedCollectionDescription(row.description),
     language: row.language,
     account_id: row.account_id,
     local,

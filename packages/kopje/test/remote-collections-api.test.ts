@@ -231,13 +231,17 @@ describe("a remote collection's ids as presented", () => {
     object,
   });
 
-  // The collection the owner's Add stores, read back with how its list and its own read present it.
-  async function added(extra: Record<string, unknown>) {
+  async function syncedOwner() {
     const t = await setup();
     const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
     serveCollections(t.web, owner, [[]]);
     const ownerId = await storedOwner(t, owner);
     await syncAll(t);
+    return { t, owner, ownerId };
+  }
+
+  async function added(extra: Record<string, unknown>) {
+    const { t, owner, ownerId } = await syncedOwner();
     const sent = collection(owner, [], extra);
     expect(await t.post(owner, add(owner, sent))).toBe(202);
     const [stored] = await sql<{ id: string; uri: string; url: string | null }>(
@@ -272,14 +276,8 @@ describe("a remote collection's ids as presented", () => {
     expect(presented).toEqual([[{ uri: sent.id, url: sent.id }], [{ uri: sent.id, url: sent.id }]]);
   });
 
-  // The first named limit: actorUriSql reads an owner's actor id past ACTOR_URI_LIMIT, or one not TEXT, as no id, so
-  // no origin, and the row stays readable by its id.
   it("presents uri '' for a collection whose owner's actor id is past ACTOR_URI_LIMIT or not TEXT, keeping the row", async () => {
-    const t = await setup();
-    const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
-    serveCollections(t.web, owner, [[]]);
-    const ownerId = await storedOwner(t, owner);
-    await syncAll(t);
+    const { t, owner, ownerId } = await syncedOwner();
     const long = `${owner.uri}/${"a".repeat(ACTOR_URI_LIMIT)}`;
     await sql(t.store, "UPDATE accounts SET uri = ? WHERE id = ?", long, ownerId);
     const fetched = collection({ ...owner, uri: long }, [], {
@@ -295,16 +293,11 @@ describe("a remote collection's ids as presented", () => {
         ...(await t.api<{ collections: Presented[] }>(`/api/v1/accounts/${ownerId}/collections`)).body.collections,
         (await t.api<{ collection: Presented }>(`/api/v1/collections/${id}`)).body.collection,
       ].map((c) => [c.id, c.uri, c.url]);
-    expect(found.collections.map((c) => [c.id, c.uri, c.url])).toEqual([[id, "", fetched.url]]);
-    expect(await presented()).toEqual([
-      [id, "", fetched.url],
-      [id, "", fetched.url],
-    ]);
+    const kept = [id, "", fetched.url];
+    expect(found.collections.map((c) => [c.id, c.uri, c.url])).toEqual([kept]);
+    expect(await presented()).toEqual([kept, kept]);
     await sql(t.store, "UPDATE accounts SET uri = CAST(? AS BLOB) WHERE id = ?", owner.uri, ownerId);
-    expect(await presented()).toEqual([
-      [id, "", fetched.url],
-      [id, "", fetched.url],
-    ]);
+    expect(await presented()).toEqual([kept, kept]);
   });
 
   it("answers a search for a stored collection whose id is off its owner's origin and text past its bounds as its own read does", async () => {
@@ -330,14 +323,8 @@ describe("a remote collection's ids as presented", () => {
     expect(found.collections).toEqual([own.body.collection]);
   });
 
-  // The domain condition is judged when the collection is presented: here sync writes it after the instance's domain
-  // was set to its owner's host.
   it("presents no uri and no url for a collection sync wrote on the instance's domain after a domain change", async () => {
-    const t = await setup();
-    const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
-    serveCollections(t.web, owner, [[]]);
-    const ownerId = await storedOwner(t, owner);
-    await syncAll(t);
+    const { t, owner, ownerId } = await syncedOwner();
     expect(await collectionRows(t)).toEqual([]);
     const domain = new URL(owner.uri).host;
     const team = await adminTeam();

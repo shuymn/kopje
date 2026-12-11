@@ -320,7 +320,7 @@ function* notificationStream(
   viewer: UserContext,
   present: PresentInput & Pick<PresentOptions, "proper">,
   fallback: ReadonlySet<string>,
-  domainOf: DomainOf,
+  domainOf: DomainOf = domainReader(db),
 ): Generator<Notification | undefined, undefined> {
   const statusIds = [...new Set(rows.flatMap((row) => (row.status_id === null ? [] : [row.status_id])))];
   const shared = presentation(db, statusIds, { ...present, viewer });
@@ -461,14 +461,13 @@ export const listNotifications = userReadOperation<ListNotificationsInput, Page<
       size,
     );
     const shown = windowPage(windowOf(candidates, size), rows, (row) => row.id, page.limit, ascending);
-    const domainOf = domainReader(db);
     return admittedPage(
       shown,
       ascending,
       (row) => row.id,
       (traversal) =>
         admit(
-          notificationStream(db, traversal, viewer, input.present, fallbackSet(input.fallbackTypes), domainOf),
+          notificationStream(db, traversal, viewer, input.present, fallbackSet(input.fallbackTypes)),
           STATUS_ARRAY_ANSWER_BYTES,
           true,
         ),
@@ -482,7 +481,7 @@ export const getNotification = userReadOperation<
 >(
   // Api::V1::NotificationsController#show renders without relationships, so a boost shows its original's flags.
   (db, { id, present, fallbackTypes }, _viewer, viewer) =>
-    notificationById(db, viewer, id, { ...present, proper: true }, true, fallbackSet(fallbackTypes), domainReader(db)),
+    notificationById(db, viewer, id, { ...present, proper: true }, true, fallbackSet(fallbackTypes)),
 );
 
 // R33; without a fallback, as NotifyService renders the event without supported types.
@@ -526,7 +525,7 @@ function notificationById(
   present: PresentInput & Pick<PresentOptions, "proper">,
   includeFiltered: boolean,
   fallback: ReadonlySet<string>,
-  domainOf: DomainOf,
+  domainOf?: DomainOf,
 ): Notification | null {
   if (!isIntegerKey(id)) {
     return null;

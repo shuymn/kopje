@@ -283,25 +283,8 @@ describe("presentation, fallback and push titles (2-T7)", () => {
     const { h, carol } = await world();
     const owner = await remoteAccount(h.store, "owner");
     for (let n = 1; n <= 3; n++) {
-      const id = String(500000000000000000n + BigInt(n));
-      await sql(
-        h.store,
-        `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, uri, created_at, updated_at)
-				VALUES (?1, ?2, 0, 'c', 0, 1, ?3, ?4, ?4)`,
-        id,
-        owner,
-        `https://remote.example/c/${n}`,
-        T,
-      );
-      await sql(
-        h.store,
-        `INSERT INTO notifications (account_id, type, from_account_id, collection_id, created_at)
-				VALUES (?, 'collection_update', ?, ?, ?)`,
-        carol.id,
-        owner,
-        id,
-        T,
-      );
+      const collection = await seedCollection(h, owner, n, `https://remote.example/c/${n}`);
+      await seedNotification(h, carol.id, owner, { collection });
     }
     const credential = { tokenHash: await sha256Hex(carol.token), scope: "read" as const, now: NOW };
     const page = {
@@ -332,30 +315,12 @@ describe("presentation, fallback and push titles (2-T7)", () => {
     const h = await community(["bob"]);
     const bob = h.users.bob;
     const owner = await remoteAccount(h.store, "owner");
-    const id = "500000000000000001";
     const uri = "https://remote.example/c/1";
-    await sql(
-      h.store,
-      `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, uri, created_at, updated_at)
-			VALUES (?, ?, 0, 'c', 0, 1, ?, ?, ?)`,
-      id,
-      owner,
-      uri,
-      T,
-      T,
-    );
-    const [n] = await sql<{ id: string }>(
-      h.store,
-      `INSERT INTO notifications (account_id, type, from_account_id, collection_id, created_at)
-			VALUES (?, 'collection_update', ?, ?, ?) RETURNING CAST(id AS TEXT) AS id`,
-      bob.id,
-      owner,
-      id,
-      T,
-    );
+    const collection = await seedCollection(h, owner, 1, uri);
+    const notification = await seedNotification(h, bob.id, owner, { collection });
     const { output, statements } = await measuredStatements(h, streamUnit, {
       kind: "notification",
-      subject: n!.id,
+      subject: String(notification),
       accountId: bob.id,
       tokenHashes: [await sha256Hex(bob.token)],
       now: NOW,
@@ -469,13 +434,15 @@ async function pushes(h: ApiHarness, notification: number, count: number): Promi
   );
 }
 
-async function seedCollection(h: ApiHarness, owner: string, n: number): Promise<string> {
+async function seedCollection(h: ApiHarness, owner: string, n: number, uri: string | null = null): Promise<string> {
   await sql(
     h.store,
-    `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
-		VALUES (?, ?, 1, 'c', 0, 1, ?, ?)`,
+    `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, uri, created_at, updated_at)
+		VALUES (?, ?, ?, 'c', 0, 1, ?, ?, ?)`,
     collectionId(n),
     owner,
+    uri === null ? 1 : 0,
+    uri,
     T,
     T,
   );
