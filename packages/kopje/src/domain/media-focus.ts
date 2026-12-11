@@ -6,7 +6,7 @@ export const FOCUS_BLANK = /^\p{White_Space}*$/u;
 
 export type Focus = { x: number; y: number };
 
-export function focusCoordinate(n: number): number {
+function focusCoordinate(n: number): number {
   return Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0;
 }
 
