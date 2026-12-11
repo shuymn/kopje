@@ -15,8 +15,8 @@ import { remoteAccount } from "./status-helpers";
 
 const ORIGIN = "https://remote.example";
 const HEAD = `${ORIGIN}/edges/`;
-const PAIR_HEAD = `${ORIGIN}/follows/a/`;
-const PAIR_TAIL = "/third";
+const USERINFO_HEAD = "https://";
+const USERINFO_TAIL = "@remote.example/edge";
 const ENCODER = new TextEncoder();
 
 type Table = "follows" | "blocks";
@@ -42,10 +42,10 @@ function filled(bytes: number, byte: number, head: string, tail = ""): ArrayBuff
   return out.buffer;
 }
 
-// ascii: its first ACTIVITY_ID_LIMIT bytes are a Misskey pair id (/follows/a/aaa…), the whole is not (/third).
+// ascii: a userinfo fills it, so its first ACTIVITY_ID_LIMIT bytes have another origin than the whole.
 // malformed: stray continuation bytes, each decoded to U+FFFD.
 function idBytes(bytes: number, fill: Fill): ArrayBuffer {
-  return fill === "ascii" ? filled(bytes, 0x61, PAIR_HEAD, PAIR_TAIL) : filled(bytes, 0x80, HEAD);
+  return fill === "ascii" ? filled(bytes, 0x75, USERINFO_HEAD, USERINFO_TAIL) : filled(bytes, 0x80, HEAD);
 }
 
 function largestId(t: T, table: Table): Promise<{ bytes: number; next: string }> {
@@ -89,17 +89,18 @@ type Returned = { units: number; utf8: number; href: number };
 type Observed = {
   result: Pick<ReceiveResult, "applied" | "reason">;
   returned: Returned[];
-  seeks: (string | null)[];
+  seeks: string[];
 };
 
 function observedReceive(t: T, activity: InboundActivity): Promise<Observed> {
   return runInDurableObject(t.store, (_instance, state) => {
     const returned: Returned[] = [];
-    const seeks: (string | null)[] = [];
+    const seeks: string[] = [];
     const observed = observedSql(state.storage.sql, (rows: readonly SqlRow[], query: string) => {
       for (const row of rows) {
         if (query.includes(" AS form,")) {
-          seeks.push(typeof row.uri === "string" ? `${row.uri.length} units` : null);
+          const uri = row.uri;
+          seeks.push(uri === null ? "null" : uri instanceof ArrayBuffer ? `blob ${uri.byteLength}` : typeof uri);
         }
         for (const value of Object.values(row)) {
           if (typeof value === "string" && value.length > ACTIVITY_ID_LIMIT) {
@@ -155,7 +156,7 @@ describe("a stored edge id at the row limit (#1947)", () => {
       (["ascii", "malformed"] as const).map((fill) => [type, table, fill, outcome] as const),
     ),
   )(
-    "a %s over a %s row whose %s id fills it: today's outcome, and one whole read, which the seek does not make",
+    "a %s over a %s row whose %s id fills it: today's outcome, and one whole read, the seek returning SQL NULL",
     async (type, table, fill, outcome) => {
       const t = await setup();
       const { bytes, next } = await largestId(t, table);
@@ -167,7 +168,7 @@ describe("a stored edge id at the row limit (#1947)", () => {
       const observed = await observedReceive(t, { type, id: `${ORIGIN}/new/${type}`, object: t.aliceUri });
 
       expect(observed.result).toEqual(outcome);
-      expect(observed.seeks).toEqual([null]);
+      expect(observed.seeks).toEqual(["null"]);
       const serialized = fill === "ascii" ? bytes : HEAD.length + 9 * (bytes - HEAD.length);
       const utf8 = fill === "ascii" ? bytes : HEAD.length + 3 * (bytes - HEAD.length);
       expect(observed.returned).toEqual([{ units: bytes, utf8, href: serialized }]);
@@ -188,45 +189,57 @@ describe("a stored edge id at the row limit (#1947)", () => {
 
 type Attempt = { applied: true; undoRow: number } | { applied: false; error: string; statement: string };
 
-// Every row of every table, as SQLite quotes it.
-function snapshot(state: DurableObjectState): Record<string, string> {
+// Every row of every table but workerd's own (_cf_*), sqlite_sequence included, as each value's type and bytes.
+function snapshot(state: DurableObjectState): Record<string, string[]> {
   const tables = state.storage.sql
     .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'")
     .toArray()
     .map((row) => row.name)
-    .filter((name) => !name.startsWith("sqlite_") && !name.startsWith("_cf_"));
-  const rows: Record<string, string> = {};
+    .filter((name) => !name.startsWith("_cf_"));
+  const rows: Record<string, string[]> = {};
   for (const name of tables) {
     const columns = state.storage.sql
       .exec<{ name: string }>(`SELECT name FROM pragma_table_info('${name}')`)
       .toArray()
-      .map((column) => `quote("${column.name}")`)
-      .join(" || ',' || ");
-    rows[name] =
-      state.storage.sql
-        .exec<{ rows: string | null }>(`SELECT group_concat(${columns}, '|') AS rows FROM "${name}"`)
-        .one().rows ?? "";
+      .flatMap((column, at) => [`typeof("${column.name}") AS t${at}`, `hex("${column.name}") AS h${at}`])
+      .join(", ");
+    rows[name] = state.storage.sql
+      .exec(`SELECT ${columns} FROM "${name}"`)
+      .toArray()
+      .map((row) => Object.values(row).map(String).join(","))
+      .toSorted();
   }
   return rows;
 }
 
 describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => {
-  it("fails at the delivery insert one byte past the largest local follow id its Undo row admits, rolling back every table", async () => {
+  it("fails at the delivery insert one byte past the largest local follow id its Undo row admits, rolling back every table, both follows, the notification and the list membership included", async () => {
     const t = await setup();
     const { bytes: rowLimit } = await largestId(t, "blocks");
     const local = (bytes: number) => filled(bytes, 0x61, `${t.aliceUri}#follows/`);
     const block: InboundActivity = { type: "Block", id: `${ORIGIN}/new/block`, object: t.aliceUri };
+    await sql(t.store, INSERT.follows, t.r, t.alice, filled(`${ORIGIN}/follows/1`.length, 0x61, `${ORIGIN}/follows/1`));
+    await sql(
+      t.store,
+      "INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)",
+      t.alice,
+      t.r,
+    );
+    await sql(t.store, "INSERT INTO lists (id, account_id, title) VALUES ('100000000000000001', ?, 'list')", t.alice);
+    await sql(t.store, "INSERT INTO list_accounts (list_id, account_id) VALUES ('100000000000000001', ?)", t.r);
     const result = await runInDurableObject(t.store, (_instance, state) => {
       let statement = "";
       const watched = storeSqlView(state.storage.sql, (query, ...params) => {
         statement = query;
         return state.storage.sql.exec(query, ...params);
       });
-      const attempt = (bytes: number): Attempt => {
+      const attempt = (bytes: number | null): Attempt => {
         let undoRow = 0;
         try {
           state.storage.transactionSync(() => {
-            state.storage.sql.exec(INSERT.follows, t.alice, t.r, local(bytes));
+            if (bytes !== null) {
+              state.storage.sql.exec(INSERT.follows, t.alice, t.r, local(bytes));
+            }
             receive(t, watched, state, block);
             undoRow = state.storage.sql
               .exec<{ bytes: number }>(
@@ -259,18 +272,12 @@ describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => 
           fails = middle;
         }
       }
+      const applied = attempt(fits);
+      state.storage.sql.exec(INSERT.follows, t.alice, t.r, local(fits + 1));
       const before = snapshot(state);
-      const failed = attempt(fits + 1);
+      const failed = attempt(null);
       const after = snapshot(state);
-      return {
-        growth,
-        below,
-        above,
-        fits,
-        applied: attempt(fits),
-        failed,
-        same: JSON.stringify(after) === JSON.stringify(before),
-      };
+      return { growth, below, above, applied, failed, before, same: JSON.stringify(after) === JSON.stringify(before) };
     });
     expect(result.growth).toBe(3 * 1_000);
     expect(result.below.applied).toBe(true);
@@ -278,6 +285,10 @@ describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => 
     expect(result.applied).toMatchObject({ applied: true });
     expect(result.failed).toMatchObject({ applied: false, error: expect.stringContaining("SQLITE_TOOBIG") });
     expect((result.failed as { statement: string }).statement).toContain("INSERT INTO outbound_activities");
+    expect(result.before.follows).toHaveLength(2);
+    expect(result.before.notifications).toHaveLength(1);
+    expect(result.before.list_accounts).toHaveLength(1);
+    expect(Object.keys(result.before)).toContain("sqlite_sequence");
     expect(result.same).toBe(true);
   }, 600_000);
 });
