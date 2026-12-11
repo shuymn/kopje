@@ -76,7 +76,7 @@ jobs:
           base=$(jq --exit-status --raw-output .base packages/kopje/test/main-runtime/recorded.json)
           git fetch --quiet --no-tags --depth=1 origin "$base"
       # node and pnpm at the versions mise.lock pins; the hooks' tools are not needed here.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: node pnpm
 
@@ -106,7 +106,7 @@ jobs:
           # release (packages/kopje/scripts/build-assets.mjs), and the migration check reads every release tag.
           fetch-depth: 0
       # node and pnpm at the versions mise.lock pins; the hooks' tools are not needed here.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: node pnpm
 
@@ -175,7 +175,7 @@ jobs:
             sh -c 'go vet ./... && go test ./...'
 
       # node and pnpm at the versions mise.lock pins, for the verifier the script runs on the outputs.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: node pnpm
 
@@ -208,7 +208,7 @@ jobs:
         with:
           persist-credentials: false
       # node and pnpm at the versions mise.lock pins; the hooks' tools are not needed here.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         if: env.RUN == 'true'
         with:
           install_args: node pnpm
