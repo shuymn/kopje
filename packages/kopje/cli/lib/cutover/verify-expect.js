@@ -630,13 +630,12 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
     let before = [];
     return attachments.map((attachment) => {
       const elements = many(attachment);
-      const open = [...before];
       /** @type {Map<number, Values>} */
       const values = new Map();
       before = adoptedMedia(attachment).map(({ index, url }) => {
         const element = /** @type {Json} */ (elements[index]);
-        const at = open.findIndex(([seen]) => seen === url);
-        const [, inherited] = at === -1 ? [url, null] : (open.splice(at, 1)[0] ?? [url, null]);
+        const at = before.findIndex(([seen]) => seen === url);
+        const inherited = at === -1 ? null : (before.splice(at, 1)[0]?.[1] ?? null);
         const focus = focusOf(element.focalPoint) ?? inherited;
         values.set(index, { blurhash: storedBlurhash(element.blurhash), focus });
         return /** @type {[string, Values['focus']]} */ ([url, focus]);
@@ -967,6 +966,15 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
    *   media: { entry: Entry, values: Values | undefined }[] }} Version
    * @typedef {[string, string, string | null, string | null, string | null, string]} Entry
    */
+  /** @param {Shown} m @param {string | null} meta @param {string} description @returns {Entry} */
+  const rowEntry = (m, meta, description) => [
+    `row:${m.position}`,
+    m.type,
+    m.url,
+    m.preview ?? m.url,
+    meta,
+    description,
+  ];
   /** @type {Map<string, Version[]>} */
   const history = new Map();
   const localObjects = new Set(objects.filter((o) => o.local === 1).map((o) => String(o.id)));
@@ -995,19 +1003,8 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
         const description = text(element.name) || text(element.description) || text(element.summary);
         const own = values?.get(index);
         if (same !== undefined) {
-          const meta = same.imageId === null ? sized(element) : same.meta;
           return [
-            {
-              entry: /** @type {Entry} */ ([
-                `row:${same.position}`,
-                same.type,
-                same.url,
-                same.preview ?? same.url,
-                meta,
-                description,
-              ]),
-              values: own,
-            },
+            { entry: rowEntry(same, same.imageId === null ? sized(element) : same.meta, description), values: own },
           ];
         }
         if (resolved.imageId === null) {
@@ -1064,7 +1061,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
       spoiler: String(current[3]),
       sensitive: Number(current[4]),
       media: (currentMedia.get(uri) ?? []).map((m) => ({
-        entry: /** @type {Entry} */ ([`row:${m.position}`, m.type, m.url, m.preview ?? m.url, m.meta, m.description]),
+        entry: rowEntry(m, m.meta, m.description),
         values: m.values,
       })),
     });
