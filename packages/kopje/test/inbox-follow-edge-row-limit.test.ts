@@ -17,10 +17,12 @@ const ORIGIN = "https://remote.example";
 const HEAD = `${ORIGIN}/edges/`;
 const USERINFO_HEAD = "https://";
 const USERINFO_TAIL = "@remote.example/edge";
+const PAIR_HEAD = `${ORIGIN}/follows/a/`;
+const PAIR_TAIL = "/third";
 const ENCODER = new TextEncoder();
 
 type Table = "follows" | "blocks";
-type Fill = "ascii" | "malformed";
+type Fill = "ascii" | "pair" | "malformed";
 
 async function setup() {
   const w = await world();
@@ -43,9 +45,13 @@ function filled(bytes: number, byte: number, head: string, tail = ""): ArrayBuff
 }
 
 // ascii: a userinfo fills it, so its first ACTIVITY_ID_LIMIT bytes have another origin than the whole.
+// pair: its first ACTIVITY_ID_LIMIT bytes are a Misskey pair id (/follows/a/aaa…), the whole is not (/third).
 // malformed: stray continuation bytes, each decoded to U+FFFD.
 function idBytes(bytes: number, fill: Fill): ArrayBuffer {
-  return fill === "ascii" ? filled(bytes, 0x75, USERINFO_HEAD, USERINFO_TAIL) : filled(bytes, 0x80, HEAD);
+  if (fill === "ascii") {
+    return filled(bytes, 0x75, USERINFO_HEAD, USERINFO_TAIL);
+  }
+  return fill === "pair" ? filled(bytes, 0x61, PAIR_HEAD, PAIR_TAIL) : filled(bytes, 0x80, HEAD);
 }
 
 function largestId(t: T, table: Table): Promise<{ bytes: number; next: string }> {
@@ -151,11 +157,12 @@ const PATHS = [
 ] as const;
 
 describe("a stored edge id at the row limit (#1947)", () => {
-  it.each(
-    PATHS.flatMap(([type, table, outcome]) =>
+  it.each([
+    ...PATHS.flatMap(([type, table, outcome]) =>
       (["ascii", "malformed"] as const).map((fill) => [type, table, fill, outcome] as const),
     ),
-  )(
+    ["Follow", "follows", "pair", PATHS[0][2]] as const,
+  ])(
     "a %s over a %s row whose %s id fills it: today's outcome, and one whole read, the seek returning SQL NULL",
     async (type, table, fill, outcome) => {
       const t = await setup();
@@ -169,8 +176,8 @@ describe("a stored edge id at the row limit (#1947)", () => {
 
       expect(observed.result).toEqual(outcome);
       expect(observed.seeks).toEqual(["null"]);
-      const serialized = fill === "ascii" ? bytes : HEAD.length + 9 * (bytes - HEAD.length);
-      const utf8 = fill === "ascii" ? bytes : HEAD.length + 3 * (bytes - HEAD.length);
+      const serialized = fill === "malformed" ? HEAD.length + 9 * (bytes - HEAD.length) : bytes;
+      const utf8 = fill === "malformed" ? HEAD.length + 3 * (bytes - HEAD.length) : bytes;
       expect(observed.returned).toEqual([{ units: bytes, utf8, href: serialized }]);
       if (outcome.applied) {
         expect(await tombstones(t, id)).toEqual([{ bytes, same: 1 }]);
@@ -187,7 +194,7 @@ describe("a stored edge id at the row limit (#1947)", () => {
   );
 });
 
-type Attempt = { applied: true; undoRow: number } | { applied: false; error: string; statement: string };
+type Attempt = { applied: true; undoRow: number } | { applied: false; error: string; statement: string; undo: boolean };
 
 // Every row of every table but workerd's own (_cf_*), sqlite_sequence included, as each value's type and bytes.
 function snapshot(state: DurableObjectState): Record<string, string[]> {
@@ -213,7 +220,7 @@ function snapshot(state: DurableObjectState): Record<string, string[]> {
 }
 
 describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => {
-  it("fails at the delivery insert one byte past the largest local follow id its Undo row admits, rolling back every table, both follows, the notification and the list membership included", async () => {
+  it("fails at the Undo's delivery insert one byte past the largest local follow id its Undo row admits, rolling back every table, both follows, the notification and the list membership included", async () => {
     const t = await setup();
     const { bytes: rowLimit } = await largestId(t, "blocks");
     const local = (bytes: number) => filled(bytes, 0x61, `${t.aliceUri}#follows/`);
@@ -229,8 +236,10 @@ describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => 
     await sql(t.store, "INSERT INTO list_accounts (list_id, account_id) VALUES ('100000000000000001', ?)", t.r);
     const result = await runInDurableObject(t.store, (_instance, state) => {
       let statement = "";
+      let undo = false;
       const watched = storeSqlView(state.storage.sql, (query, ...params) => {
         statement = query;
+        undo = params.some((param) => typeof param === "string" && param.includes('"type":"Undo"'));
         return state.storage.sql.exec(query, ...params);
       });
       const attempt = (bytes: number | null): Attempt => {
@@ -251,7 +260,7 @@ describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => 
           });
         } catch (error) {
           if (!String(error).includes("rolled back")) {
-            return { applied: false, error: String(error), statement };
+            return { applied: false, error: String(error), statement, undo };
           }
         }
         return { applied: true, undoRow };
@@ -284,7 +293,10 @@ describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => 
     expect(result.above.applied).toBe(false);
     expect(result.applied).toMatchObject({ applied: true });
     expect(result.failed).toMatchObject({ applied: false, error: expect.stringContaining("SQLITE_TOOBIG") });
-    expect((result.failed as { statement: string }).statement).toContain("INSERT INTO outbound_activities");
+    expect(result.failed).toMatchObject({
+      statement: expect.stringContaining("INSERT INTO outbound_activities"),
+      undo: true,
+    });
     expect(result.before.follows).toHaveLength(2);
     expect(result.before.notifications).toHaveLength(1);
     expect(result.before.list_accounts).toHaveLength(1);
