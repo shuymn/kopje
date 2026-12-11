@@ -230,7 +230,7 @@ export function mutesSql(owner: string, x: string, now: string, notifications = 
 // characters length counts in the bytes up to it, which end at a character boundary on any bytes, and stops at a NUL
 // as substr does (an id without `://` keeps substr's start at its third character); the host is its bytes before the
 // first `/` or `:`, cut from the part with a `/` appended, since substr of an empty BLOB is NULL where an empty host
-// is ''. On valid UTF-8 it is the host character positions give, byte for byte. It keys the domain-block
+// is ''. On valid UTF-8 TEXT it is the host character positions give, byte for byte. It keys the domain-block
 // walk (accountKeysSql), a user's domain blocks (inDomainSql) and the recipient hosts of a delivery's provenance
 // (RECIPIENT_COLUMNS), which the send-time check walks (deliveries.ts sendRefused).
 export function uriHostSql(uri: string): string {

@@ -26,9 +26,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 ### Changed
 
 - A user's domain block reads an account's actor host as an instance domain block does, cut at the bytes of its
-  delimiters, where it cut by characters. The two differ only on an actor id that is not valid UTF-8, which only a
-  hand-crafted dump holds; for such an account, `domain_blocking` in a relationship, the follows a domain block ends
-  and the counts of its preview may now differ, in either direction.
+  delimiters, where it cut by characters. The two agree on every actor id stored as valid UTF-8 TEXT, as every writer
+  stores one, and differ only on an id that is not, which only a hand-crafted dump holds. For such an account,
+  `domain_blocking` in a relationship, whether the user's timelines and account lists leave it out, the follows a
+  domain block ends and the counts of its preview may now differ, in either direction. A domain block's cleanup also
+  compares the block's stored domain by its bytes, so a restored block whose domain is not valid UTF-8 ends the follows
+  it covers.
 - An LD-signed activity is read as Mastodon 4.7.7 reads it, its `full_context` defining `featuredCollections`. An
   `Update(Person)` from Mastodon before 4.6.12 and 4.7.6, whose context leaves that term undefined, no longer gives the
   account's collections URL; Kopje keeps the one it has (the actor document the same request fetched, else the stored

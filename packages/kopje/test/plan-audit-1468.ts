@@ -515,7 +515,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "domain-cleanup selected edges",
     sites: ["src/domain/blocks.ts#cleanupBatch"],
     status: "observed",
-    ids: ["50d1e506879ff70e"],
+    ids: ["002747f07546577c"],
   },
   {
     group: 6,

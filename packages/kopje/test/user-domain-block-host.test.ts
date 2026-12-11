@@ -7,7 +7,7 @@ import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, json, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { toHex, uriHostStatement, type UriHostRow } from "./domain-walk-reference";
-import { BUILD } from "./helpers";
+import { BUILD, runStoreJobs } from "./helpers";
 import { community, getJson, remoteAccount, remoteFollows, type User } from "./status-helpers";
 
 // VIS-15: a user's domain block matches an account by its actor id's host as the instance's block walk reads it
@@ -62,6 +62,24 @@ describe("a user's domain block of a restored actor id with a stray continuation
     expect(await domainBlocking(h, alice, r)).toBe(false);
     await restoredBlock(h, alice, hosts.host);
     expect(await domainBlocking(h, alice, r)).toBe(true);
+  });
+
+  it("ends the follow in a restored cleanup of a block of that host, comparing the stored block's bytes", async () => {
+    const h = await community(["alice"]);
+    const alice = h.users.alice;
+    const r = await restored(h, alice, STRAY_ID);
+    await restoredBlock(h, alice, toHex(STRAY_HOST));
+    await sql(
+      h.store,
+      `INSERT INTO domain_block_cleanups (domain_block_id, bound, created_at)
+				SELECT id, (SELECT max(id) FROM follows), ? FROM domain_blocks WHERE account_id = ?`,
+      NOW,
+      alice.id,
+    );
+    expect(await following(h, alice, r)).toEqual([{ n: 1 }]);
+    expect(await runStoreJobs(h.store, BUILD, { now: NOW })).toMatchObject({ pending: false });
+    expect(await sql(h.store, "SELECT count(*) AS n FROM domain_block_cleanups")).toEqual([{ n: 0 }]);
+    expect(await following(h, alice, r)).toEqual([{ n: 0 }]);
   });
 
   // A run before `://` leaves the host valid UTF-8, so the block can come through the API: the byte cut reads
