@@ -2525,6 +2525,9 @@ export const LANE_BYTES = 8 + DELIVERY_HOST_BYTES + 1 + 1 + 5;
 // For every writer and an import (trigger delivery_hosts_cap).
 export const MAX_DELIVERY_HOSTS = 10_000;
 
+// RES-4: for every writer (notifications.ts queuePushes) and an import (store-import.ts pushBacklogProblem).
+export const MAX_PUSH_BACKLOG = 1000;
+
 // GLOB reads a byte past ASCII as a character outside the class, so every stored host is ASCII and compares byte for
 // byte. The CHECK delivery_hosts_host; withinDeliveryHostBound is its JS twin.
 export function deliveryHostSql(column: string): string {

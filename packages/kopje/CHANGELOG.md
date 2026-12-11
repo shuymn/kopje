@@ -25,6 +25,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Changed
 
+- Breaking: importing a dump refuses one whose `push_deliveries` holds more than 1,000 (`MAX_PUSH_BACKLOG`) rows
+  (`push-backlog-invalid` when every table was scanned), so in a Store whose import passed this check one statement
+  deletes at most that many pushes. A Store that an earlier version imported with more keeps them, and a dump or
+  backup taken while it holds more is now refused ([docs/backup.md](docs/backup.md), "Restore"). No migration;
+  `wrangler.jsonc`: unchanged.
 - A user's domain block reads an account's actor host as an instance domain block does, cut at the bytes of its
   delimiters, where it cut by characters. The two agree on every actor id stored as valid UTF-8 TEXT, as every writer
   stores one, and differ only on an id that is not, which reaches a Store only through a restore of a dump made by hand,

@@ -675,8 +675,8 @@ export function notifyUpdated(db: Db, id: string, owner: string, now: number): v
 }
 
 // DELETE /api/v1/collections/:id (DeleteCollectionService): the collection and, by the foreign keys, its items, their
-// notifications, its collection_update notifications and their pushes (at most MAX_PUSH_BACKLOG in all), after
-// recording its Remove, which reads its members.
+// notifications, its collection_update notifications and their pushes (at most MAX_PUSH_BACKLOG in all where RES-5's
+// Web Push entry holds), after recording its Remove, which reads its members.
 export const deleteCollection = userWriteOperation<{ id: string; now: number }, "ok" | "not_found" | "forbidden">(
   (db, input, { accountId: viewer }) => {
     const row = ownCollection(db, input.id, viewer);

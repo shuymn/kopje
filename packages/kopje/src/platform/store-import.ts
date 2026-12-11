@@ -15,6 +15,7 @@ import { bindAll, LiteralError, quoteIdentifier, readColumn, textLiteral, valueL
 import { hasRows, type ScannedRow } from "./dump-scan";
 import { errorMessage } from "./error-message";
 import { LOCAL_USERNAME_SEEK_SQL, localUsernameIsDomain } from "./identity-bounds";
+import { MAX_PUSH_BACKLOG } from "./stored-bounds";
 
 // Checks the shape of a header that came from a caller. The catalog and migrations are compared separately.
 export function parseHeader(value: unknown): DumpHeader {
@@ -266,6 +267,14 @@ export function localUsernameDomainProblem(sql: SqlStorage, domain: string | nul
     return null;
   }
   return `accounts: the username of local account ${row.id} is the instance domain, which is the instance actor's WebFinger handle; rename the account first`;
+}
+
+// RES-4: the problem of more pushes than Kopje's writer ever leaves, from the rows a scan of every table counted.
+export function pushBacklogProblem(results: readonly TableResult[]): string | null {
+  const rows = results.find((result) => result.name === "push_deliveries")?.rows ?? 0;
+  return rows > MAX_PUSH_BACKLOG
+    ? `push-backlog-invalid: push_deliveries holds ${rows} rows, more than MAX_PUSH_BACKLOG (${MAX_PUSH_BACKLOG}) pushes Kopje ever leaves; this dump cannot be restored`
+    : null;
 }
 
 export function hasStagedLinks(sql: SqlStorage): boolean {

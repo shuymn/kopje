@@ -165,6 +165,15 @@ unavailable host, the lane `''` or one whose host (`laneHostSql`) is the row's o
 (`delivery_hosts: more than 10000`, the trigger `delivery_hosts_cap`). A dump carries them as they are, so a restored
 Store keeps its unavailable hosts and resumes a drain from its cursor.
 
+Web Push (migration `0002_web_push`): when verification has scanned every table and counted more than
+`MAX_PUSH_BACKLOG` rows in `push_deliveries`, pending and leased, it refuses the import with `push-backlog-invalid`, and
+the import needs a reset. A row check that refuses the import earlier reports its own problem instead. Kopje's writer
+never leaves more, and the table does not change while a dump holds its lease, so a dump of a Store only Kopje's writer
+filled passes this check. A Store that an earlier version imported with more, or a point-in-time restore to such a
+state, keeps them, and a dump taken while it holds more is refused, with `push-backlog-invalid` when every table was
+scanned ([backup.md](backup.md), "Restore"). The bound accepted for a migration list is kept: a release that lowers
+`MAX_PUSH_BACKLOG` defines with it how existing Stores and earlier dumps reach the lower bound.
+
 An `outbound_activities.body` is checked as JSON only (`json_valid`). The `Delete` of a public or unlisted status (VIS-3
 in [threat-model.md](threat-model.md)) is stored signed: `activity` is the body as its author signed it, sent byte for
 byte (`"immutable": true`), and `addressing` holds the `to` and `cc` its unsigned form would have, by which its
@@ -647,6 +656,10 @@ bytes it receives:
 - Verify refuses a boost of a boost (`statuses: a boost of a boost …`): no Kopje writer starts such a chain, and a
   deletion or purge that meets one cannot remove it (its job parks: RES-6 in [threat-model.md](threat-model.md)). The
   import fails and needs a reset. A Store restored before the check keeps one it holds.
+- After the row checks, once every table is scanned, verify refuses more than `MAX_PUSH_BACKLOG` pushes
+  (`push-backlog-invalid`, "Stored bounds"). The statements that
+  delete a notification's or a subscription's pushes without a row limit (a dismissal, an unsubscription, a token's or
+  a collection's deletion) rely on that count.
 - A reset that unlinks rows stops the call after one such step, bounded the same way.
 
 ### Authority

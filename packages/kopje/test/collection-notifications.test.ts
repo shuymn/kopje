@@ -15,9 +15,8 @@ import {
 } from "../src/domain/collections";
 import { PURGE_BATCH, purgeBatch } from "../src/domain/inbox";
 import { FALLBACK_JSON_MAX } from "../src/domain/notification-fallback";
-import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { completePush, confirmPush } from "../src/domain/push";
-import { MAX_STORED_COLLECTIONS, MAX_STORED_ITEMS } from "../src/platform/stored-bounds";
+import { MAX_PUSH_BACKLOG, MAX_STORED_COLLECTIONS, MAX_STORED_ITEMS } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";

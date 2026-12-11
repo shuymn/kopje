@@ -3,12 +3,12 @@ import { importJWK, jwtVerify } from "jose";
 import { describe, expect, it, vi } from "vitest";
 
 import { LEASE_MS, MAX_ATTEMPTS, retryDelay } from "../src/domain/deliveries";
-import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { PUSH_TTL_MS } from "../src/domain/push";
 import type { DeliveryDeps } from "../src/jobs/deliver";
 import { pushPayload, pushRound } from "../src/jobs/push";
 import { handleQueue } from "../src/jobs/queue";
 import type { StoreStub } from "../src/platform/store-client";
+import { MAX_PUSH_BACKLOG } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { MAX_PUSH_PLAINTEXT, sealPushToken } from "../src/security/web-push";
 import { type ApiHarness, bearer, form, json, login, settle, sql } from "./api-helpers";
