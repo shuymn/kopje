@@ -284,8 +284,9 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    kopje-admin backup-verify manifest.json --index media-index.json --media media || [ $? -eq 3 ]
    ```
 
-   It checks each downloaded original the index marks `copied` against the index and lists the index's missing
-   entries again: as in step 2, status `1` ends the session and status `3` goes on without them.
+   It checks the expected local file of each entry the index marks `copied`, so one that never arrived fails, and
+   lists the index's missing entries again: as in step 2, status `1` ends the session and status `3` goes on without
+   them.
 
 4. **Import** into an empty Store whose `kopje-admin catalog` shows the manifest's `schema.migrations`. Run the same
    Kopje version, or deploy it first, with `MAINTENANCE=full` before the instance is exposed, and keep it until you
@@ -304,11 +305,14 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    `push_deliveries`, and no import of it can pass. Follow
    [After a `push-backlog-invalid` refusal](#after-a-push-backlog-invalid-refusal) below.
 
-5. **Put the originals back** into the media bucket of the Store you imported into. Replace `<media-bucket>` with
-   the `bucket_name` bound to `MEDIA` in that Store's `wrangler.jsonc`, and `<config>` with that file's absolute
-   path. Without `--config`, Wrangler uses a configuration file it finds in the directory or above it, whichever
-   instance that belongs to. If the Store's file sets no `account_id`, set `CLOUDFLARE_ACCOUNT_ID` to the Store's
-   Cloudflare account; if it deploys a named environment, add `--env <name>` to the put:
+5. **Put the originals back** into the media bucket of the Store you imported into, from the restore directory.
+   Replace `<config>` with the absolute path of that Store's deployment configuration: without `--config`, Wrangler
+   uses a configuration file it finds in the directory or above it. For a named environment, add `--env <name>` to
+   the put; for a top-level deployment, unset `CLOUDFLARE_ENV` in the shell and in any `.env` or `.env.local` of the
+   restore directory, which Wrangler otherwise reads as the environment. Replace `<media-bucket>` with the
+   `bucket_name` bound to `MEDIA` in that environment, or at the top level without one (an environment inherits no
+   bindings). Check that the effective `account_id` (the environment's, else the top level's) is the Store's account;
+   only when the configuration sets none, export `CLOUDFLARE_ACCOUNT_ID` with it:
 
    ```sh
    bash -eu <<'EOF'   # bash whatever the shell; -e stops at the first put that fails
@@ -364,8 +368,8 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    - `stopped` on the Images quota (9422) or the monthly budget: run it again once the allowance is back;
    - `stopped` with `retry` (the media processor or Images failed for a moment), or `no-progress`, after three calls
      in a row made none, with the resume cursor and the last reason it was given: run it again later;
-   - a message without a report: the Store accepts writes (`maintenance on` first), the rebuild is settling (run it
-     again when the message says), or the rebuild lease is not free (run it again later).
+   - status 3 with a message and no report: the Store accepts writes (`maintenance on` first), the rebuild is
+     settling (run it again when the message says), or the rebuild lease is not free (run it again later).
 
    A video or audio row's file is the original itself, checked again by the output verifier. A video's still preview
    is made by the media processor while `MEDIA_UPLOAD_MONTHLY_JOBS` has a job left this month (one job and three
@@ -379,7 +383,7 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    kopje-admin publish --yes        # with --import-token while the Store has no admin access
    ```
 
-   Then deploy with `MAINTENANCE=off`.
+   Then deploy that Store with `MAINTENANCE=off`, with the same configuration, environment and account as step 5.
 
 Restore drills into a scratch instance follow the same steps; a drill that is not meant to serve is never published.
 
@@ -391,11 +395,11 @@ refused import, wait until the source holds at most 1,000 rows, and check that a
 Each step names its shell, so that no command reaches the wrong instance.
 
 1. **Reset the refused import.** The failed `kopje-admin import` exited with status 1, which ended the
-   `set -euo pipefail` session. Note the id it printed (`import <id> begun`). Open a new bash shell in the directory
-   of the refused attempt (`restore-backup` the first time) and bind it to the Store that refused it, with the
-   credentials its import used: the Store's Access service token whenever its admin host is behind Access, and
-   nothing more for an import begun with `--import-token`, since the import saved its session next to the dump. Then
-   check for that saved file and reset:
+   `set -euo pipefail` session. Note the id it printed (`import <id> begun`, or `resuming import <id>`). Open a new
+   bash shell in the directory of the refused attempt (`restore-backup` the first time) and bind it to the Store that
+   refused it, with the credentials its import used: the Store's Access service token whenever its admin host is
+   behind Access, and nothing more for an import begun with `--import-token`, since the import saved its session next
+   to the dump. Then check for that saved file and reset:
 
    ```sh
    export KOPJE_ADMIN_URL='<admin URL of the refusing Store>'
@@ -405,12 +409,23 @@ Each step names its shell, so that no command reaches the wrong instance.
    ```
 
    Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. If it
-   prints `no saved import`, first confirm in this shell that the Store's current import is the refused one. With
-   Access, `kopje-admin cutover status` shows its id under `import`. For a token import, export the Store's
-   `KOPJE_IMPORT_TOKEN`; `GET /admin/import/progress` with the header `Kopje-Import-Token` shows it as
-   `progress.id` (with `curl`, add the Access service token's headers when the host is behind Access). If the id is
-   another, stop: that import is not the refused one. If it is the same, reset it as
-   [dump-format.md](dump-format.md), "Reset" and "Recovering a token import whose session was lost", describe.
+   prints `no saved import`, reset the noted import by its id, as [dump-format.md](dump-format.md), "Import protocol"
+   and "Reset", describe: the Store refuses a request naming another import (`import-not-found`) and changes nothing,
+   so stop if that is the answer. For a token import whose session was lost, export the Store's `KOPJE_IMPORT_TOKEN`
+   and uncomment the two lines marked `token, session lost` ("Recovering a token import whose session was lost");
+   before its 15 minutes are up the answer is `import-not-idle` with `resetAfter`.
+
+   ```sh
+   id='<the noted import id>'
+   auth=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+   body="{\"confirm\": true, \"id\": \"$id\"}"
+   # token, session lost: auth+=(-H "Kopje-Import-Token: $KOPJE_IMPORT_TOKEN")
+   #                      body="{\"confirm\": true, \"id\": \"$id\", \"abandonStale\": true}"
+   while r=$(curl -sS -X POST "$KOPJE_ADMIN_URL/admin/import/reset" "${auth[@]}" -H 'content-type: application/json' \
+     -d "$body") && echo "$r" && [ "$(jq .done <<<"$r")" = false ]; do :; done
+   ```
+
+   Go on when the last line printed has `"done":true`.
 
 2. **Read the source's count** in another new shell, bound to the source with its Access service token (`capacity`
    accepts no import token). The time is printed only after a successful count:
@@ -423,8 +438,9 @@ Each step names its shell, so that no command reaches the wrong instance.
    ```
 
    Go on when the count is at most 1,000, and note the time printed, on a clock synchronized with the source's.
-   Every release since 0.1.0-rc.4 queues no push past 1,000 on a Store holding at most that many, so the count passes
-   1,000 again only through an import or a point-in-time restore of the source; after either, repeat this step. Until
+   Every release that queues pushes (since 0.1.0-rc.4) queues none past 1,000 on a Store holding at most that many, so
+   the count passes 1,000 again only through an import or a point-in-time restore of the source; after either,
+   repeat this step. Until
    then, run it again later. Rows leave as the source's push worker sends or gives up each delivery, which it does
    only while `VAPID_JWK` is valid and the instance is in neither kind of maintenance (the maintenance fields of
    `kopje-admin health`), and as users dismiss notifications or remove push subscriptions.
@@ -452,10 +468,10 @@ Each step names its shell, so that no command reaches the wrong instance.
    without usable admin access, and takes the import token as
    [dump-format.md](dump-format.md), "Import protocol", describes.
 
-If this import is refused with `push-backlog-invalid` too, the dump held more than 1,000 rows. That shows only that
-the noted time was not after the source last held more than that, if the count and the manifest came from the same
-source: check that they did, whether the source was restored or imported into after the reading, and that the clock
-that printed the time was not behind the source's. Then start this section again for the import just refused.
+If this import is refused with `push-backlog-invalid` too, that establishes only that this dump held more than 1,000
+rows, not when the source last did. Check that the count and the authenticated manifest came from the same source,
+whether the source was imported into or restored after the reading, and that the clock that printed the time was not
+behind the source's; then start this section again for the import just refused.
 
 A fresh `kopje-admin dump <new file>` started in the source's shell after the reading, while the source still holds
 at most 1,000 rows, also passes this check (an existing file name may resume an older dump). Import it into an empty
