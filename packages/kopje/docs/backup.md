@@ -384,114 +384,65 @@ Restore drills into a scratch instance follow the same steps; a drill that is no
 
 A source instance holds more than 1,000 `push_deliveries` rows only after an import under an earlier version, or a
 point-in-time restore to such a state, and its count may have fallen since the dump was taken. These steps reset the
-failed target, wait until the source holds at most 1,000 rows, and restore a backup whose dump was taken after that.
-They use two shells so that no command reaches the wrong instance: shell T, the restore session, talks only to a
-restore target, and shell S only to the running source.
+refused import, wait until the source holds at most 1,000 rows, and pick a backup whose dump was taken after that.
+Each step names its shell, so that no command reaches the wrong instance.
 
-1. **Open shell T at the refused attempt.** The failed `kopje-admin import` exited with status 1, which ended the
-   `set -euo pipefail` session. Open a new bash shell in the directory of the refused attempt: `restore-backup` after
-   the first, the directory step 4 made after a retry. Point it at the Store that refused the dump with the
-   credentials its import used: its Access service token, or, for an import begun with `--import-token`, nothing
-   more, since the import saved its session next to the dump.
+1. **Reset the refused import.** The failed `kopje-admin import` exited with status 1, which ended the
+   `set -euo pipefail` session. Open a new bash shell in the directory of the refused attempt (`restore-backup` the
+   first time) and bind it to the Store that refused it, with the credentials its import used: the Store's Access
+   service token whenever its admin host is behind Access, and nothing more for an import begun with
+   `--import-token`, since the import saved its session next to the dump. Then check for that saved file and reset:
 
    ```sh
-   set -euo pipefail
-   dump=dump.kopje; test -f "$dump.import.json"   # the saved import; the session ends here if it is missing
-   export KOPJE_ADMIN_URL='<the admin URL of the Store that refused it>'
-   export CF_ACCESS_CLIENT_ID='<its client id>' CF_ACCESS_CLIENT_SECRET='<its client secret>'   # Access only
+   export KOPJE_ADMIN_URL='<admin URL of the refusing Store>'
+   export CF_ACCESS_CLIENT_ID='<client id>' CF_ACCESS_CLIENT_SECRET='<client secret>'   # behind Access
+   dump=dump.kopje
+   if test -f "$dump.import.json"; then kopje-admin import-reset dump.kopje --yes; else echo 'no saved import'; fi
    ```
 
-   Without the saved file, an Access import is reset by `kopje-admin import-reset --yes`, which takes the import
-   running on that Store, and a token import by `kopje-admin import-reset --abandon-stale --import-token --yes` once
-   it has been idle for 15 minutes.
+   Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. If it
+   prints `no saved import`, reset the import on that same Store, from this shell, as
+   [dump-format.md](dump-format.md), "Reset" and "Recovering a token import whose session was lost", describe.
 
-2. **Reset the refused import**, in shell T:
-
-   ```sh
-   kopje-admin import-reset dump.kopje --yes
-   ```
-
-   Go on when it prints `import <id> reset`. The Store is empty again and keeps its schema and configuration.
-
-3. **Open shell S** for the source. It takes the source's Access service token only, since `capacity` and `dump`
-   accept no import token:
+2. **Read the source's count** in another new shell, bound to the source with its Access service token (`capacity`
+   accepts no import token):
 
    ```sh
-   export KOPJE_ADMIN_URL='<the source's admin URL>'
-   export CF_ACCESS_CLIENT_ID='<its client id>' CF_ACCESS_CLIENT_SECRET='<its client secret>'
+   export KOPJE_ADMIN_URL='<admin URL of the source>'
+   export CF_ACCESS_CLIENT_ID='<client id>' CF_ACCESS_CLIENT_SECRET='<client secret>'
    kopje-admin capacity | grep -w push_deliveries
    date -u +%Y-%m-%dT%H:%M:%SZ
    ```
 
    Go on when the count is at most 1,000, and note the time `date` printed, on a clock synchronized with the
-   source's. Until then, run both again later. While `VAPID_JWK` is valid, the push worker removes every delivery
-   within about 60 hours: it sends none for a notification older than 48 hours, and a retry waits at most 12.
-   Without it nothing is sent, and the count falls only as users dismiss notifications or remove push
-   subscriptions; restore another backup instead (the end of this section). Run the source's `kopje-admin health`
-   and any `kopje-admin dump` only in this shell.
+   source's. Kopje then never queues a push past 1,000, so the count passes 1,000 again only if the source is
+   restored to an earlier state. Until then, run both again later. Rows leave as the source's push worker sends or
+   gives up each delivery, which it does only while `VAPID_JWK` is set and the instance is not in maintenance (the
+   `maintenance` field of `kopje-admin health`), and as users dismiss notifications or remove push subscriptions.
 
-4. **Download a later backup.** Close shell T and open a new one in the directory that holds
-   `kopje-backup-key.txt`, with your bucket credentials. Run restore step 1 there with a new directory name, such as
-   `restore-backup-2`, in place of `restore-backup`, using a manifest of this source: `lastSuccess` from
-   `kopje-admin health` in shell S, or an entry `kopje.backup.succeeded` from its Workers Logs. Then, in shell T,
-   check the manifest with the time you noted:
+3. **Pick a later backup.** Take its manifest from `lastSuccess` of `kopje-admin health` in the source's shell (it
+   may exit 1 for another failing check and still show `lastSuccess`), or from an entry `kopje.backup.succeeded` in
+   the source's Workers Logs. After restore step 1 has downloaded and decrypted that manifest, check it in the same
+   shell with the time you noted:
 
    ```sh
    jq -e --arg seen '<the noted time>' '.dump.createdAt > $seen' manifest.json
    ```
 
-   Go on to restore steps 2 and 3 when it prints `true`. `false` ends the session: the dump was taken before that
-   time, or in the same second (a backup can finish later with a dump it took earlier). Wait for a later backup and
-   repeat this step with another new directory. Originals the index marks `pending` or `absent` are a separate
-   matter, which restore step 2 covers.
+   Go on when it prints `true`. `false` ends the session: the dump was taken before that time, or in the same second
+   (a backup can finish later with a dump it took earlier). Wait for a later backup and start step 4 again with
+   another new directory.
 
-5. **Import into a target**, in shell T. Use the reset Store if its `catalog` shows the manifest's
-   `schema.migrations`. If it shows only some of them, deploy the manifest's `kopje.dumpVersion` to it first; if it
-   shows others, use an empty Store prepared as restore step 4 says. For a Store with admin access, such as a reset
-   Store whose import used Access:
+4. **Restore that backup as a new restore**, from restore step 1, in a new shell started in the directory that holds
+   `kopje-backup-key.txt`, with a new directory in place of `restore-backup`, and into an empty Store: the reset one,
+   or another. Run step 3 of this list right after restore step 1. The reset Store keeps its configuration and
+   migrations, so restore step 4's `catalog` check and `config` apply to it as written.
 
-   ```sh
-   export KOPJE_ADMIN_URL='<the target's admin URL>'
-   export CF_ACCESS_CLIENT_ID='<its client id>' CF_ACCESS_CLIENT_SECRET='<its client secret>'
-   kopje-admin catalog | jq -e --slurpfile m manifest.json '.migrations == $m[0].schema.migrations'
-   kopje-admin import dump.kopje
-   ```
+If this import is refused with `push-backlog-invalid` too, the noted time was not after the source last held more
+than 1,000 rows: the source was restored to an earlier state after the reading, the clock that printed the time was
+behind the source's, or the count or the manifest came from another instance. Start this section again for the
+import just refused.
 
-   For a Store without admin access (a new Store, or a reset Store whose import used the token), the token does the
-   import, then gives the Store admin access, its last use: a Store with admin access refuses the token. A new Store
-   first gets the source's `domain`, and any other value the source's `kopje-admin config` shows besides its Access
-   ones:
-
-   ```sh
-   export KOPJE_ADMIN_URL='<the target's admin URL>'
-   export KOPJE_IMPORT_TOKEN='<its IMPORT_TOKEN>'
-   kopje-admin catalog --import-token | jq -e --slurpfile m manifest.json '.migrations == $m[0].schema.migrations'
-   kopje-admin config --import-token domain='<the domain>'   # a new Store only
-   kopje-admin import dump.kopje --import-token
-   kopje-admin config --import-token access_team_domain='<team>.cloudflareaccess.com' \
-     access_admin_aud='<the /admin AUD>' access_service_token_client_id='<the CLI client id>'
-   export CF_ACCESS_CLIENT_ID='<the CLI client id>' CF_ACCESS_CLIENT_SECRET='<its client secret>'
-   kopje-admin config
-   ```
-
-   The Access values are the target's own, from its Access application ([setup.md](setup.md#before-you-start),
-   step 5). Go on when `jq` prints `true`, the import prints `import verified`, and the last `config` answers through
-   Access.
-
-6. **Finish** with restore steps 5 to 7 against the Store you imported into, in shell T with its Access service
-   token: `media-rebuild` and `publish` without `--import-token`. Step 5 puts the originals into that Store's `MEDIA`
-   bucket, in its Cloudflare account; outside the instance's repository, run its `wrangler` as
-   `npm exec --yes --package=wrangler@<version> -- wrangler`, with the version in the instance's `package.json`.
-
-If the import is refused with `push-backlog-invalid` again, the dump held more than 1,000 rows although it was taken
-after your reading. Once the source holds at most 1,000, it never queues more, so one of these happened: the source
-was restored to an earlier state after the reading; your clock was behind the source's, so an earlier dump passed
-step 4's check; shell S was set to another instance, or the manifest came from another instance's backups; or the
-import read another attempt's dump. Correct that, then start again at step 1 of this list with this attempt's
-directory and Store.
-
-A `kopje-admin dump` taken in shell S after the noted time also passes the row check. Give it a new file name: an
-existing name resumes an unfinished dump or is refused. Import it as restore step 4 does; it has no manifest or media
-index, so restore steps 3 and 5 bring back none of its originals. Without the source, try the other kept backups,
-newest first, from step 4 without its check: one whose dump holds at most 1,000 rows imports, and a refused one is
-reset with steps 1 and 2. No command removes rows from a dump.
+A `kopje-admin dump` of the source taken after the noted time also passes the row check. It is imported like any dump,
+with `kopje-admin import`, into an empty Store, but it has no manifest or media index, so none of its originals are
+restored.
