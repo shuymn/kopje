@@ -722,8 +722,8 @@ async function measured<I>(t: Setup, operation: StoreOperation<I, unknown>, inpu
 
 const credential = async (t: Setup) => ({ tokenHash: await sha256Hex(t.tokens.alice), scope: "read", now: NOW });
 
-const read = async (t: Setup, operation: StoreOperation<never, unknown>, id: string) =>
-  measured(t, operation, { credential: await credential(t), now: NOW, id, present: { origin: ORIGIN } } as never);
+const read = async (t: Setup, operation: StoreOperation<never, unknown>, id: string, origin = ORIGIN) =>
+  measured(t, operation, { credential: await credential(t), now: NOW, id, present: { origin } } as never);
 
 function nodes(value: unknown): number {
   if (Array.isArray(value)) {
@@ -1005,14 +1005,10 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     expect(EDIT_MEDIA_BYTES).toBe(MAX_STATUS_MEDIA * kib * 1024);
   });
 
-  // The cutover keeps a version's BlurHash and focus only where the history it converts is presented whole
-  // (cli/lib/cutover/convert.js): these are the most each part of a version adds to /history.
   it("derives the history bounds of a converted version from their caps", () => {
-    const variable = ["id", "type", "url", "preview_url", "remote_url", "preview_remote_url", "meta"] as const;
-    const nulls = Object.fromEntries([...variable, "description", "blurhash"].map((key) => [key, null]));
-    const structure =
-      jsonBytes({ ...nulls, text_url: null, withheld: true }) -
-      4 * (variable.length + ["description", "blurhash"].length);
+    const keys = [...MEDIA_STRINGS, "id", "type", "meta", "description"];
+    const nulls = Object.fromEntries(keys.map((key) => [key, null]));
+    const structure = jsonBytes({ ...nulls, text_url: null, withheld: true }) - 4 * keys.length;
     expect(structure).toBe(140);
     expect(EDIT_ENTRY_JSON_MAX).toBe(
       structure +
@@ -1081,16 +1077,7 @@ describe("a stored status is read within its bounds (RES-2)", () => {
       new Date(NOW).toISOString(),
     );
     const history = async () => {
-      const { answer } = await measured(
-        t,
-        statusHistory as never,
-        {
-          credential: await credential(t),
-          now: NOW,
-          id,
-          present: { origin: longest },
-        } as never,
-      );
+      const { answer } = await read(t, statusHistory, id, longest);
       return (answer as { media_attachments: Record<string, unknown>[] }[])[0]!.media_attachments;
     };
     const plain = await history();
