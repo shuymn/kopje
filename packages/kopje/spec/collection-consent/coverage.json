@@ -118,7 +118,7 @@
       "path": "src/domain/audience.ts",
       "functions": ["collectionItemShownSql", "inCollectionsSql", "availableSql"],
       "spec": "CollectionConsentKopje.tla Shown, MemberDetail, InCollections and LAvail (R45 and L's availability)",
-      "blob": "b7b283743fca2ff8f06380518812d6be8192e656"
+      "blob": "35f5b963994318d73efd9ac087de7224474ca17c"
     },
     {
       "path": "src/federation/featured-collections.ts",

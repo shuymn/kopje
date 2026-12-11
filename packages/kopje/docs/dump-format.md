@@ -114,7 +114,8 @@ executing the text, so a row of any size stays under the platform's 100 KB state
 - TEXT and BLOB bind as their bytes, with `CAST(? AS TEXT)` for the CAST form.
 
 A restored account whose stored domain or actor id is TEXT that is not valid UTF-8 keeps those bytes, and an instance
-domain block judges it by them, by the same rule as any key ([visibility.md](visibility.md), "The label bound").
+domain block judges it by them, by the same rule as any key ([visibility.md](visibility.md), "The label bound"). A
+user's domain block compares the same actor host, cut from the id at its delimiters' bytes.
 
 ### Stored bounds
 
