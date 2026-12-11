@@ -3128,7 +3128,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     Kopje's writer filled, or one whose import passed this check, one statement deletes at most `MAX_PUSH_BACKLOG`
     pushes, directly (a local unboost) or by a cascade; this bounds no other row it deletes. A Store an earlier version
     imported with more, or a point-in-time restore to such a state, keeps its count: its deletes are bounded only by
-    that count, no new push is created until it falls below the bound, and its dumps fail verification (RES-4).
+    that count, no new push is created until it falls below the bound, and a dump taken while it holds more is
+    refused on import (RES-4; DATA-3 says with which problem).
     `src/domain/push.ts`, `src/jobs/push.ts`, `src/platform/store-import.ts`; `test/push-send.test.ts`,
     `test/dump-import.test.ts` ("push backlog (RES-4)").
 - **RES-6: one request cannot trigger unbounded work.** An inbound activity has fixed limits on dereferences,
