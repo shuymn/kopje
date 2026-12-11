@@ -3834,11 +3834,10 @@ them together.
   expectation. _Enforced (main):_ `test-node/cutover-convert.test.ts` ("the check fails on damage"),
   `test-node/cutover-safety.test.ts` ("HTML is never cut silently"), `test/cutover-import.test.ts`.
   - Records are compared as exact values keyed by AP URIs: content, source, raw, edits (every `status_edits` row with
-    its attachments' stored fields, an entry's id compared by the row it names and not by its digits, so renumbering a
-    row together with its references passes and an id that names another row, or none where one is expected, fails),
-    attachments (position, owner, type, URL, preview URL, description, meta, BlurHash and focus of each shown
-    attachment), profiles, keys, recipients per status, reply links, remote proxy aliases, the notification counter,
-    relationships with their preferences, list policies, settings and client scopes.
+    its attachments' stored fields, an entry's id compared by the row it names and not by its digits), attachments
+    (position, owner, type, URL, preview URL, description, meta, BlurHash and focus of each shown attachment), profiles,
+    keys, recipients per status, reply links, remote proxy aliases, the notification counter, relationships with their
+    preferences, list policies, settings and client scopes.
 - **DATA-13: conversion reports carry aggregates only, on failure too.** What the commands print and the manifest holds
   are counts, fixed codes and messages, SHA-256 digests and table checksums; never rows, keys, emails, URIs, the domain
   (only its digest) or KEK values, which the CLI also redacts. An untrusted name (a table, an object type) appears only

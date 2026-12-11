@@ -67,9 +67,8 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 - `verify-conversion` compares a shown attachment's position, owner, type, URL, preview URL, description, meta, BlurHash
   and focus, and the attachments and poll of every version in the edit history (an attachment's id by the row it names
-  and not by its digits, so renumbering a row together with its references passes and an id that names another row, or
-  none where one is expected, fails), and requires `--accept-deletions` when the conversion dropped attachments (#1786).
-  Run it with the release that converted the dump.
+  and not by its digits), and requires `--accept-deletions` when the conversion dropped attachments (#1786). Run it with
+  the release that converted the dump.
 - A local account converted with a username holding `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its collections,
   collection items, feature authorizations and quote authorizations served under its actor id, its followers-only pins
   given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and its collections tagged
