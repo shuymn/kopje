@@ -1271,7 +1271,7 @@ export function convertLegacy(
    * @typedef {{ position: number, id: string, type: string, url: string, preview: string | null, description: string,
    *   meta: string | null, imageId: string | null, values?: MediaValues | undefined }} Attached
    */
-  /** @type {Map<string, { properties: Json, cdate: unknown }[]>} */
+  /** @type {Map<string, Json[]>} */
   const revisions = new Map();
   for (const revision of rows("SELECT object_id, properties, cdate FROM object_revisions ORDER BY id")) {
     const plan = statuses.get(String(revision.object_id));
@@ -1280,7 +1280,7 @@ export function convertLegacy(
       continue;
     }
     const listed = revisions.get(String(revision.object_id)) ?? [];
-    listed.push({ properties: json(revision.properties) ?? {}, cdate: revision.cdate });
+    listed.push(revision);
     revisions.set(String(revision.object_id), listed);
   }
   /** @type {Map<string, Map<number, MediaValues>[]>} status object id -> each version's, the current one last */
@@ -1290,7 +1290,7 @@ export function convertLegacy(
       continue;
     }
     const versions = [
-      ...(revisions.get(objectId) ?? []).map((revision) => revision.properties.attachment),
+      ...(revisions.get(objectId) ?? []).map((revision) => (json(revision.properties) ?? {}).attachment),
       plan.properties.attachment,
     ];
     /** @type {{ url: string, focus: MediaValues['focus'], taken: boolean }[]} */
@@ -1521,7 +1521,8 @@ export function convertLegacy(
     const values = mediaValues.get(objectId);
     /** @type {{ content: string, spoiler: string, sensitive: number, created: string,
      *   media: Omit<Attached, 'position' | 'imageId'>[] }[]} */
-    const written = versions.map(({ properties, cdate }, version) => {
+    const written = versions.map((revision, version) => {
+      const properties = json(revision.properties) ?? {};
       const media = list(properties.attachment)
         .map((x, index) => ({ x, index }))
         .filter(({ x }) => typeof x === "object" && x !== null)
@@ -1555,7 +1556,11 @@ export function convertLegacy(
             if (mapped.kind !== "mapped") {
               return [
                 {
-                  id: ids.remote("media_attachments", plan.published, `edit:${plan.uri}#${String(cdate)}#${position}`),
+                  id: ids.remote(
+                    "media_attachments",
+                    plan.published,
+                    `edit:${plan.uri}#${String(revision.cdate)}#${position}`,
+                  ),
                   type: mediaType(element),
                   url,
                   preview: null,
@@ -1606,7 +1611,8 @@ export function convertLegacy(
           "status_edits.spoiler_text",
         ),
         sensitive: properties.sensitive === true ? 1 : 0,
-        created: isoTime(properties.updated) ?? isoTime(properties.published) ?? isoTime(cdate) ?? plan.published,
+        created:
+          isoTime(properties.updated) ?? isoTime(properties.published) ?? isoTime(revision.cdate) ?? plan.published,
         media,
       };
     });
