@@ -312,7 +312,8 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    restore directory, which Wrangler otherwise reads as the environment. Replace `<media-bucket>` with the
    `bucket_name` bound to `MEDIA` in that environment, or at the top level without one (an environment inherits no
    bindings). Check that the effective `account_id` (the environment's, else the top level's) is the Store's account;
-   only when the configuration sets none, export `CLOUDFLARE_ACCOUNT_ID` with it:
+   only when the configuration sets none, export `CLOUDFLARE_ACCOUNT_ID` with it. If the `MEDIA` binding has a
+   `jurisdiction`, add `--jurisdiction <jurisdiction>` to the put:
 
    ```sh
    bash -eu <<'EOF'   # bash whatever the shell; -e stops at the first put that fails
@@ -409,23 +410,11 @@ Each step names its shell, so that no command reaches the wrong instance.
    ```
 
    Go on when it prints `import <id> reset`: the Store is empty again and keeps its schema and configuration. If it
-   prints `no saved import`, reset the noted import by its id, as [dump-format.md](dump-format.md), "Import protocol"
-   and "Reset", describe: the Store refuses a request naming another import (`import-not-found`) and changes nothing,
-   so stop if that is the answer. For a token import whose session was lost, export the Store's `KOPJE_IMPORT_TOKEN`
-   and uncomment the two lines marked `token, session lost` ("Recovering a token import whose session was lost");
-   before its 15 minutes are up the answer is `import-not-idle` with `resetAfter`.
-
-   ```sh
-   id='<the noted import id>'
-   auth=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
-   body="{\"confirm\": true, \"id\": \"$id\"}"
-   # token, session lost: auth+=(-H "Kopje-Import-Token: $KOPJE_IMPORT_TOKEN")
-   #                      body="{\"confirm\": true, \"id\": \"$id\", \"abandonStale\": true}"
-   while r=$(curl -sS -X POST "$KOPJE_ADMIN_URL/admin/import/reset" "${auth[@]}" -H 'content-type: application/json' \
-     -d "$body") && echo "$r" && [ "$(jq .done <<<"$r")" = false ]; do :; done
-   ```
-
-   Go on when the last line printed has `"done":true`.
+   prints `no saved import`, this section gives no command: reset the noted import over the API, with a request that
+   names its id, as [dump-format.md](dump-format.md) describes ("Import protocol", "Reset", and "Recovering a token
+   import whose session was lost" for an import begun with `--import-token`). The Store refuses a request that names
+   another import (`import-not-found`) and changes nothing; if that is the answer, the noted import is no longer the
+   Store's, so stop and find out what is. Go on when the request answers `"done": true`.
 
 2. **Read the source's count** in another new shell, bound to the source with its Access service token (`capacity`
    accepts no import token). The time is printed only after a successful count:
@@ -440,10 +429,10 @@ Each step names its shell, so that no command reaches the wrong instance.
    Go on when the count is at most 1,000, and note the time printed, on a clock synchronized with the source's.
    Every release that queues pushes (since 0.1.0-rc.4) queues none past 1,000 on a Store holding at most that many, so
    the count passes 1,000 again only through an import or a point-in-time restore of the source; after either,
-   repeat this step. Until
-   then, run it again later. Rows leave as the source's push worker sends or gives up each delivery, which it does
-   only while `VAPID_JWK` is valid and the instance is in neither kind of maintenance (the maintenance fields of
-   `kopje-admin health`), and as users dismiss notifications or remove push subscriptions.
+   repeat this step. If the count is still above 1,000, repeat the count later. Rows leave as the source's push
+   worker sends or gives up each delivery, which it does only while `VAPID_JWK` is valid and the instance is in
+   neither kind of maintenance (the maintenance fields of `kopje-admin health`), and as users dismiss notifications
+   or remove push subscriptions.
 
 3. **Note a backup**, in the source's shell: its manifest key and SHA-256 from `lastSuccess` of
    `kopje-admin health` (it may exit 1 for another failing check and still show `lastSuccess`), or from an entry
