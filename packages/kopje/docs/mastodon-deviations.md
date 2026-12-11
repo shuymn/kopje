@@ -272,7 +272,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - An avatar is cropped to 400×400 around its centre and a smaller one enlarged, a GIF too, where Mastodon's GIF path
   never enlarges (a 600×300 GIF is 200×200 there). A header past 750,000 pixels is scaled down into Mastodon's box, up
   to a pixel of rounding. Every image keeps within 3,840 px on its long edge, which Mastodon's box does not (8000×50 is
-  3840×24 here).
+  3840×24 here): the edge all local images share, chosen for now and reopened when a long, thin header is reported
+  shrunk.
 - An uploaded animated header's `header_static` is a still of at most 640 px on the long edge, where Mastodon's is the
   GIF's own size, and only for a GIF; an animated avatar's `avatar_static` is a 400×400 still, as Mastodon's. An image
   uploaded before stills were made keeps both equal to the image until it is replaced or `kopje-admin media-rebuild`
@@ -1031,7 +1032,8 @@ The campaign runs December 10 to 31 (UTC), as Mastodon's (`annual_report.rb:19-2
   to need a size Kopje does not list.
 - `languages` is `["en"]`, the web UI's language.
 - The reading preferences are Mastodon's defaults: storing them is not built, reopened when a user asks for it.
-- `contact_username` and `contact_email` can each be removed alone (Mastodon's admin form requires both).
+- `contact_username` and `contact_email` can each be set or removed alone, so that an operator can name a contact
+  account without publishing an email address; Mastodon's admin form requires both.
 - With no privacy policy set, `GET /api/v1/instance/privacy_policy` answers 404 and `configuration.urls.privacy_policy`
   is null, where Mastodon serves its built-in template and always names the URL (`privacy_policy.rb:9-17`,
   `instance_serializer.rb:65`), which describes Mastodon's handling of data. Accepted, 2026-11-29.
@@ -1312,9 +1314,10 @@ R38 in [visibility.md](visibility.md))
 
 - A `suspend` block deletes no content, only cached files, so that it stays reversible: the accounts show again once it
   is lifted. Mastodon deletes the accounts' data (`block_domain_service.rb:44-49`). Accepted, 2026-11-14.
-- A suspended account is never purged, where Mastodon 4.7.5 deletes it after 30 days (`account/suspensions.rb:36-41`,
-  `account_deletion_request.rb:13`, `scheduler/suspended_user_cleanup_scheduler.rb:21-36`) or through
-  `DELETE /api/v1/admin/accounts/:id` (MD-2). Accepted, 2026-11-14.
+- A suspension purges nothing, so that it can be lifted at any time with the account's data, where Mastodon deletes a
+  suspended account after 30 days (`account/suspensions.rb:36-41`, `account_deletion_request.rb:13`,
+  `scheduler/suspended_user_cleanup_scheduler.rb:21-36`) or through `DELETE /api/v1/admin/accounts/:id` (MD-2). A
+  suspended remote actor's own `Delete` still applies ([visibility.md](visibility.md)). Accepted, 2026-11-14.
 - A child `noop` block exempts its subdomains from a parent's `suspend`, where Mastodon suspends the domain and all
   subdomains.
 - Severing writes no `severed_relationships` notification, for an instance domain block or a user's own, where Mastodon
@@ -1853,13 +1856,15 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
     text; Mastodon resolves at publication (`publish_scheduled_status_worker.rb:8-17`). The remote server sees the
     requests at scheduling, also for a post later deleted. Accepted, 2026-11-27.
   - An actor that answers 410 here leaves its address as text and deletes nothing; Mastodon queues the deletion of a
-    stored actor that answers 410. Accepted, 2026-11-27.
+    stored actor that answers 410, and Kopje will remove it as its search does (#2029).
   - A post or edit refused after resolution, an edit that changes nothing, and a repeat of a key may have made the
     requests; a refused post keeps the accounts it stored, as Mastodon does.
 - An `Idempotency-Key` lasts one hour after the status or scheduled status it made, or after a scheduled post's
-  publication within that hour. A repeat answers the scheduled status it made (Mastodon answers 404 for an immediate
-  repeat), and a key whose status was deleted posts anew (Mastodon answers 404 within the hour), as does one whose
-  scheduled status's parameters cannot be read (above).
+  publication within that hour. A repeat answers the scheduled status it made, so that a retry learns its outcome
+  (OPS-3 in [threat-model.md](threat-model.md); Mastodon answers 404 for an immediate repeat), and a key whose scheduled
+  status's parameters cannot be read posts anew (above).
+- A key whose status was deleted posts anew, where Mastodon answers 404 within the hour
+  (`post_status_service.rb:234-240`); Kopje will answer 404 too (#2028).
 - An app no user has authorized is evicted when a registration finds 500 such apps (RES-6 in
   [threat-model.md](threat-model.md)), where Mastodon removes an app only when its owner deletes it and bounds
   registration by its throttle alone (`rack_attack.rb:112-114`). A status whose app is gone (from a dump or legacy
