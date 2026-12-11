@@ -11,7 +11,6 @@ import { taggedCollections, writeTaggedCollections } from "../src/domain/collect
 import { deleteStatusBatch, PURGE_BATCH, purgeBatch } from "../src/domain/inbox";
 import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
 import { resolveInteraction } from "../src/domain/interaction";
-import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { readOperation } from "../src/domain/operation";
 import { USERNAME_LIMIT } from "../src/domain/profile-bounds";
 import { ALL_PARTS, completeCollectionRead } from "../src/domain/remote-collections";
@@ -33,6 +32,7 @@ import {
   COLLECTION_ITEM_STATES,
   COLLECTION_NAME_LENGTH,
   COLLECTION_URI_BYTES,
+  MAX_PUSH_BACKLOG,
   MAX_TAG_LINK_CANDIDATES,
   MAX_TAGGED_COLLECTIONS,
   MAX_TAGGING_STATUSES,
@@ -2321,7 +2321,7 @@ describe("a complete read at saturation (7-T7)", () => {
     expect(await count(t, "collections")).toBe(0);
   });
 
-  // A restored dump can hold more pushes than MAX_PUSH_BACKLOG.
+  // A Store an earlier release imported can hold more pushes than MAX_PUSH_BACKLOG (docs/dump-format.md).
   it("deletes the 5,000 references of a restored Store's omitted collections, reporting the rest", async () => {
     const t = await setup();
     const { input } = await saturated(t, { references: true, pushes: 1_250 });

@@ -1,5 +1,5 @@
 import type { Db } from "../db/sql";
-import { notificationCollectionKeysPastBoundSql } from "../platform/stored-bounds";
+import { MAX_PUSH_BACKLOG, notificationCollectionKeysPastBoundSql } from "../platform/stored-bounds";
 import { type AccountWarning, presentAccountWarning } from "./account-warnings";
 import { type Account, accountsOf, type Page, type PageQuery, presentFor, type PresentInput } from "./accounts";
 import { adminAccountIdOnce } from "./admin-authority";
@@ -248,9 +248,6 @@ function groupKeyOf(db: Db, input: NotifyInput): string | null {
   );
   return `${kind}-${previous?.hour ?? hour}`;
 }
-
-// At most this many pushes wait at once (RES-4); a notification beyond it gets no push, but is still written.
-export const MAX_PUSH_BACKLOG = 1000;
 
 // Web::PushSubscription#pushable?; a token of an earlier credential epoch gets no push.
 export function pushWantedSql(p: string, t: string, n: string, now: string): string {

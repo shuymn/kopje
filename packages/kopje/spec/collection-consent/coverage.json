@@ -69,7 +69,7 @@
       "path": "src/domain/collections.ts",
       "functions": ["severCollections", "pruneCollectionItems"],
       "spec": "CollectionConsentKopje.tla Block (K8, an ordinary Block with the row's Delete), Cleanup (K10) and Evict; MemberGone (K9) is model-only",
-      "blob": "94d95c7c644ab54956fc2b1356d25089566653d6"
+      "blob": "12f0f70f63fe2156498d20dabe96d3d2f23701b9"
     },
     {
       "path": "src/domain/collection-documents.ts",

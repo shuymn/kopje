@@ -1769,7 +1769,7 @@ const SENDER_WINDOW = `SELECT id FROM notifications INDEXED BY notifications_fro
 
 // The reports of a window (REPORT_WINDOW, REPORTER_WINDOW) of the account ?1, child-first so no delete cascades, as
 // Mastodon's DeleteAccountService destroys an account's reports and targeted_reports: the pushes of their admin.report
-// notifications (up to MAX_PUSH_BACKLOG each), then the notifications (one per report and recipient, migration
+// notifications (as many as the budget has left), then the notifications (one per report and recipient, migration
 // 0040_report_notifications), then the reports. Each statement reads only the window, as many reports as the budget
 // has left, and takes what it deletes from them: a report waits until its notifications are gone, a notification
 // until its pushes are, so every row written is counted and none is read past the window, however many reports the
@@ -1833,7 +1833,7 @@ export const COLLECTION_CHILDREN: readonly string[] = [
 ];
 
 // The items or collections of a window of the account ?1 (`key` the notifications column naming them), child-first
-// so no delete cascades, as purgeReports: the pushes of their notifications (up to MAX_PUSH_BACKLOG each), then the
+// so no delete cascades, as purgeReports: the pushes of their notifications (as many as the budget has left), then the
 // notifications left without one (notifications_collection_item, notifications_collection), then for collections the
 // statuses' references to them (status_collections_collection: MAX_TAGGING_STATUSES a collection), then the rows of
 // the window: its items, whose one notification each (0107) the step before deleted, as it leaves the budget empty
@@ -2018,8 +2018,8 @@ function purgeRelationships(db: Db, id: string, budget: JobBudget): void {
   // (purgeReports), before its other notifications: a report's admin.report is from its reporter.
   purgeReports(db, budget, id, REPORT_WINDOW);
   purgeReports(db, budget, id, REPORTER_WINDOW);
-  // Its other notifications, child-first from its first ones by id (SENDER_WINDOW): their pushes (up to
-  // MAX_PUSH_BACKLOG each), then each notification left without one, so no delete cascades.
+  // Its other notifications, child-first from its first ones by id (SENDER_WINDOW): their pushes (as many as the
+  // budget has left), then each notification left without one, so no delete cascades.
   spend(
     db,
     budget,
@@ -2359,9 +2359,9 @@ export const STATUS_CHILDREN: readonly {
       },
     ],
   },
-  // The pushes of the status's notifications (migration 0002_web_push), read from its first notifications by id: one
-  // notification can hold all MAX_PUSH_BACKLOG (1,000) of them; then the notifications that hold none, so none
-  // cascades (as the purge's sender window, purgeRelationships).
+  // The pushes of the status's notifications (migration 0002_web_push), read from its first notifications by id, as
+  // many as the batch has rows left, however many one notification holds; then the notifications that hold none, so
+  // none cascades (as the purge's sender window, purgeRelationships).
   {
     table: "push_deliveries",
     column: "notification_id",

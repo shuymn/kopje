@@ -72,6 +72,7 @@ import {
   migrationDifference,
   parseHeader,
   parseTrailer,
+  pushBacklogProblem,
   QUOTE_COUNTS_DONE,
   rowBytes,
   ThumbnailLinkCheck,
@@ -944,6 +945,11 @@ export class StoreAdmin {
         if (collision !== null) {
           report.ok = false;
           report.problems.push(collision);
+        }
+        const backlog = pushBacklogProblem(results);
+        if (backlog !== null) {
+          report.ok = false;
+          report.problems.push(backlog);
         }
         if (report.ok) {
           // An import never changes configuration (domain, who administers this Store): its own rows come back exactly.
