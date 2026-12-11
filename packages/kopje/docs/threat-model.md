@@ -2275,6 +2275,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - _Enforced (main)_ for local emoji: their URLs pass the same rule when a snapshot is taken, and the category is
     judged again on every presentation, so an imported value that is not well-formed UTF-8 is left out
     (`test/local-emoji-api.test.ts`).
+  - _Enforced (main)_ for collections: a remote collection's `uri` (its ActivityPub id) is shown only when it passes
+    the test its writer applies (a parsable https URL of printable ASCII within 2,048 bytes, on the origin of its
+    owner's actor id) and the presenter's own conditions (that actor id TEXT within 2,048 bytes, the `uri` not on the
+    instance's domain), else `''`; its display `url` only when it is a parsable https URL of printable ASCII within
+    2,048 bytes, else the `uri` as shown. Both are identifiers shown in their stored spelling, never normalized.
+    `src/domain/collection-presenter.ts`; `test/collections.test.ts` ("presents a uri only when it passes its writer's
+    check, and a url only when storable, else the uri"), `test/remote-collections-api.test.ts`.
   - Web UI pages emit only local paths and http(s) URLs; a link of another host, or a same-host path starting with `//`,
     stays absolute; field links carry `rel="me"`: _Enforced (main):_ `src/web/view/link.ts`, `src/web/view/account.ts`;
     `test/web-pages.test.ts`, `test/web-contracts.test.ts`.
@@ -2970,7 +2977,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     display names, bios and image descriptions are bounded again after decoding (`presentedDisplayName`,
     `presentedNote`, `presentedProfileDescription`), in every Account, in `source.note` and in the local actor's
     document. _Enforced (main):_ `src/domain/actor-row.ts`; `test/account-text-bounds.test.ts`,
-    `test/profile-descriptions.test.ts`, `test/actor-update.test.ts`.
+    `test/profile-descriptions.test.ts`, `test/actor-update.test.ts`. A remote collection's name past its escaped-JSON
+    bound after decoding is cut at its code-point bound, and a description past its escaped-JSON bound is `null`
+    (`src/domain/collection-presenter.ts`; `test/collections.test.ts`).
   - An actor id is bounded by `ACTOR_URI_LIMIT` as stored and as JSON, `''` otherwise. A moved account shows the account
     it moved to one level deep, through `MOVED_ACCOUNT_COLUMNS` (cut in SQL by bytes and in the presenter by decoded
     length; no note or fields). One account is then at most the account occurrence of "Maxima of presented units".
