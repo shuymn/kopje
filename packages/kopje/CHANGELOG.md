@@ -80,6 +80,9 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - Restore step 5 in [docs/backup.md](docs/backup.md) puts the originals into the bucket bound to `MEDIA` in the
   restore target's `wrangler.jsonc`, where it named the fixed bucket `kopje-media` (#2048). What to do after an import
   refused with `push-backlog-invalid` is now a numbered procedure ("After a `push-backlog-invalid` refusal").
+- Restore steps 2, 3 and 6 in [docs/backup.md](docs/backup.md) let `backup-verify` and `media-rebuild` exit 3 for
+  missing originals without ending the `set -euo pipefail` session, so a backup that lacks some originals restores
+  without them, as the media recovery guarantee says; status 1 still stops it.
 - `verify-conversion` compares a shown attachment's position, owner, type, URL, preview URL, description, meta, BlurHash
   and focus, and the attachments and poll of every version in the edit history (an attachment's id by the row it names
   and not by its digits), and requires `--accept-deletions` when the conversion dropped attachments (#1786). Run it with

@@ -250,16 +250,20 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    aws s3 cp "s3://BUCKET/$(jq -r .mediaIndex.key manifest.json)" media-index.json.age
    age -d -i ../kopje-backup-key.txt -o dump.kopje dump.kopje.age
    age -d -i ../kopje-backup-key.txt -o media-index.json media-index.json.age
-   kopje-admin backup-verify manifest.json dump.kopje --encrypted dump.kopje.age --index media-index.json
+   kopje-admin backup-verify manifest.json dump.kopje --encrypted dump.kopje.age --index media-index.json \
+     || [ $? -eq 3 ]
    ```
 
    `backup-verify` stops at the first mismatch. It checks the index's size and digest against the manifest, then
    every entry: a source must be exactly `originals/<18-digit id>`, and a copied object must be named under the
    `media/` prefix of the run that copied it. An index that fails is never used.
 
-   The command exits `0` when everything matches and `1` at the first mismatch. It exits `3` when every file matches
-   but the backup lacks originals the dump references. Each missing original is listed as
-   `missing: originals/<id> (pending|absent)`; see the media recovery guarantee above.
+   The command exits `0` when everything matches and `1` at the first mismatch, which ends the session. It exits `3`
+   when every file matches but the backup lacks originals the dump references, listing each as
+   `missing: originals/<id> (pending|absent)`; see the media recovery guarantee above. `|| [ $? -eq 3 ]` lets only
+   that status through, so read the `missing:` lines before going on. Restoring without those originals leaves their
+   rows without served files, reported as `original-missing` in step 6. A `pending` original comes with a later
+   backup; to wait for it, restore that backup instead. An `absent` one comes with none.
 
 3. **Download and decrypt the originals** the verified index marks `copied`. Local paths come only from the validated
    18-digit id, into a new directory:
@@ -274,8 +278,11 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
      aws s3 cp "s3://BUCKET/$key" "media/encrypted/$id.age"
      age -d -i ../kopje-backup-key.txt -o "media/originals/$id" "media/encrypted/$id.age"
    done
-   kopje-admin backup-verify manifest.json --index media-index.json --media media
+   kopje-admin backup-verify manifest.json --index media-index.json --media media || [ $? -eq 3 ]
    ```
+
+   It checks every original against the index and lists the missing ones again: as in step 2, status `1` ends the
+   session and status `3` goes on without them.
 
 4. **Import** into an empty Store whose `kopje-admin catalog` shows the manifest's `schema.migrations`. Run the same
    Kopje version, or deploy it first, with `MAINTENANCE=full` before the instance is exposed, and keep it until you
@@ -324,14 +331,16 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    neither publishes nor leaves maintenance while one runs:
 
    ```sh
-   kopje-admin media-rebuild --dry-run   # what it would make, and the rows it cannot
-   kopje-admin media-rebuild
+   kopje-admin media-rebuild --dry-run || [ $? -eq 3 ]   # what it would make, and the rows it cannot
+   kopje-admin media-rebuild || [ $? -eq 3 ]
    ```
 
    It re-encodes each local media row whose served files are missing and skips the rest, so it can be run again at any
    time; a run the command stopped waiting for holds its lease for 10 minutes from its last renewal. Each rebuilt row
    counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two). It exits 0 when every row
-   is served, and 3 with the rows that need a decision:
+   is served, and 3 with the rows that need a decision, which `|| [ $? -eq 3 ]` lets through to be read. Go on to
+   step 7 when `stopped` is null and every problem is `original-missing` for an original step 2 listed as missing;
+   otherwise act on the list below and run it again:
 
    - `original-missing` (`pending` or `absent` in the index);
    - `type-mismatch` (the original is not of the type the row's URLs name);
@@ -404,13 +413,13 @@ restore target, and shell S only to the running source.
    entry `kopje.backup.succeeded` from Workers Logs. Then, in shell T, check the manifest with the time you noted:
 
    ```sh
-   jq -e --arg seen '<the noted time>' '.dump.createdAt > $seen and .media.pending == 0 and .media.absent == 0' \
-     manifest.json
+   jq -e --arg seen '<the noted time>' '.dump.createdAt > $seen' manifest.json
    ```
 
    Go on to restore steps 2 and 3 when it prints `true`. `false` ends the session: the dump was taken before that
-   time (a backup can finish later with a dump it took earlier), or the backup lacks originals, which would stop
-   step 2. Wait for a later backup and repeat this step with another new directory.
+   time (a backup can finish later with a dump it took earlier). Wait for a later backup and repeat this step with
+   another new directory. Missing originals are a separate matter: `media.pending` originals come with a later
+   backup and `media.absent` ones with none; restore step 2 says how to go on without them.
 
 5. **Import into a target**, in shell T. Use the reset target if its `catalog` shows the manifest's
    `schema.migrations` (as restore step 4 says, deploy the manifest's `kopje.version` first if it runs another);
