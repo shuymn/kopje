@@ -60,11 +60,6 @@ function blobHex(literal) {
   return literal === undefined || !/^[Xx]'/.test(literal) ? "" : literal.slice(2, -1).toUpperCase();
 }
 
-/** @param {string | undefined} literal */
-function num(literal) {
-  return literal === undefined || literal === "NULL" ? null : Number(literal);
-}
-
 /**
  * @param {unknown} meta
  */
@@ -336,17 +331,15 @@ export function actualFromDump(text) {
         break;
       }
       case "media_attachments": {
-        mediaRows.set(t("id") ?? "", {
-          statusId: t("status_id"),
-          shown: int(row.shown) !== 0,
-          position: int(row.position),
-          token: t("file_token"),
-        });
+        const statusId = t("status_id");
+        const shown = int(row.shown) !== 0;
+        const position = int(row.position);
+        mediaRows.set(t("id") ?? "", { statusId, shown, position, token: t("file_token") });
         if (row.legacy_ap_o !== "NULL") {
           put("media", t("legacy_ap_o") ?? "", [
             t("url"),
             account(t("account_id"))?.uri ?? null,
-            row.status_id === "NULL" ? null : (status(t("status_id"))?.uri ?? null),
+            row.status_id === "NULL" ? null : (status(statusId)?.uri ?? null),
           ]);
         }
         // Local media served from R2, as `convert --images` makes it from Cloudflare Images.
@@ -362,15 +355,15 @@ export function actualFromDump(text) {
         }
         // What the status shows now, every value of it; an image only its earlier versions show (shown 0) is compared
         // through them.
-        const focus = [num(row.focus_x), num(row.focus_y), int(row.focus_given)];
-        const owner = int(row.shown) === 0 ? undefined : status(t("status_id"));
+        const focus = [int(row.focus_x), int(row.focus_y), int(row.focus_given)];
+        const owner = shown ? status(statusId) : undefined;
         if (owner !== undefined) {
           media.set(owner.uri, [
             ...(media.get(owner.uri) ?? []),
             [
-              Number(int(row.position)),
+              Number(position),
               [
-                int(row.position),
+                position,
                 account(t("account_id"))?.uri ?? null,
                 t("type"),
                 t("url"),
