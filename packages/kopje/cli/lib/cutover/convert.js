@@ -1272,7 +1272,7 @@ export function convertLegacy(
    * @typedef {{ position: number, id: string, type: string, url: string, preview: string | null, description: string,
    *   meta: string | null, imageId: string | null, values?: MediaValues | undefined }} Attached
    */
-  /** @type {Map<string, Json[]>} */
+  /** @type {Map<string, { properties: Json, cdate: unknown }[]>} */
   const revisions = new Map();
   for (const revision of rows("SELECT object_id, properties, cdate FROM object_revisions ORDER BY id")) {
     const plan = statuses.get(String(revision.object_id));
@@ -1281,7 +1281,7 @@ export function convertLegacy(
       continue;
     }
     const listed = revisions.get(String(revision.object_id)) ?? [];
-    listed.push(revision);
+    listed.push({ properties: json(revision.properties) ?? {}, cdate: revision.cdate });
     revisions.set(String(revision.object_id), listed);
   }
   // A remote attachment's BlurHash and focus, as the inbox reads a version (#1778, docs/cutover.md "Media"): by raw
@@ -1294,7 +1294,7 @@ export function convertLegacy(
       continue;
     }
     const versions = [
-      ...(revisions.get(objectId) ?? []).map((revision) => (json(revision.properties) ?? {}).attachment),
+      ...(revisions.get(objectId) ?? []).map((revision) => revision.properties.attachment),
       plan.properties.attachment,
     ];
     /** @type {{ url: string, focus: MediaValues['focus'], taken: boolean }[]} */
@@ -1526,14 +1526,13 @@ export function convertLegacy(
     const current = mediaByStatus.get(plan.id) ?? [];
     const values = mediaValues.get(objectId);
     /** @type {{ content: string, spoiler: string, sensitive: number, created: string,
-     *   media: { m: Omit<Attached, 'position' | 'imageId'>, values: MediaValues | undefined }[] }[]} */
-    const written = versions.map((revision, version) => {
-      const properties = json(revision.properties) ?? {};
+     *   media: Omit<Attached, 'position' | 'imageId'>[] }[]} */
+    const written = versions.map(({ properties, cdate }, version) => {
       const media = list(properties.attachment)
         .map((x, index) => ({ x, index }))
         .filter(({ x }) => typeof x === "object" && x !== null)
         .flatMap(
-          /** @returns {{ m: Omit<Attached, 'position' | 'imageId'>, values: MediaValues | undefined }[]} */
+          /** @returns {Omit<Attached, 'position' | 'imageId'>[]} */
           ({ x, index }, position) => {
             const element = /** @type {Json} */ (x);
             const own = values?.[version]?.get(index);
@@ -1554,11 +1553,9 @@ export function convertLegacy(
             if (same !== undefined) {
               return [
                 {
-                  m: {
-                    ...same,
-                    description: descriptionOf(element),
-                    meta: same.imageId === null ? metaOf(element) : same.meta,
-                  },
+                  ...same,
+                  description: descriptionOf(element),
+                  meta: same.imageId === null ? metaOf(element) : same.meta,
                   values: own,
                 },
               ];
@@ -1566,18 +1563,12 @@ export function convertLegacy(
             if (mapped.kind !== "mapped") {
               return [
                 {
-                  m: {
-                    id: ids.remote(
-                      "media_attachments",
-                      plan.published,
-                      `edit:${plan.uri}#${String(revision.cdate)}#${position}`,
-                    ),
-                    type: mediaType(element),
-                    url,
-                    preview: null,
-                    description: descriptionOf(element),
-                    meta: metaOf(element),
-                  },
+                  id: ids.remote("media_attachments", plan.published, `edit:${plan.uri}#${String(cdate)}#${position}`),
+                  type: mediaType(element),
+                  url,
+                  preview: null,
+                  description: descriptionOf(element),
+                  meta: metaOf(element),
                   values: own,
                 },
               ];
@@ -1606,15 +1597,12 @@ export function convertLegacy(
             }
             return [
               {
-                m: {
-                  id,
-                  type: mediaType(element) === "unknown" ? "image" : mediaType(element),
-                  url,
-                  preview: mapped.preview,
-                  description: descriptionOf(element),
-                  meta: mapped.meta,
-                },
-                values: undefined,
+                id,
+                type: mediaType(element) === "unknown" ? "image" : mediaType(element),
+                url,
+                preview: mapped.preview,
+                description: descriptionOf(element),
+                meta: mapped.meta,
               },
             ];
           },
@@ -1626,8 +1614,7 @@ export function convertLegacy(
           "status_edits.spoiler_text",
         ),
         sensitive: properties.sensitive === true ? 1 : 0,
-        created:
-          isoTime(properties.updated) ?? isoTime(properties.published) ?? isoTime(revision.cdate) ?? plan.published,
+        created: isoTime(properties.updated) ?? isoTime(properties.published) ?? isoTime(cdate) ?? plan.published,
         media,
       };
     });
@@ -1642,7 +1629,7 @@ export function convertLegacy(
       spoiler: status.spoiler_text,
       sensitive: status.sensitive,
       created: status.edited_at ?? status.published_at,
-      media: current.map((m) => ({ m, values: m.values })),
+      media: current,
     });
     // RES-3: /history drops the oldest versions past HISTORY_ANSWER_BYTES and shows a snapshot past EDIT_MEDIA_BYTES
     // as none, so a status's snapshots carry the values only where the most its history can present fits whole.
@@ -1659,8 +1646,8 @@ export function convertLegacy(
         0,
       ) <= HISTORY_ANSWER_BYTES;
     for (const v of written) {
-      const shown = v.media.map(({ m, values: own }) => presented(m, own));
-      const plain = v.media.map(({ m }) => presented(m, undefined).entry);
+      const shown = v.media.map((m) => presented(m, m.values));
+      const plain = v.media.map((m) => presented(m, undefined).entry);
       const valued = JSON.stringify(shown.map(({ entry }) => entry));
       const media = whole && encoder.encode(valued).length <= EDIT_MEDIA_BYTES ? valued : JSON.stringify(plain);
       if (
