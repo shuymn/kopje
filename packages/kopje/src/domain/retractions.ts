@@ -76,8 +76,8 @@ export function edgeSameSql(id: string): string {
 }
 
 // The stored uri of a seeked edge as a string, only to classify it (its origin, a Follow's pair shape), never to
-// compare, count or copy it: the pair seek's for text; for long, the whole value, read once (an import's, or a Follow
-// or Block an earlier release stored before the inbox bounded their ids; RES-2, accepted limits); none otherwise.
+// compare, count or copy it: the pair seek's for text; for long, the whole value, read once (docs/threat-model.md,
+// RES-3, says who holds one); none otherwise.
 export function edgeIdOf(db: Db, table: StoredEdge["table"], edge: SeekedEdge): string | undefined {
   if (edge.form === "text") {
     return edge.uri ?? undefined;
