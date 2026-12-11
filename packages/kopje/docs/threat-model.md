@@ -3069,7 +3069,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     stored, a collection 25 live and 50 stored items; the cron deletes retired items a day old, 500 a run, child-first.
     A block's step, a collection's deletion and a purge write bounded rows, child-first, each counted against its
     budget; a block's `Remove`s reach the owner's followers through `collection_jobs` rounds of
-    `COLLECTION_REACH_ROUND`. `src/domain/collection-jobs.ts`; `test/collections.test.ts`,
+    `COLLECTION_REACH_ROUND`. In a Store only Kopje's writer filled, or one whose import passed the push count check, a
+    collection's deletion deletes at most `MAX_PUSH_BACKLOG` pushes by its foreign keys (RES-5, Web Push).
+    `src/domain/collection-jobs.ts`; `test/collections.test.ts`,
     `test/collection-notifications.test.ts`, `test/blocks.test.ts`, `test/tagged-collections.test.ts`.
 - **RES-5: retries are bounded, but maintenance is not a failure.** Waiting out maintenance consumes no processing
   retry; real processing errors count against `max_retries`. _Enforced (main):_ `src/jobs/queue.ts`; `test/gate.test.ts`
@@ -3121,8 +3123,14 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     stays pending for the account to authorize by hand. _Enforced (main):_ `test/unlock-accepts.test.ts`.
   - Web Push: _Enforced (main):_ the deliveries' schedule and limit; a push older than 48 hours is dropped; a 4xx but
     408 and 429 deletes the subscription and its pushes, as Mastodon 4.5 does; nothing is claimed in maintenance or
-    without a `VAPID_JWK`; at most `MAX_PUSH_BACKLOG` pushes wait, a notification taking only the room left (RES-4).
-    `src/domain/push.ts`, `src/jobs/push.ts`; `test/push-send.test.ts`.
+    without a `VAPID_JWK`; a notification's pushes take only the room left under `MAX_PUSH_BACKLOG`, and an import of a
+    dump holding more fails verification (`push-backlog-invalid`, DATA-3). So in a Store only Kopje's writer filled, or
+    one whose import passed this check, one statement deletes at most `MAX_PUSH_BACKLOG` pushes, directly (a local
+    unboost) or by a cascade; this bounds no other row it deletes. A Store an earlier version imported with more, or a
+    point-in-time restore to such a state, keeps its count: its deletes are bounded only by that count, no new push is
+    created until it falls below the bound, and its dumps fail verification (RES-4). `src/domain/push.ts`,
+    `src/jobs/push.ts`, `src/platform/store-import.ts`; `test/push-send.test.ts`, `test/dump-import.test.ts` ("push
+    backlog (RES-4)").
 - **RES-6: one request cannot trigger unbounded work.** An inbound activity has fixed limits on dereferences,
   recipients, collection expansion and notifications. Delivery backlog and concurrency are bounded. Anonymous app
   registration, inbox spooling and media transformations have rate or storage budgets with a visible refusal.
@@ -3681,7 +3689,11 @@ them together.
   unavailable and no key is made", "refuses a VAPID_JWK without its private key as misconfiguration (DATA-2)").
 - **DATA-3: dumps are exact and verified.** A dump keeps exact bytes and storage classes. Import accepts only exact
   template statements with bound literals, into an empty Store with the same schema, and verification recomputes the
-  digests from the imported rows. _Enforced (main):_ `src/platform/store-dump.ts`, `src/platform/store-import.ts`,
+  digests from the imported rows. Verification refuses a dump whose `push_deliveries` holds more than
+  `MAX_PUSH_BACKLOG` rows (`push-backlog-invalid`). A failed import keeps the rows it applied and its failed record: the
+  Store refuses domain operations and publication, answers a repeated verification with the same report, and
+  `import-reset` deletes the rows children first in bounded steps, returning the Store to before the import with its
+  configuration kept. _Enforced (main):_ `src/platform/store-dump.ts`, `src/platform/store-import.ts`,
   `docs/dump-format.md`; `test/dump-import.test.ts`, `test/ops-regressions.test.ts`, `test/dump-format.test.ts`.
 - Of `kopje_state` an import restores only the names the dump declares, and refuses any not among the Store's
   (`last_local_id`, `profile_updates`); of `sqlite_sequence`, only the counters of tables the schema declares

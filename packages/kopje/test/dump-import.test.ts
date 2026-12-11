@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { MIGRATIONS } from "../src/db/migrations";
 import { PIN_LIMIT } from "../src/domain/activities";
 import { accountFeaturedTags } from "../src/domain/featured-tags";
+import { dismissNotification, notify } from "../src/domain/notifications";
 import { MAX_PENDING_APPS } from "../src/domain/oauth";
 import { readOperation, sessionOperation, writeOperation } from "../src/domain/operation";
 import { MAX_STATUS_MEDIA } from "../src/domain/status-bounds";
@@ -18,11 +19,13 @@ import {
   StoreAdmin,
 } from "../src/platform/store-admin";
 import type { StoreStub } from "../src/platform/store-client";
-import { type DumpCursor } from "../src/platform/store-dump";
+import { checksumStep, type DumpCursor } from "../src/platform/store-dump";
 import { toStoreUnavailable } from "../src/platform/store-errors";
-import { applyStagedLinks, MAX_LINK_STATEMENT_BYTES } from "../src/platform/store-import";
+import { readFlags, writeFlag } from "../src/platform/store-flags";
+import { applyStagedLinks, MAX_LINK_STATEMENT_BYTES, QUOTE_COUNTS_DONE } from "../src/platform/store-import";
 import {
   MAX_MEDIA_DESCRIPTION_LENGTH,
+  MAX_PUSH_BACKLOG,
   MAX_TAGGING_STATUSES,
   MAX_UNTRUSTED_COUNT,
   MEDIA_DESCRIPTION_BYTES,
@@ -3048,5 +3051,189 @@ describe("a boost of a boost (#1247)", () => {
       expect(call.lookupRows).toBeLessThanOrEqual(call.lookups);
       expect(call.other).toBe(0);
     }
+  }, 120_000);
+});
+
+// RES-4, DATA-3 (docs/dump-format.md, "Stored bounds").
+describe("push backlog (RES-4)", () => {
+  const ALICE = String(110_000_000_000_000_001n);
+  const BOB = String(110_000_000_000_000_002n);
+  const NOTIFIED_AT = Date.parse("2026-11-01T00:00:00.000Z");
+  const notifyFollow = writeOperation<number, void>((db, now) =>
+    notify(db, { recipientId: ALICE, type: "follow", fromId: BOB, statusId: null, now }),
+  );
+  const pushRows = (store: StoreStub) =>
+    sql<{ n: number }>(store, "SELECT count(*) AS n FROM push_deliveries").then((rows) => rows[0]!.n);
+
+  // Alice's `subscriptions` tokens, each with a subscription that wants follow notifications; `pushes` of them get a
+  // push of seedStore's favourite notification, written by SQL as no writer would past the bound.
+  async function source(subscriptions: number, pushes = 0): Promise<StoreStub> {
+    const store = await seeded(0);
+    await runInDurableObject(store, (_instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "INSERT INTO oauth_clients (id, secret, name, redirect_uris) VALUES ('push', 's', 'push', 'urn:ietf:wg:oauth:2.0:oob')",
+      );
+      sql.exec(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
+				INSERT INTO oauth_tokens (token_hash, kind, client_id, account_id, scopes)
+				SELECT 'push-' || i, 'access', 'push', ?2, 'read write push' FROM n`,
+        subscriptions,
+        ALICE,
+      );
+      sql.exec(
+        `INSERT INTO push_subscriptions (token_hash, endpoint, key_p256dh, key_auth, alerts)
+				SELECT token_hash, 'https://push.example/' || token_hash, 'k', 'a', '{"follow":true}' FROM oauth_tokens
+				WHERE client_id = 'push'`,
+      );
+      sql.exec(
+        `INSERT INTO push_deliveries (subscription_id, notification_id, next_attempt_at, updated_at)
+				SELECT id, 5, 0, 0 FROM push_subscriptions ORDER BY id LIMIT ?`,
+        pushes,
+      );
+    });
+    return store;
+  }
+
+  async function overBound(): Promise<{ text: string }> {
+    const store = await source(MAX_PUSH_BACKLOG + 1, MAX_PUSH_BACKLOG + 1);
+    expect(await pushRows(store)).toBe(MAX_PUSH_BACKLOG + 1);
+    return dumpViaRpc(store);
+  }
+
+  const emptied = async (store: StoreStub) =>
+    sql(
+      store,
+      `SELECT (SELECT count(*) FROM push_deliveries) AS pushes, (SELECT count(*) FROM notifications) AS notifications,
+				(SELECT count(*) FROM push_subscriptions) AS subscriptions`,
+    );
+
+  it("refuses a dump of more than MAX_PUSH_BACKLOG pushes as push-backlog-invalid until a reset (Access)", async () => {
+    const { text } = await overBound();
+    const target = await migratedStore();
+    const { id, report } = await importViaRpc(target, text);
+    expect(report).toMatchObject({ ok: false, problems: [expect.stringMatching(/^push-backlog-invalid: /)] });
+    expect(await target.importProgress(BUILD, ACCESS, id)).toMatchObject({ progress: { state: "failed" } });
+    expect(await target.importVerify(BUILD, ACCESS, id)).toEqual({
+      ok: true,
+      done: true,
+      report,
+      progress: expect.objectContaining({ state: "failed" }),
+    });
+    expect(await target.publish(BUILD, ACCESS)).toMatchObject({ ok: false, code: "import-exists" });
+    expect(await resetImport(target, id)).toMatchObject({ ok: true, done: true });
+    expect(await emptied(target)).toEqual([{ pushes: 0, notifications: 0, subscriptions: 0 }]);
+  }, 120_000);
+
+  it("refuses it the same way through IMPORT_TOKEN and its session", async () => {
+    const { text } = await overBound();
+    const target = await migratedStore();
+    const begun = await target.importBegin(BUILD, TOKEN, splitDump(text).header);
+    if (!begun.ok || begun.session === undefined) throw new Error("no session");
+    const session = { kind: "import-session", secret: begun.session } as const;
+    const id = begun.progress.id;
+    for (const [i, chunk] of (await importChunks(text, 1 << 20)).entries()) {
+      expect(await target.importChunk(BUILD, session, id, i + 1, chunk)).toMatchObject({ ok: true });
+    }
+    expect(await target.importFinish(BUILD, session, id, splitDump(text).trailer)).toMatchObject({ ok: true });
+    let verified = await target.importVerify(BUILD, session, id);
+    while (verified.ok && !verified.done) {
+      verified = await target.importVerify(BUILD, session, id);
+    }
+    if (!verified.ok || verified.report === null) throw new Error("no report");
+    const { report } = verified;
+    expect(report).toMatchObject({ ok: false, problems: [expect.stringMatching(/^push-backlog-invalid: /)] });
+    expect(await target.importVerify(BUILD, session, id)).toEqual({
+      ok: true,
+      done: true,
+      report,
+      progress: expect.objectContaining({ state: "failed" }),
+    });
+    expect(await target.publish(BUILD, session)).toMatchObject({ ok: false, code: "wrong-authority" });
+    expect(await target.publish(BUILD, TOKEN)).toMatchObject({ ok: false, code: "not-bootstrap" });
+    for (;;) {
+      const step = await target.importReset(BUILD, session, id);
+      expect(step).toMatchObject({ ok: true });
+      if (step.ok && step.done) break;
+    }
+    expect(await emptied(target)).toEqual([{ pushes: 0, notifications: 0, subscriptions: 0 }]);
+  }, 120_000);
+
+  it("restores MAX_PUSH_BACKLOG pushes that notify wrote, as dumped", async () => {
+    const store = await source(MAX_PUSH_BACKLOG);
+    await runInDurableObject(store, (_instance, state) => notifyFollow.run(state.storage.sql, NOTIFIED_AT));
+    expect(await pushRows(store)).toBe(MAX_PUSH_BACKLOG);
+    const { text } = await dumpViaRpc(store);
+    const target = await migratedStore();
+    await copyConfig(store, target);
+    expect((await importViaRpc(target, text)).report).toMatchObject({ ok: true, problems: [] });
+    expect((await tableSnapshot(target)).push_deliveries).toEqual((await tableSnapshot(store)).push_deliveries);
+    expect(await pushRows(target)).toBe(MAX_PUSH_BACKLOG);
+  }, 120_000);
+
+  it("refuses it when a resumed verification has no row left to scan", async () => {
+    const { text } = await overBound();
+    const target = await migratedStore();
+    const id = await beginImport(target, text);
+    let seq = 0;
+    for (const chunk of await importChunks(text, 1 << 20)) {
+      expect(await target.importChunk(BUILD, ACCESS, id, ++seq, chunk)).toMatchObject({ ok: true });
+    }
+    expect(await target.importFinish(BUILD, ACCESS, id, splitDump(text).trailer)).toMatchObject({ ok: true });
+    const answer = await runInDurableObject(target, async (_instance, state) => {
+      const sql = state.storage.sql;
+      // As an earlier release leaves a verification whose budget ended on the last row: links applied, quote counts
+      // corrected (the dump holds no quote), then the scan's own position and results, no call of this release between.
+      const record = readFlags(sql).import!;
+      while (applyStagedLinks(sql, record.header.tables, Number.MAX_SAFE_INTEGER, MAX_IMPORT_CHUNK_STATEMENTS)) {
+        continue;
+      }
+      const verify = { ...record.verify!, quoteCounts: QUOTE_COUNTS_DONE };
+      const left = checksumStep(sql, record.header.tables, verify.position, Number.MAX_SAFE_INTEGER).bytes;
+      const step = checksumStep(sql, record.header.tables, verify.position, left);
+      expect(step.position.phase).toBe("rows");
+      expect(checksumStep(sql, record.header.tables, step.position, Number.MAX_SAFE_INTEGER)).toMatchObject({
+        bytes: 0,
+        position: { phase: "done" },
+      });
+      writeFlag(sql, "import", {
+        ...record,
+        verify: { ...verify, position: step.position, results: [...verify.results, ...step.finished] },
+      });
+      return admin(state).importVerify(BUILD, ACCESS, id, 1024);
+    });
+    expect(answer).toMatchObject({
+      ok: true,
+      done: true,
+      report: { ok: false, problems: [expect.stringMatching(/^push-backlog-invalid: /)] },
+    });
+  }, 120_000);
+
+  it("deletes MAX_PUSH_BACKLOG pushes with a dismissed notification of a Store whose import passed", async () => {
+    const store = await source(MAX_PUSH_BACKLOG);
+    await runInDurableObject(store, (_instance, state) => notifyFollow.run(state.storage.sql, NOTIFIED_AT));
+    const { text } = await dumpViaRpc(store);
+    const target = await migratedStore();
+    await copyConfig(store, target);
+    expect((await importViaRpc(target, text)).report).toMatchObject({ ok: true });
+    expect(await target.publish(BUILD, ACCESS)).toMatchObject({ ok: true });
+    const [notification] = await sql<{ id: string }>(
+      target,
+      "SELECT CAST(id AS TEXT) AS id FROM notifications WHERE type = 'follow'",
+    );
+    const { answer, wrote } = await runInDurableObject(target, (_instance, state) => {
+      const changes = () => state.storage.sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
+      const before = changes();
+      const answer = state.storage.transactionSync(() =>
+        dismissNotification.run(state.storage.sql, {
+          credential: { tokenHash: "push-0", scope: "write:notifications", now: NOTIFIED_AT },
+          id: notification!.id,
+        }),
+      );
+      return { answer, wrote: changes() - before };
+    });
+    expect(answer).toEqual({ status: "ok", value: true });
+    expect(wrote).toBe(1 + MAX_PUSH_BACKLOG);
+    expect(await pushRows(target)).toBe(0);
   }, 120_000);
 });

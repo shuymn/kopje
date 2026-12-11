@@ -290,6 +290,18 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    The import checks the dump's own trailer again (table checksums, statement count and body SHA-256) and verifies
    the rows in the Store; see [dump-format.md](dump-format.md).
 
+   If verification fails with `push-backlog-invalid`, the source instance holds more than `MAX_PUSH_BACKLOG` pushes,
+   which only an import under an earlier version, or a point-in-time restore to such a state, can have left
+   (`kopje-admin capacity` there shows `push_deliveries`). On the failed target, run
+   `kopje-admin import-reset <file> --yes` and import another backup that passes; importing the same file again fails
+   the same way.
+
+   If the source instance still runs, its count falls as pushes are sent while `VAPID_JWK` is set. Dismissing
+   notifications or revoking sessions lowers it only by the signed-in user's own rows, and each such request deletes
+   their pushes in one statement. Once `capacity` shows at most `MAX_PUSH_BACKLOG`, take a dump with
+   `kopje-admin dump` (or wait for the next day's backup) and import that. With neither another backup nor the source
+   instance, no command repairs the dump.
+
 5. **Put the originals back** into the media bucket:
 
    ```sh

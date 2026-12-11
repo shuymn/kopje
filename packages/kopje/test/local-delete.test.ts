@@ -7,13 +7,13 @@ import { audienceTargets, claimDeliveries, completeDelivery, TARGET_CHUNK_SIZE }
 import { deleteStatusBatch, FORWARD_BODY_MAX, PURGE_BATCH, runInboundJobs } from "../src/domain/inbox";
 import { JOB_RETRY_DELAYS_MS } from "../src/domain/job-attempts";
 import { DETACHED_GRACE_MS } from "../src/domain/media";
-import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { pollRound } from "../src/domain/polls";
 import { MAX_STATUS_MEDIA, MAX_STATUS_TAGS } from "../src/domain/status-bounds";
 import { DELETE_SUPERSEDES, deleteStatus, MAX_DELETE_NAMED } from "../src/domain/statuses";
 import { homeTimeline } from "../src/domain/timelines";
 import { ACTOR_URI_LIMIT, STATUS_URI_LIMIT } from "../src/platform/identity-bounds";
 import type { StoreStub } from "../src/platform/store-client";
+import { MAX_PUSH_BACKLOG } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { bearer, json, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
