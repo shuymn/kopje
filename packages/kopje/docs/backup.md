@@ -296,19 +296,20 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    the bound since the dump was taken. The failed `import` has ended the `set -euo pipefail` session: start a new
    shell in the directory that holds `dump.kopje`, set `KOPJE_ADMIN_URL` and the credentials for the target again,
    and run `kopje-admin import-reset dump.kopje --yes` (it reads the session saved in `dump.kopje.import.json`, so an
-   import begun with `--import-token` is reset the same way). Importing the same file again fails the same way:
+   import begun with `--import-token` is reset the same way). That dump still holds more than the bound, so
    restore another backup instead. Return to the directory that holds `kopje-backup-key.txt` and start again at
-   step 1 with a new, empty directory in place of `restore-backup`. The reset target keeps its migrations, so at
-   step 4 a backup whose `schema.migrations` differ needs an empty Store that shows them.
+   step 1 with a new, empty directory in place of `restore-backup`. At step 4, before `kopje-admin catalog`, set
+   `KOPJE_ADMIN_URL` and the credentials for the restore target again: the reset target, which keeps its migrations,
+   if it shows the manifest's `schema.migrations`, otherwise an empty Store that does.
 
-   On the running source instance, `kopje-admin capacity` shows the `push_deliveries` row count. It falls as
-   completed deliveries are removed while `VAPID_JWK` is set, and when its users dismiss notifications or revoke
-   sessions, each only their own. Note the time at which `capacity` shows at most 1,000, and restore a completed
-   backup whose manifest has a `dump.createdAt` later than that: a backup can finish later with a dump it took
-   earlier, so wait for a later run if none qualifies. A `kopje-admin dump <file>` of the instance taken after that
-   time passes the row count check too, but steps 1 to 3, 5 and 6 take the originals from a backup's manifest and
-   media index, which a manual dump does not have. With neither another backup nor the source instance, no command
-   repairs the dump.
+   On the running source instance, `kopje-admin capacity` shows the `push_deliveries` row count. While `VAPID_JWK`
+   is set it falls as pushes are sent or dropped, and it falls when the instance's users dismiss notifications or
+   revoke sessions, each only their own. Note the time at which `capacity` shows at most 1,000, and restore a
+   completed backup whose manifest has a `dump.createdAt` later than that: a backup can finish later with a dump it
+   took earlier, so wait for a later run if none qualifies. If the source is itself restored to an earlier state
+   afterwards, check `capacity` again. A `kopje-admin dump <file>` of the instance taken after that time passes the
+   row count check too, but steps 1 to 3, 5 and 6 take the originals from a backup's manifest and media index, which
+   a manual dump does not have. With neither another backup nor the source instance, no command repairs the dump.
 
 5. **Put the originals back** into the media bucket:
 
