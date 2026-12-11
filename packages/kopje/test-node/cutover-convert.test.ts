@@ -1416,6 +1416,7 @@ describe("what the check compares of attachments and versions (#1786)", () => {
       await tampered(dumpPath, `${UNNAMED_ROW}; UPDATE media_attachments SET focus_given = 1 WHERE id = ${UNNAMED_ID}`),
     );
     expect(failing(focused.categories)).toEqual(["media_focus"]);
+    expect(focused.ok).toBe(false);
   });
 });
 
@@ -1522,10 +1523,10 @@ describe("an attachment's type and the attachments a conversion drops (#1786)", 
 describe("the two sides of the check", () => {
   const specifiers = (file: string) =>
     [
-      ...readFileSync(fileURLToPath(new URL(`../cli/lib/cutover/${file}`, import.meta.url)), "utf8").matchAll(
-        /^\s*(?:import|export)\b[^;"'=(]*["']([^"']+)["']/gm,
-      ),
-    ].map((m) => m[1]);
+      ...readFileSync(fileURLToPath(new URL(`../cli/lib/cutover/${file}`, import.meta.url)), "utf8")
+        .replaceAll(/\/\*[\s\S]*?\*\//g, "")
+        .matchAll(/^\s*(?:import|export)\b[^;"'=(]*["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']/gm),
+    ].map((m) => m[1] ?? m[2]);
 
   it("derives the expected side from node: modules and the Worker's runtime alone", () => {
     expect(specifiers("verify-expect.js").filter((s) => !s?.startsWith("node:"))).toEqual(["./kopje-runtime.js"]);
@@ -1705,6 +1706,7 @@ describe("a remote attachment's BlurHash and focus (#1778)", () => {
     ]);
     expect(versions.map((v) => v[0]?.meta?.focus)).toEqual(versions.map(() => ({ x: 0.5, y: -0.25 })));
     expect(versions).toHaveLength(3);
+    expect(versions[2]![1]!.meta?.focus).toEqual({ x: 0, y: 0 });
     const result = await verify(exportPath, dumpPath);
     expect(failing(result.categories)).toEqual([]);
     expect(result.ok).toBe(true);
