@@ -18,7 +18,7 @@ import { convertExport } from "../cli/lib/cutover/run.js";
 import { expectedFromLegacy } from "../cli/lib/cutover/verify-expect.js";
 import { buildMaintenance } from "../scripts/build-maintenance.mjs";
 import { PNG_PLAIN } from "../test/fixtures/images.js";
-import { buildLegacyFixture } from "./legacy-fixture.js";
+import { buildLegacyFixture, type FixtureOptions } from "./legacy-fixture.js";
 
 // Under the package, so the Workers suite's module runner may load the generated file.
 export const MAINTENANCE_CACHE = fileURLToPath(new URL("../node_modules/.cache/kopje-maintenance/", import.meta.url));
@@ -56,8 +56,8 @@ export default async function setup(project: TestProject): Promise<void> {
     });
 
     project.provide("cutoverImages", await convertedWithImages(dir));
-    project.provide("cutoverHosts", await convertedWithHostSpellings(dir));
-    project.provide("cutoverMedia", await convertedWithMedia(dir));
+    project.provide("cutoverHosts", await convertedWith(dir, "hosts", { hostSpellings: true }, "host spellings"));
+    project.provide("cutoverMedia", await convertedWith(dir, "media", { media: CUTOVER_MEDIA }, "media"));
 
     await rm(MAINTENANCE_CACHE, { recursive: true, force: true });
     const bundleDir = join(MAINTENANCE_CACHE, "bundle");
@@ -127,48 +127,15 @@ async function convertedWithImages(dir: string): Promise<{ dump: string; origina
   return { dump: await readFile(join(outDir, "kopje.dump"), "utf8"), originals };
 }
 
-// The same export with remote actors whose ids spell their host with a port, capitals, Unicode or trailing dots
-// (hostSpellings), for test/cutover-import.test.ts: the dump and the independently computed expectations.
-async function convertedWithHostSpellings(
-  dir: string,
-): Promise<{ dump: string; expected: Record<string, Record<string, string>> }> {
-  const fixture = await buildLegacyFixture({ level: 39, notificationSequence: 12n, hostSpellings: true });
-  const exportPath = join(dir, "export-hosts");
-  await mkdir(exportPath);
-  for (const [table, text] of fixture.texts) {
-    await writeFile(join(exportPath, `${table}.sql`), text);
-  }
-  const outDir = join(dir, "out-hosts");
-  const { ok, manifest } = await convertExport({
-    exportPath,
-    outDir,
-    acceptDeletions: false,
-    baseTime: Date.parse("2026-10-20T00:00:00.000Z"),
-    env: {},
-    version: "test",
-  });
-  if (!ok) {
-    throw new Error(`fixture conversion with host spellings stopped: ${JSON.stringify(manifest.stop)}`);
-  }
-  const loaded = loadLegacyExport({ texts: fixture.texts.values() });
-  const { records: expected } = expectedFromLegacy(loaded.db, {
-    originalActorIds: loaded.originalActorIds,
-    source: loaded.source,
-    notificationSequence: loaded.report.notificationSequence,
-  });
-  loaded.db.close();
-  return { dump: await readFile(join(outDir, "kopje.dump"), "utf8"), expected };
-}
-
 // r0's note with five attachments now, after a card, and an earlier version, each attachment with a BlurHash or a
-// focalPoint (#1778), for test/cutover-import.test.ts: the dump and the independently computed expectations.
+// focalPoint (#1778).
 const at = (name: string, extra: Record<string, unknown> = {}) => ({
   type: "Document",
   mediaType: "image/png",
   url: `https://files.remote.example/c/${name}.png`,
   ...extra,
 });
-export const CUTOVER_MEDIA = {
+const CUTOVER_MEDIA = {
   remote: {
     versions: [
       {
@@ -190,16 +157,22 @@ export const CUTOVER_MEDIA = {
   },
 };
 
-async function convertedWithMedia(
+// The same export with one fixture option more, for test/cutover-import.test.ts: the dump and the independently
+// computed expectations. hostSpellings gives remote actors whose ids spell their host with a port, capitals, Unicode
+// or trailing dots; CUTOVER_MEDIA the attachments above.
+async function convertedWith(
   dir: string,
+  name: string,
+  extra: Partial<FixtureOptions>,
+  what: string,
 ): Promise<{ dump: string; expected: Record<string, Record<string, string>> }> {
-  const fixture = await buildLegacyFixture({ level: 39, notificationSequence: 12n, media: CUTOVER_MEDIA });
-  const exportPath = join(dir, "export-media");
+  const fixture = await buildLegacyFixture({ level: 39, notificationSequence: 12n, ...extra });
+  const exportPath = join(dir, `export-${name}`);
   await mkdir(exportPath);
   for (const [table, text] of fixture.texts) {
     await writeFile(join(exportPath, `${table}.sql`), text);
   }
-  const outDir = join(dir, "out-media");
+  const outDir = join(dir, `out-${name}`);
   const { ok, manifest } = await convertExport({
     exportPath,
     outDir,
@@ -209,7 +182,7 @@ async function convertedWithMedia(
     version: "test",
   });
   if (!ok) {
-    throw new Error(`fixture conversion with media stopped: ${JSON.stringify(manifest.stop)}`);
+    throw new Error(`fixture conversion with ${what} stopped: ${JSON.stringify(manifest.stop)}`);
   }
   const loaded = loadLegacyExport({ texts: fixture.texts.values() });
   const { records: expected } = expectedFromLegacy(loaded.db, {
