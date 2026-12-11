@@ -75,7 +75,7 @@ export function edgeSameSql(id: string): string {
 			ELSE CAST(uri AS BLOB) = CAST(${id} AS BLOB) END AS same`;
 }
 
-// RES-3: a long uri is read whole once, only to classify it or name it in a Reject; it is never compared or copied.
+// RES-3: read whole once, to classify a long uri or name it in a Reject; its byte match and retraction stay in SQL.
 export function edgeIdOf(db: Db, table: StoredEdge["table"], edge: SeekedEdge): string | undefined {
   if (edge.form === "text") {
     return edge.uri ?? undefined;

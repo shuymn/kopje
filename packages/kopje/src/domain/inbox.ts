@@ -1285,7 +1285,7 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
     ACTIVITY_ID_LIMIT,
   );
   if (accepted !== undefined) {
-    // ID-7, RES-3: the id is read once and the Reject names it as read, unless its JSON form passes INBOX_BODY_LIMIT.
+    // ID-7, RES-3: the id is read once here, and a Reject recorded below names the id as read.
     const value = edgeIdOf(db, "follows", accepted);
     if (accepted.form !== "none") {
       if (value === undefined) {
