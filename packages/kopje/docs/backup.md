@@ -36,14 +36,16 @@ the dump keeps but the index leaves out (only a current one is copied). Each ent
 - `copied`, with the object holding it, its size and SHA-256 before and after encryption, and the run that copied it.
   That may be an earlier run: an original is copied once per bucket and recipient set.
 - `pending`: not copied yet. A backup copies at most 2,000 originals; the rest go into the next one.
-- `absent`: not in R2 when the backup looked for it, for example because it was deleted after the dump.
+- `absent`: not in R2 when the backup looked for it, for example because it was deleted after the dump. The next
+  backup whose dump still references it looks again.
 
 ### Media recovery guarantee
 
 A complete backup restores exactly the originals its index marks `copied`, each verifiable against the index. The
 index's digest is in the manifest. The manifest's `media` counts (`required`, `copied`, `pending`, `absent`) say how
 much of the dump's media that is, and `kopje-admin backup-verify` reports every original that is missing. A backup can
-be complete and still lack originals: `pending` ones are copied by later backups, and `absent` ones cannot be.
+be complete and still lack originals: a later backup copies a `pending` or `absent` one only if its dump still
+references it and the original is in R2 when that backup reaches it.
 
 A video's or an audio file's custom thumbnail is indexed and restored like any upload while current; a backup taken
 after it was replaced or removed does not bring it back.
@@ -232,7 +234,8 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
 
    ```sh
    set -euo pipefail
-   mkdir restore-backup && cd restore-backup      # fails if it exists
+   mkdir restore-backup      # fails if it exists
+   cd restore-backup
    aws s3 cp "s3://BUCKET/<manifest key>" manifest.json.age
    # Exits non-zero, and stops the session, unless the digest equals the recorded manifestSha256.
    echo "<manifestSha256>  manifest.json.age" | shasum -a 256 -c -
@@ -261,11 +264,9 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    The command exits `0` when everything matches and `1` at the first mismatch, which ends the session. It exits `3`
    when every file matches but the backup lacks originals the dump references, listing each as
    `missing: originals/<id> (pending|absent)`; see the media recovery guarantee above. `|| [ $? -eq 3 ]` lets only
-   that status through, so read the `missing:` lines before going on. Restoring without those originals leaves their
-   rows without served files, and step 6 reports them as `original-missing`. A later backup copies an original its
-   dump still references once that original is in the source's R2 bucket: one marked `pending` was not copied yet,
-   and one marked `absent` was not in R2 when this backup looked. To restore such an original, restore a backup whose
-   index marks it `copied` instead.
+   that status through, so read the `missing:` lines before going on. This backup supplies only the originals its
+   index marks `copied`; to recover a missing one, restore a backup whose index marks it `copied` instead. Restored
+   without it, step 6 reports `original-missing` for each row it would rebuild from that original.
 
 3. **Download and decrypt the originals** the verified index marks `copied`. Local paths come only from the validated
    18-digit id, into a new directory:
@@ -305,7 +306,8 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
 
 5. **Put the originals back** into the media bucket of the Store you imported into. Replace `<media-bucket>` with
    the `bucket_name` bound to `MEDIA` in that Store's `wrangler.jsonc`, and run Wrangler in that Store's Cloudflare
-   account (set `CLOUDFLARE_ACCOUNT_ID` when your login has several):
+   account: set `CLOUDFLARE_ACCOUNT_ID` to it, and run it where no `wrangler.jsonc` is found in the directory or above
+   it, since that file's `account_id` takes precedence:
 
    ```sh
    bash -eu <<'EOF'   # bash whatever the shell; -e stops at the first put that fails
@@ -338,28 +340,29 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
 
    It re-encodes each local media row whose served files are missing and skips the rest, so it can be run again at any
    time; a run the command stopped waiting for holds its lease for 10 minutes from its last renewal. Each rebuilt row
-   counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two). It exits 0 when every row
-   is served or would be. Otherwise it exits 3, which ends the restore session, after printing its report (JSON) or,
-   for a refusal, only a message. Go on when it exited 0, or when its report has `stopped` null and every entry of
-   `problems` is `original-missing` for an id step 2 listed as missing. After a 3, open a new bash shell with
-   `set -euo pipefail` in the restore directory, export the target's `KOPJE_ADMIN_URL`, `CF_ACCESS_CLIENT_ID` and
-   `CF_ACCESS_CLIENT_SECRET` again, and go on. Then rebuild:
+   counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two). It exits 0 when it
+   reports no problem and no stop, 1 on an error such as a refused credential, and 3 otherwise, after printing its
+   report (JSON) or, for a refusal, only a message. Status 1 or 3 ends the restore session. Go on after a 0, or after
+   a 3 whose report has `stopped` null and only `original-missing` problems for ids step 2 listed as missing: open a
+   new bash shell with `set -euo pipefail` in the restore directory and export the target's `KOPJE_ADMIN_URL`,
+   `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` again. Then rebuild:
 
    ```sh
    kopje-admin media-rebuild
    ```
 
-   The same condition decides whether to go on to step 7. In any other case, act on what it printed and run it again:
+   The same condition decides whether to go on to step 7, again in a new shell set up the same way after a 3. In any
+   other case, act on what it printed (each problem and stop carries its detail) and run it again:
 
-   - `original-missing` for an original the index marks `copied`: step 5 put it into another bucket or account;
+   - `original-missing` for an original the index marks `copied`: the target's bound bucket lacks it; check step 5's
+     bucket and account and run step 5 again;
    - `type-mismatch` (the original is not of the type the row's URLs name);
-   - `failed` (Images could not re-encode it);
+   - `failed` (the original or its output was refused, or Images could not re-encode it);
    - `stopped` on the Images quota (9422) or the monthly budget: run it again once the allowance is back;
    - `stopped` with `retry` (the media processor or Images failed for a moment), or `no-progress`, after three calls
-     in a row made none, with the resume cursor and the last reason (`deadline` or `lease-overrun`): run it again
-     later;
+     in a row made none, with the resume cursor and the last reason it was given: run it again later;
    - a message without a report: the Store accepts writes (`maintenance on` first), the rebuild is settling (run it
-     again when the message says), or another rebuild holds the lease (run it again later).
+     again when the message says), or another operation holds the lease (run it again later).
 
    A video or audio row's file is the original itself, checked again by the output verifier. A video's still preview
    is made by the media processor while `MEDIA_UPLOAD_MONTHLY_JOBS` has a job left this month (one job and three
