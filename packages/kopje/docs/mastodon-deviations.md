@@ -385,10 +385,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
   links are dropped. A status gets another status's card of the same URL fetched within 14 days without a request.
   Accepted, 2026-11-29. A fetch that never finished is retried once, then dropped.
 - Pages are read through the web-page sink (its rules: Profile credentials, above) with `Accept-Language: en, *;q=0.5`,
-  where Mastodon sends its configured default locale: English is Kopje's only interface language and the one its
-  instance `languages` lists (`src/mastodon/instance.ts`), so the header is what a Mastodon whose default locale is `en`
-  sends. A setting for another default locale is not built, reopened when an operator wants previews in the instance's
-  own language.
+  where Mastodon sends its configured default locale (`fetch_link_card_service.rb:48-55`): English is Kopje's only
+  interface language and the one its instance `languages` lists (`src/mastodon/instance.ts`), so the header is what a
+  Mastodon whose default locale is `en` sends. A setting for another default locale is not built, reopened when an
+  operator wants previews in the instance's own language.
 - Mastodon reads `text/html` only (`fetch_link_card_service.rb:48-55`); Kopje also reads `application/xhtml+xml`. A page
   that is not UTF-8 and declares no charset can show a garbled title here, where Mastodon's charset detector guesses it
   (`link_details_extractor.rb:286-306`). The scan keeps at most 128 metas and 4 JSON-LD scripts of 32,768 characters
@@ -2342,8 +2342,8 @@ in [threat-model.md](threat-model.md))
   at v4.7.7; `app/helpers/json_ld_helper.rb`). So a relayed `Delete` from Misskey, or forwarded by a Mastodon whose
   `full_context` differs from 4.4 to 5.0's, is dropped with 202, and an author's own `Delete` in such a form applies but
   is not forwarded. A profile for another sender is not built: an uncovered supported Mastodon series is a gap
-  ([Following a Mastodon release](#following-a-mastodon-release)), and other software's is reopened when a status
-  deleted there stays here because only its relayed `Delete` arrived. Accepted, 2026-11-13.
+  ([Following a Mastodon release](#following-a-mastodon-release)), and other software's reopens when a status deleted
+  there stays here because only its relayed `Delete` arrived. Accepted, 2026-11-13.
 - Mastodon 4.7 also verifies an `mldsa44-jcs-2024` proof and a proof with `expires` (`object_integrity_proof.rb:7`,
   `:19`); Kopje treats either as not verifying. No sender of a profile writes them: Fedify signs `eddsa-jcs-2022`
   without `expires`, and Mastodon to 5.0 verifies proofs but signs none. Kopje's verifier (Fedify 2.4.6) lacks the
