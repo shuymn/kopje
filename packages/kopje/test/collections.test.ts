@@ -1178,7 +1178,8 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     const owner = await remoteAccount(h.store, "owner");
-    // An owner on the instance's domain: a remote's collection restored into a Store configured as that domain.
+    // An owner on the instance's domain: a collection restored into a Store configured as that domain, or written before
+    // the instance's domain was changed to it.
     const w = await remoteAccount(h.store, "w", "kopje.test");
     const U = (n: number) => `https://remote.example/c/${n}`;
     const local = `https://kopje.test/ap/users/alice/collections/${collectionId(8)}`;

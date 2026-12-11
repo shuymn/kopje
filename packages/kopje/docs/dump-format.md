@@ -502,9 +502,11 @@ retraction is held only by a pending row without either authorization, the check
 queued check). An account holds at most 50 collections, and a collection at most 50 items, of which at most 25 pending
 or accepted. A restored row is presented as it was dumped, except a remote collection's: its `uri` is `''` unless it
 passes its writer's test and the presenter's conditions against the target Store (its owner's actor id TEXT within
-2,048 bytes, not on its configured domain), its `url` is its `uri` unless it is a parsable https URL, a name decoding
-past its escaped-JSON bound is cut at its code-point bound and such a description is `null`. The cron deletes a
-rejected or revoked item a day after its `updated_at`.
+2,048 bytes, not on the instance's domain), its `url` is the `uri` as presented unless it is a parsable https URL, a
+name decoding past its code-point bound is cut at it, and a description decoding past its escaped-JSON bound is
+`null`. The domain condition takes a row restored into a Store configured as its id's domain, and also one written
+before the instance's domain was changed to it. The cron deletes a rejected or revoked item a day after its
+`updated_at`.
 
 The collections a status tags (migration `0120_tagged_collections`): a `status_collections` row names a status
 (`status_id`) and a collection (`collection_id`), the delete of either cascading to it, once per pair; a status tags at
