@@ -1159,7 +1159,6 @@ export function convertLegacy(
   }
 
   // ---------------------------------------------------------------- media
-  // shown is 0 for an image only earlier versions show (migration 0015_media_shown).
   const mediaRow = insert(
     `INSERT INTO media_attachments (id, account_id, status_id, position, type, url, preview_url, description, meta,
 			file_token, content_type, processed, legacy_ap_o, created_at, shown, blurhash, focus_x, focus_y, focus_given)
@@ -1284,9 +1283,6 @@ export function convertLegacy(
     listed.push({ properties: json(revision.properties) ?? {}, cdate: revision.cdate });
     revisions.set(String(revision.object_id), listed);
   }
-  // A remote attachment's BlurHash and focus, as the inbox reads a version (#1778, docs/cutover.md "Media"): by raw
-  // index, for the attachments it adopts, each version oldest first. One without a focalPoint keeps the focus of the
-  // previous version's first unmatched adopted attachment of its URL, as an Update keeps a stored row's.
   /** @type {Map<string, Map<number, MediaValues>[]>} status object id -> each version's, the current one last */
   const mediaValues = new Map();
   for (const [objectId, plan] of statuses) {
@@ -1486,8 +1482,6 @@ export function convertLegacy(
   }
 
   // ---------------------------------------------------------------- edits: earlier versions, then the current one
-  // A snapshot attachment's fields as a media row stores them (src/platform/stored-bounds.ts), each change counted as
-  // stored:status_edits.media_json, with its version's BlurHash and focus when it has them.
   /**
    * @param {Omit<Attached, 'position' | 'imageId'>} m
    * @param {MediaValues | undefined} values
@@ -1548,8 +1542,6 @@ export function convertLegacy(
             const same = current.find((m) =>
               mapped.kind === "mapped" ? m.imageId === mapped.imageId : m.imageId === null && m.url === url,
             );
-            // The row the status shows now, with what this version said of it: its own description, BlurHash and
-            // focus, and for an image kept where it was, the size it declared.
             if (same !== undefined) {
               return [
                 {

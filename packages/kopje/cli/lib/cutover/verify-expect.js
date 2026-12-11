@@ -84,7 +84,6 @@ function ref(value) {
   return null;
 }
 
-// The image an attachment names by its id, as the converter reads one: a string, or an object's id, else its href.
 /** @param {unknown} value @returns {string | null} */
 function imageRef(value) {
   if (typeof value === "string") {
@@ -98,7 +97,6 @@ function imageRef(value) {
   return null;
 }
 
-// An attachment's type as the converter stores it: by its type, else by its media type's top level.
 /** @param {Json} element */
 function attachmentType(element) {
   const mime = typeof element.mediaType === "string" ? element.mediaType : "";
@@ -621,9 +619,6 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
       revisionsOf.set(String(r.object_id), [...(revisionsOf.get(String(r.object_id)) ?? []), parse(r.properties)]);
     }
   }
-  // What a remote status's attachments carry, version by version, oldest first (docs/cutover.md, "Media"): for each
-  // attachment the inbox would store, keyed by its index in the version's list, the BlurHash and focus the inbox reads,
-  // or without a focus, the one the previous version gave the first attachment of its URL not yet taken.
   /** @param {unknown[]} attachments @returns {Map<number, Values>[]} */
   const carriedValues = (attachments) => {
     /** @type {[string, Values['focus']][]} */
@@ -656,8 +651,6 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
    *   description: string, meta: string | null, values: Values | undefined }} Shown
    * @typedef {{ blurhash: string | null, focus: { x: number, y: number } | null }} Values
    */
-  // A media row's url as the Worker stores it (src/platform/stored-bounds.ts): a mapped image's is built, any other
-  // is '' past its bound.
   /** @param {string | null} imageId @param {string | null} url */
   const rowUrl = (imageId, url) => (imageId === null && url !== null ? storedMediaUrl(url) : url);
   // An attachment of a version's snapshot, as the converter writes one: its id as the row it names (verify-actual.js),
@@ -685,7 +678,6 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   };
   /** @type {Map<string, Shown[]>} status URI -> its attachments now */
   const currentMedia = new Map();
-  // The size an attachment declares, as legacy stored it; a mapped image's sizes, as its files have them.
   /** @param {Json} element */
   const sized = (element) =>
     typeof element.width === "number" && typeof element.height === "number" && element.width > 0 && element.height > 0

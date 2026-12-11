@@ -531,8 +531,6 @@ export function actualFromDump(text) {
     put("profile_updates", listed.has(key) ? `repeated at ${index}: ${key}` : key, 1);
     listed.add(key);
   }
-  // A snapshot entry's id as the row it names: one this status shows, at its position; one of its earlier images by
-  // its file token; none, for 18 digits that name no row; anything else.
   /** @param {string} statusId @param {unknown} id */
   const reference = (statusId, id) => {
     const named = typeof id === "string" ? mediaRows.get(id) : undefined;
