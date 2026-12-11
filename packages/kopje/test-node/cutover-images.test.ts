@@ -567,7 +567,6 @@ describe("convert and verify-conversion with --images", () => {
     const db = await opened(dumpPath);
     const value = (sql: string) => Object.values(db.prepare(sql).get() ?? {})[0];
     expect(value("SELECT count(*) FROM media_attachments WHERE file_token IS NOT NULL")).toBeGreaterThan(5);
-    // Only r0's remote note carries its attachments' focus (#1778); no local media does.
     const local = "SELECT s.id FROM statuses s JOIN accounts a ON a.id = s.account_id WHERE a.domain IS NULL";
     expect(
       value(`SELECT count(*) FROM media_attachments WHERE (focus_x <> 0 OR focus_y <> 0 OR focus_given <> 0)

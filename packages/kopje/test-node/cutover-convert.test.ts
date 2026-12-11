@@ -718,10 +718,9 @@ describe("a focalPoint in legacy media (#1767, #1778)", () => {
         .get()?.n,
     ).toBe(0);
     // The earlier version of r0's note shows the attachment its edit removed (m/3.png), with its focalPoint.
-    expect(db.prepare("SELECT count(*) AS n FROM status_edits WHERE media_json LIKE '%/m/3.png%'").get()?.n).toBe(1);
-    const earlier = JSON.parse(
-      String(db.prepare("SELECT media_json FROM status_edits WHERE media_json LIKE '%/m/3.png%'").get()?.media_json),
-    ) as { meta: unknown }[];
+    const earlierRows = db.prepare("SELECT media_json FROM status_edits WHERE media_json LIKE '%/m/3.png%'").all();
+    expect(earlierRows).toHaveLength(1);
+    const earlier = JSON.parse(String(earlierRows[0]!.media_json)) as { meta: unknown }[];
     expect(earlier.map((m) => m.meta)).toEqual([
       { focus: { x: 1, y: 0 } },
       { focus: { x: 0.5, y: -0.25 } },
@@ -1233,7 +1232,6 @@ describe("a remote actor's flags (#1747)", () => {
   });
 });
 
-// #1786: the check compares every value a converted attachment and version hold (docs/cutover.md, "Verification").
 const C = (n: number | string) => `https://files.remote.example/c/${n}.png`;
 const LONG = `https://files.remote.example/c/${"l".repeat(2100)}.png`;
 // r0's note: five attachments now (the fifth stored, not presented), and an earlier version that shows the first with
@@ -1258,6 +1256,8 @@ const CRAFTED = {
 };
 const EARLIER = "media_json LIKE '%/c/3.png%'";
 const NOW_SNAPSHOT = "media_json LIKE '%/c/6.png%'";
+const snapshot = (path: string, value: string, where = EARLIER) =>
+  `UPDATE status_edits SET media_json = json_set(media_json, '${path}', ${value}) WHERE ${where}`;
 const ROW = (n: number | string) => `url = '${C(n)}'`;
 const UNNAMED_ID = "111111111111111111";
 const UNNAMED_ROW = `INSERT INTO media_attachments (id, account_id, status_id, position, type, url, created_at, shown)
@@ -1307,23 +1307,19 @@ describe("what the check compares of attachments and versions (#1786)", () => {
     expect(failing((await verify(exportPath, dumpPath)).categories)).toEqual([]);
   });
 
-  // Each changes one value the conversion writes to another the Store accepts. (a): today's check passes it; (b): today
-  // refuses it for another reason (the snapshot's form, or a focus on any row), and only the new comparison refuses it
-  // now.
-  const snapshot = (path: string, value: string, where = EARLIER) =>
-    `UPDATE status_edits SET media_json = json_set(media_json, '${path}', ${value}) WHERE ${where}`;
-  const removed = (path: string, where = EARLIER) =>
-    `UPDATE status_edits SET media_json = json_remove(media_json, '${path}') WHERE ${where}`;
+  // Each changes one value the conversion writes to another the Store accepts.
+  const removed = (path: string) =>
+    `UPDATE status_edits SET media_json = json_remove(media_json, '${path}') WHERE ${EARLIER}`;
   for (const [name, sql, category] of [
-    ["(a) an entry's type", snapshot("$[0].type", "'video'"), "edits"],
-    ["(a) an entry gains a BlurHash", snapshot("$[0].blurhash", "'LEHV6nWB2yk8pyo0adR*.7kCMdnj'"), "edits"],
+    ["an entry's type", snapshot("$[0].type", "'video'"), "edits"],
+    ["an entry gains a BlurHash", snapshot("$[0].blurhash", "'LEHV6nWB2yk8pyo0adR*.7kCMdnj'"), "edits"],
     [
-      "(a) an entry names another row of its status",
+      "an entry names another row of its status",
       snapshot("$[0].id", `(SELECT CAST(id AS TEXT) FROM media_attachments WHERE ${ROW("2.mp4")})`),
       "edits",
     ],
     [
-      "(a) an entry naming a row of its status names the row at that position of another status",
+      "an entry naming a row of its status names the row at that position of another status",
       snapshot(
         "$[0].id",
         `(SELECT CAST(id AS TEXT) FROM media_attachments WHERE shown = 1 AND position = 0 AND status_id IS NOT NULL
@@ -1332,7 +1328,7 @@ describe("what the check compares of attachments and versions (#1786)", () => {
       "edits",
     ],
     [
-      "(a) an entry that names no row names a row no status shows, without a file token",
+      "an entry that names no row names a row no status shows, without a file token",
       snapshot(
         "$[1].id",
         "(SELECT CAST(id AS TEXT) FROM media_attachments WHERE status_id IS NULL AND file_token IS NULL LIMIT 1)",
@@ -1340,58 +1336,58 @@ describe("what the check compares of attachments and versions (#1786)", () => {
       "edits",
     ],
     [
-      "(a) an entry that names no row names a row of its status no version shows, with neither a token nor a legacy id",
+      "an entry that names no row names a row of its status no version shows, with neither a token nor a legacy id",
       `${UNNAMED_ROW}; ${snapshot("$[1].id", `'${UNNAMED_ID}'`)}`,
       "edits",
     ],
-    ["(a) an entry that names no row is given 17 digits", snapshot("$[1].id", "'12345678901234567'"), "edits"],
+    ["an entry that names no row is given 17 digits", snapshot("$[1].id", "'12345678901234567'"), "edits"],
     [
-      "(a) an entry that names no row names one of another status",
+      "an entry that names no row names one of another status",
       snapshot("$[1].id", "(SELECT CAST(id AS TEXT) FROM media_attachments WHERE url LIKE '%image-1%')"),
       "edits",
     ],
     ...["remote_url", "preview_remote_url", "text_url"].map((key): [string, string, string] => [
-      `(a) an entry's ${key} becomes a URL`,
+      `an entry's ${key} becomes a URL`,
       snapshot(`$[0].${key}`, "'https://x.example/a.png'"),
       "edits",
     ]),
-    ["(a) an entry's description becomes empty", snapshot("$[1].description", "''"), "edits"],
-    ["(a) an entry's blurhash key is removed", removed("$[0].blurhash"), "edits"],
-    ["(a) an entry's remote_url key is removed", removed("$[0].remote_url"), "edits"],
-    ["(a) an entry's url key is removed where it is none", removed("$[2].url"), "edits"],
-    ["(a) an entry's preview_url key is removed where it is none", removed("$[2].preview_url"), "edits"],
+    ["an entry's description becomes empty", snapshot("$[1].description", "''"), "edits"],
+    ["an entry's blurhash key is removed", removed("$[0].blurhash"), "edits"],
+    ["an entry's remote_url key is removed", removed("$[0].remote_url"), "edits"],
+    ["an entry's url key is removed where it is none", removed("$[2].url"), "edits"],
+    ["an entry's preview_url key is removed where it is none", removed("$[2].preview_url"), "edits"],
     [
-      "(a) two keys are swapped",
+      "two keys are swapped",
       `UPDATE status_edits SET media_json = replace(media_json, '"remote_url":null,"preview_remote_url":null',
         '"preview_remote_url":null,"remote_url":null') WHERE ${EARLIER}`,
       "edits",
     ],
-    ["(a) a meta gains a key", snapshot("$[0].meta.small", "NULL"), "edits"],
-    ["(a) the fifth entry's type", snapshot("$[4].type", "'video'", NOW_SNAPSHOT), "edits"],
-    ["(a) a version gains a poll", `UPDATE status_edits SET poll_options = '["a","b"]' WHERE ${EARLIER}`, "edits"],
-    ["(b) an entry gains a focus", snapshot("$[0].meta.focus", `json('{"x":0.5,"y":0.5}')`), "edits"],
+    ["a meta gains a key", snapshot("$[0].meta.small", "NULL"), "edits"],
+    ["the fifth entry's type", snapshot("$[4].type", "'video'", NOW_SNAPSHOT), "edits"],
+    ["a version gains a poll", `UPDATE status_edits SET poll_options = '["a","b"]' WHERE ${EARLIER}`, "edits"],
+    ["an entry gains a focus", snapshot("$[0].meta.focus", `json('{"x":0.5,"y":0.5}')`), "edits"],
     // The version that shows the row names it by its position too.
-    ["(a) a row's position", `UPDATE media_attachments SET position = 7 WHERE ${ROW(6)}`, "edits attachments"],
+    ["a row's position", `UPDATE media_attachments SET position = 7 WHERE ${ROW(6)}`, "edits attachments"],
     [
-      "(a) a row's owner",
+      "a row's owner",
       `UPDATE media_attachments SET account_id = (SELECT id FROM accounts WHERE uri LIKE '%/users/r4')
         WHERE ${ROW(1)}`,
       "attachments",
     ],
-    ["(a) a row's type", `UPDATE media_attachments SET type = 'video' WHERE ${ROW(1)}`, "attachments"],
-    ["(a) a row's preview", `UPDATE media_attachments SET preview_url = '${C(9)}' WHERE ${ROW(1)}`, "attachments"],
+    ["a row's type", `UPDATE media_attachments SET type = 'video' WHERE ${ROW(1)}`, "attachments"],
+    ["a row's preview", `UPDATE media_attachments SET preview_url = '${C(9)}' WHERE ${ROW(1)}`, "attachments"],
     [
-      "(a) a row's meta",
+      "a row's meta",
       `UPDATE media_attachments SET meta = '{"original":{"width":1,"height":1}}' WHERE ${ROW(1)}`,
       "attachments",
     ],
     [
-      "(a) a row's BlurHash",
+      "a row's BlurHash",
       `UPDATE media_attachments SET blurhash = 'LEHV6nWB2yk8pyo0adR*.7kCMdnj' WHERE ${ROW(1)}`,
       "attachments",
     ],
-    ["(b) a row's focus_x", `UPDATE media_attachments SET focus_x = 0.5 WHERE ${ROW(1)}`, "attachments"],
-    ["(b) a row's focus_given", `UPDATE media_attachments SET focus_given = 1 WHERE ${ROW(1)}`, "attachments"],
+    ["a row's focus_x", `UPDATE media_attachments SET focus_x = 0.5 WHERE ${ROW(1)}`, "attachments"],
+    ["a row's focus_given", `UPDATE media_attachments SET focus_given = 1 WHERE ${ROW(1)}`, "attachments"],
     [
       "an image no status shows takes a focus",
       "UPDATE media_attachments SET focus_x = 0.5 WHERE status_id IS NULL AND legacy_ap_o IS NOT NULL",
@@ -1542,7 +1538,6 @@ describe("the two sides of the check", () => {
   });
 });
 
-// #1778: a remote attachment's BlurHash and focus, carried as the inbox reads them (docs/cutover.md, "Media").
 const BH1 = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 const BH2 = "L00000fQfQfQfQfQfQfQfQfQfQfQ";
 const SIX_COMPONENTS = "5000000000000000";
@@ -1632,6 +1627,7 @@ async function carried(media: NonNullable<FixtureOptions["media"]>) {
   const normalized = (manifest.conversion as { normalized: Record<string, number> }).normalized;
   return { exportPath, dumpPath, rows, versions, snapshots, normalized };
 }
+const CARD_SNAPSHOT = "media_json LIKE '%card.png%'";
 const focusOfRow = (r: MediaRow) => [r.focus_x, r.focus_y, r.focus_given];
 const valuesOf = (e: Entry) => [e.url, e.blurhash, e.meta?.focus ?? null];
 
@@ -1654,7 +1650,6 @@ describe("a remote attachment's BlurHash and focus (#1778)", () => {
       ["d.png", null, { x: 0.2, y: 0.2 }],
       ["e.png", null, null],
     ]);
-    // An earlier entry of a row the status shows names that row, with its own version's values.
     expect(earlier![1]!.id).toBe(rows[1]!.id);
     expect(current!.map(valuesOf)).toEqual(
       rows.map((r) => [r.url, r.blurhash, r.focus_given === 1 ? { x: r.focus_x, y: r.focus_y } : null]),
@@ -1731,16 +1726,8 @@ describe("a remote attachment's BlurHash and focus (#1778)", () => {
   });
 
   for (const [name, sql, category] of [
-    [
-      "(a) an entry's BlurHash becomes another valid one",
-      `UPDATE status_edits SET media_json = json_set(media_json, '$[1].blurhash', '${BH2}') WHERE media_json LIKE '%card.png%'`,
-      "edits",
-    ],
-    [
-      "(b) a carried entry's focus changes",
-      `UPDATE status_edits SET media_json = json_set(media_json, '$[1].meta.focus.x', 0.75) WHERE media_json LIKE '%card.png%'`,
-      "edits",
-    ],
+    ["an entry's BlurHash becomes another valid one", snapshot("$[1].blurhash", `'${BH2}'`, CARD_SNAPSHOT), "edits"],
+    ["a carried entry's focus changes", snapshot("$[1].meta.focus.x", "0.75", CARD_SNAPSHOT), "edits"],
     [
       "two rows of one URL swap their focus",
       `UPDATE media_attachments SET focus_x = CASE focus_x WHEN 0.4 THEN 0.2 ELSE 0.4 END,
@@ -1753,7 +1740,7 @@ describe("a remote attachment's BlurHash and focus (#1778)", () => {
       "attachments",
     ],
     [
-      "(b) a carried row's focus_given",
+      "a carried row's focus_given",
       "UPDATE media_attachments SET focus_given = 0 WHERE url LIKE '%/c/a.png'",
       "attachments",
     ],
@@ -1771,7 +1758,6 @@ describe("the history bounds a carried value keeps (#1778)", () => {
   const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
   const LEFT_OUT = "edits:media-values-left-out";
 
-  // Six entries, the first four adopted with a BlurHash and a focus, in one earlier version.
   const wide = (descriptions: string[]) => ({
     remote: {
       versions: [
@@ -1822,7 +1808,6 @@ describe("the history bounds a carried value keeps (#1778)", () => {
     },
   );
 
-  // Each version shows one adopted attachment with a BlurHash; its bound is the most it adds to /history.
   const tall = (contents: string[]) => ({
     remote: {
       versions: contents.map((content, i) => ({
