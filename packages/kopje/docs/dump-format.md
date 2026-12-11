@@ -500,13 +500,13 @@ a `position` from 1 to 2^31 - 1, its remote URIs and item-check columns, and the
 to each other (an accepted row has an account, a verified authorization has an account and is unique per member, a
 retraction is held only by a pending row without either authorization, the check's token and watched answer only by a
 queued check). An account holds at most 50 collections, and a collection at most 50 items, of which at most 25 pending
-or accepted. A restored row is presented as it was dumped, except a remote collection's: its `uri` is `''` unless it
-passes its writer's test and the presenter's conditions against the target Store (its owner's actor id TEXT within
-2,048 bytes, not on the instance's domain), its `url` is the `uri` as presented unless it is a parsable https URL, a
-name decoding past its code-point bound is cut at it, and a description is `null` unless, decoded, it is within its
-stored byte bound and its escaped-JSON bound. The domain condition is judged against the instance's domain when the
-row is presented, whenever and however it was stored. The cron deletes a rejected or revoked item a day after its
-`updated_at`.
+or accepted. A restored local collection's name and description are presented as dumped. A restored remote collection's
+`uri` is `''` unless it passes its writer's test and the presenter's conditions against the target Store (its owner's
+actor id TEXT within 2,048 bytes, not on the instance's domain), its `url` is the `uri` as presented unless it is a
+parsable https URL, a name decoding past its code-point bound is cut at it, and a description is `null` unless, decoded,
+it is within its stored byte bound and its escaped-JSON bound. The domain condition is judged against the instance's
+domain when the row is presented, whenever and however it was stored. The cron deletes a rejected or revoked item a day
+after its `updated_at`.
 
 The collections a status tags (migration `0120_tagged_collections`): a `status_collections` row names a status
 (`status_id`) and a collection (`collection_id`), the delete of either cascading to it, once per pair; a status tags at

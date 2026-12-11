@@ -95,13 +95,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   owner check follows Mastodon 4.7.7 for account blocks and blocks of the account's stored domain; a block of its actor
   host alone is a departure ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Collections"). Only the
   member's blocks were read (#1968).
-- A remote collection restored from a dump presents `uri` (its ActivityPub id) `""` when that id is not a parsable
-  https URL on its owner's origin, its owner's actor id is past 2,048 bytes or not text, or the id is on the instance's
-  domain as it is when the collection is presented, however the collection was stored; one with a `url` that is not a
-  parsable https URL presents its `uri` as `url`. This holds in the collection routes, search results and
-  notifications. A name holding malformed UTF-8 that decodes past 256 code points is cut there, and a description that
-  decodes past its stored byte bound or its escaped-JSON bound is `null`, as the collection maximum assumes (#1798,
-  #1814).
+- A remote collection whose `uri` (its ActivityPub id) is on the instance's domain when the collection is presented
+  presents `uri` `""`, however the collection was stored. A remote collection restored from a dump also presents `uri`
+  `""` when that id is not a parsable https URL on its owner's origin or its owner's actor id is past 2,048 bytes or
+  not text, and one with a `url` that is not a parsable https URL presents its `uri` as `url`. This holds in the
+  collection routes, search results and notifications. A name holding malformed UTF-8 that decodes past 256 code
+  points is cut there, and a description that decodes past its stored byte bound or its escaped-JSON bound is `null`,
+  as the collection maximum assumes (#1798, #1814).
 
 ## [0.10.3] - 2026-12-05
 

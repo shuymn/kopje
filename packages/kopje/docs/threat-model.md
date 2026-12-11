@@ -2982,8 +2982,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     document. _Enforced (main):_ `src/domain/actor-row.ts`; `test/account-text-bounds.test.ts`,
     `test/profile-descriptions.test.ts`, `test/actor-update.test.ts`. A remote collection's name is cut at its
     code-point bound after decoding, as a display name is. Its description is `null` unless, after decoding, it is
-    within its stored byte bound and its escaped-JSON bound, the check a bio shares (a bio falls back to `''`)
-    (`src/domain/collection-presenter.ts`; `test/collections.test.ts`).
+    within its own stored byte bound and its escaped-JSON bound; the escaped-JSON check is the one a bio has, and a bio
+    falls back to `''` (`src/domain/collection-presenter.ts`; `test/collections.test.ts`).
   - An actor id is bounded by `ACTOR_URI_LIMIT` as stored and as JSON, `''` otherwise. A moved account shows the account
     it moved to one level deep, through `MOVED_ACCOUNT_COLUMNS` (cut in SQL by bytes and in the presenter by decoded
     length; no note or fields). One account is then at most the account occurrence of "Maxima of presented units".
