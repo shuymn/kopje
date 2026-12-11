@@ -86,8 +86,7 @@ export function domainReader(db: Db): DomainOf {
   return () => (domain ??= configuredDomain(db));
 }
 
-// HTML-3: the writer's own test (validRemoteCollection), judged on the owner's actor id as actorUriSql reads it, and
-// off the instance's domain.
+// HTML-3
 function remoteId(row: CollectionOwner & Pick<CollectionRow, "uri">, domainOf: DomainOf): string | null {
   return row.uri !== null &&
     validRemoteCollection(row.uri, row.owner_uri) &&
@@ -114,8 +113,8 @@ export type TaggableRead = {
   domainOf?: DomainOf;
 };
 
-// One decision for every surface (the writer, the REST presenter and the Note), so a collection takes a slot only when
-// every surface would show it to some viewer.
+// What a status may tag, one decision for its writer, its tagged_collections and its Note, so a collection takes a slot
+// only when each of them would show it to some viewer.
 export function taggableCollections(db: Db, read: TaggableRead): TaggedCollection[] {
   const { from, where, params } = read;
   const domainOf = read.domainOf ?? domainReader(db);
@@ -256,23 +255,9 @@ export function collectionUri(row: CollectionOwner & Pick<CollectionRow, "id" | 
   return row.local === 1 ? localCollectionUri(row.owner_uri, row.id) : (row.uri ?? "");
 }
 
-// RES-3: six escaped-JSON bytes a code point (\u0001), and the quotes.
-function textJsonBound(codePoints: number): number {
-  return 6 * codePoints + 2;
-}
-
-function textJsonBytes(text: string): number {
-  return ENCODER.encode(JSON.stringify(text)).length;
-}
-
-// RES-3: a restored name decodes a U+FFFD a malformed byte.
-function presentedCollectionName(stored: string, bound: number): string {
-  return textJsonBytes(stored) <= textJsonBound(bound) ? stored : cutCodePoints(stored, bound);
-}
-
-// Sanitized HTML, which a cut could leave with an open tag.
+// RES-3, as presentedNote: sanitized HTML, which a cut could leave with an open tag.
 function presentedCollectionDescription(stored: string | null, bound: number): string | null {
-  return stored === null || textJsonBytes(stored) <= textJsonBound(bound) ? stored : null;
+  return stored === null || ENCODER.encode(JSON.stringify(stored)).length <= 6 * bound + 2 ? stored : null;
 }
 
 // HTML-3
@@ -296,7 +281,7 @@ export function presentCollection(
   return {
     id: row.id,
     uri,
-    name: local ? row.name : presentedCollectionName(row.name, COLLECTION_NAME_LENGTH.remote),
+    name: local ? row.name : cutCodePoints(row.name, COLLECTION_NAME_LENGTH.remote),
     description: local
       ? row.description
       : presentedCollectionDescription(row.description, COLLECTION_DESCRIPTION_LENGTH.remote),

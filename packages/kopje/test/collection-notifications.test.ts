@@ -19,6 +19,7 @@ import { FALLBACK_JSON_MAX } from "../src/domain/notification-fallback";
 import { listGroupedNotifications } from "../src/domain/notification-groups";
 import { listNotifications, MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { completePush, confirmPush } from "../src/domain/push";
+import { streamUnit } from "../src/domain/streaming";
 import { MAX_STORED_COLLECTIONS, MAX_STORED_ITEMS } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, seedAccount, sql } from "./api-helpers";
@@ -325,6 +326,42 @@ describe("presentation, fallback and push titles (2-T7)", () => {
       v1: [shown(v1.output), domainReads(v1.statements)],
       v2: [shown(v2.output), domainReads(v2.statements)],
     }).toEqual({ v1: [3, 1], v2: [3, 1] });
+  });
+
+  it("reads the instance's domain once for a streamed collection notification", async () => {
+    const h = await community(["bob"]);
+    const bob = h.users.bob;
+    const owner = await remoteAccount(h.store, "owner");
+    const id = "500000000000000001";
+    const uri = "https://remote.example/c/1";
+    await sql(
+      h.store,
+      `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, uri, created_at, updated_at)
+			VALUES (?, ?, 0, 'c', 0, 1, ?, ?, ?)`,
+      id,
+      owner,
+      uri,
+      T,
+      T,
+    );
+    const [n] = await sql<{ id: string }>(
+      h.store,
+      `INSERT INTO notifications (account_id, type, from_account_id, collection_id, created_at)
+			VALUES (?, 'collection_update', ?, ?, ?) RETURNING CAST(id AS TEXT) AS id`,
+      bob.id,
+      owner,
+      id,
+      T,
+    );
+    const { output, statements } = await measuredStatements(h, streamUnit, {
+      kind: "notification",
+      subject: n!.id,
+      accountId: bob.id,
+      tokenHashes: [await sha256Hex(bob.token)],
+      now: NOW,
+    });
+    expect(output.payload).toMatchObject({ collection: { uri } });
+    expect(statements.filter(({ query }) => query === INSTANCE_DOMAIN_SQL)).toHaveLength(1);
   });
 
   // RES-3: a collection notification adds no shape to "Maxima of presented units" (docs/threat-model.md).

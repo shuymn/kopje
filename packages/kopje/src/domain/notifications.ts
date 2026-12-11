@@ -482,7 +482,7 @@ export const getNotification = userReadOperation<
 >(
   // Api::V1::NotificationsController#show renders without relationships, so a boost shows its original's flags.
   (db, { id, present, fallbackTypes }, _viewer, viewer) =>
-    notificationById(db, viewer, id, { ...present, proper: true }, true, fallbackSet(fallbackTypes)),
+    notificationById(db, viewer, id, { ...present, proper: true }, true, fallbackSet(fallbackTypes), domainReader(db)),
 );
 
 // R33; without a fallback, as NotifyService renders the event without supported types.
@@ -491,9 +491,10 @@ export function streamedNotification(
   viewer: UserContext,
   id: string,
   present: PresentInput,
+  domainOf: DomainOf = domainReader(db),
 ): Notification | null {
   // NotifyService#push_to_streaming_api! renders without relationships (InlineRenderer).
-  return notificationById(db, viewer, id, { ...present, proper: true }, false, new Set());
+  return notificationById(db, viewer, id, { ...present, proper: true }, false, new Set(), domainOf);
 }
 
 // R33; Mastodon's FanOutOnWriteService#notify_about_update! streams an edit to each account a mention notified.
@@ -525,6 +526,7 @@ function notificationById(
   present: PresentInput & Pick<PresentOptions, "proper">,
   includeFiltered: boolean,
   fallback: ReadonlySet<string>,
+  domainOf: DomainOf,
 ): Notification | null {
   if (!isIntegerKey(id)) {
     return null;
@@ -542,7 +544,7 @@ function notificationById(
     id,
     viewer.now,
   );
-  return notificationStream(db, rows, viewer, present, fallback, domainReader(db)).next().value ?? null;
+  return notificationStream(db, rows, viewer, present, fallback, domainOf).next().value ?? null;
 }
 
 export const dismissNotification = userWriteOperation<{ id: string }, boolean>((db, { id }, { accountId }) => {

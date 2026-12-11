@@ -34,6 +34,11 @@ export function configuredDomain(db: Db): ConfiguredDomain {
   return named(typeof value === "string" ? value : null);
 }
 
+export function configuredOrigin(domain: ConfiguredDomain): string | null {
+  const name = nameOf(domain);
+  return name === null ? null : `https://${name}`;
+}
+
 export function onConfiguredDomain(url: URL, domain: ConfiguredDomain): boolean {
   const name = nameOf(domain);
   return name !== null && onDomain(url, name);
