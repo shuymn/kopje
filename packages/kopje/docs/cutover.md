@@ -340,7 +340,7 @@ is left to deploy: rename the account in legacy and export again, which changes 
 follow the old one). Other places that find an account by its username keep their own rules: account lookup by handle,
 for one, takes only a username within Kopje's remote username rule, so an account named `-a` or `a~b` is served but has
 no handle it resolves. The tools read the username as the last segment of the legacy actor id, and an export that fails
-earlier stops there, with that stop's report.
+earlier stops with that failure's report.
 
 These ids are served for an account whose stored actor id is `https://<domain>/ap/users/<username>` byte for byte. In a
 cutover, `maintenance-worker`'s snapshot check establishes it: the actor document it renders carries that id, and an
