@@ -131,12 +131,7 @@ function fakeFetch(answers: Record<string, Answer>) {
 }
 
 async function exportFixture(focalPoints = false, earlierImage?: string) {
-  return exportOf(space.dir, {
-    level: 39,
-    imagesAccount: ACCOUNT,
-    focalPoints,
-    ...(earlierImage === undefined ? {} : { earlierImage }),
-  });
+  return exportOf(space.dir, { level: 39, imagesAccount: ACCOUNT, focalPoints, earlierImage });
 }
 
 async function downloaded(
