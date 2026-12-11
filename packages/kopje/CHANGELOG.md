@@ -52,6 +52,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   the account in legacy, which changes its actor id, and export again. A Store converted earlier keeps such an account
   as it is; [docs/cutover.md](docs/cutover.md), "Local usernames", gives a read-only query that lists them (#1888).
 
+- The cutover carries a remote attachment's BlurHash and focus into the converted status, and into its edit history
+  where the history's bounds can show they fit; an attachment whose `focalPoint` is absent or unreadable keeps the focus
+  of the previous version's attachment of the same URL (#1778). A Store converted earlier keeps none: an accepted remote
+  Update refreshes the BlurHash and an explicit focus, and the history stays as converted.
+
 ### Removed
 
 - The collection routes under `/api/v1_alpha` (`/api/v1_alpha/collections` and its items, and an account's
@@ -60,6 +65,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- `verify-conversion` compares a shown attachment's position, owner, type, URL, preview URL, description, meta, BlurHash
+  and focus, and the attachments and poll of every version in the edit history (an attachment's id by the row it names
+  and not by its digits), and requires `--accept-deletions` when the conversion dropped attachments (#1786). Run it with
+  the release that converted the dump.
 - A local account converted with a username holding `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its collections,
   collection items, feature authorizations and quote authorizations served under its actor id, its followers-only pins
   given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and its collections tagged

@@ -56,5 +56,30 @@ describe("the packaged cutover runtime", () => {
     const literal = packagedRuntime.valueLiteral as (type: string, value: Uint8Array) => string;
     expect(literal("text", new Uint8Array([0x61, 0x00]))).toBe("CAST(X'6100' AS TEXT)");
     expect(literal("blob", new Uint8Array([0x00, 0xff]))).toBe("X'00FF'");
+    const bounds = {
+      EDIT_MEDIA_BYTES: 315_392,
+      MAX_STATUS_MEDIA: 4,
+      ACCOUNT_OCCURRENCE_JSON_MAX: 150_428,
+      EDIT_ENTRY_JSON_MAX: 78_002,
+      EDIT_FRAME_JSON_MAX: 146,
+      HISTORY_ANSWER_BYTES: 8_388_607,
+    };
+    expect(names).toEqual(
+      expect.arrayContaining(["focusOf", "storedBlurhash", "adoptedMedia", ...Object.keys(bounds)]),
+    );
+    expect(Object.fromEntries(Object.keys(bounds).map((name) => [name, packagedRuntime[name]]))).toEqual(bounds);
+    expect((packagedRuntime.focusOf as (value: unknown) => unknown)("0.5,0.25")).toEqual({ x: 0.5, y: 0.25 });
+    const blurhash = packagedRuntime.storedBlurhash as (value: unknown) => string | null;
+    expect([blurhash("LEHV6nWB2yk8pyo0adR*.7kCMdnj"), blurhash("LEHV6nWB2yk8pyo0adR*.7kCMdn")]).toEqual([
+      "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+      null,
+    ]);
+    const adopted = packagedRuntime.adoptedMedia as (value: unknown) => unknown;
+    expect(
+      adopted([
+        { type: "Link", href: "https://link.example/", url: "https://m.example/card" },
+        { type: "Image", url: "https://m.example/a.png" },
+      ]),
+    ).toEqual([{ index: 1, url: "https://m.example/a.png" }]);
   });
 });

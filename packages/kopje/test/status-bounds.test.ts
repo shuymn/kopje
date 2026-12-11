@@ -29,7 +29,9 @@ import { createActivity, getLegacyObject, noteOf, PIN_LIMIT, statusFacts } from 
 import { ANNOUNCEMENT_CONTENT_BYTES, ANNOUNCEMENT_ROW_CAPS } from "../src/domain/announcements";
 import {
   ANSWER_BYTES,
+  ARRAY_ANSWER_BYTES,
   encodedTwiceBytes,
+  itemBytes,
   STATUS_ANSWER_BYTES,
   STATUS_ARRAY_ANSWER_BYTES,
 } from "../src/domain/answer-budget";
@@ -86,7 +88,9 @@ import {
 } from "../src/domain/web-pages/budget";
 import type { PageCursor } from "../src/domain/web-pages/paging";
 import { parseRemoteStatus } from "../src/federation/remote-status";
+import { VIDEO_POSTER } from "../src/platform/brand-assets";
 import { DOCUMENT_DIMENSION_MAX } from "../src/platform/document-dimension";
+import { hostDomain } from "../src/platform/domain-name";
 import { utf8Length } from "../src/platform/dump-format";
 import { DOMAIN_BYTES, MAX_LOCAL_ADDRESSED } from "../src/platform/identity-bounds";
 import type { StoreOperation } from "../src/platform/store-kernel";
@@ -130,6 +134,10 @@ import {
   WARNING_STATUS_IDS,
   WARNING_STATUS_IDS_BYTES,
   WARNING_TEXT_BYTES,
+  ACCOUNT_OCCURRENCE_JSON_MAX,
+  EDIT_ENTRY_JSON_MAX,
+  EDIT_FRAME_JSON_MAX,
+  HISTORY_ANSWER_BYTES,
 } from "../src/platform/stored-bounds";
 import {
   jsonStringBytes,
@@ -714,8 +722,8 @@ async function measured<I>(t: Setup, operation: StoreOperation<I, unknown>, inpu
 
 const credential = async (t: Setup) => ({ tokenHash: await sha256Hex(t.tokens.alice), scope: "read", now: NOW });
 
-const read = async (t: Setup, operation: StoreOperation<never, unknown>, id: string) =>
-  measured(t, operation, { credential: await credential(t), now: NOW, id, present: { origin: ORIGIN } } as never);
+const read = async (t: Setup, operation: StoreOperation<never, unknown>, id: string, origin = ORIGIN) =>
+  measured(t, operation, { credential: await credential(t), now: NOW, id, present: { origin } } as never);
 
 function nodes(value: unknown): number {
   if (Array.isArray(value)) {
@@ -995,6 +1003,155 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     const kib = Math.ceil(four / MAX_STATUS_MEDIA / 1024);
     expect({ entry: jsonBytes(entry), four, kib }).toEqual({ entry: 77_986, four: 311_949, kib: 77 });
     expect(EDIT_MEDIA_BYTES).toBe(MAX_STATUS_MEDIA * kib * 1024);
+  });
+
+  it("derives the history bounds of a converted version from their caps", () => {
+    const keys = [...MEDIA_STRINGS, "id", "type", "meta", "description"];
+    const nulls = Object.fromEntries(keys.map((key) => [key, null]));
+    const structure = jsonBytes({ ...nulls, text_url: null, withheld: true }) - 4 * keys.length;
+    expect(structure).toBe(140);
+    expect(EDIT_ENTRY_JSON_MAX).toBe(
+      structure +
+        2 * (6 * SNAPSHOT_KEY_LIMIT + 2) +
+        4 * MEDIA_URL_JSON_BYTES +
+        MEDIA_META_BYTES +
+        (6 * MAX_MEDIA_DESCRIPTION_LENGTH + 2) +
+        BLURHASH_JSON_MAX,
+    );
+    const frame = {
+      content: "",
+      spoiler_text: "",
+      sensitive: false,
+      created_at: new Date(8.64e15).toISOString(),
+      account: null,
+      poll: null,
+      media_attachments: [],
+      emojis: [],
+    };
+    expect(frame.created_at).toBe("+275760-09-13T00:00:00.000Z");
+    expect(EDIT_FRAME_JSON_MAX).toBe(itemBytes(frame) - (2 + 2 + 4 + 2));
+    expect([ACCOUNT_OCCURRENCE_JSON_MAX, HISTORY_ANSWER_BYTES]).toEqual([
+      CONSERVATIVE_JSON.account,
+      ARRAY_ANSWER_BYTES,
+    ]);
+  });
+
+  it("presents a converted snapshot entry at its caps within EDIT_ENTRY_JSON_MAX on every branch", async () => {
+    const t = await setup();
+    const author = await maximalAccount(t, true);
+    const longest = `https://${`${"o".repeat(62)}.`.repeat(3)}${"o".repeat(253 - 3 * 63)}`;
+    expect(hostDomain(longest).length).toBe(DOMAIN_BYTES);
+    const meta = JSON.parse(MAX_META) as Record<string, unknown>;
+    const url = (i: number) => escapingUrl(`https://m.example/${i}/?`);
+    const entry = (type: string, id: string) => ({
+      id,
+      type,
+      url: url(0),
+      preview_url: type === "video" ? null : url(1),
+      remote_url: url(2),
+      preview_remote_url: url(3),
+      text_url: null,
+      meta: { ...meta, focus: { x: LONGEST_FOCUS, y: LONGEST_FOCUS } },
+      description: C.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
+      blurhash: blurhashOf(5, 5),
+    });
+    const entries = [
+      entry(C.repeat(SNAPSHOT_KEY_LIMIT), C.repeat(SNAPSHOT_KEY_LIMIT)),
+      entry("video", "v".repeat(SNAPSHOT_KEY_LIMIT)),
+      entry("image", "i".repeat(SNAPSHOT_KEY_LIMIT)),
+    ];
+    expect(utf8Length(JSON.stringify(entries))).toBeLessThanOrEqual(EDIT_MEDIA_BYTES);
+    const id = await storedStatus(t, author, {
+      content: "<p>now</p>",
+      spoiler: "",
+      media: [],
+      mentions: [],
+      tags: [],
+      poll: null,
+    });
+    await sql(
+      t.store,
+      "INSERT INTO status_edits (status_id, content, spoiler_text, media_json, created_at) VALUES (?1, '<p>a</p>', '', ?2, ?3)",
+      id,
+      JSON.stringify(entries),
+      new Date(NOW).toISOString(),
+    );
+    const history = async () => {
+      const { answer } = await read(t, statusHistory, id, longest);
+      return (answer as { media_attachments: Record<string, unknown>[] }[])[0]!.media_attachments;
+    };
+    const plain = await history();
+    expect(plain.map((m) => m.preview_url)).toEqual([url(1), `${longest}${VIDEO_POSTER}`, url(1)]);
+    await sql(t.store, "UPDATE accounts SET domain = 'rejected.example' WHERE id = ?", author);
+    await blockDomain(t.store, "rejected.example", "noop", { rejectMedia: true });
+    const withheld = await history();
+    expect(withheld.map((m) => [m.type, m.url, m.remote_url])).toEqual([
+      ["unknown", null, url(2)],
+      ["unknown", `${longest}/media_proxy/${"v".repeat(SNAPSHOT_KEY_LIMIT)}/original`, url(2)],
+      ["unknown", `${longest}/media_proxy/${"i".repeat(SNAPSHOT_KEY_LIMIT)}/original`, url(2)],
+    ]);
+    for (const shown of [...plain, ...withheld]) {
+      expect(jsonBytes(shown)).toBeLessThanOrEqual(EDIT_ENTRY_JSON_MAX);
+    }
+  });
+
+  it("presents a history whose bound is HISTORY_ANSWER_BYTES whole", { timeout: 120_000 }, async () => {
+    const t = await setup();
+    const author = await maximalAccount(t);
+    const id = await storedStatus(t, author, {
+      content: "<p>now</p>",
+      spoiler: "",
+      media: [],
+      mentions: [],
+      tags: [],
+      poll: null,
+    });
+    const entry = (i: number) => ({
+      id: C.repeat(SNAPSHOT_KEY_LIMIT),
+      type: "image",
+      url: escapingUrl(`https://m.example/${i}/?`),
+      preview_url: escapingUrl(`https://p.example/${i}/?`),
+      remote_url: escapingUrl(`https://m.example/${i}/?`),
+      preview_remote_url: escapingUrl(`https://p.example/${i}/?`),
+      text_url: null,
+      meta: { ...(JSON.parse(MAX_META) as Record<string, unknown>), focus: { x: LONGEST_FOCUS, y: LONGEST_FOCUS } },
+      description: C.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
+      blurhash: blurhashOf(5, 5),
+    });
+    const snapshot = JSON.stringify(Array.from({ length: MAX_STATUS_MEDIA }, (_, i) => entry(i)));
+    expect(utf8Length(snapshot)).toBeLessThanOrEqual(EDIT_MEDIA_BYTES);
+    const version = (content: string) =>
+      ACCOUNT_OCCURRENCE_JSON_MAX +
+      jsonStringBytes(content) +
+      jsonStringBytes("") +
+      2 +
+      MAX_STATUS_MEDIA * (EDIT_ENTRY_JSON_MAX + 1) +
+      EDIT_FRAME_JSON_MAX;
+    const count = Math.floor(HISTORY_ANSWER_BYTES / version("<p></p>"));
+    let rest = HISTORY_ANSWER_BYTES - count * version("<p></p>");
+    const contents = Array.from({ length: count }, () => {
+      const taken = Math.min(rest, 100_000);
+      rest -= taken;
+      return `<p>${"x".repeat(taken)}</p>`;
+    });
+    expect(rest).toBe(0);
+    expect(contents.reduce((sum, content) => sum + version(content), 0)).toBe(HISTORY_ANSWER_BYTES);
+    for (const content of contents) {
+      await sql(
+        t.store,
+        "INSERT INTO status_edits (status_id, content, spoiler_text, media_json, created_at) VALUES (?1, ?2, '', ?3, ?4)",
+        id,
+        content,
+        snapshot,
+        new Date(NOW).toISOString(),
+      );
+    }
+    const { answer } = await read(t, statusHistory, id);
+    const versions = answer as { content: string; media_attachments: unknown[] }[];
+    expect(versions.map((v) => [v.content, v.media_attachments.length])).toEqual(
+      contents.map((content) => [content, MAX_STATUS_MEDIA]),
+    );
+    expect(versions.reduce((sum, v) => sum + itemBytes(v), 0)).toBeLessThanOrEqual(HISTORY_ANSWER_BYTES);
   });
 
   it("reads a snapshot of four entries of escaped descriptions and URLs", async () => {

@@ -6,7 +6,16 @@ import { createHash } from "node:crypto";
 import { LEGACY_DEFAULT_AVATAR, mediaToken, parseDeliveryUrl, UPSTREAM_ACCOUNT_HASH } from "./images-export.js";
 import { MAX_PROFILE_UPDATES } from "./kopje-db.js";
 import {
+  ACCOUNT_OCCURRENCE_JSON_MAX,
+  adoptedMedia,
   backfillConversations,
+  EDIT_ENTRY_JSON_MAX,
+  EDIT_FRAME_JSON_MAX,
+  EDIT_MEDIA_BYTES,
+  focusOf,
+  HISTORY_ANSWER_BYTES,
+  MAX_STATUS_MEDIA,
+  storedBlurhash,
   blockedDomain,
   hashtagObjectName,
   hostDomain,
@@ -1150,17 +1159,17 @@ export function convertLegacy(
   }
 
   // ---------------------------------------------------------------- media
-  // shown is 0 for an image only earlier versions show (migration 0015_media_shown); a legacy focalPoint is not
-  // carried.
   const mediaRow = insert(
     `INSERT INTO media_attachments (id, account_id, status_id, position, type, url, preview_url, description, meta,
-			file_token, content_type, processed, legacy_ap_o, created_at, shown, focus_x, focus_y, focus_given)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 0, 0, 0)`,
+			file_token, content_type, processed, legacy_ap_o, created_at, shown, blurhash, focus_x, focus_y, focus_given)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  /** @typedef {{ blurhash: string | null, focus: { x: number, y: number } | null }} MediaValues */
   /**
    * @param {string} id @param {string} account @param {string | null} status @param {number} position
    * @param {string} type @param {string} url @param {string} description @param {string | null} meta
    * @param {string | null} legacyApO @param {string} created @param {MappedImage} [image] @param {0 | 1} [shown]
+   * @param {MediaValues} [values]
    */
   const mediaInsert = (
     id,
@@ -1175,6 +1184,7 @@ export function convertLegacy(
     created,
     image,
     shown = 1,
+    values,
   ) => {
     const mapped = image?.kind === "mapped" ? image : null;
     if (mapped !== null) {
@@ -1196,6 +1206,10 @@ export function convertLegacy(
       legacyApO,
       created,
       shown,
+      values?.blurhash ?? null,
+      values?.focus?.x ?? 0,
+      values?.focus?.y ?? 0,
+      values?.focus === null || values?.focus === undefined ? 0 : 1,
     );
   };
   /**
@@ -1255,11 +1269,59 @@ export function convertLegacy(
   const imageMediaId = (imageId) => imageIds.get(imageId) ?? "";
   /**
    * @typedef {{ position: number, id: string, type: string, url: string, preview: string | null, description: string,
-   *   meta: string | null, imageId: string | null }} Attached
+   *   meta: string | null, imageId: string | null, values?: MediaValues | undefined }} Attached
    */
+  /** @type {Map<string, Json[]>} */
+  const revisions = new Map();
+  for (const revision of rows("SELECT object_id, properties, cdate FROM object_revisions ORDER BY id")) {
+    const plan = statuses.get(String(revision.object_id));
+    if (plan === undefined) {
+      count(dropped, "edits:unknown-status");
+      continue;
+    }
+    const listed = revisions.get(String(revision.object_id)) ?? [];
+    listed.push(revision);
+    revisions.set(String(revision.object_id), listed);
+  }
+  /** @type {Map<string, Map<number, MediaValues>[]>} status object id -> each version's, the current one last */
+  const mediaValues = new Map();
+  for (const [objectId, plan] of statuses) {
+    if (plan.local) {
+      continue;
+    }
+    const versions = [
+      ...(revisions.get(objectId) ?? []).map((revision) => (json(revision.properties) ?? {}).attachment),
+      plan.properties.attachment,
+    ];
+    /** @type {{ url: string, focus: MediaValues['focus'], taken: boolean }[]} */
+    let previous = [];
+    mediaValues.set(
+      objectId,
+      versions.map((attachment) => {
+        const elements = list(attachment);
+        /** @type {Map<number, MediaValues>} */
+        const values = new Map();
+        /** @type {typeof previous} */
+        const next = [];
+        for (const { index, url } of adoptedMedia(attachment)) {
+          const element = /** @type {Json} */ (elements[index]);
+          const match = previous.find((p) => !p.taken && p.url === url);
+          if (match !== undefined) {
+            match.taken = true;
+          }
+          const focus = focusOf(element.focalPoint) ?? match?.focus ?? null;
+          values.set(index, { blurhash: storedBlurhash(element.blurhash), focus });
+          next.push({ url, focus, taken: false });
+        }
+        previous = next;
+        return values;
+      }),
+    );
+  }
   /** @type {Map<string, Attached[]>} */
   const mediaByStatus = new Map();
-  for (const plan of statuses.values()) {
+  for (const [objectId, plan] of statuses) {
+    const currentValues = mediaValues.get(objectId)?.at(-1);
     /** @type {Attached[]} */
     const attached = [];
     list(plan.properties.attachment).forEach((value, position) => {
@@ -1334,6 +1396,7 @@ export function convertLegacy(
         const mediaUrl = mapped.url ?? url;
         const meta = mapped.kind === "mapped" ? mapped.meta : metaOf(element);
         const description = descriptionOf(element);
+        const values = currentValues?.get(position);
         mediaInsert(
           id,
           plan.author,
@@ -1346,11 +1409,14 @@ export function convertLegacy(
           null,
           plan.published,
           mapped,
+          1,
+          values,
         );
         attached.push({
           position,
           id,
           type,
+          values,
           url: mediaUrl,
           preview: mapped.kind === "mapped" ? mapped.preview : null,
           imageId: mapped.kind === "mapped" ? mapped.imageId : null,
@@ -1416,147 +1482,185 @@ export function convertLegacy(
   }
 
   // ---------------------------------------------------------------- edits: earlier versions, then the current one
-  // A snapshot attachment's fields as a media row stores them (src/platform/stored-bounds.ts), each change counted as
-  // stored:status_edits.media_json.
-  /** @param {Omit<Attached, 'position' | 'imageId'>} m */
-  const presented = (m) => {
+  /**
+   * @param {Omit<Attached, 'position' | 'imageId'>} m
+   * @param {MediaValues | undefined} values
+   */
+  const presented = (m, values) => {
     const url = storedMediaLink(m.url);
     const preview = storedMediaLink(m.preview ?? m.url);
     const meta = storedMediaMeta(m.meta);
     const description = storedMediaDescription(m.description);
-    if (url !== m.url || preview !== (m.preview ?? m.url) || meta !== m.meta || description !== m.description) {
-      count(normalized, "stored:status_edits.media_json");
-    }
+    const sizes = meta === null ? null : /** @type {Record<string, unknown>} */ (JSON.parse(meta));
+    const focus = values?.focus ?? null;
     return {
-      id: m.id,
-      type: m.type,
-      url,
-      preview_url: preview,
-      remote_url: null,
-      preview_remote_url: null,
-      text_url: null,
-      meta: meta === null ? null : /** @type {unknown} */ (JSON.parse(meta)),
-      description: description === "" ? null : description,
-      blurhash: null,
+      changed: url !== m.url || preview !== (m.preview ?? m.url) || meta !== m.meta || description !== m.description,
+      entry: {
+        id: m.id,
+        type: m.type,
+        url,
+        preview_url: preview,
+        remote_url: null,
+        preview_remote_url: null,
+        text_url: null,
+        meta: focus === null ? sizes : { ...sizes, focus },
+        description: description === "" ? null : description,
+        blurhash: values?.blurhash ?? null,
+      },
     };
   };
   const editInsert = insert(
     "INSERT INTO status_edits (status_id, content, spoiler_text, sensitive, media_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
   );
-  /** @type {Map<string, Json[]>} */
-  const revisions = new Map();
+  const encoder = new TextEncoder();
   /** @type {Map<string, string>} status URI and image id -> the row of an image only earlier versions show */
   const editedImages = new Map();
-  for (const revision of rows("SELECT object_id, properties, cdate FROM object_revisions ORDER BY id")) {
-    const plan = statuses.get(String(revision.object_id));
-    if (plan === undefined) {
-      count(dropped, "edits:unknown-status");
-      continue;
-    }
-    const listed = revisions.get(String(revision.object_id)) ?? [];
-    listed.push(revision);
-    revisions.set(String(revision.object_id), listed);
-  }
   for (const [objectId, versions] of revisions) {
     const plan = /** @type {StatusPlan} */ (statuses.get(objectId));
     const current = mediaByStatus.get(plan.id) ?? [];
-    for (const revision of versions) {
+    const values = mediaValues.get(objectId);
+    /** @type {{ content: string, spoiler: string, sensitive: number, created: string,
+     *   media: Omit<Attached, 'position' | 'imageId'>[] }[]} */
+    const written = versions.map((revision, version) => {
       const properties = json(revision.properties) ?? {};
       const media = list(properties.attachment)
-        .filter((x) => typeof x === "object" && x !== null)
-        .flatMap((x, position) => {
-          const element = /** @type {Json} */ (x);
-          const mapped = attachmentImage(linkOf(element.url), plan.local, (imageId) => `edit\n${plan.uri}\n${imageId}`);
-          if (mapped.kind === "drop") {
-            return [];
-          }
-          const url = mapped.url ?? "";
-          const same = current.find((m) =>
-            mapped.kind === "mapped" ? m.imageId === mapped.imageId : m.imageId === null && m.url === url,
-          );
-          // The row the status shows now, with what this version said of it: its own description, and for an
-          // image kept where it was, the size it declared.
-          if (same !== undefined) {
-            return [
-              presented({
-                ...same,
-                description: descriptionOf(element),
-                meta: same.imageId === null ? metaOf(element) : same.meta,
-              }),
-            ];
-          }
-          if (mapped.kind !== "mapped") {
-            return [
-              presented({
-                id: ids.remote(
-                  "media_attachments",
-                  plan.published,
-                  `edit:${plan.uri}#${String(revision.cdate)}#${position}`,
-                ),
-                type: mediaType(element),
-                url,
-                preview: null,
-                description: descriptionOf(element),
-                meta: metaOf(element),
-              }),
-            ];
-          }
-          // An image only earlier versions show still needs a row, with its own token and original, so its files
-          // are made and kept: one of the status, not shown, as an edit that drops media leaves it. One per status.
-          const key = `${plan.uri}\n${mapped.imageId}`;
-          let id = editedImages.get(key);
-          if (id === undefined) {
-            id = ids.local("media_attachments", plan.published, `edited-image:${key}`);
-            editedImages.set(key, id);
-            mediaInsert(
-              id,
-              plan.author,
-              plan.id,
-              0,
-              "image",
-              url,
-              descriptionOf(element),
-              mapped.meta,
-              null,
-              plan.published,
-              mapped,
-              0,
+        .map((x, index) => ({ x, index }))
+        .filter(({ x }) => typeof x === "object" && x !== null)
+        .flatMap(
+          /** @returns {Omit<Attached, 'position' | 'imageId'>[]} */
+          ({ x, index }, position) => {
+            const element = /** @type {Json} */ (x);
+            const own = values?.[version]?.get(index);
+            const mapped = attachmentImage(
+              linkOf(element.url),
+              plan.local,
+              (imageId) => `edit\n${plan.uri}\n${imageId}`,
             );
-          }
-          return [
-            presented({
-              id,
-              type: mediaType(element) === "unknown" ? "image" : mediaType(element),
-              url,
-              preview: mapped.preview,
-              description: descriptionOf(element),
-              meta: mapped.meta,
-            }),
-          ];
-        });
-      editInsert.run(
-        plan.id,
-        content(properties.content, "status_edits.content"),
-        spoilerOf(carried(properties.spoiler_text) || carried(properties.summary), "status_edits.spoiler_text"),
-        properties.sensitive === true ? 1 : 0,
-        JSON.stringify(media),
-        isoTime(properties.updated) ?? isoTime(properties.published) ?? isoTime(revision.cdate) ?? plan.published,
-      );
-    }
+            if (mapped.kind === "drop") {
+              return [];
+            }
+            const url = mapped.url ?? "";
+            const same = current.find((m) =>
+              mapped.kind === "mapped" ? m.imageId === mapped.imageId : m.imageId === null && m.url === url,
+            );
+            if (same !== undefined) {
+              return [
+                {
+                  ...same,
+                  description: descriptionOf(element),
+                  meta: same.imageId === null ? metaOf(element) : same.meta,
+                  values: own,
+                },
+              ];
+            }
+            if (mapped.kind !== "mapped") {
+              return [
+                {
+                  id: ids.remote(
+                    "media_attachments",
+                    plan.published,
+                    `edit:${plan.uri}#${String(revision.cdate)}#${position}`,
+                  ),
+                  type: mediaType(element),
+                  url,
+                  preview: null,
+                  description: descriptionOf(element),
+                  meta: metaOf(element),
+                  values: own,
+                },
+              ];
+            }
+            // An image only earlier versions show still needs a row, with its own token and original, so its files
+            // are made and kept: one of the status, not shown, as an edit that drops media leaves it. One per status.
+            const key = `${plan.uri}\n${mapped.imageId}`;
+            let id = editedImages.get(key);
+            if (id === undefined) {
+              id = ids.local("media_attachments", plan.published, `edited-image:${key}`);
+              editedImages.set(key, id);
+              mediaInsert(
+                id,
+                plan.author,
+                plan.id,
+                0,
+                "image",
+                url,
+                descriptionOf(element),
+                mapped.meta,
+                null,
+                plan.published,
+                mapped,
+                0,
+              );
+            }
+            return [
+              {
+                id,
+                type: mediaType(element) === "unknown" ? "image" : mediaType(element),
+                url,
+                preview: mapped.preview,
+                description: descriptionOf(element),
+                meta: mapped.meta,
+              },
+            ];
+          },
+        );
+      return {
+        content: content(properties.content, "status_edits.content"),
+        spoiler: spoilerOf(
+          carried(properties.spoiler_text) || carried(properties.summary),
+          "status_edits.spoiler_text",
+        ),
+        sensitive: properties.sensitive === true ? 1 : 0,
+        created:
+          isoTime(properties.updated) ?? isoTime(properties.published) ?? isoTime(revision.cdate) ?? plan.published,
+        media,
+      };
+    });
     const status = /** @type {{ content: string, spoiler_text: string, sensitive: number, edited_at: string | null,
       published_at: string }} */ (
       kopje
         .prepare("SELECT content, spoiler_text, sensitive, edited_at, published_at FROM statuses WHERE id = ?")
         .get(plan.id)
     );
-    editInsert.run(
-      plan.id,
-      status.content,
-      status.spoiler_text,
-      status.sensitive,
-      JSON.stringify(current.map(presented)),
-      status.edited_at ?? status.published_at,
-    );
+    written.push({
+      content: status.content,
+      spoiler: status.spoiler_text,
+      sensitive: status.sensitive,
+      created: status.edited_at ?? status.published_at,
+      media: current,
+    });
+    // RES-3: /history drops the oldest versions past HISTORY_ANSWER_BYTES and shows a snapshot past EDIT_MEDIA_BYTES
+    // as none, so a status's snapshots carry the values only where the most its history can present fits whole.
+    const whole =
+      written.reduce(
+        (sum, v) =>
+          sum +
+          ACCOUNT_OCCURRENCE_JSON_MAX +
+          jsonStringBytes(v.content) +
+          jsonStringBytes(v.spoiler) +
+          2 +
+          Math.min(v.media.length, MAX_STATUS_MEDIA) * (EDIT_ENTRY_JSON_MAX + 1) +
+          EDIT_FRAME_JSON_MAX,
+        0,
+      ) <= HISTORY_ANSWER_BYTES;
+    for (const v of written) {
+      const shown = v.media.map((m) => presented(m, m.values));
+      const plain = v.media.map((m) => presented(m, undefined).entry);
+      const valued = JSON.stringify(shown.map(({ entry }) => entry));
+      const media = whole && encoder.encode(valued).length <= EDIT_MEDIA_BYTES ? valued : JSON.stringify(plain);
+      if (
+        media !== valued &&
+        v.media.some(({ values: own }) => own !== undefined && (own.blurhash !== null || own.focus !== null))
+      ) {
+        count(normalized, "edits:media-values-left-out");
+      }
+      for (const { changed } of shown) {
+        if (changed) {
+          count(normalized, "stored:status_edits.media_json");
+        }
+      }
+      editInsert.run(plan.id, v.content, v.spoiler, v.sensitive, media, v.created);
+    }
   }
 
   // ---------------------------------------------------------------- edges

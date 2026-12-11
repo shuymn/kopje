@@ -18,7 +18,7 @@ import { convertExport } from "../cli/lib/cutover/run.js";
 import { expectedFromLegacy } from "../cli/lib/cutover/verify-expect.js";
 import { buildMaintenance } from "../scripts/build-maintenance.mjs";
 import { PNG_PLAIN } from "../test/fixtures/images.js";
-import { buildLegacyFixture } from "./legacy-fixture.js";
+import { buildLegacyFixture, type FixtureOptions } from "./legacy-fixture.js";
 
 // Under the package, so the Workers suite's module runner may load the generated file.
 export const MAINTENANCE_CACHE = fileURLToPath(new URL("../node_modules/.cache/kopje-maintenance/", import.meta.url));
@@ -56,7 +56,8 @@ export default async function setup(project: TestProject): Promise<void> {
     });
 
     project.provide("cutoverImages", await convertedWithImages(dir));
-    project.provide("cutoverHosts", await convertedWithHostSpellings(dir));
+    project.provide("cutoverHosts", await convertedWith(dir, "hosts", { hostSpellings: true }, "host spellings"));
+    project.provide("cutoverMedia", await convertedWith(dir, "media", { media: CUTOVER_MEDIA }, "media"));
 
     await rm(MAINTENANCE_CACHE, { recursive: true, force: true });
     const bundleDir = join(MAINTENANCE_CACHE, "bundle");
@@ -126,18 +127,52 @@ async function convertedWithImages(dir: string): Promise<{ dump: string; origina
   return { dump: await readFile(join(outDir, "kopje.dump"), "utf8"), originals };
 }
 
-// The same export with remote actors whose ids spell their host with a port, capitals, Unicode or trailing dots
-// (hostSpellings), for test/cutover-import.test.ts: the dump and the independently computed expectations.
-async function convertedWithHostSpellings(
+// r0's note with five attachments now, after a card, and an earlier version, each attachment with a BlurHash or a
+// focalPoint (#1778).
+const at = (name: string, extra: Record<string, unknown> = {}) => ({
+  type: "Document",
+  mediaType: "image/png",
+  url: `https://files.remote.example/c/${name}.png`,
+  ...extra,
+});
+const CUTOVER_MEDIA = {
+  remote: {
+    versions: [
+      {
+        attachment: [
+          at("a", { blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj", focalPoint: [0.5, -0.25] }),
+          at("b", { focalPoint: "0.5,0.25" }),
+          at("d", { focalPoint: [0.1, 0.1] }),
+          at("d", { focalPoint: [0.2, 0.2] }),
+        ],
+      },
+    ],
+    current: [
+      at("card", { href: "https://link.example/", blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj", focalPoint: [0.9, 0.9] }),
+      at("a", { blurhash: "L00000fQfQfQfQfQfQfQfQfQfQfQ" }),
+      at("b", { focalPoint: [2, 0] }),
+      at("d", { focalPoint: [0.4, 0.4] }),
+      at("d"),
+    ],
+  },
+};
+
+// The same export with one fixture option more, for test/cutover-import.test.ts: the dump and the independently
+// computed expectations. hostSpellings gives remote actors whose ids spell their host with a port, capitals, Unicode
+// or trailing dots; CUTOVER_MEDIA the attachments above.
+async function convertedWith(
   dir: string,
+  name: string,
+  extra: Partial<FixtureOptions>,
+  what: string,
 ): Promise<{ dump: string; expected: Record<string, Record<string, string>> }> {
-  const fixture = await buildLegacyFixture({ level: 39, notificationSequence: 12n, hostSpellings: true });
-  const exportPath = join(dir, "export-hosts");
+  const fixture = await buildLegacyFixture({ level: 39, notificationSequence: 12n, ...extra });
+  const exportPath = join(dir, `export-${name}`);
   await mkdir(exportPath);
   for (const [table, text] of fixture.texts) {
     await writeFile(join(exportPath, `${table}.sql`), text);
   }
-  const outDir = join(dir, "out-hosts");
+  const outDir = join(dir, `out-${name}`);
   const { ok, manifest } = await convertExport({
     exportPath,
     outDir,
@@ -147,7 +182,7 @@ async function convertedWithHostSpellings(
     version: "test",
   });
   if (!ok) {
-    throw new Error(`fixture conversion with host spellings stopped: ${JSON.stringify(manifest.stop)}`);
+    throw new Error(`fixture conversion with ${what} stopped: ${JSON.stringify(manifest.stop)}`);
   }
   const loaded = loadLegacyExport({ texts: fixture.texts.values() });
   const { records: expected } = expectedFromLegacy(loaded.db, {
@@ -163,6 +198,7 @@ declare module "vitest" {
   export interface ProvidedContext {
     cutover: { dump: string; expected: Record<string, Record<string, string>> };
     cutoverHosts: { dump: string; expected: Record<string, Record<string, string>> };
+    cutoverMedia: { dump: string; expected: Record<string, Record<string, string>> };
     cutoverImages: { dump: string; originals: Record<string, string> };
     maintenance: { source: string; workerPath: string };
   }

@@ -95,7 +95,7 @@ const ATTACHMENT = {
   remote_url: null,
   preview_remote_url: null,
   text_url: null,
-  meta: { original: SIZE, small: SIZE },
+  meta: { original: SIZE, small: SIZE, focus: { x: null, y: null } },
   description: null,
   blurhash: null,
 };
@@ -122,7 +122,7 @@ function fits(value, shape) {
  * Null unless exactly what the converter writes: the history reads a snapshot with SQLite's JSON functions
  * (editMediaSql in src/domain/status-bounds.ts), not JSON.parse, so any other form could show what this does not read.
  * @param {string | undefined} literal
- * @returns {{ url?: unknown, preview_url?: unknown, description?: unknown, meta?: unknown }[] | null}
+ * @returns {Record<string, unknown>[] | null}
  */
 function convertedSnapshot(literal) {
   if (literal === undefined || !literal.startsWith("'")) {
@@ -166,10 +166,12 @@ export function actualFromDump(text) {
   const mentions = new Map();
   /** @type {Map<string, [string, number][]>} status id -> its hashtags, each with status_tags.public */
   const tags = new Map();
-  /** @type {Map<string, unknown[]>} */
+  /** @type {Map<string, { statusId: string, version: unknown[], shown: Record<string, unknown>[] | null }[]>} */
   const edits = new Map();
   /** @type {Map<string, [number, unknown[]][]>} */
   const media = new Map();
+  /** @type {Map<string, { statusId: string | null, shown: boolean, position: number | null, token: string | null }>} */
+  const mediaRows = new Map();
   /** @type {Map<string, { owner: string, thread: string, participants: string, last: string, unread: number | null }>} */
   const conversations = new Map();
   /** @type {Map<string, string[]>} conversation id -> its status ids */
@@ -316,30 +318,28 @@ export function actualFromDump(text) {
       case "status_edits": {
         const uri = status(t("status_id"))?.uri ?? "";
         emojiRows.status_edits += row.emojis === undefined || row.emojis === "NULL" ? 0 : 1;
-        // The attachments a version shows, as its media_json presents them; a snapshot the converter would not write
-        // matches no expected version.
-        const shown = convertedSnapshot(row.media_json);
-        const media =
-          shown === null
-            ? "not as converted"
-            : shown.map(
-                (m) =>
-                  /** @type {unknown[]} */ ([
-                    m.url ?? null,
-                    m.preview_url ?? null,
-                    m.description ?? "",
-                    sizesOf(m.meta),
-                  ]),
-              );
-        edits.set(uri, [...(edits.get(uri) ?? []), [t("content"), t("spoiler_text"), int(row.sensitive), media]]);
+        // A snapshot the converter would not write matches no expected version; the ids of one it would are resolved
+        // once every media row is read.
+        edits.set(uri, [
+          ...(edits.get(uri) ?? []),
+          {
+            statusId: t("status_id") ?? "",
+            version: [t("content"), t("spoiler_text"), int(row.sensitive), t("poll_options")],
+            shown: convertedSnapshot(row.media_json),
+          },
+        ]);
         break;
       }
       case "media_attachments": {
+        const statusId = t("status_id");
+        const shown = int(row.shown) !== 0;
+        const position = int(row.position);
+        mediaRows.set(t("id") ?? "", { statusId, shown, position, token: t("file_token") });
         if (row.legacy_ap_o !== "NULL") {
           put("media", t("legacy_ap_o") ?? "", [
             t("url"),
             account(t("account_id"))?.uri ?? null,
-            row.status_id === "NULL" ? null : (status(t("status_id"))?.uri ?? null),
+            row.status_id === "NULL" ? null : (status(statusId)?.uri ?? null),
           ]);
         }
         // Local media served from R2, as `convert --images` makes it from Cloudflare Images.
@@ -353,18 +353,31 @@ export function actualFromDump(text) {
           }
           put("media_files", t("file_token") ?? "", [t("url"), t("preview_url"), t("content_type"), sizesOf(meta)]);
         }
-        // A legacy focalPoint is not carried, so any focus is an extra record, keyed by URL and position.
+        // What the status shows now, every value of it; an image only its earlier versions show (shown 0) is compared
+        // through them.
         const focus = [int(row.focus_x), int(row.focus_y), int(row.focus_given)];
-        if (focus.some((n) => n !== 0)) {
-          put("media_focus", `row\n${t("url") ?? ""}\n${t("position") ?? ""}`, focus);
-        }
-        // What the status shows now; an image only its earlier versions show (shown 0) is compared through them.
-        const owner = int(row.shown) === 0 ? undefined : status(t("status_id"));
+        const owner = shown ? status(statusId) : undefined;
         if (owner !== undefined) {
           media.set(owner.uri, [
             ...(media.get(owner.uri) ?? []),
-            [Number(int(row.position)), [t("url"), t("description")]],
+            [
+              Number(position),
+              [
+                position,
+                account(t("account_id"))?.uri ?? null,
+                t("type"),
+                t("url"),
+                t("preview_url"),
+                t("description"),
+                t("meta"),
+                t("blurhash"),
+                ...focus,
+              ],
+            ],
           ]);
+        } else if (focus.some((n) => n !== 0)) {
+          // A row no status shows is given no focus, so any is an extra record, keyed by URL and position.
+          put("media_focus", `row\n${t("url") ?? ""}\n${t("position") ?? ""}`, focus);
         }
         break;
       }
@@ -518,8 +531,31 @@ export function actualFromDump(text) {
     put("profile_updates", listed.has(key) ? `repeated at ${index}: ${key}` : key, 1);
     listed.add(key);
   }
+  /** @param {string} statusId @param {unknown} id */
+  const reference = (statusId, id) => {
+    const named = typeof id === "string" ? mediaRows.get(id) : undefined;
+    if (named === undefined) {
+      return typeof id === "string" && /^[0-9]{18}$/.test(id) ? "none" : "other";
+    }
+    if (named.statusId !== statusId) {
+      return "other";
+    }
+    if (named.shown) {
+      return `row:${String(named.position)}`;
+    }
+    return named.token === null ? "other" : `unshown:${named.token}`;
+  };
   for (const [uri, versions] of edits) {
-    put("edits", uri, versions);
+    put(
+      "edits",
+      uri,
+      versions.map(({ statusId, version, shown }) => [
+        ...version,
+        shown === null
+          ? "not as converted"
+          : shown.map((m) => (Object.hasOwn(m, "id") ? { ...m, id: reference(statusId, m.id) } : m)),
+      ]),
+    );
   }
   for (const [table, rows] of Object.entries(emojiRows)) {
     if (rows > 0) {

@@ -22,6 +22,18 @@ export const MEDIA_URL_LIMIT = 2048;
 export const MEDIA_URL_JSON_BYTES = 2 * MEDIA_URL_LIMIT + 2;
 // The stored dimensions take about 80 bytes.
 export const MEDIA_META_BYTES = 1024;
+// Mastodon's Status::MEDIA_ATTACHMENTS_LIMIT.
+export const MAX_STATUS_MEDIA = 4;
+// A version's snapshot (status_edits.media_json) past it reads as no media.
+export const EDIT_MEDIA_BYTES = MAX_STATUS_MEDIA * 77 * 1024;
+// RES-3: the most one version adds to GET /api/v1/statuses/:id/history as the cutover writes it, as JSON bytes, derived
+// in test/status-bounds.test.ts: the version's account occurrence (presented-maxima.ts CONSERVATIVE_JSON.account), a
+// snapshot entry on any presenter branch, and the version's other members with its separator. HISTORY_ANSWER_BYTES
+// repeats answer-budget.ts ARRAY_ANSWER_BYTES.
+export const ACCOUNT_OCCURRENCE_JSON_MAX = 150_428;
+export const EDIT_ENTRY_JSON_MAX = 78_002;
+export const EDIT_FRAME_JSON_MAX = 146;
+export const HISTORY_ANSWER_BYTES = 8_388_607;
 // Code points: Mastodon's MediaAttachment::MAX_DESCRIPTION_LENGTH (local validation) and
 // MAX_DESCRIPTION_HARD_LENGTH_LIMIT (remote cut).
 export const MAX_MEDIA_DESCRIPTION_LENGTH = 10_000;

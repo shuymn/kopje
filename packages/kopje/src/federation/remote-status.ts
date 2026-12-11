@@ -4,7 +4,7 @@ import { isPublicCollection } from "../domain/audience";
 import { isConversationId } from "../domain/conversation-rows";
 import { languageOf } from "../domain/language";
 import { CARD_CANDIDATES, CARD_RAW_HREF_LIMIT, type CardCandidate, type CardLink } from "../domain/link-cards";
-import { type Focus, focusCoordinate, parseFocus } from "../domain/media-focus";
+import { focusOf } from "../domain/media-focus";
 import { MAX_REMOTE_OPTION_LENGTH, MAX_REMOTE_OPTIONS, type RemotePollInput } from "../domain/polls";
 import type {
   RemoteMediaInput,
@@ -16,7 +16,6 @@ import type {
 import {
   MAX_SPOILER_LENGTH,
   MAX_STATUS_AUDIENCE,
-  MAX_STATUS_MEDIA,
   MAX_STATUS_MENTION_TAGS,
   MAX_STATUS_TAGS,
   MAX_TAG_LENGTH,
@@ -26,9 +25,9 @@ import { MAX_URL_LENGTH } from "../domain/status-text";
 import { hashtagObjectName } from "../domain/tag-name";
 import { documentDuration, isDocumentDimension } from "../platform/document-dimension";
 import { utf8Length } from "../platform/dump-format";
-import { httpUrl } from "../platform/http-url";
 import { STATUS_URI_LIMIT, withinIdentityBound } from "../platform/identity-bounds";
 import { withinJsonBounds } from "../platform/json-bounds";
+import { adoptedMedia, httpString, urlOf } from "../platform/media-adoption";
 import { railsBlank } from "../platform/rails-blank";
 import { railsBoolean } from "../platform/rails-boolean";
 import {
@@ -84,22 +83,6 @@ function languageString(object: Json, key: string): string | null {
   }
   const map = object[`${key}Map`];
   return isObject(map) ? text(Object.values(map)[0]) : null;
-}
-
-function httpString(value: string | null): string | null {
-  return value === null || value.length > MAX_URL_LENGTH ? null : (httpUrl(value)?.href ?? null);
-}
-
-// JsonLdHelper#url_to_href.
-function urlOf(value: unknown, mediaType?: string): string | null {
-  const links = asArray(value);
-  const preferred =
-    mediaType === undefined
-      ? undefined
-      : links.find((link) => isObject(link) && link.mediaType === mediaType && typeof link.href === "string");
-  const link = preferred ?? links[0];
-  const href = typeof link === "string" ? link : isObject(link) && typeof link.href === "string" ? link.href : null;
-  return httpString(href);
 }
 
 function timeOf(value: unknown): string | null {
@@ -163,43 +146,6 @@ function dimension(value: unknown): number | null {
   return isDocumentDimension(value) ? value : null;
 }
 
-// MediaAttachment#focus= as MediaAttachmentParser#focus passes it; a value on which Ruby's to_f raises gives none
-// (docs/mastodon-deviations.md, "Media"). null: none, which an Update reads as keeping the stored focus.
-function focusOf(value: unknown): Focus | null {
-  if (typeof value === "string") {
-    return parseFocus(value) ?? null;
-  }
-  if (!Array.isArray(value) || value.length === 0) {
-    return null;
-  }
-  const coordinates: number[] = [];
-  for (const entry of (value as unknown[]).slice(0, 2)) {
-    if (typeof entry === "number" || entry === null) {
-      coordinates.push(focusCoordinate(entry ?? 0));
-    } else if (typeof entry === "string") {
-      coordinates.push(focusCoordinate(Number.parseFloat(entry)));
-    } else {
-      return null;
-    }
-  }
-  const [x = 0, y = 0] = coordinates;
-  return { x, y };
-}
-
-// Create#process_attachments, create.rb:306: Rails' present?.
-function hrefPresent(href: unknown): boolean {
-  if (typeof href === "string") {
-    return !railsBlank(href);
-  }
-  if (Array.isArray(href)) {
-    return href.length > 0;
-  }
-  if (typeof href === "object" && href !== null) {
-    return Object.keys(href).length > 0;
-  }
-  return href !== undefined && href !== null && href !== false;
-}
-
 // PreviewCardParser#url (preview_card_parser.rb:15-20) and unsupported_uri_scheme? (json_ld_helper.rb:95-97) over
 // Addressable 2.9.2, judged on the raw text: WHATWG parsing would invent an authority Addressable keeps absent.
 // "skip": Mastodon does not collect it; { href: null }: no card.
@@ -242,20 +188,11 @@ function cardLinkOf(object: Json): CardLink | null {
 // Create#process_attachments. Mastodon reads no declared width, height or duration and measures the file, which Kopje
 // does not (NET-3), so the declared values are what a client sees.
 function mediaOf(object: Json): RemoteMediaInput[] {
-  const media: RemoteMediaInput[] = [];
-  for (const attachment of asArray(object.attachment)) {
-    if (media.length >= MAX_STATUS_MEDIA) {
-      break;
-    }
-    if (!isObject(attachment) || hrefPresent(attachment.href)) {
-      continue;
-    }
-    const url = storedMediaLink(urlOf(attachment.url));
-    if (url === null) {
-      continue;
-    }
+  const attachments = asArray(object.attachment);
+  return adoptedMedia(attachments).map(({ index, url }) => {
+    const attachment = attachments[index] as Json;
     const icon = attachment.icon;
-    media.push({
+    return {
       type: mediaType(attachment.type, attachment.mediaType),
       url,
       previewUrl: storedMediaLink(
@@ -268,9 +205,8 @@ function mediaOf(object: Json): RemoteMediaInput[] {
       duration: documentDuration(attachment.duration),
       // MediaAttachmentParser#blurhash: only when supported_blurhash? holds.
       blurhash: storedBlurhash(attachment.blurhash),
-    });
-  }
-  return media;
+    };
+  });
 }
 
 function tagsOf(object: Json): { mentions: string[]; tags: string[] } {

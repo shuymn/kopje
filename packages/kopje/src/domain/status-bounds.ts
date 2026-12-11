@@ -2,25 +2,27 @@ import { STATUS_URI_LIMIT } from "../platform/identity-bounds";
 import {
   blurhashPastBoundSql,
   cutSql,
+  EDIT_MEDIA_BYTES,
   mediaDescriptionSql,
   mediaMetaSql,
   mediaUrlSql,
+  MAX_STATUS_MEDIA,
 } from "../platform/stored-bounds";
 
 // RES-2 read projections of status columns; maxima: docs/threat-model.md RES-3. Imports only leaves, so modules that
 // build SQL at load can use it whatever the order.
 
 export {
+  EDIT_MEDIA_BYTES,
   MAX_MEDIA_DESCRIPTION_LENGTH,
   MAX_REMOTE_OPTION_LENGTH,
   MAX_REMOTE_OPTIONS,
+  MAX_STATUS_MEDIA,
   MEDIA_URL_JSON_BYTES,
   MEDIA_URL_LIMIT,
   pollOptionsSql,
 } from "../platform/stored-bounds";
 
-// Mastodon's Status::MEDIA_ATTACHMENTS_LIMIT.
-export const MAX_STATUS_MEDIA = 4;
 export const MAX_STATUS_TAGS = 100;
 // Mastodon presents every tag; the cap keeps one status within its share of an answer. The content's HTML keeps every
 // link.
@@ -28,7 +30,6 @@ export const MAX_PRESENTED_TAGS = 70;
 export const MAX_TAG_LENGTH = 256;
 export const TAG_NAME_BYTES = 1024;
 export const MAX_STATUS_MENTION_ROWS = 200;
-export const EDIT_MEDIA_BYTES = MAX_STATUS_MEDIA * 77 * 1024;
 
 // '' past STATUS_URI_LIMIT: an identity is never cut into another status's.
 export function statusUriSql(column: string): string {

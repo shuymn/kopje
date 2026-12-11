@@ -12,12 +12,13 @@ declare module "vitest" {
   export interface ProvidedContext {
     cutover: { dump: string; expected: Record<string, Record<string, string>> };
     cutoverHosts: { dump: string; expected: Record<string, Record<string, string>> };
+    cutoverMedia: { dump: string; expected: Record<string, Record<string, string>> };
   }
 }
 
 const AP = { headers: { accept: "application/activity+json" } };
 
-async function imported(fixture: "cutover" | "cutoverHosts" = "cutover") {
+async function imported(fixture: "cutover" | "cutoverHosts" | "cutoverMedia" = "cutover") {
   const { dump, expected } = inject(fixture);
   return { ...(await importedDump(dump)), expected };
 }
@@ -377,6 +378,49 @@ describe("cutover import of actors whose ids spell their host otherwise", () => 
     expect(rows.filter(({ uri }) => uri.startsWith("https://example.com..")).map(({ domain }) => domain)).toEqual([
       hex("example.com."),
       hex("example.com.."),
+    ]);
+  });
+});
+
+describe("cutover import of a remote status's BlurHash and focus (#1778)", () => {
+  it("presents each converted version's values, and the current version's first four attachments", async () => {
+    const { h, expected } = await imported("cutoverMedia");
+    const { text } = await dumpViaRpc(h.store);
+    const result = await compareConversion(expected, actualFromDump(text));
+    expect(Object.entries(result.categories).filter(([, c]) => c.missing + c.extra + c.changed > 0)).toEqual([]);
+    expect(result.result).toBe("PASS");
+    const { token } = await login(h, { email: "alice@example.com" });
+    const get = async (path: string) => {
+      const response = await h.request(path, bearer(token));
+      expect(response.status, path).toBe(200);
+      return await response.json<Record<string, unknown>>();
+    };
+    const [status] = await sql<{ id: string }>(
+      h.store,
+      "SELECT status_id AS id FROM media_attachments WHERE url LIKE '%/c/card.png'",
+    );
+    type Shown = { url: string; blurhash: string | null; meta: { focus?: unknown } | null };
+    const values = (media: Shown[]) =>
+      media.map((m) => [m.url.replace(/.*\/c\//, ""), m.blurhash, m.meta?.focus ?? null]);
+    const now = [
+      ["card.png", null, null],
+      ["a.png", "L00000fQfQfQfQfQfQfQfQfQfQfQ", { x: 0.5, y: -0.25 }],
+      ["b.png", null, { x: 1, y: 0 }],
+      ["d.png", null, { x: 0.4, y: 0.4 }],
+    ];
+    const shown = await get(`/api/v1/statuses/${status?.id ?? ""}`);
+    expect(values(shown.media_attachments as Shown[])).toEqual(now);
+    const history = (await get(`/api/v1/statuses/${status?.id ?? ""}/history`)) as unknown as {
+      media_attachments: Shown[];
+    }[];
+    expect(history.map((v) => values(v.media_attachments))).toEqual([
+      [
+        ["a.png", "LEHV6nWB2yk8pyo0adR*.7kCMdnj", { x: 0.5, y: -0.25 }],
+        ["b.png", null, { x: 0.5, y: 0.25 }],
+        ["d.png", null, { x: 0.1, y: 0.1 }],
+        ["d.png", null, { x: 0.2, y: 0.2 }],
+      ],
+      now,
     ]);
   });
 });
