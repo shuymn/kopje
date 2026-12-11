@@ -9,7 +9,9 @@ import {
   COLLECTION_NAME_LENGTH,
   COLLECTION_URI_BYTES,
   COLLECTION_URL_BYTES,
+  cutCodePoints,
 } from "../platform/stored-bounds";
+import { jsonBytes } from "./answer-budget";
 import { collectionFoundSql, collectionItemShownSql, collectionShownSql, collectionViewerSql } from "./audience";
 import { type ConfiguredDomain, configuredDomain, onConfiguredDomain } from "./instance-domain";
 import { actorUriSql } from "./profile-bounds";
@@ -77,7 +79,23 @@ function withinRemoteText(row: { name: string; description: string | null }): bo
   );
 }
 
-function taggable(row: TaggedCollection, domain: () => ConfiguredDomain): boolean {
+export type DomainOf = () => ConfiguredDomain;
+
+export function domainReader(db: Db): DomainOf {
+  let domain: ConfiguredDomain | undefined;
+  return () => (domain ??= configuredDomain(db));
+}
+
+// HTML-3
+function remoteId(row: CollectionOwner & Pick<CollectionRow, "uri">, domainOf: DomainOf): string | null {
+  return row.uri !== null &&
+    validRemoteCollection(row.uri, row.owner_uri) &&
+    !onConfiguredDomain(new URL(row.uri), domainOf())
+    ? row.uri
+    : null;
+}
+
+function taggable(row: TaggedCollection, domainOf: DomainOf): boolean {
   if (!wellFormed(row)) {
     return false;
   }
@@ -85,32 +103,27 @@ function taggable(row: TaggedCollection, domain: () => ConfiguredDomain): boolea
     const id = localCollectionUri(row.owner_uri, row.id);
     return row.owner_local === 1 && id !== null && routedPath(id);
   }
-  if (!validRemoteCollection(row.uri, row.owner_uri) || !withinRemoteText(row)) {
-    return false;
-  }
-  return !onConfiguredDomain(new URL(row.uri!), domain());
+  return withinRemoteText(row) && remoteId(row, domainOf) !== null;
 }
 
-// Only configuredDomain makes the domain, so no request's origin can reach the decision.
 export type TaggableRead = {
   from: string;
   where: string;
   params: readonly SqlStorageValue[];
-  domain?: ConfiguredDomain;
+  domainOf?: DomainOf;
 };
 
-// One decision for every surface (the writer, the REST presenter and the Note), so a collection takes a slot only when
-// every surface would show it to some viewer.
+// What a status may tag, one decision for its writer, its tagged_collections and its Note, so a collection takes a slot
+// only when each of them would show it to some viewer.
 export function taggableCollections(db: Db, read: TaggableRead): TaggedCollection[] {
   const { from, where, params } = read;
-  let instance = read.domain;
-  const instanceOf = () => (instance ??= configuredDomain(db));
+  const domainOf = read.domainOf ?? domainReader(db);
   return db
     .all<TaggedCollection>(
       `SELECT ${selectSql(TAGGED_COLLECTION_COLUMNS)} FROM ${from} WHERE ${collectionFoundSql("c")} AND ${where}`,
       ...params,
     )
-    .filter((row) => taggable(row, instanceOf));
+    .filter((row) => taggable(row, domainOf));
 }
 
 type CollectionItemStateName = (typeof STATE_NAMES)[number];
@@ -242,22 +255,43 @@ export function collectionUri(row: CollectionOwner & Pick<CollectionRow, "id" | 
   return row.local === 1 ? localCollectionUri(row.owner_uri, row.id) : (row.uri ?? "");
 }
 
+// RES-3; kept whole or not at all, since a cut could split markup.
+function presentedCollectionDescription(stored: string | null): string | null {
+  const bound = COLLECTION_DESCRIPTION_LENGTH.remote;
+  return stored === null || (ENCODER.encode(stored).length <= 4 * bound && jsonBytes(stored) <= 6 * bound + 2)
+    ? stored
+    : null;
+}
+
+// HTML-3
+function presentedLinks(row: CollectionRow, domainOf: DomainOf): { uri: string; url: string } {
+  const uri = remoteId(row, domainOf) ?? "";
+  return { uri, url: storableUrl(row.url, COLLECTION_URL_BYTES) ? row.url : uri };
+}
+
 // Mastodon's url helpers take the request's host.
-export function presentCollection(row: CollectionRow, items: readonly ItemRow[], origin: string): Collection {
-  const uri = collectionUri(row) ?? "";
+export function presentCollection(
+  row: CollectionRow,
+  items: readonly ItemRow[],
+  origin: string,
+  domainOf: DomainOf,
+): Collection {
   const presented = items.map(presentItem);
   const local = row.local === 1;
+  const { uri, url } = local
+    ? { uri: localCollectionUri(row.owner_uri, row.id) ?? "", url: collectionUrl(origin, row.id) }
+    : presentedLinks(row, domainOf);
   return {
     id: row.id,
     uri,
-    name: row.name,
-    description: row.description,
+    name: local ? row.name : cutCodePoints(row.name, COLLECTION_NAME_LENGTH.remote),
+    description: local ? row.description : presentedCollectionDescription(row.description),
     language: row.language,
     account_id: row.account_id,
     local,
     sensitive: row.sensitive === 1,
     discoverable: row.discoverable === 1,
-    url: local ? collectionUrl(origin, row.id) : (row.url ?? row.uri ?? ""),
+    url,
     item_count: presented.length,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -309,11 +343,13 @@ export function taggedCollectionsOf(
   if (references.length === 0) {
     return tagged;
   }
+  const domainOf = domainReader(db);
   const shown = taggableCollections(db, {
     from: `json_each(?1) w CROSS JOIN collections c INDEXED BY ${COLLECTIONS_ID_INDEX} ON c.id = w.value
 			CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = c.account_id`,
     where: collectionViewerSql("c", "?2"),
     params: [JSON.stringify([...new Set(references.map((reference) => reference.collection_id))]), viewer],
+    domainOf,
   });
   const items = shownItems(
     db,
@@ -321,10 +357,7 @@ export function taggedCollectionsOf(
     viewer,
   );
   const presented = new Map(
-    shown.map((row) => {
-      const url = row.local === 1 || storableUrl(row.url, COLLECTION_URL_BYTES) ? row.url : null;
-      return [row.id, presentCollection({ ...row, url }, items.get(row.id) ?? [], origin)];
-    }),
+    shown.map((row) => [row.id, presentCollection(row, items.get(row.id) ?? [], origin, domainOf)]),
   );
   for (const { status_id, collection_id } of references.toSorted((a, b) =>
     compareIds(a.collection_id, b.collection_id),
@@ -337,17 +370,29 @@ export function taggedCollectionsOf(
   return tagged;
 }
 
-export function presentCollections(db: Db, rows: readonly CollectionRow[], viewer: string | null, origin: string) {
+export function presentCollections(
+  db: Db,
+  rows: readonly CollectionRow[],
+  viewer: string | null,
+  origin: string,
+  domainOf: DomainOf = domainReader(db),
+) {
   const items = shownItems(
     db,
     rows.map((row) => row.id),
     viewer,
   );
-  return rows.map((row) => presentCollection(row, items.get(row.id) ?? [], origin));
+  return rows.map((row) => presentCollection(row, items.get(row.id) ?? [], origin, domainOf));
 }
 
 // Notification#target_collection; R45.
-export function notifiedCollection(db: Db, id: string, recipient: string, origin: string): Collection | undefined {
+export function notifiedCollection(
+  db: Db,
+  id: string,
+  recipient: string,
+  origin: string,
+  domainOf: DomainOf,
+): Collection | undefined {
   const row = db.first<CollectionRow>(
     `SELECT ${COLLECTION_COLUMNS} FROM collections c INDEXED BY ${COLLECTIONS_ID_INDEX}
 			CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = c.account_id
@@ -358,5 +403,5 @@ export function notifiedCollection(db: Db, id: string, recipient: string, origin
     id,
     recipient,
   );
-  return row === undefined ? undefined : presentCollections(db, [row], recipient, origin)[0];
+  return row === undefined ? undefined : presentCollections(db, [row], recipient, origin, domainOf)[0];
 }

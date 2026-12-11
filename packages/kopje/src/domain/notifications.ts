@@ -15,7 +15,7 @@ import {
   type WithVisibleStatus,
 } from "./audience";
 import { currentCredentialSql, type UserContext, userReadOperation, userWriteOperation } from "./auth";
-import { type Collection, notifiedCollection } from "./collection-presenter";
+import { type Collection, type DomainOf, domainReader, notifiedCollection } from "./collection-presenter";
 import { addToConversation } from "./conversations";
 import { isIntegerKey } from "./ids";
 import { jobDueSql, nextJob, NOTIFICATION_CLEARS, NOTIFICATION_DISMISSALS, runJobItem } from "./job-attempts";
@@ -320,6 +320,7 @@ function* notificationStream(
   viewer: UserContext,
   present: PresentInput & Pick<PresentOptions, "proper">,
   fallback: ReadonlySet<string>,
+  domainOf: DomainOf = domainReader(db),
 ): Generator<Notification | undefined, undefined> {
   const statusIds = [...new Set(rows.flatMap((row) => (row.status_id === null ? [] : [row.status_id])))];
   const shared = presentation(db, statusIds, { ...present, viewer });
@@ -336,7 +337,7 @@ function* notificationStream(
       row.report_id === null ? undefined : presentReport(db, row.report_id, presentFor(present, viewer.accountId));
     const warning = warningOf(db, row, viewer.accountId, account);
     const collection = COLLECTION_TYPES.has(row.type)
-      ? notifiedCollection(db, row.id, viewer.accountId, present.origin)
+      ? notifiedCollection(db, row.id, viewer.accountId, present.origin, domainOf)
       : null;
     if (
       account === undefined ||
@@ -489,9 +490,10 @@ export function streamedNotification(
   viewer: UserContext,
   id: string,
   present: PresentInput,
+  domainOf: DomainOf = domainReader(db),
 ): Notification | null {
   // NotifyService#push_to_streaming_api! renders without relationships (InlineRenderer).
-  return notificationById(db, viewer, id, { ...present, proper: true }, false, new Set());
+  return notificationById(db, viewer, id, { ...present, proper: true }, false, new Set(), domainOf);
 }
 
 // R33; Mastodon's FanOutOnWriteService#notify_about_update! streams an edit to each account a mention notified.
@@ -523,6 +525,7 @@ function notificationById(
   present: PresentInput & Pick<PresentOptions, "proper">,
   includeFiltered: boolean,
   fallback: ReadonlySet<string>,
+  domainOf?: DomainOf,
 ): Notification | null {
   if (!isIntegerKey(id)) {
     return null;
@@ -540,7 +543,7 @@ function notificationById(
     id,
     viewer.now,
   );
-  return notificationStream(db, rows, viewer, present, fallback).next().value ?? null;
+  return notificationStream(db, rows, viewer, present, fallback, domainOf).next().value ?? null;
 }
 
 export const dismissNotification = userWriteOperation<{ id: string }, boolean>((db, { id }, { accountId }) => {

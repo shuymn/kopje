@@ -60,6 +60,7 @@ import {
   type CollectionRow,
   collectionUri,
   localCollectionUri,
+  domainReader,
   presentCollection,
   presentCollections,
   presentItem,
@@ -272,7 +273,7 @@ export type ShowResult =
 // account in item order (the owner again when it features itself), within ANSWER_BYTES.
 function withAccounts(db: Db, row: CollectionRow, viewer: string | null, present: Present): CollectionWithAccounts {
   const items = shownItems(db, [row.id], viewer).get(row.id) ?? [];
-  const collection = presentCollection(row, items, present.origin);
+  const collection = presentCollection(row, items, present.origin, domainReader(db));
   const ids = [row.account_id, ...items.flatMap((item) => (item.account_id === null ? [] : [item.account_id]))];
   // The answer's frame around the accounts array: {"collection":…,"accounts":[…]}.
   const frame = jsonBytes({ collection, accounts: [] });
@@ -1244,7 +1245,7 @@ function taggableId(db: Db, domain: ConfiguredDomain, id: string): string | null
 			ON a.id = c.account_id`,
       where: "c.id = ?1",
       params: [id],
-      domain,
+      domainOf: () => domain,
     })[0]?.id ?? null
   );
 }

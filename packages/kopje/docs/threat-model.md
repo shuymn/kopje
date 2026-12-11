@@ -1350,9 +1350,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     that are shown to the viewer, each with the members shown to the viewer, on an original and a quoted status (a boost
     presents its original's). A local one counts only while stored as local, owned by a local account, its id on the
     collection route's path (`isRouteUsername`); a remote one only while stored as remote, its id valid on its owner's
-    origin and not on the instance's domain, its text within its writer's bounds and well-formed UTF-8. So a restored
-    dump's malformed text is presented nowhere, and a remote row under a local id is neither listed, tagged nor
-    authorized. No public page presents them.
+    origin and not on the instance's domain, its text within its writer's bounds and well-formed UTF-8. So no status's
+    tags present a restored dump's malformed text, and a remote row under a local id is neither listed in its owner's
+    ActivityPub featured collections, tagged nor authorized. No public status page presents a status's tagged
+    collections.
   - _Enforced (main):_ `src/domain/collection-presenter.ts`, `src/domain/web-pages/site.ts`;
     `test/tagged-collections.test.ts` ("shows each viewer the collection and the items R45 shows them", "reads no
     reference for a page, which presents none, while the API presents them", "leaves out a restored collection whose
@@ -2275,6 +2276,15 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - _Enforced (main)_ for local emoji: their URLs pass the same rule when a snapshot is taken, and the category is
     judged again on every presentation, so an imported value that is not well-formed UTF-8 is left out
     (`test/local-emoji-api.test.ts`).
+  - _Enforced (main)_ for collections: a remote collection's `uri` (its ActivityPub id) is shown only when it passes
+    the test its writer applies (a parsable https URL of printable ASCII within 2,048 bytes, on the origin of its
+    owner's actor id) and the presenter's own conditions (that actor id TEXT within 2,048 bytes, the `uri` not on the
+    instance's domain), else `''`; its display `url` only when it is a parsable https URL of printable ASCII within
+    2,048 bytes, else the `uri` as shown. Both are identifiers shown in their stored spelling, never normalized. The
+    domain condition is judged against the instance's domain when the collection is presented, however and whenever
+    its row was stored (for example, a row restored into a Store configured as its id's domain).
+    `src/domain/collection-presenter.ts`; `test/collections.test.ts` ("presents a uri only when it passes its writer's
+    check, and a url only when storable, else the uri"), `test/remote-collections-api.test.ts`.
   - Web UI pages emit only local paths and http(s) URLs; a link of another host, or a same-host path starting with `//`,
     stays absolute; field links carry `rel="me"`: _Enforced (main):_ `src/web/view/link.ts`, `src/web/view/account.ts`;
     `test/web-pages.test.ts`, `test/web-contracts.test.ts`.
@@ -2970,7 +2980,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     display names, bios and image descriptions are bounded again after decoding (`presentedDisplayName`,
     `presentedNote`, `presentedProfileDescription`), in every Account, in `source.note` and in the local actor's
     document. _Enforced (main):_ `src/domain/actor-row.ts`; `test/account-text-bounds.test.ts`,
-    `test/profile-descriptions.test.ts`, `test/actor-update.test.ts`.
+    `test/profile-descriptions.test.ts`, `test/actor-update.test.ts`. A remote collection's name is cut at its
+    code-point bound after decoding, as a display name is. Its description is `null` unless, after decoding, it is
+    within its own stored byte bound and its escaped-JSON bound; the escaped-JSON check is the one a bio has, and a bio
+    falls back to `''` (`src/domain/collection-presenter.ts`; `test/collections.test.ts`).
   - An actor id is bounded by `ACTOR_URI_LIMIT` as stored and as JSON, `''` otherwise. A moved account shows the account
     it moved to one level deep, through `MOVED_ACCOUNT_COLUMNS` (cut in SQL by bytes and in the presenter by decoded
     length; no note or fields). One account is then at most the account occurrence of "Maxima of presented units".

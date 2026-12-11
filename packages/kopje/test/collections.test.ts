@@ -1,31 +1,40 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { Db } from "../src/db/sql";
 import { ANSWER_BYTES, jsonBytes } from "../src/domain/answer-budget";
 import type { Collection, CollectionItem } from "../src/domain/collection-presenter";
 import {
+  accountCollections,
   COLLECTION_JSON_MAX,
+  inCollections,
   LOCAL_COLLECTION_JSON_MAX,
   pruneCollectionItems,
   RETIRED_ROWS_PER_ROUND,
   showCollection,
 } from "../src/domain/collections";
+import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
+import { streamedNotification } from "../src/domain/notifications";
 import { ACTOR_URI_LIMIT } from "../src/domain/profile-bounds";
 import { MAX_TAG_LENGTH, TAG_NAME_BYTES } from "../src/domain/status-bounds";
 import { TREND_LANGUAGES } from "../src/domain/trend-languages";
 import { handleScheduled } from "../src/jobs/scheduled";
+import { toHex } from "../src/platform/hex";
 import {
   COLLECTION_DESCRIPTION_LENGTH,
   COLLECTION_NAME_LENGTH,
   COLLECTION_URI_BYTES,
   COLLECTION_URL_BYTES,
   LOCAL_USERNAME_BYTES,
+  MAX_STORED_COLLECTIONS,
 } from "../src/platform/stored-bounds";
+import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, json, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { malformed } from "./collection-maxima";
 import { BUILD } from "./helpers";
 import { CONSERVATIVE_JSON } from "./presented-maxima";
+import { measuredStatements } from "./read-helpers";
 import { block, community, remoteAccount, type User } from "./status-helpers";
 
 // Collections (src/domain/collections.ts, src/mastodon/collections.ts) as Mastodon 4.7.5 answers them; R45.
@@ -917,19 +926,23 @@ describe("collections: R45", () => {
   });
 });
 
+const NAME_JSON = 6 * COLLECTION_NAME_LENGTH.remote + 2;
+const DESCRIPTION_JSON = 6 * COLLECTION_DESCRIPTION_LENGTH.remote + 2;
+
+// `n` - 1 characters JSON escapes to six bytes, then one malformed character the CHECK counts once and the read
+// decodes to a U+FFFD per byte: the widest a restored row decodes to.
+const widest = (n: number) => {
+  const bytes = new Uint8Array(4 * n);
+  bytes.fill(0x01, 0, n - 1);
+  bytes.set(new Uint8Array(malformed(3 * n + 1)), n - 1);
+  return bytes.buffer;
+};
+const widestJson = (n: number) => 6 * (n - 1) + 3 * (3 * n + 1);
+
 describe("collections: maxima", () => {
   const LONG_ORIGIN = `https://${"h".repeat(253 - ".example".length)}.example`;
   const language = [...TREND_LANGUAGES].reduce((a, b) => (b.length > a.length ? b : a));
   const escaped = (n: number) => "\u0001".repeat(n);
-  // `n` - 1 characters JSON escapes to six bytes, then one malformed character the CHECK counts once and the read
-  // decodes to a U+FFFD per byte: the widest a restored row decodes to.
-  const widest = (n: number) => {
-    const bytes = new Uint8Array(4 * n);
-    bytes.fill(0x01, 0, n - 1);
-    bytes.set(new Uint8Array(malformed(3 * n + 1)), n - 1);
-    return bytes.buffer;
-  };
-  const widestJson = (n: number) => 6 * (n - 1) + 3 * (3 * n + 1);
   const tag = "\u{20000}".repeat(MAX_TAG_LENGTH);
 
   async function shownAtLongOrigin(h: ApiHarness, id: string) {
@@ -1024,6 +1037,8 @@ describe("collections: maxima", () => {
     const h = await community(["alice"]);
     const owner = await remoteAccount(h.store, "owner");
     const quoted = (bytes: number) => `https://${'"'.repeat(bytes - "https://".length)}`;
+    // A restored owner's actor id, past what actor ingest admits, on the origin of the widest id.
+    await sql(h.store, "UPDATE accounts SET uri = ? WHERE id = ?", quoted(COLLECTION_URI_BYTES), owner);
     const id = await seedCollection(h, owner, 0, {
       name: escaped(COLLECTION_NAME_LENGTH.remote),
       description: escaped(COLLECTION_DESCRIPTION_LENGTH.remote),
@@ -1058,5 +1073,338 @@ describe("collections: maxima", () => {
     expect(COLLECTION_JSON_MAX - jsonBytes(collection)).toBe(1);
     const frame = jsonBytes({ collection: {}, accounts: [] }) - 2;
     expect(COLLECTION_JSON_MAX + frame + 26 * (CONSERVATIVE_JSON.account + 1)).toBeLessThan(ANSWER_BYTES);
+    // A restore's widest text, which decodes past what the bound charges, presents within it (RES-3).
+    await sql(
+      h.store,
+      "UPDATE collections SET name = CAST(?1 AS TEXT), description = CAST(?2 AS TEXT) WHERE id = ?3",
+      widest(COLLECTION_NAME_LENGTH.remote),
+      widest(COLLECTION_DESCRIPTION_LENGTH.remote),
+      id,
+    );
+    const restored = (await shownAtLongOrigin(h, id)).collection;
+    expect(restored.uri).toBe(collection.uri);
+    expect(jsonBytes(restored)).toBeLessThanOrEqual(COLLECTION_JSON_MAX);
+    expect(jsonBytes(restored.name)).toBeLessThanOrEqual(NAME_JSON);
+    expect(jsonBytes(restored.description)).toBeLessThanOrEqual(DESCRIPTION_JSON);
+    // An account's list holds at most MAX_STORED_COLLECTIONS, and in_collections 80 a page (IN_COLLECTIONS_MAX_LIMIT).
+    const list = jsonBytes({ collections: [] });
+    expect(MAX_STORED_COLLECTIONS * (COLLECTION_JSON_MAX + 1) + list).toBeLessThan(ANSWER_BYTES);
+    expect(80 * (COLLECTION_JSON_MAX + 1) + list).toBeLessThan(ANSWER_BYTES);
+  });
+});
+
+describe("collections: restored remote rows (HTML-3, RES-3)", () => {
+  type Shown = Pick<Collection, "uri" | "url" | "name" | "description">;
+  const fields = ({ uri, url, name, description }: Collection): Shown => ({ uri, url, name, description });
+  const hexOf = (text: string) => toHex(new TextEncoder().encode(text));
+  const restore = (h: ApiHarness, id: string, column: "name" | "description", hex: string) =>
+    sql(h.store, `UPDATE collections SET ${column} = CAST(unhex(?1) AS TEXT) WHERE id = ?2`, hex, id);
+
+  async function addressed(h: ApiHarness, bob: User, ids: string[]) {
+    for (const [n, id] of ids.entries()) {
+      await seedItem(h, id, n, {
+        account_id: bob.id,
+        object_uri: null,
+        state: 1,
+        uri: `https://remote.example/i/${n}`,
+      });
+      await sql(
+        h.store,
+        `INSERT INTO notifications (account_id, type, from_account_id, collection_id, created_at)
+				SELECT ?1, 'collection_update', account_id, id, ?2 FROM collections WHERE id = ?3`,
+        bob.id,
+        T,
+        id,
+      );
+    }
+  }
+
+  async function surfaces(h: ApiHarness, bob: User, ids: string[]) {
+    const keyed = (collections: Collection[]) =>
+      Object.fromEntries(
+        collections.filter((c) => ids.includes(c.id)).map((c) => [c.id, fields(c)] as const),
+      ) as Record<string, Shown>;
+    const single: Collection[] = [];
+    for (const id of ids) {
+      const shown = await call(h, "GET", `/api/v1/collections/${id}`, bob.token);
+      expect(shown.status, shown.text).toBe(200);
+      single.push(shown.body.collection);
+    }
+    const owners = await sql<{ account_id: string }>(
+      h.store,
+      "SELECT DISTINCT account_id FROM collections WHERE id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(ids),
+    );
+    const listed: Collection[] = [];
+    for (const { account_id } of owners) {
+      listed.push(
+        ...(await call(h, "GET", `/api/v1/accounts/${account_id}/collections?limit=50`, bob.token)).body.collections,
+      );
+    }
+    const memberships = await call(h, "GET", `/api/v1/accounts/${bob.id}/in_collections?limit=40`, bob.token);
+    const v1 = (await h.request("/api/v1/notifications?limit=40", bearer(bob.token))).json<
+      { collection?: Collection }[]
+    >();
+    const v2 = (await h.request("/api/v2/notifications?limit=40", bearer(bob.token))).json<{
+      notification_groups: { collection?: Collection }[];
+    }>();
+    const notifications = await sql<{ id: number }>(
+      h.store,
+      "SELECT id FROM notifications WHERE account_id = ? AND type = 'collection_update'",
+      bob.id,
+    );
+    const streamed = await runInDurableObject(h.store, (_instance, state) =>
+      notifications.flatMap(({ id }) => {
+        const viewer = { accountId: bob.id, now: new Date(NOW).toISOString() };
+        const presented = streamedNotification(new Db(state.storage.sql), viewer, String(id), {
+          origin: "https://kopje.test",
+        });
+        return presented?.collection === undefined ? [] : [presented.collection];
+      }),
+    );
+    return {
+      single: keyed(single),
+      listed: keyed(listed),
+      inCollections: keyed(memberships.body.collections),
+      v1: keyed((await v1).flatMap((n) => (n.collection === undefined ? [] : [n.collection]))),
+      v2: keyed((await v2).notification_groups.flatMap((g) => (g.collection === undefined ? [] : [g.collection]))),
+      streamed: keyed(streamed),
+    };
+  }
+
+  it("presents a uri only when it passes its writer's check, and a url only when storable, else the uri", async () => {
+    const h = await community(["alice", "bob"]);
+    const { alice, bob } = h.users;
+    const owner = await remoteAccount(h.store, "owner");
+    const w = await remoteAccount(h.store, "w", "kopje.test");
+    const U = (n: number) => `https://remote.example/c/${n}`;
+    const local = `https://kopje.test/ap/users/alice/collections/${collectionId(8)}`;
+    const ids = [
+      await seedCollection(h, owner, 1, { uri: "https://[" }),
+      await seedCollection(h, owner, 2, { uri: "https://[2", url: "https://remote.example/@owner/c/2" }),
+      await seedCollection(h, owner, 3, { url: "https://[" }),
+      await seedCollection(h, owner, 4, { uri: "https://other.example/c/1" }),
+      await seedCollection(h, owner, 5, { url: "https://elsewhere.example/c/5" }),
+      await seedCollection(h, owner, 6),
+      await seedCollection(h, owner, 7),
+      await seedCollection(h, alice.id, 8, { local: 0, uri: local }),
+      await seedCollection(h, w, 9, { uri: "https://kopje.test/users/w/collections/9" }),
+      await seedCollection(h, w, 10, {
+        uri: "https://kopje.test/users/w/collections/10",
+        url: "https://kopje.test/@w/collections/10",
+      }),
+    ];
+    await restore(h, ids[5]!, "name", toHex(widest(COLLECTION_NAME_LENGTH.remote)));
+    await restore(h, ids[5]!, "description", toHex(widest(COLLECTION_DESCRIPTION_LENGTH.remote)));
+    await restore(h, ids[6]!, "description", "c0808080".repeat(COLLECTION_DESCRIPTION_LENGTH.remote));
+    await addressed(h, bob, ids);
+    const shown = (n: number, uri: string, url: string, text: Partial<Shown> = {}): [string, Shown] => [
+      collectionId(n),
+      { uri, url, name: `c${n}`, description: null, ...text },
+    ];
+    const expected = Object.fromEntries([
+      shown(1, "", ""),
+      shown(2, "", "https://remote.example/@owner/c/2"),
+      shown(3, U(3), U(3)),
+      shown(4, "", ""),
+      shown(5, U(5), "https://elsewhere.example/c/5"),
+      shown(6, U(6), U(6), { name: `${"\u0001".repeat(COLLECTION_NAME_LENGTH.remote - 1)}�` }),
+      shown(7, U(7), U(7)),
+      shown(8, "", ""),
+      shown(9, "", ""),
+      shown(10, "", "https://kopje.test/@w/collections/10"),
+    ]);
+    const presented = await surfaces(h, bob, ids);
+    expect(presented).toEqual({
+      single: expected,
+      listed: expected,
+      inCollections: expected,
+      v1: expected,
+      v2: expected,
+      streamed: expected,
+    });
+    const [read] = await sql<{ name: string; description: string }>(
+      h.store,
+      "SELECT name, description FROM collections WHERE id = ?",
+      ids[5]!,
+    );
+    expect([jsonBytes(read!.name), jsonBytes(read!.description)]).toEqual([
+      widestJson(COLLECTION_NAME_LENGTH.remote) + 2,
+      widestJson(COLLECTION_DESCRIPTION_LENGTH.remote) + 2,
+    ]);
+    for (const id of [ids[5]!, ids[6]!]) {
+      const single = (await call(h, "GET", `/api/v1/collections/${id}`, bob.token)).body.collection;
+      expect(jsonBytes(single)).toBeLessThanOrEqual(COLLECTION_JSON_MAX);
+    }
+  });
+
+  it("cuts a name at its code-point bound, and keeps a description within its byte and escaped-JSON bounds, else null", async () => {
+    const h = await community(["bob"]);
+    const { bob } = h.users;
+    const owner = await remoteAccount(h.store, "owner");
+    const name = COLLECTION_NAME_LENGTH.remote;
+    const description = COLLECTION_DESCRIPTION_LENGTH.remote;
+    const RAW = 4 * description;
+    const picks = "<p>Our picks</p>".padEnd(description - 1, "a");
+    const F = "\uFFFD";
+    const astral = "\u{10000}";
+    // `width`: a name's decoded code points; a description's decoded UTF-8 bytes and escaped-JSON bytes.
+    const cases: { column: "name" | "description"; hex: string; width: number | number[]; shown: string | null }[] = [
+      { column: "name", hex: "01".repeat(name), width: name, shown: "\u0001".repeat(name) },
+      {
+        column: "name",
+        hex: `${"01".repeat(name - 2)}c080`,
+        width: name,
+        shown: `${"\u0001".repeat(name - 2)}${F}${F}`,
+      },
+      {
+        column: "name",
+        hex: `${"01".repeat(name - 1)}c080`,
+        width: name + 1,
+        shown: `${"\u0001".repeat(name - 1)}${F}`,
+      },
+      { column: "name", hex: `${"61".repeat(name - 1)}c080`, width: name + 1, shown: `${"a".repeat(name - 1)}${F}` },
+      {
+        column: "name",
+        hex: `${"01".repeat(name - 2)}61c0808080`,
+        width: name + 3,
+        shown: `${"\u0001".repeat(name - 2)}a${F}`,
+      },
+      { column: "name", hex: "c0808080".repeat(name / 2), width: 2 * name, shown: F.repeat(name) },
+      { column: "name", hex: "efbfbd", width: 1, shown: F },
+      {
+        column: "description",
+        hex: "01".repeat(description),
+        width: [description, DESCRIPTION_JSON],
+        shown: "\u0001".repeat(description),
+      },
+      {
+        column: "description",
+        hex: `${"01".repeat(description - 2)}61c0808080`,
+        width: [description + 11, DESCRIPTION_JSON + 1],
+        shown: null,
+      },
+      {
+        column: "description",
+        hex: `${"01".repeat(description - 1)}c08080`,
+        width: [description + 8, DESCRIPTION_JSON + 3],
+        shown: null,
+      },
+      {
+        column: "description",
+        hex: `${hexOf(picks)}c080`,
+        width: [description - 1 + 6, description - 1 + 6 + 2],
+        shown: `${picks}${F}${F}`,
+      },
+      {
+        column: "description",
+        hex: hexOf(astral.repeat(description)),
+        width: [RAW, RAW + 2],
+        shown: astral.repeat(description),
+      },
+      {
+        column: "description",
+        hex: `${hexOf(astral.repeat(description - 2))}e38182c080`,
+        width: [RAW + 1, RAW + 3],
+        shown: null,
+      },
+      {
+        column: "description",
+        hex: "c0808080".repeat(description / 2),
+        width: [(3 * RAW) / 2, DESCRIPTION_JSON],
+        shown: null,
+      },
+      { column: "description", hex: "efbfbd", width: [3, 5], shown: F },
+    ];
+    const ids: string[] = [];
+    for (const [n, { column, hex }] of cases.entries()) {
+      const id = await seedCollection(h, owner, n);
+      await restore(h, id, column, hex);
+      ids.push(id);
+    }
+    const stored = await sql<{ name: string; description: string | null }>(
+      h.store,
+      "SELECT name, description FROM collections WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+      JSON.stringify(ids),
+    );
+    expect(
+      stored.map((row, n) =>
+        cases[n]!.column === "name"
+          ? [...row.name].length
+          : [new TextEncoder().encode(row.description!).length, jsonBytes(row.description)],
+      ),
+    ).toEqual(cases.map((c) => c.width));
+    const listed = (await call(h, "GET", `/api/v1/accounts/${owner}/collections?limit=50`, bob.token)).body.collections;
+    const byId = new Map(listed.map((c) => [c.id, c]));
+    expect(ids.map((id, n) => byId.get(id)?.[cases[n]!.column])).toEqual(cases.map((c) => c.shown));
+    for (const [n, id] of ids.entries()) {
+      const single = (await call(h, "GET", `/api/v1/collections/${id}`, bob.token)).body.collection;
+      expect(single[cases[n]!.column]).toEqual(cases[n]!.shown);
+    }
+  });
+
+  it("reads the instance's domain once for a page of remote collections, and not for local ones", async () => {
+    const h = await community(["alice", "bob", "carol"]);
+    const { alice, bob, carol } = h.users;
+    const owner = await remoteAccount(h.store, "owner");
+    const remote = [
+      await seedCollection(h, owner, 1),
+      await seedCollection(h, owner, 2),
+      await seedCollection(h, owner, 3),
+    ];
+    const local = [
+      await seedCollection(h, alice.id, 4),
+      await seedCollection(h, alice.id, 5),
+      await seedCollection(h, alice.id, 6),
+    ];
+    for (const [n, id] of [...remote, ...local].entries()) {
+      await seedItem(h, id, n, {
+        account_id: bob.id,
+        object_uri: null,
+        state: 1,
+        uri: `https://remote.example/i/${n}`,
+      });
+    }
+    for (const [n, id] of local.entries()) {
+      await seedItem(h, id, 10 + n, { account_id: carol.id, object_uri: null, state: 1 });
+    }
+    const present = { origin: "https://kopje.test" };
+    const credential = async (user: User) => ({
+      tokenHash: await sha256Hex(user.token),
+      scope: "read" as const,
+      now: NOW,
+    });
+    const domainReads = (statements: { query: string }[]) =>
+      statements.filter(({ query }) => query.replace(/\s+/g, " ").trim() === INSTANCE_DOMAIN_SQL).length;
+    const listed = async (account: string) => {
+      const { output, statements } = await measuredStatements(h, accountCollections, {
+        credential: await credential(bob),
+        now: NOW,
+        account,
+        offset: 0,
+        limit: 40,
+        present,
+      });
+      const value = output.status === "ok" ? output.value : null;
+      return [value?.collections.length ?? null, domainReads(statements)];
+    };
+    const member = async (user: User) => {
+      const { output, statements } = await measuredStatements(h, inCollections, {
+        credential: await credential(user),
+        now: NOW,
+        account: user.id,
+        page: { limit: 40 },
+        offset: 0,
+        present,
+      });
+      const value = output.status === "ok" && output.value.status === "ok" ? output.value.page.items : null;
+      return [value?.length ?? null, domainReads(statements)];
+    };
+    expect({
+      remoteList: await listed(owner),
+      localList: await listed(alice.id),
+      mixedMemberships: await member(bob),
+      localMemberships: await member(carol),
+    }).toEqual({ remoteList: [3, 1], localList: [3, 0], mixedMemberships: [6, 1], localMemberships: [3, 0] });
   });
 });

@@ -8,7 +8,7 @@ import { canView, deleteAudience, mentionsFilteredFor } from "./audience";
 import { authorize, authorizeStream, listenerContext, type UserContext } from "./auth";
 import { streamedConversation } from "./conversations";
 import { compareIntegers } from "./ids";
-import { instanceOrigin } from "./instance-domain";
+import { configuredDomain, configuredOrigin } from "./instance-domain";
 import { ownList } from "./lists";
 import { mentionedStatus, streamedNotification } from "./notifications";
 import { readOperation, sessionOperation } from "./operation";
@@ -377,14 +377,15 @@ function unitOf(
   const { scopes, context } = authorizeStream(db, accountId, tokenHashes, now);
   const grants = Object.fromEntries([...scopes].map(([hash, granted]) => [hash, streamGrant(granted)]));
   const none: StreamUnit = { grants, event: "", payload: null, streams: [], checks: 0 };
-  const origin = instanceOrigin(db);
+  const domain = configuredDomain(db);
+  const origin = configuredOrigin(domain);
   if (context === null || origin === null) {
     return none;
   }
   const notified = Object.values(grants).some((grant) => grant.notifications);
   switch (kind) {
     case "notification": {
-      const notification = notified ? streamedNotification(db, context, subject, { origin }) : null;
+      const notification = notified ? streamedNotification(db, context, subject, { origin }, () => domain) : null;
       return notification === null
         ? { ...none, checks: notified ? 1 : 0 }
         : {

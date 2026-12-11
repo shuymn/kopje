@@ -15,7 +15,7 @@ import { adminAccountIdOnce } from "./admin-authority";
 import { admittedPage, ARRAY_ANSWER_BYTES, firstUses, jsonBytes, STATUS_ANSWER_BYTES } from "./answer-budget";
 import { statusReads } from "./audience";
 import { type UserContext, userReadOperation, userWriteOperation } from "./auth";
-import { type Collection, notifiedCollection } from "./collection-presenter";
+import { type Collection, type DomainOf, domainReader, notifiedCollection } from "./collection-presenter";
 import { isIntegerKey } from "./ids";
 import { fallbackSet, type NotificationFallback, notificationFallback } from "./notification-fallback";
 import {
@@ -326,7 +326,7 @@ function admitGroups(
   groups: readonly Found[],
   range: Range | null,
   statusOf: (id: string) => Status | undefined,
-  options: { expandAccounts: ExpandAccounts; present: PresentInput; fallback: ReadonlySet<string> },
+  options: { expandAccounts: ExpandAccounts; present: PresentInput; fallback: ReadonlySet<string>; domainOf: DomainOf },
   budget: number,
   work: GroupWork,
   limits: Limits,
@@ -388,7 +388,7 @@ function admitGroups(
     const sample = samples[0] === undefined ? undefined : (whole.get(samples[0]) ?? admitted.accounts.get(samples[0]));
     const warning = warningOf(db, first, viewer.accountId, sample);
     const collection = COLLECTION_TYPES.has(first.type)
-      ? notifiedCollection(db, first.id, viewer.accountId, options.present.origin)
+      ? notifiedCollection(db, first.id, viewer.accountId, options.present.origin, options.domainOf)
       : null;
     if (
       newest === undefined ||
@@ -584,7 +584,7 @@ export const listGroupedNotifications = userReadOperation<ListGroupedInput, Grou
     ];
     const shared = presentation(db, statusesOf(walk.groups), { ...input.present, viewer });
     const budget = STATUS_ANSWER_BYTES - jsonBytes(emptyAnswer(input.expandAccounts));
-    const options = { ...input, fallback: fallbackSet(input.fallbackTypes) };
+    const options = { ...input, fallback: fallbackSet(input.fallbackTypes), domainOf: domainReader(db) };
     const admit = (read: Walk, visited: readonly Found[], limits: typeof PASS_LIMITS) => {
       const statusIds = statusesOf(visited);
       return admitGroups(
@@ -694,7 +694,12 @@ export const getNotificationGroup = userReadOperation<
   // Rendered without relationships, so a boost shows its original's flags.
   const shared = presentation(db, status, { ...present, viewer, proper: true });
   const statusOf = firstUses(status, statusStream(db, shared, status));
-  const options = { expandAccounts: "full", present, fallback: fallbackSet(fallbackTypes) } as const;
+  const options = {
+    expandAccounts: "full",
+    present,
+    fallback: fallbackSet(fallbackTypes),
+    domainOf: domainReader(db),
+  } as const;
   const unlimited = { candidates: Infinity, visits: Infinity };
   const admitted = admitGroups(db, viewer, [found], null, statusOf, options, Infinity, noWork(), unlimited);
   return answerOf(admitted, admitted.groups, "full");
