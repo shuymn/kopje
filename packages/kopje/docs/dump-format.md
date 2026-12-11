@@ -215,7 +215,9 @@ URI, fails with `favourite_likes: more than 4 Like ids for one favourite`, a rep
 favourite_likes.uri`, and a longer one with `like_id_within_4096_json_bytes`.
 
 `follows.uri` and `blocks.uri` carry any value a dump or a legacy database holds, with no length bound beyond the row
-limit. Only an import stores a value that is not valid UTF-8, or a BLOB.
+limit. Only an import stores a value that is not valid UTF-8, or a BLOB. A value longer than 4,096 bytes is kept as
+it is; RES-3 in [threat-model.md](threat-model.md) ("a stored Follow or Block id") says how the inbox reads it and
+which operations it makes fail.
 
 The custom emoji an object tagged are `statuses.emojis`, `status_edits.emojis` and `accounts.emojis` (migration
 `0053_custom_emoji_snapshots`): NULL for none, or a JSON array of 1 to 64 `[shortcode, url]` pairs in tag order. A

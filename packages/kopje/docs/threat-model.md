@@ -2992,8 +2992,25 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - Identities are bounded by `src/platform/identity-bounds.ts`, shared by ingestion and the cutover: an actor id past
     2,048 bytes or a status uri past 4,096 is refused, never cut, and reads as `''` in a converted row. _Enforced
     (main):_ `test/status-bounds.test.ts`. Accepted: a hashtag past 256 code units or 1 KiB among a status's first is
-    left out, not replaced; `follows.uri` and `blocks.uri` have no stored bound, so a longer imported id is read whole
-    to classify it and may name a `Reject` that the 1 MiB body bound then refuses.
+    left out, not replaced.
+  - Accepted: a stored Follow or Block id (`follows.uri`, `blocks.uri`) has no stored bound. Only these hold one past
+    `ACTIVITY_ID_LIMIT` raw bytes:
+    - a release before 0.10.0: under 3 MiB from 0.1.0 through 0.5.2, which decoded an inbox body's bytes that are not
+      UTF-8 as U+FFFD, and under 1 MiB from 0.6.0 through 0.9.0;
+    - the cutover, which copies the legacy value;
+    - data originating in a restore or a modified source, including rows later written from it.
+
+    An inbound `Follow` over such a follow, or an inbound `Block` over such a block or ending such a follow, reads the
+    id whole into the Worker once to classify it: its origin, and whether it is a Misskey pair id. The whole URL is
+    needed, since URL parsing of a prefix can differ from that of the whole (a percent-encoded dot segment, or a host,
+    cut at the prefix's end). Comparison, counting and the retraction stay in SQL. At the row limit (8 MB) the read is
+    the whole stored id, and an id that is not UTF-8 materializes at most 11 bytes a stored byte (its UTF-16 string and
+    its URL serialization). _Enforced (main):_ `test/inbox-follow-edge-row-limit.test.ts`. Two limits follow:
+    - a `Block` ending a follow whose stored id's JSON form passes 1 MiB is ignored (`id-past-bound`) with nothing
+      written, since its `Reject` would name the id;
+    - an inbound `Block`, a `Move`, a local block and a local unfollow fail with nothing written when the local
+      account's follow holds an id that takes its `Undo` delivery past the row limit (the id is in it three times).
+      Only data originating in a restore or a modified source holds such an id.
 - **RES-4: stored derived data is bounded.** Snapshots, the KV cache, the spool and deliveries each have a size cap, a
   count cap or an expiry with a sweeper.
   - Remote statuses: _Enforced (main):_ one status stores at most 4 attachments (Mastodon's limit), 100 hashtags, 200
