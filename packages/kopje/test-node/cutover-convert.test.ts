@@ -33,6 +33,7 @@ import {
   writeExport,
 } from "./cutover-helpers.js";
 import { buildLegacyFixture, type FixtureOptions } from "./legacy-fixture.js";
+import { guardFixtures, parse, walk, type Source } from "./source-scan.js";
 
 // The converter end to end on synthetic exports (DATA-11 to DATA-14): convert, then check the result against
 // expectations computed independently from the export, and show the check fails on each kind of damage.
@@ -1521,21 +1522,68 @@ describe("an attachment's type and the attachments a conversion drops (#1786)", 
 });
 
 describe("the two sides of the check", () => {
-  const specifiers = (file: string) =>
-    [
-      ...readFileSync(fileURLToPath(new URL(`../cli/lib/cutover/${file}`, import.meta.url)), "utf8")
-        .replaceAll(/\/\*[\s\S]*?\*\//g, "")
-        .matchAll(/^\s*(?:import|export)\b[^;"'=(]*["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']/gm),
-    ].map((m) => m[1] ?? m[2]);
+  const COMPUTED = "(computed)";
+  const specifiers = (source: Source) => {
+    const found: string[] = [];
+    walk(parse(source).program, (node) => {
+      const from =
+        node.type === "ImportDeclaration" ||
+        node.type === "ExportAllDeclaration" ||
+        node.type === "ExportNamedDeclaration" ||
+        node.type === "ImportExpression"
+          ? node.source
+          : null;
+      if (from === null) {
+        return;
+      }
+      if (from.type === "Literal" && typeof from.value === "string") {
+        found.push(from.value);
+      } else if (from.type === "TemplateLiteral" && from.expressions.length === 0) {
+        found.push(from.quasis[0]!.value.cooked ?? from.quasis[0]!.value.raw);
+      } else {
+        found.push(COMPUTED);
+      }
+    });
+    return found;
+  };
+  const file = (name: string) => {
+    const path = `cli/lib/cutover/${name}`;
+    return { path, text: readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), "utf8") };
+  };
+  const outsideExpected = (sources: Source[]) =>
+    sources.flatMap((s) => specifiers(s).filter((x) => !x.startsWith("node:") && x !== "./kopje-runtime.js"));
 
   it("derives the expected side from node: modules and the Worker's runtime alone", () => {
-    expect(specifiers("verify-expect.js").filter((s) => !s?.startsWith("node:"))).toEqual(["./kopje-runtime.js"]);
+    expect(specifiers(file("verify-expect.js")).filter((s) => !s.startsWith("node:"))).toEqual(["./kopje-runtime.js"]);
+  });
+
+  describe("refuses a module the expected side may not import", () => {
+    guardFixtures(
+      outsideExpected,
+      {
+        flagged: {
+          "a template literal": ["const lazy = () => import(`./convert.js`);", "./convert.js"],
+          "a line comment before the specifier": [
+            'const lazy = () => import( // load on demand\n  "./convert.js"\n);',
+            "./convert.js",
+          ],
+          "a dynamic import": ['const lazy = async () => await import("./convert.js");', "./convert.js"],
+          "a static import": ['import { convertLegacy } from "./convert.js";', "./convert.js"],
+          "a re-export": ['export { convertLegacy } from "./convert.js";', "./convert.js"],
+          "a computed specifier": ['const name = "./convert.js";\nconst lazy = () => import(name);', COMPUTED],
+        },
+        passed: {
+          "a JSDoc type reference": "/** @typedef {import('./verify-actual.js').Records} Records */\nexport {};",
+        },
+      },
+      { path: "cli/lib/cutover/verify-expect.js" },
+    );
   });
 
   // The Workers suites load the actual side into a Store's isolate (test/cutover-import.test.ts).
   it("reads the actual side without Node or TypeScript modules", () => {
-    expect(specifiers("verify-actual.js")).toEqual(["./dump-parse.js"]);
-    expect(specifiers("dump-parse.js")).toEqual(["../format.js"]);
+    expect(specifiers(file("verify-actual.js"))).toEqual(["./dump-parse.js"]);
+    expect(specifiers(file("dump-parse.js"))).toEqual(["../format.js"]);
   });
 });
 
