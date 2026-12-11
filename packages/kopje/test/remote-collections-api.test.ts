@@ -330,8 +330,8 @@ describe("a remote collection's ids as presented", () => {
     expect(found.collections).toEqual([own.body.collection]);
   });
 
-  // The configured domain's exception: a collection whose id is on the Store's configured domain, here one sync wrote
-  // before the configured domain was changed to its owner's.
+  // The domain condition is judged when the collection is presented: here sync writes it after the instance's domain
+  // was set to its owner's host.
   it("presents no uri and no url for a collection sync wrote on the instance's domain after a domain change", async () => {
     const t = await setup();
     const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);

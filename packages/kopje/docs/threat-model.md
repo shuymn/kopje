@@ -1352,7 +1352,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     collection route's path (`isRouteUsername`); a remote one only while stored as remote, its id valid on its owner's
     origin and not on the instance's domain, its text within its writer's bounds and well-formed UTF-8. So no status's
     tags present a restored dump's malformed text, and a remote row under a local id is neither listed in its owner's
-    ActivityPub featured collections, tagged nor authorized. No public page presents them.
+    ActivityPub featured collections, tagged nor authorized. No public status page presents a status's tagged
+    collections.
   - _Enforced (main):_ `src/domain/collection-presenter.ts`, `src/domain/web-pages/site.ts`;
     `test/tagged-collections.test.ts` ("shows each viewer the collection and the items R45 shows them", "reads no
     reference for a page, which presents none, while the API presents them", "leaves out a restored collection whose
@@ -2280,8 +2281,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     owner's actor id) and the presenter's own conditions (that actor id TEXT within 2,048 bytes, the `uri` not on the
     instance's domain), else `''`; its display `url` only when it is a parsable https URL of printable ASCII within
     2,048 bytes, else the `uri` as shown. Both are identifiers shown in their stored spelling, never normalized. The
-    domain condition takes every collection whose id is on the instance's domain: a row restored into a Store
-    configured as that domain, or one written before the instance's domain was changed to it.
+    domain condition is judged against the instance's domain when the collection is presented, however and whenever
+    its row was stored (for example, a row restored into a Store configured as its id's domain).
     `src/domain/collection-presenter.ts`; `test/collections.test.ts` ("presents a uri only when it passes its writer's
     check, and a url only when storable, else the uri"), `test/remote-collections-api.test.ts`.
   - Web UI pages emit only local paths and http(s) URLs; a link of another host, or a same-host path starting with `//`,
@@ -2980,9 +2981,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `presentedNote`, `presentedProfileDescription`), in every Account, in `source.note` and in the local actor's
     document. _Enforced (main):_ `src/domain/actor-row.ts`; `test/account-text-bounds.test.ts`,
     `test/profile-descriptions.test.ts`, `test/actor-update.test.ts`. A remote collection's name is cut at its
-    code-point bound after decoding, as a display name is, and its description, as a bio, is `null` past its
-    escaped-JSON bound, which also bounds its decoded UTF-8 (`src/domain/collection-presenter.ts`;
-    `test/collections.test.ts`).
+    code-point bound after decoding, as a display name is. Its description is `null` unless, after decoding, it is
+    within its stored byte bound and its escaped-JSON bound, the check a bio shares (a bio falls back to `''`)
+    (`src/domain/collection-presenter.ts`; `test/collections.test.ts`).
   - An actor id is bounded by `ACTOR_URI_LIMIT` as stored and as JSON, `''` otherwise. A moved account shows the account
     it moved to one level deep, through `MOVED_ACCOUNT_COLUMNS` (cut in SQL by bytes and in the presenter by decoded
     length; no note or fields). One account is then at most the account occurrence of "Maxima of presented units".

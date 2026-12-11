@@ -503,9 +503,9 @@ queued check). An account holds at most 50 collections, and a collection at most
 or accepted. A restored row is presented as it was dumped, except a remote collection's: its `uri` is `''` unless it
 passes its writer's test and the presenter's conditions against the target Store (its owner's actor id TEXT within
 2,048 bytes, not on the instance's domain), its `url` is the `uri` as presented unless it is a parsable https URL, a
-name decoding past its code-point bound is cut at it, and a description decoding past its escaped-JSON bound is
-`null`. The domain condition takes a row restored into a Store configured as its id's domain, and also one written
-before the instance's domain was changed to it. The cron deletes a rejected or revoked item a day after its
+name decoding past its code-point bound is cut at it, and a description is `null` unless, decoded, it is within its
+stored byte bound and its escaped-JSON bound. The domain condition is judged against the instance's domain when the
+row is presented, whenever and however it was stored. The cron deletes a rejected or revoked item a day after its
 `updated_at`.
 
 The collections a status tags (migration `0120_tagged_collections`): a `status_collections` row names a status
