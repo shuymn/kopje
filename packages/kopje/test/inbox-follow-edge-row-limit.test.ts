@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { storeSqlView } from "../src/db/sql";
 import { type InboundActivity, type ReceiveResult, receiveActivity } from "../src/domain/inbox";
 import { ACTIVITY_ID_LIMIT } from "../src/platform/identity-bounds";
 import { sql } from "./api-helpers";
@@ -10,10 +11,12 @@ import { type SqlRow, observedSql } from "./read-helpers";
 import { uriOf, world } from "./remote-suspension-helpers";
 import { remoteAccount } from "./status-helpers";
 
-// docs/threat-model.md, RES-3 ("Identities are bounded").
+// docs/threat-model.md, RES-3 ("a stored Follow or Block id").
 
 const ORIGIN = "https://remote.example";
 const HEAD = `${ORIGIN}/edges/`;
+const PAIR_HEAD = `${ORIGIN}/follows/a/`;
+const PAIR_TAIL = "/third";
 const ENCODER = new TextEncoder();
 
 type Table = "follows" | "blocks";
@@ -32,10 +35,17 @@ const INSERT: Record<Table, string> = {
   blocks: "INSERT INTO blocks (account_id, target_account_id, uri) VALUES (?, ?, CAST(? AS TEXT))",
 };
 
-function idBytes(bytes: number, fill: Fill, head = HEAD): ArrayBuffer {
-  const out = new Uint8Array(new ArrayBuffer(bytes)).fill(fill === "ascii" ? 0x61 : 0x80);
+function filled(bytes: number, byte: number, head: string, tail = ""): ArrayBuffer {
+  const out = new Uint8Array(new ArrayBuffer(bytes)).fill(byte);
   out.set(ENCODER.encode(head));
+  out.set(ENCODER.encode(tail), bytes - tail.length);
   return out.buffer;
+}
+
+// ascii: its first ACTIVITY_ID_LIMIT bytes are a Misskey pair id (/follows/a/aaa…), the whole is not (/third).
+// malformed: stray continuation bytes, each decoded to U+FFFD.
+function idBytes(bytes: number, fill: Fill): ArrayBuffer {
+  return fill === "ascii" ? filled(bytes, 0x61, PAIR_HEAD, PAIR_TAIL) : filled(bytes, 0x80, HEAD);
 }
 
 function largestId(t: T, table: Table): Promise<{ bytes: number; next: string }> {
@@ -65,14 +75,32 @@ function largestId(t: T, table: Table): Promise<{ bytes: number; next: string }>
   });
 }
 
+function receive(t: T, sqlView: SqlStorage, state: DurableObjectState, activity: InboundActivity) {
+  return receiveActivity.run(
+    sqlView,
+    { now: NOW, storeNow: NOW, origin: LOCAL, actorUri: t.rUri, actor: null, actorRevision: null, activity },
+    (fn) => state.storage.transactionSync(fn),
+  );
+}
+
+// Every value over ACTIVITY_ID_LIMIT UTF-16 code units (or bytes, for a BLOB) that a statement returns, and the uri the
+// pair seek returns.
 type Returned = { units: number; utf8: number; href: number };
-type Observed = { result: Pick<ReceiveResult, "applied" | "reason">; returned: Returned[] };
+type Observed = {
+  result: Pick<ReceiveResult, "applied" | "reason">;
+  returned: Returned[];
+  seeks: (string | null)[];
+};
 
 function observedReceive(t: T, activity: InboundActivity): Promise<Observed> {
   return runInDurableObject(t.store, (_instance, state) => {
     const returned: Returned[] = [];
-    const observed = observedSql(state.storage.sql, (rows: readonly SqlRow[]) => {
+    const seeks: (string | null)[] = [];
+    const observed = observedSql(state.storage.sql, (rows: readonly SqlRow[], query: string) => {
       for (const row of rows) {
+        if (query.includes(" AS form,")) {
+          seeks.push(typeof row.uri === "string" ? `${row.uri.length} units` : null);
+        }
         for (const value of Object.values(row)) {
           if (typeof value === "string" && value.length > ACTIVITY_ID_LIMIT) {
             returned.push({
@@ -86,14 +114,8 @@ function observedReceive(t: T, activity: InboundActivity): Promise<Observed> {
         }
       }
     });
-    const result = state.storage.transactionSync(() =>
-      receiveActivity.run(
-        observed,
-        { now: NOW, storeNow: NOW, origin: LOCAL, actorUri: t.rUri, actor: null, actorRevision: null, activity },
-        (fn) => state.storage.transactionSync(fn),
-      ),
-    );
-    return { result: { applied: result.applied, reason: result.reason }, returned };
+    const result = state.storage.transactionSync(() => receive(t, observed, state, activity));
+    return { result: { applied: result.applied, reason: result.reason }, returned, seeks };
   });
 }
 
@@ -105,13 +127,13 @@ const tombstones = (t: T, id: ArrayBuffer) =>
     t.rUri,
   );
 
-const edgeOf = (t: T, table: Table, id: ArrayBuffer, from = t.r, to = t.alice) =>
+const edgeOf = (t: T, table: Table, id: ArrayBuffer) =>
   sql<{ bytes: number; same: number }>(
     t.store,
     `SELECT octet_length(uri) AS bytes, CAST(uri AS BLOB) = ? AS same FROM ${table} WHERE account_id = ? AND target_account_id = ?`,
     id,
-    from,
-    to,
+    t.r,
+    t.alice,
   );
 
 const counts = (t: T) =>
@@ -133,7 +155,7 @@ describe("a stored edge id at the row limit (#1947)", () => {
       (["ascii", "malformed"] as const).map((fill) => [type, table, fill, outcome] as const),
     ),
   )(
-    "a %s over a %s row whose %s id fills it: today's outcome, one whole read, at most 11 bytes materialized a stored byte (byte counts, no heap measure in workerd)",
+    "a %s over a %s row whose %s id fills it: today's outcome, and one whole read, which the seek does not make",
     async (type, table, fill, outcome) => {
       const t = await setup();
       const { bytes, next } = await largestId(t, table);
@@ -145,15 +167,14 @@ describe("a stored edge id at the row limit (#1947)", () => {
       const observed = await observedReceive(t, { type, id: `${ORIGIN}/new/${type}`, object: t.aliceUri });
 
       expect(observed.result).toEqual(outcome);
-      expect(observed.returned).toHaveLength(1);
-      const [read] = observed.returned;
-      expect(read!.units).toBe(bytes);
-      expect(read!.utf8).toBe(fill === "ascii" ? bytes : 3 * bytes - 2 * HEAD.length);
-      expect(2 * read!.units + read!.href).toBeLessThanOrEqual(11 * bytes);
+      expect(observed.seeks).toEqual([null]);
+      const serialized = fill === "ascii" ? bytes : HEAD.length + 9 * (bytes - HEAD.length);
+      const utf8 = fill === "ascii" ? bytes : HEAD.length + 3 * (bytes - HEAD.length);
+      expect(observed.returned).toEqual([{ units: bytes, utf8, href: serialized }]);
       if (outcome.applied) {
         expect(await tombstones(t, id)).toEqual([{ bytes, same: 1 }]);
         const replaced = `${ORIGIN}/new/${type}`;
-        expect(await edgeOf(t, table, idBytes(replaced.length, "ascii", replaced))).toEqual([
+        expect(await edgeOf(t, table, filled(replaced.length, 0x61, replaced))).toEqual([
           { bytes: replaced.length, same: 1 },
         ]);
       } else {
@@ -165,50 +186,98 @@ describe("a stored edge id at the row limit (#1947)", () => {
   );
 });
 
+type Attempt = { applied: true; undoRow: number } | { applied: false; error: string; statement: string };
+
+// Every row of every table, as SQLite quotes it.
+function snapshot(state: DurableObjectState): Record<string, string> {
+  const tables = state.storage.sql
+    .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'")
+    .toArray()
+    .map((row) => row.name)
+    .filter((name) => !name.startsWith("sqlite_") && !name.startsWith("_cf_"));
+  const rows: Record<string, string> = {};
+  for (const name of tables) {
+    const columns = state.storage.sql
+      .exec<{ name: string }>(`SELECT name FROM pragma_table_info('${name}')`)
+      .toArray()
+      .map((column) => `quote("${column.name}")`)
+      .join(" || ',' || ");
+    rows[name] =
+      state.storage.sql
+        .exec<{ rows: string | null }>(`SELECT group_concat(${columns}, '|') AS rows FROM "${name}"`)
+        .one().rows ?? "";
+  }
+  return rows;
+}
+
 describe("the reverse Undo of an inbound Block at the row limit (#1947)", () => {
-  it("fails an inbound Block whose reverse Undo delivery, 3 bytes a stored id byte, passes the row limit, leaving the Store unchanged", async () => {
-    const probe = await setup();
-    const { bytes: rowLimit } = await largestId(probe, "blocks");
-    const deliveryBytes = async (size: number) => {
-      const t = await setup();
-      await sql(t.store, INSERT.follows, t.alice, t.r, idBytes(size, "ascii", `${t.aliceUri}#follows/`));
-      expect(
-        (await observedReceive(t, { type: "Block", id: `${ORIGIN}/new/block`, object: t.aliceUri })).result,
-      ).toEqual({
-        applied: true,
-        reason: "blocked",
-      });
-      const [row] = await sql<{ bytes: number }>(
-        t.store,
-        "SELECT octet_length(body) + octet_length(object_uri) AS bytes FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Undo'",
-      );
-      return row!.bytes;
-    };
-    const small = 5_000;
-    const growth = (await deliveryBytes(small + 1_000)) - (await deliveryBytes(small));
-    expect(growth).toBe(3 * 1_000);
-    const fixed = (await deliveryBytes(small)) - 3 * small;
-    const failing = Math.ceil((rowLimit + ACTIVITY_ID_LIMIT - fixed) / 3);
-    const passing = Math.floor((rowLimit - ACTIVITY_ID_LIMIT - fixed) / 3);
-
-    expect(await deliveryBytes(passing)).toBeLessThan(rowLimit);
-
+  it("fails at the delivery insert one byte past the largest local follow id its Undo row admits, rolling back every table", async () => {
     const t = await setup();
-    const local = idBytes(failing, "ascii", `${t.aliceUri}#follows/`);
-    await sql(t.store, INSERT.follows, t.alice, t.r, local);
-    await sql(
-      t.store,
-      "INSERT INTO follows (account_id, target_account_id, state, uri) VALUES (?, ?, 'accepted', ?)",
-      t.r,
-      t.alice,
-      `${ORIGIN}/follows/1`,
-    );
-    const before = await counts(t);
-    await expect(observedReceive(t, { type: "Block", id: `${ORIGIN}/new/block`, object: t.aliceUri })).rejects.toThrow(
-      "SQLITE_TOOBIG",
-    );
-    expect(await counts(t)).toEqual(before);
-    expect(await edgeOf(t, "follows", local, t.alice, t.r)).toEqual([{ bytes: failing, same: 1 }]);
-    expect(await sql(t.store, "SELECT count(*) AS n FROM blocks")).toEqual([{ n: 0 }]);
+    const { bytes: rowLimit } = await largestId(t, "blocks");
+    const local = (bytes: number) => filled(bytes, 0x61, `${t.aliceUri}#follows/`);
+    const block: InboundActivity = { type: "Block", id: `${ORIGIN}/new/block`, object: t.aliceUri };
+    const result = await runInDurableObject(t.store, (_instance, state) => {
+      let statement = "";
+      const watched = storeSqlView(state.storage.sql, (query, ...params) => {
+        statement = query;
+        return state.storage.sql.exec(query, ...params);
+      });
+      const attempt = (bytes: number): Attempt => {
+        let undoRow = 0;
+        try {
+          state.storage.transactionSync(() => {
+            state.storage.sql.exec(INSERT.follows, t.alice, t.r, local(bytes));
+            receive(t, watched, state, block);
+            undoRow = state.storage.sql
+              .exec<{ bytes: number }>(
+                `SELECT octet_length(body) + octet_length(object_uri) AS bytes FROM outbound_activities
+									WHERE json_extract(body, '$.activity.type') = 'Undo'`,
+              )
+              .one().bytes;
+            throw new Error("rolled back");
+          });
+        } catch (error) {
+          if (!String(error).includes("rolled back")) {
+            return { applied: false, error: String(error), statement };
+          }
+        }
+        return { applied: true, undoRow };
+      };
+      const small = 5_000;
+      const growth =
+        (attempt(small + 1_000) as { undoRow: number }).undoRow - (attempt(small) as { undoRow: number }).undoRow;
+      const fixed = (attempt(small) as { undoRow: number }).undoRow - 3 * small;
+      let fits = Math.floor((rowLimit - fixed - ACTIVITY_ID_LIMIT) / 3);
+      let fails = Math.ceil((rowLimit - fixed + ACTIVITY_ID_LIMIT) / 3);
+      const below = attempt(fits);
+      const above = attempt(fails);
+      while (fails - fits > 1) {
+        const middle = Math.floor((fits + fails) / 2);
+        if (attempt(middle).applied) {
+          fits = middle;
+        } else {
+          fails = middle;
+        }
+      }
+      const before = snapshot(state);
+      const failed = attempt(fits + 1);
+      const after = snapshot(state);
+      return {
+        growth,
+        below,
+        above,
+        fits,
+        applied: attempt(fits),
+        failed,
+        same: JSON.stringify(after) === JSON.stringify(before),
+      };
+    });
+    expect(result.growth).toBe(3 * 1_000);
+    expect(result.below.applied).toBe(true);
+    expect(result.above.applied).toBe(false);
+    expect(result.applied).toMatchObject({ applied: true });
+    expect(result.failed).toMatchObject({ applied: false, error: expect.stringContaining("SQLITE_TOOBIG") });
+    expect((result.failed as { statement: string }).statement).toContain("INSERT INTO outbound_activities");
+    expect(result.same).toBe(true);
   }, 600_000);
 });

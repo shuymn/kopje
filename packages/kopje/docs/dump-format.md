@@ -214,10 +214,12 @@ naming its status removes it. A chunk holding more than four outstanding ids for
 URI, fails with `favourite_likes: more than 4 Like ids for one favourite`, a repeated id with `UNIQUE constraint failed:
 favourite_likes.uri`, and a longer one with `like_id_within_4096_json_bytes`.
 
-`follows.uri` and `blocks.uri` carry any value a dump or a legacy database holds, with no length bound beyond the row
-limit. Only an import stores a value that is not valid UTF-8, or a BLOB. A value longer than 4,096 bytes is kept as
-it is; RES-3 in [threat-model.md](threat-model.md) ("a stored Follow or Block id") says how the inbox reads it and
-which operations it makes fail.
+`follows.uri` and `blocks.uri` have no bound of their own: an import keeps the bytes of each value it accepts, and a
+stored value is bounded only by the row limit. One import statement is at most 16 MiB (`MAX_IMPORT_CHUNK_BYTES`), and
+a value that is not valid UTF-8 or holds a NUL is written in hex, two characters a byte, so such a value close to the
+row limit cannot be imported. Only an import stores a value that is not valid UTF-8, or a BLOB. RES-3 in
+[threat-model.md](threat-model.md) ("a stored Follow or Block id") says how the inbox reads a value past 4,096 bytes
+and which operations it makes fail.
 
 The custom emoji an object tagged are `statuses.emojis`, `status_edits.emojis` and `accounts.emojis` (migration
 `0053_custom_emoji_snapshots`): NULL for none, or a JSON array of 1 to 64 `[shortcode, url]` pairs in tag order. A

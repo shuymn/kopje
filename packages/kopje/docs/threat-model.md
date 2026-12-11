@@ -2993,27 +2993,32 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     2,048 bytes or a status uri past 4,096 is refused, never cut, and reads as `''` in a converted row. _Enforced
     (main):_ `test/status-bounds.test.ts`. Accepted: a hashtag past 256 code units or 1 KiB among a status's first is
     left out, not replaced.
-  - Accepted: a stored Follow or Block id (`follows.uri`, `blocks.uri`) has no stored bound. Only these hold one past
-    `ACTIVITY_ID_LIMIT` raw bytes:
+  - Accepted: `follows.uri` and `blocks.uri` have no bound of their own; a stored value is bounded only by the row
+    limit (8 MB). The inbox refuses a `Follow` or `Block` id past `ACTIVITY_ID_LIMIT` JSON-escaped bytes since 0.10.0
+    (ID-7), so only these hold a stored id past `ACTIVITY_ID_LIMIT` raw bytes:
     - a release before 0.10.0: under 3 MiB from 0.1.0 through 0.5.2, which decoded an inbox body's bytes that are not
       UTF-8 as U+FFFD, and under 1 MiB from 0.6.0 through 0.9.0;
     - the cutover, which copies the legacy value;
     - data originating in a restore or a modified source, including rows later written from it.
 
-    An inbound `Follow` over such a follow, or an inbound `Block` over such a block or ending such a follow, reads the
-    id whole into the Worker once to classify it: its origin, and whether it is a Misskey pair id. The whole URL is
-    needed, since URL parsing of a prefix can differ from that of the whole (a percent-encoded dot segment, or a host,
-    cut at the prefix's end). Comparison, counting and the retraction stay in SQL. At the row limit (8 MB) the read is
-    the whole stored id, and an id that is not UTF-8 materializes at most 11 bytes a stored byte (its UTF-16 string and
-    its URL serialization). _Enforced (main):_ `test/inbox-follow-edge-row-limit.test.ts`. Not verified: that this stays
-    within the isolate's memory for an id near the row limit that is not UTF-8, which is parsed twice; the test measures
-    bytes, not the heap, and only data originating in a restore or a modified source holds such an id. Two limits
-    follow:
-    - a `Block` ending a follow whose stored id's JSON form passes 1 MiB is ignored (`id-past-bound`) with nothing
-      written, since its `Reject` would name the id;
-    - an inbound `Block`, a `Move`, a local block and a local unfollow fail with nothing written when the local
-      account's follow holds an id that takes its `Undo` delivery past the row limit (the id is in it three times).
-      Only data originating in a restore or a modified source holds such an id.
+    When an inbound `Follow` over such a follow, or an inbound `Block` over such a block or ending such a follow,
+    reaches its classification, the handler reads the TEXT id whole into the Worker once: the `Follow` and the ending
+    `Block` take its origin and whether it is a Misskey pair id, the `Block` over a block its origin. A BLOB is not read
+    for this. The whole URL is needed, since URL parsing of a prefix can differ from that of the whole (a
+    percent-encoded dot segment, or a host, cut at the prefix's end). Byte equality with the new id, the count of the
+    actor's live retractions and the copy of the stored bytes into a retraction are done in SQL; the ending `Block`
+    measures the id's JSON string in the Worker. _Enforced (main):_ `test/inbox-follow-edge-row-limit.test.ts`, at
+    the row limit. For its id of stray continuation bytes, the decoded string takes 2 bytes a stored byte as UTF-16 and
+    one URL serialization 9 (`%EF%BF%BD`). Not verified: that this stays within the isolate's memory for such an id
+    near the row limit, which the `Follow` and the ending `Block` can parse twice; the test measures bytes, not the
+    heap. Two limits follow:
+    - for a TEXT id that passed the checks before it, a `Block` ending the follow returns `id-past-bound` when the
+      id's JSON string, quotes included, passes 1 MiB: the `Block` changes no relationship and records no `Reject`;
+    - an inbound `Block` ending the local account's follow of the sender fails, and its transaction is rolled back,
+      when that follow's id takes its `Undo` delivery row past the row limit (the id is in it three times). The other
+      callers of the same reverse `Undo` (a `Move`, a local block or unfollow, a domain block or suspension) meet the
+      same row limit with their own failure handling. Only data originating in a restore or a modified source holds
+      such an id.
 - **RES-4: stored derived data is bounded.** Snapshots, the KV cache, the spool and deliveries each have a size cap, a
   count cap or an expiry with a sweeper.
   - Remote statuses: _Enforced (main):_ one status stores at most 4 attachments (Mastodon's limit), 100 hashtags, 200
@@ -4427,7 +4432,7 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   grants nothing. **Revisit:** a sender acts on such a `Reject` other than as a refused follow.
 - A typed `Undo` ending an edge whose stored id is past `ACTIVITY_ID_LIMIT` records only the undone id, so a replay of
   the sender's `Follow` or `Block` under the edge's id is ignored at ingestion (`id-past-bound`, ID-7). **Why:** an id
-  is classified only within the stored bound (RES-2); only an import or an earlier release's row holds one. **Revisit:**
+  is classified only within the stored bound; RES-3 ("a stored Follow or Block id") says who holds one. **Revisit:**
   such an id is seen.
 - A local block of a remote actor at its retraction cap does not record the ended Follow as retracted, so after an
   unblock a redelivery of it is accepted as new. **Why:** the block must apply whatever the actor did to its own cap;
