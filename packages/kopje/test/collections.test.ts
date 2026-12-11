@@ -920,6 +920,9 @@ describe("collections: R45", () => {
   });
 });
 
+const NAME_JSON = 6 * COLLECTION_NAME_LENGTH.remote + 2;
+const DESCRIPTION_JSON = 6 * COLLECTION_DESCRIPTION_LENGTH.remote + 2;
+
 describe("collections: maxima", () => {
   const LONG_ORIGIN = `https://${"h".repeat(253 - ".example".length)}.example`;
   const language = [...TREND_LANGUAGES].reduce((a, b) => (b.length > a.length ? b : a));
@@ -1074,6 +1077,8 @@ describe("collections: maxima", () => {
     const restored = (await shownAtLongOrigin(h, id)).collection;
     expect(restored.uri).toBe(collection.uri);
     expect(jsonBytes(restored)).toBeLessThanOrEqual(COLLECTION_JSON_MAX);
+    expect(jsonBytes(restored.name)).toBeLessThanOrEqual(NAME_JSON);
+    expect(jsonBytes(restored.description)).toBeLessThanOrEqual(DESCRIPTION_JSON);
     // An account's list holds at most MAX_STORED_COLLECTIONS, and in_collections 80 a page (IN_COLLECTIONS_MAX_LIMIT).
     const list = jsonBytes({ collections: [] });
     expect(MAX_STORED_COLLECTIONS * (COLLECTION_JSON_MAX + 1) + list).toBeLessThan(ANSWER_BYTES);
@@ -1089,8 +1094,6 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
     [...new TextEncoder().encode(text)].map((b) => b.toString(16).padStart(2, "0")).join("");
   const restore = (h: ApiHarness, id: string, column: "name" | "description", hex: string) =>
     sql(h.store, `UPDATE collections SET ${column} = CAST(unhex(?1) AS TEXT) WHERE id = ?2`, hex, id);
-  const NAME_JSON = 6 * COLLECTION_NAME_LENGTH.remote + 2;
-  const DESCRIPTION_JSON = 6 * COLLECTION_DESCRIPTION_LENGTH.remote + 2;
 
   // Each collection `ids` names gets an accepted item of bob's and a collection_update notification to him.
   async function addressed(h: ApiHarness, bob: User, ids: string[]) {
@@ -1261,6 +1264,12 @@ describe("collections: restored remote rows (HTML-3, RES-3)", () => {
         hex: `${"61".repeat(name - 1)}c080`,
         json: name - 1 + 6 + 2,
         shown: `${"a".repeat(name - 1)}��`,
+      },
+      {
+        column: "name",
+        hex: `${"01".repeat(name - 1)}c080`,
+        json: NAME_JSON,
+        shown: `${"\u0001".repeat(name - 1)}\uFFFD\uFFFD`,
       },
       { column: "name", hex: "efbfbd", json: 5, shown: "�" },
       {
