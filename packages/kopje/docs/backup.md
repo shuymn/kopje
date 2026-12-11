@@ -295,7 +295,7 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    through an import under an earlier version, or a point-in-time restore to such a state, and may have fallen within
    the bound since the dump was taken. The failed `import` has ended the `set -euo pipefail` session: start a new
    shell in the directory that holds `dump.kopje`, set `KOPJE_ADMIN_URL` and the credentials for the target again,
-   and run `kopje-admin import-reset dump.kopje --yes` (it reads the session saved in `dump.kopje.import.json`, so an
+   and run `kopje-admin import-reset dump.kopje --yes` (it reads the session the import saved beside the dump, so an
    import begun with `--import-token` is reset the same way). That dump still holds more than the bound, so
    restore another backup instead. Return to the directory that holds `kopje-backup-key.txt` and start again at
    step 1 with a new, empty directory in place of `restore-backup`. At step 4, before `kopje-admin catalog`, set
