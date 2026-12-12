@@ -11,7 +11,7 @@ jobs:
   update:
     permissions:
       contents: read
-    uses: shuymn/github-actions/.github/workflows/mise-update.yml@4eb7b7b04af4a612a72ebb5a502978025ed7adec # main
+    uses: shuymn/github-actions/.github/workflows/mise-update.yml@525135fb2aa3706eda124f3fc308fe52395b2ba4 # main
     with:
       app-client-id: ${{ vars.APP_CLIENT_ID }}
     secrets:
