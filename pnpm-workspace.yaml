@@ -50,13 +50,13 @@ catalog:
   mdast-util-from-markdown: 2.1.0
   mdast-util-gfm: 3.1.0
   micromark-extension-gfm: 3.0.0
-  oxc-parser: 0.159.0
+  oxc-parser: 0.162.0
   parse5: 8.1.1
   vite: 8.4.2
   vitest: 5.1.2
   # The model checker Kopje's TLA+ specifications run under in the Node suite (packages/kopje/spec/,
   # test-node/collection-consent-spec/); packages/kopje/scripts/tlc-check.mjs checks the same with the official TLC.
-  tla-ts: 0.0.10
+  tla-ts: 0.0.18
 
   # Lint, format, unused files, dependencies and exports (knip.json), and the Git hooks.
   knip: 6.54.0
