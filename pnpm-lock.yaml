@@ -67,8 +67,8 @@ catalogs:
       specifier: 4.11.0
       version: 4.11.0
     hono:
-      specifier: 4.13.24
-      version: 4.13.24
+      specifier: 5.0.0
+      version: 5.0.0
     htmlparser2:
       specifier: 12.0.0
       version: 12.0.0
@@ -235,7 +235,7 @@ importers:
         version: 4.11.0
       hono:
         specifier: 'catalog:'
-        version: 4.13.24
+        version: 5.0.0
       htmlparser2:
         specifier: 'catalog:'
         version: 12.0.0
@@ -2140,9 +2140,9 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.24:
-    resolution: {integrity: sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg==}
-    engines: {node: '>=16.9.0'}
+  hono@5.0.0:
+    resolution: {integrity: sha512-+EP4+PFiq78pifh+iQKBQFkavoP37i+ZAPaV1cVdU+fpBRe25Sp1M2pwZb01Ixt5d3GL5Hndtv9V9pGHgw7hxw==}
+    engines: {node: '>=22.12.0'}
 
   htmlparser2@12.0.0:
     resolution: {integrity: sha512-Tz7u1i95/g2x2jz81+x0FBVhBhY5aRTvD3tXXdFaljuNdzDLJ8UGNRrTcj2cgQvAg3iW/h77Fz15nLW0L0CrZw==}
@@ -4269,7 +4269,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.24: {}
+  hono@5.0.0: {}
 
   htmlparser2@12.0.0:
     dependencies:
