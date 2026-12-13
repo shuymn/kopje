@@ -59,7 +59,7 @@ catalog:
   tla-ts: 0.0.10
 
   # Lint, format, unused files, dependencies and exports (knip.json), and the Git hooks.
-  knip: 6.54.0
+  knip: 6.55.0
   lefthook: 2.3.2
   oxfmt: 0.79.0
   oxlint: 1.94.0
@@ -67,7 +67,7 @@ catalog:
 
   # TypeScript and type packages.
   "@types/css-tree": 3.2.0
-  "@types/node": 26.6.11
+  "@types/node": 26.6.12
   "@types/sanitize-html": 2.16.2
   typescript: 7.0.2
 
