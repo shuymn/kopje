@@ -58,8 +58,8 @@ catalogs:
       specifier: 9.0.0
       version: 9.0.0
     es-toolkit:
-      specifier: 1.53.2
-      version: 1.53.2
+      specifier: 1.54.0
+      version: 1.54.0
     esbuild:
       specifier: 0.28.2
       version: 0.28.2
@@ -226,7 +226,7 @@ importers:
         version: 9.0.0
       es-toolkit:
         specifier: 'catalog:'
-        version: 1.53.2
+        version: 1.54.0
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
@@ -2039,8 +2039,8 @@ packages:
   es-toolkit@1.46.1:
     resolution: {integrity: sha512-5eNtXOs3tbfxXOj04tjjseeWkRWaoCjdEI+96DgwzZoe6c9juL49pXlzAFTI72aWC9Y8p7168g6XIKjh7k6pyQ==}
 
-  es-toolkit@1.53.2:
-    resolution: {integrity: sha512-iUqZ+NlwH4jUgRmXZUxFBsV/9762TQEa1O4IXLFBmDEjVHScBytKuseX23I0+v9ShZ5MYxEx6WKNzm6IPnex8g==}
+  es-toolkit@1.54.0:
+    resolution: {integrity: sha512-FJGi3boRWj37yPXkjLxSJnz0NZoDrBZbmWFz1EBu4bi57oeiOubUrucPwm4TEF4z5G4RIfD28utqMrXa/evTNQ==}
 
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
@@ -3221,7 +3221,7 @@ snapshots:
     dependencies:
       '@cfworker/json-schema': 4.1.1
       byte-encodings: 1.0.11
-      es-toolkit: 1.53.2
+      es-toolkit: 1.54.0
       yaml: 2.9.1
 
   '@fedify/vocab@2.4.6':
@@ -4144,7 +4144,7 @@ snapshots:
 
   es-toolkit@1.46.1: {}
 
-  es-toolkit@1.53.2: {}
+  es-toolkit@1.54.0: {}
 
   esbuild@0.28.2:
     optionalDependencies:
