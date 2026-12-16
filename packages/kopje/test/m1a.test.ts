@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { pkceChallenge, sha256Hex } from "../src/security/tokens";
+import { pkceChallenge, sha256Hex, verifySecret } from "../src/security/tokens";
 import { csrfToken } from "../src/web/session";
 import worker from "../src/worker";
 import {
@@ -423,7 +423,9 @@ describe("OAuth 2.0 and the credential endpoints", () => {
     expect(app).toMatchObject({ id: app.client_id, redirect_uris: [APP_REDIRECT, OOB], scopes: ["read", "write"] });
     expect(app).not.toHaveProperty("vapid_key");
     const stored = await store().oauthApp(app.client_id);
-    expect(stored?.client_secret_hash).toBe(await sha256Hex(app.client_secret));
+    expect(stored?.client_secret_hash).not.toBe(app.client_secret);
+    expect(await verifySecret(app.client_secret, stored?.client_secret_hash ?? "")).toBe(true);
+    expect(await verifySecret("wrong-secret", stored?.client_secret_hash ?? "")).toBe(false);
 
     const form = await call("/api/v1/apps", { form: { client_name: "Form app", redirect_uris: OOB }, origin: null });
     expect(await form.json()).toMatchObject({ name: "Form app", scopes: ["read"], redirect_uri: OOB, website: null });
@@ -453,6 +455,12 @@ describe("OAuth 2.0 and the credential endpoints", () => {
     });
     const tokens = await response.json<Tokens>();
     expect(tokens).toMatchObject({ token_type: "Bearer", scope: "read" });
+    const basicAuth = `Basic ${btoa(`${app.client_id}:${app.client_secret}`)}`;
+    const viaBasic = await call("/oauth/token", {
+      headers: { authorization: basicAuth },
+      form: { grant_type: "client_credentials", scope: "read" },
+    });
+    expect(viaBasic.status).toBe(200);
     const verified = await call("/api/v1/apps/verify_credentials", { headers: bearer(tokens.access_token) });
     expect(await verified.json()).toMatchObject({ name: "Test Client", website: "https://client.example" });
     expect((await call("/api/v1/apps/verify_credentials")).status).toBe(401);

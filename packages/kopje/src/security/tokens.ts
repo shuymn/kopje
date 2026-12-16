@@ -29,3 +29,43 @@ export function constantTimeEqual(a: string, b: string): boolean {
   const right = createHash("sha256").update(b, "utf8").digest();
   return crypto.subtle.timingSafeEqual(left, right);
 }
+
+const SECRET_PBKDF2_ITERATIONS = 100_000;
+const SECRET_SALT_BYTES = 16;
+const SECRET_KEY_BITS = 256;
+
+async function deriveSecretBytes(secret: string, salt: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: SECRET_PBKDF2_ITERATIONS },
+    key,
+    SECRET_KEY_BITS,
+  );
+  return new Uint8Array(bits);
+}
+
+export async function hashSecret(secret: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(SECRET_SALT_BYTES));
+  const derived = await deriveSecretBytes(secret, salt);
+  return `${base64url.encode(salt)}.${base64url.encode(derived)}`;
+}
+
+export async function verifySecret(secret: string, stored: string): Promise<boolean> {
+  const dot = stored.indexOf(".");
+  if (dot <= 0 || dot === stored.length - 1) {
+    return false;
+  }
+  try {
+    const rawSalt = base64url.decode(stored.slice(0, dot));
+    const expected = base64url.decode(stored.slice(dot + 1));
+    if (rawSalt.byteLength !== SECRET_SALT_BYTES || expected.byteLength !== SECRET_KEY_BITS / 8) {
+      return false;
+    }
+    const salt = new Uint8Array(SECRET_SALT_BYTES);
+    salt.set(rawSalt);
+    const actual = await deriveSecretBytes(secret, salt);
+    return crypto.subtle.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}

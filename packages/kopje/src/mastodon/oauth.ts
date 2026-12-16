@@ -5,7 +5,7 @@ import type { OAuthAppRow } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { clientIp, httpUrl } from "../platform/http-url";
 import { DEFAULT_SCOPES, OOB_REDIRECT, parseScopes, SCOPES, withinScopes } from "../security/scopes";
-import { constantTimeEqual, PKCE_VERIFIER, pkceChallenge, randomToken, sha256Hex } from "../security/tokens";
+import { hashSecret, PKCE_VERIFIER, pkceChallenge, randomToken, sha256Hex, verifySecret } from "../security/tokens";
 import { type Api, formFields, principalOf } from "./http";
 import { APP_NAME_LIMIT, APP_WEBSITE_LIMIT } from "./types";
 
@@ -68,11 +68,42 @@ function presentApp(app: OAuthAppRow, env: Env) {
 
 const invalid = (error: string, description: string) => ({ error, error_description: description });
 
-// The app a request authenticates as with client_id and client_secret in its body.
-async function clientOf(env: Env, form: Record<string, string>): Promise<OAuthAppRow | null> {
-  const app = await coreStore(env).oauthApp(form.client_id ?? "");
-  const secret = await sha256Hex(form.client_secret ?? "");
-  return app !== null && constantTimeEqual(secret, app.client_secret_hash) ? app : null;
+function basicCredentials(authHeader: string | undefined): { clientId: string; clientSecret: string } | null {
+  const match = /^Basic\s+(\S+)$/i.exec(authHeader ?? "");
+  if (match?.[1] === undefined) {
+    return null;
+  }
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+      Uint8Array.from(atob(match[1]), (ch) => ch.charCodeAt(0)),
+    );
+    const colon = decoded.indexOf(":");
+    return colon === -1 ? null : { clientId: decoded.slice(0, colon), clientSecret: decoded.slice(colon + 1) };
+  } catch {
+    return null;
+  }
+}
+
+// Authenticates the OAuth client via client_secret_basic or client_secret_post (RFC 6749 §2.3).
+async function clientOf(
+  env: Env,
+  authHeader: string | undefined,
+  form: Record<string, string>,
+): Promise<OAuthAppRow | null> {
+  const hasBasic = /^Basic\s/i.test(authHeader ?? "");
+  if (hasBasic && form.client_secret !== undefined) {
+    return null;
+  }
+  const creds = hasBasic
+    ? basicCredentials(authHeader)
+    : form.client_id !== undefined && form.client_secret !== undefined
+      ? { clientId: form.client_id, clientSecret: form.client_secret }
+      : null;
+  if (creds === null) {
+    return null;
+  }
+  const app = await coreStore(env).oauthApp(creds.clientId);
+  return app !== null && (await verifySecret(creds.clientSecret, app.client_secret_hash)) ? app : null;
 }
 
 export function registerOAuthRoutes(api: Hono<Api>): void {
@@ -87,7 +118,7 @@ export function registerOAuthRoutes(api: Hono<Api>): void {
       scopes_supported: SCOPES,
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "client_credentials"],
-      token_endpoint_auth_methods_supported: ["client_secret_post"],
+      token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
       code_challenge_methods_supported: ["S256"],
     });
   });
@@ -108,7 +139,7 @@ export function registerOAuthRoutes(api: Hono<Api>): void {
     const secret = randomToken();
     const app: OAuthAppRow = {
       client_id: randomToken(),
-      client_secret_hash: await sha256Hex(secret),
+      client_secret_hash: await hashSecret(secret),
       name,
       website,
       redirect_uris_json: JSON.stringify(uris),
@@ -127,7 +158,7 @@ export function registerOAuthRoutes(api: Hono<Api>): void {
   api.post("/oauth/token", async (c) => {
     const form = await formFields(c);
     const store = coreStore(c.env);
-    const app = await clientOf(c.env, form);
+    const app = await clientOf(c.env, c.req.header("authorization"), form);
     if (app === null) {
       return c.json(invalid("invalid_client", "Client authentication failed"), 401);
     }
@@ -164,7 +195,7 @@ export function registerOAuthRoutes(api: Hono<Api>): void {
   // RFC 7009 §2.2: 200 whether or not the token existed; only the client it was issued to may revoke it.
   api.post("/oauth/revoke", async (c) => {
     const form = await formFields(c);
-    const app = await clientOf(c.env, form);
+    const app = await clientOf(c.env, c.req.header("authorization"), form);
     if (app === null) {
       return c.json(invalid("unauthorized_client", "You are not authorized to revoke this token"), 403);
     }
