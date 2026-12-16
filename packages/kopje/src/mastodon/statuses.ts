@@ -49,6 +49,9 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     if (!API_VISIBILITIES.includes(visibility as Visibility)) {
       return invalidJson(c, "Visibility is not included in the list");
     }
+    if ((form.quoted_status_id ?? "").trim() !== "") {
+      return invalidJson(c, "Quoting is not supported yet");
+    }
     const text = composed(form, {
       spoilerText: "",
       sensitive: account.default_sensitive === 1,

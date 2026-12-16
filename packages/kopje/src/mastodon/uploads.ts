@@ -2,14 +2,16 @@ import { encode } from "blurhash";
 import type { Context } from "hono";
 
 import type { NewMedia } from "../core/model";
+import { stripImageMetadata } from "../platform/image-strip";
 import { logWarn } from "../platform/log";
 import { fileKey, type MediaVariant, pathOfStoredKey, VARIANT_TYPES } from "../platform/media-files";
 import { type SniffedMedia, sniffMedia } from "../platform/media-sniff";
 import { randomToken } from "../security/tokens";
 import type { MediaMeta, MediaSize } from "./types";
 
-// Uploaded files on their way into R2. A file is what its first bytes say it is; a still image gets a preview and a
-// blurhash when Cloudflare Images makes them, and everything else is stored as uploaded.
+// Uploaded files on their way into R2. A file is what its first bytes say it is; an image is stored without the
+// metadata it carried, a still one with a preview and a blurhash when Cloudflare Images makes them, and video and
+// audio are stored as uploaded.
 
 const MIB = 1024 * 1024;
 export const IMAGE_BYTES = 16 * MIB;
@@ -54,6 +56,23 @@ function sizeOf({ width, height }: { width?: number; height?: number }): MediaSi
 async function put(env: Env, token: string, variant: MediaVariant, file: Blob, mime: string): Promise<string> {
   await env.MEDIA.put(fileKey(token, variant), file, { httpMetadata: { contentType: mime } });
   return `${token}/${variant}.${VARIANT_TYPES[variant].get(mime) ?? ""}`;
+}
+
+const INVALID: UploadRefusal = { error: "content type is invalid" };
+
+type StrippedUpload = { file: Blob; size: MediaSize | undefined };
+
+async function strippedImage(file: Blob, sniffed: SniffedMedia): Promise<StrippedUpload | null> {
+  const stripped = stripImageMetadata(new Uint8Array(await file.arrayBuffer()), sniffed.mime);
+  if (stripped === null) {
+    return null;
+  }
+  const encoded = sizeOf(sniffed);
+  const turned = stripped.transposed && encoded !== undefined;
+  return {
+    file: new Blob([stripped.bytes], { type: sniffed.mime }),
+    size: turned ? sizeOf({ width: encoded.height, height: encoded.width }) : encoded,
+  };
 }
 
 const failureOf = (error: unknown) => ({ message: error instanceof Error ? error.message : "unknown" });
@@ -108,17 +127,22 @@ export type StoredAttachment = Pick<NewMedia, "type" | "mime_type" | "storage_ke
 export async function storeAttachment(env: Env, file: Blob): Promise<StoredAttachment | UploadRefusal> {
   const sniffed = await sniffFile(file);
   if (sniffed === null) {
-    return { error: "content type is invalid" };
+    return INVALID;
   }
   const limit = sniffed.kind === "image" ? IMAGE_BYTES : PLAYABLE_BYTES;
   if (file.size > limit) {
     return { error: `file size must be less than ${limit / MIB} MB` };
   }
+  const upload = sniffed.kind === "image" ? await strippedImage(file, sniffed) : { file, size: sizeOf(sniffed) };
+  if (upload === null) {
+    return INVALID;
+  }
   const token = randomToken();
-  const storageKey = await put(env, token, "full", file, sniffed.mime);
+  const storageKey = await put(env, token, "full", upload.file, sniffed.mime);
   const still = sniffed.kind === "image" && sniffed.animated !== true;
-  const [preview, blurhash] = still ? await Promise.all([previewOf(env, file), blurhashOf(env, file)]) : [null, null];
-  const original = sizeOf(sniffed);
+  const [preview, blurhash] = still
+    ? await Promise.all([previewOf(env, upload.file), blurhashOf(env, upload.file)])
+    : [null, null];
   return {
     type: sniffed.kind,
     mime_type: sniffed.mime,
@@ -126,7 +150,7 @@ export async function storeAttachment(env: Env, file: Blob): Promise<StoredAttac
     preview_key: preview === null ? null : await put(env, token, "small", preview.file, "image/webp"),
     blurhash,
     meta: {
-      ...(original === undefined ? {} : { original }),
+      ...(upload.size === undefined ? {} : { original: upload.size }),
       ...(preview?.size === undefined ? {} : { small: preview.size }),
     },
   };
@@ -134,15 +158,20 @@ export async function storeAttachment(env: Env, file: Blob): Promise<StoredAttac
 
 export type StoredImage = { key: string; size: MediaSize | undefined };
 
-// An image stored as uploaded, of one of the served types and up to 8 MiB: an avatar or a header as `full`, the
-// thumbnail of a video or an audio file as `small`. Each has a token of its own, so a replaced image gets a new URL.
+// An image of one of the served types and up to 8 MiB, stored without its metadata: an avatar, a header or an emoji
+// as `full`, the thumbnail of a video or an audio file as `small`. Each has a token of its own, so a replaced image
+// gets a new URL.
 export async function storeImage(env: Env, file: Blob, variant: MediaVariant): Promise<StoredImage | UploadRefusal> {
   const sniffed = await sniffFile(file);
   if (sniffed?.kind !== "image") {
-    return { error: "content type is invalid" };
+    return INVALID;
   }
   if (file.size > PROFILE_IMAGE_BYTES) {
     return { error: `file size must be less than ${PROFILE_IMAGE_BYTES / MIB} MB` };
   }
-  return { key: await put(env, randomToken(), variant, file, sniffed.mime), size: sizeOf(sniffed) };
+  const upload = await strippedImage(file, sniffed);
+  if (upload === null) {
+    return INVALID;
+  }
+  return { key: await put(env, randomToken(), variant, upload.file, sniffed.mime), size: upload.size };
 }

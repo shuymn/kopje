@@ -92,7 +92,7 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   ico: "image/x-icon",
 };
 
-// A cached remote file (/media/r/<token>/<file>, web/media.ts serveRemoteMedia; MEDIA-4): its stored type, nosniff
+// A cached remote file (/media/r/<token>/<file>, app/media.ts serveRemoteMedia; MEDIA-4): its stored type, nosniff
 // and a sandboxing CSP, so a file that is also a document never runs as one. The Worker adds an etag and
 // content-length, and a content-range to a 206 (test/browser-headers.test.ts compares the rest).
 export function remoteMediaHeaders(type: string): Readonly<Record<string, string>> {
