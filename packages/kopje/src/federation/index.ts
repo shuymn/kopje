@@ -160,19 +160,21 @@ async function signedViewerId(c: Context<Federated>): Promise<string | null> {
   return signer?.account?.id ?? null;
 }
 
-// A local status under its author's name: a public or unlisted one for anyone, another for the signed viewer it
-// lets read it. A boost is no note.
-async function localNote(c: Context<Federated>, username: string, id: string, signed: boolean) {
+// A local status: a public or unlisted one for anyone, another for the signed viewer it lets read it. A boost is no
+// note.
+async function readableNote(c: Context<Federated>, key: string, by: "id" | "uri", signed: boolean) {
   const store = coreStore(c.env);
-  let record: StatusRecord | null = await store.status(id, null);
+  let record: StatusRecord | null = await store.status(key, null, by);
   if (record === null && signed) {
     const viewerId = await signedViewerId(c);
-    record = viewerId === null ? null : await store.status(id, viewerId);
+    record = viewerId === null ? null : await store.status(key, viewerId, by);
   }
-  if (record === null || record.is_local !== 1 || record.reblog !== null) {
-    return null;
-  }
-  return record.account.username.toLowerCase() === username.toLowerCase() ? record : null;
+  return record === null || record.is_local !== 1 || record.reblog !== null ? null : record;
+}
+
+async function localNote(c: Context<Federated>, username: string, id: string, signed: boolean) {
+  const record = await readableNote(c, id, "id", signed);
+  return record?.account.username.toLowerCase() === username.toLowerCase() ? record : null;
 }
 
 async function note(c: Context<Federated>, username: string, id: string): Promise<Response> {
@@ -287,7 +289,7 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
   );
 
   app.get(
-    "/ap/users/:username/quote_authorizations/:stamp{[0-9]+}",
+    "/ap/users/:username/quote_authorizations/:stamp{[0-9a-f]+}",
     forAccount(async (c, _site, found) => {
       const stampUri = `${found.uri}/quote_authorizations/${param(c, "stamp")}`;
       const stamp = await coreStore(c.env).stampedQuote(stampUri);
@@ -309,6 +311,15 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
       const { statuses } = await timelineOf(c, { kind: "replies", statusId: record.id }, null);
       const replies = statuses.map((status) => status.uri);
       return activityJson(repliesDocument(record, replies));
+    }),
+  );
+
+  // Kopje 0.10 named a local status /ap/o/<uuid>; one imported from it keeps that URI as its id.
+  app.get(
+    "/ap/o/:id",
+    served(async (c, { domain }) => {
+      const record = await readableNote(c, `https://${domain}/ap/o/${param(c, "id")}`, "uri", true);
+      return record === null ? notFound(c) : activityJson(noteDocument(record));
     }),
   );
 

@@ -35,6 +35,7 @@
     "cli/kopje-admin.js",
     "cli/lib/",
     "docs/backup.md",
+    "docs/migration-guide.md",
     "docs/observability.md",
     "docs/setup.md",
     "docs/upgrade.md",

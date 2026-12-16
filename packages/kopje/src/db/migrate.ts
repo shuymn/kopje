@@ -41,6 +41,10 @@ export function migrate(storage: DurableObjectStorage): bigint {
       sql.exec("INSERT INTO _migrations (name, applied_at) VALUES (?, ?)", migration.name, now);
     });
   }
+  return highestId(sql);
+}
+
+export function highestId(sql: SqlStorage): bigint {
   // One query per table: Durable Object SQLite takes no more than five terms in a compound SELECT.
   let highest = 0n;
   for (const table of ID_TABLES) {

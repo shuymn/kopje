@@ -17,6 +17,7 @@ import { deliverPush, isPushMessage } from "./mastodon/push-delivery";
 import { createMastodonRoutes } from "./mastodon/routes";
 import { publishScheduled } from "./mastodon/scheduled";
 import { dispatchLive, tellStreams } from "./mastodon/streaming";
+import { deleteStored } from "./mastodon/uploads";
 import { logError } from "./platform/log";
 import { UserStream } from "./stream/user-stream";
 import { errorPage } from "./web/error-pages";
@@ -81,6 +82,11 @@ async function consume(env: Env, message: Message): Promise<"ack" | "retry"> {
   return "ack";
 }
 
+async function tick(env: Env): Promise<void> {
+  await publishScheduled(env);
+  await deleteStored(env, await coreStore(env).collectGarbage(Date.now()));
+}
+
 export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),
   queue: async (batch, env) => {
@@ -92,6 +98,5 @@ export default {
       }
     }
   },
-  // M4 wires the daily TTL cache GC here.
-  scheduled: (_controller, env) => publishScheduled(env),
+  scheduled: (_controller, env) => tick(env),
 } satisfies ExportedHandler<Env>;

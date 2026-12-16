@@ -8,6 +8,7 @@ import { EMAIL_SHAPE, NEW_USERNAME } from "../mastodon/types";
 import { deleteStored, storeImage, uploadOf } from "../mastodon/uploads";
 import { safeFetch } from "../platform/safe-fetch";
 import { verifyAccessClaims } from "../security/access-jwt";
+import { exportBackup, importBackup } from "./backup";
 
 const EMOJI_BYTES = 256 * 1024;
 
@@ -31,6 +32,9 @@ export function registerAdminRoutes(app: Hono<{ Bindings: Env }>): void {
   });
 
   app.get("/admin/health", async (c) => c.json(await coreStore(c.env).health()));
+
+  app.get("/admin/export", exportBackup);
+  app.post("/admin/import", importBackup);
 
   app.get("/admin/invitations", async (c) => c.json((await coreStore(c.env).invitations()).invitations));
 

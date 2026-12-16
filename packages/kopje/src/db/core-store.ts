@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import type { AccountState, StateAction, StateRefusal } from "../core/account-state";
+import type { ImportOutcome } from "../core/backup";
 import type { VerifiedLink } from "../core/links";
 import type { ListAction, ListRefusal, ListRow } from "../core/lists";
 import type {
@@ -91,11 +92,13 @@ import {
   saveInstance,
   signInAccount,
 } from "./auth";
+import { dumpStream, importDump, readDump } from "./backup";
 import { changeLists, commitFollow, followList } from "./follows";
+import { collectGarbage } from "./gc";
 import { interactStatus, statusInteractors } from "./interactions";
 import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedBy, withDependents } from "./live";
 import { createMedia, updateMedia } from "./media";
-import { appliedMigrations, migrate } from "./migrate";
+import { appliedMigrations, highestId, migrate } from "./migrate";
 import { dismissNotifications, readConversations, readNotifications, updateConversation } from "./notifications";
 import { pushSubscription, pushTargets } from "./push";
 import { quoteCase, revokeQuote, setQuotePolicy, settleQuote, stampedQuote } from "./quote-approvals";
@@ -408,6 +411,24 @@ export class CoreStore extends DurableObject<Env> {
   // A local account's scheduled statuses, and the Cron's publication of those that are due (db/scheduled.ts).
   scheduledStatuses(action: ScheduledAction): ScheduledOutcome | ScheduledRefusal {
     return this.#live((sql) => scheduledStatuses(sql, () => this.#nextId(), action));
+  }
+
+  exportBackup(): ReadableStream<Uint8Array> {
+    return dumpStream(this.#sql, this.instance().config.domain ?? "", Date.now());
+  }
+
+  async importBackup(dump: ReadableStream<Uint8Array>): Promise<ImportOutcome> {
+    const outcome = importDump(this.ctx.storage, await readDump(dump));
+    if ("counts" in outcome) {
+      this.#pendingLive = [];
+      const highest = highestId(this.#sql);
+      this.#lastId = highest > this.#lastId ? highest : this.#lastId;
+    }
+    return outcome;
+  }
+
+  collectGarbage(now: number): string[] {
+    return this.tx((sql) => collectGarbage(sql, now));
   }
 }
 
