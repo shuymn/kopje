@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import type { AccountState, StateAction, StateRefusal } from "../core/account-state";
+import type { VerifiedLink } from "../core/links";
 import type { ListAction, ListRefusal, ListRow } from "../core/lists";
 import type {
   AccountHandle,
@@ -63,7 +64,15 @@ import type {
 import type { ScheduledAction, ScheduledOutcome, ScheduledRefusal } from "../core/scheduled";
 import type { TimelinePage, TimelineQuery } from "../core/timeline";
 import { PACKAGE_VERSION } from "../platform/package-version";
-import { ACCOUNT_BY, accountState, accountsNamed, deliveryInboxes, findAccount, updateLocalProfile } from "./accounts";
+import {
+  ACCOUNT_BY,
+  accountState,
+  accountsNamed,
+  deliveryInboxes,
+  findAccount,
+  markLinksVerified,
+  updateLocalProfile,
+} from "./accounts";
 import {
   authenticatePrincipal,
   bootstrapInstance,
@@ -92,7 +101,16 @@ import { relate, relationships } from "./relations";
 import { cacheRemote, commitInbound } from "./remote";
 import { scheduledStatuses } from "./scheduled";
 import { search } from "./search";
-import { createStatus, deleteStatus, editStatus, readMedia, readStatus, rowOf, statusContext } from "./statuses";
+import {
+  createStatus,
+  deleteStatus,
+  editStatus,
+  readMedia,
+  readStatus,
+  rowOf,
+  saveCard,
+  statusContext,
+} from "./statuses";
 import { readTimeline } from "./timelines";
 
 // CoreStore: the single SQLite-backed Durable Object for relational persistence and synchronous transactions.
@@ -180,7 +198,11 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   updateProfile(accountId: string, patch: Partial<AccountRow>): StoredAccount | null {
-    return updateLocalProfile(this.#sql, accountId, patch);
+    return this.tx((sql) => updateLocalProfile(sql, accountId, patch));
+  }
+
+  verifyLinks(accountId: string, verified: VerifiedLink[]): void {
+    this.tx((sql) => markLinksVerified(sql, accountId, verified));
   }
 
   signIn(email: string, session: { token_hash: string; expires_at: number }, key?: NewKey): boolean {
@@ -250,6 +272,11 @@ export class CoreStore extends DurableObject<Env> {
   deleteStatus(id: string, accountId: string): StatusRecord | StatusRefusal {
     const row = rowOf(this.#sql, id);
     return this.#live((sql) => deleteStatus(sql, id, accountId), row === null ? [] : withBoosts(this.#sql, [row]));
+  }
+
+  saveCard(id: string, editedAt: number | null, cardJson: string): boolean {
+    const row = rowOf(this.#sql, id);
+    return row !== null && this.#live((sql) => saveCard(sql, id, editedAt, cardJson), [row]);
   }
 
   createMedia(media: NewMedia): MediaRow {

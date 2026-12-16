@@ -1,8 +1,10 @@
 import type { Context, Hono } from "hono";
 
+import { cardCrawl } from "../core/links";
 import type { StoredAccount } from "../core/model";
 import type { ScheduledOutcome, ScheduledParams, ScheduledRecord, ScheduledRefusal } from "../core/scheduled";
 import { coreStore } from "../db/core-store";
+import { queueCrawls } from "../federation/crawl";
 import { federateStatus } from "../federation/fanout";
 import {
   accountFor,
@@ -100,6 +102,7 @@ export async function publishScheduled(env: Env): Promise<void> {
   const outcome = await store.scheduledStatuses({ kind: "publish", now });
   for (const created of typeof outcome === "string" ? [] : outcome.published) {
     await federateStatus(env, "Create", created);
+    await queueCrawls(env, cardCrawl(created, domainOf(created.account)));
   }
   await store.saveInstance({ last_cron_at: now });
   const { domain } = (await store.instance()).config;

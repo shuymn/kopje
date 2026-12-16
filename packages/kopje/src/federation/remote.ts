@@ -11,13 +11,15 @@ import {
   Service,
 } from "@fedify/vocab";
 
-import type { CachedRemote, RemoteAccount, StoredAccount } from "../core/model";
+import { cardCrawl, linkCheck } from "../core/links";
+import type { CachedRemote, RemoteAccount, RemoteObject, StoredAccount } from "../core/model";
 import { isDistributable } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import { httpUrl, publicHostname, sameOrigin } from "../platform/http-url";
 import { logWarn } from "../platform/log";
 import { readBoundedBytes, safeFetch } from "../platform/safe-fetch";
 import { cutCodeUnits, sanitizeRemoteBio } from "../security/html";
+import { queueCrawls } from "./crawl";
 import { acceptsActivityPub } from "./documents";
 import { instanceLoader } from "./loader";
 import { remoteNoteOf } from "./notes";
@@ -168,6 +170,12 @@ export async function fetchActor(
   }
 }
 
+async function cache(env: Env, remote: RemoteObject, viewerId: string | null, domain: string): Promise<CachedRemote> {
+  const stored = await coreStore(env).cacheRemote(remote, viewerId);
+  await queueCrawls(env, linkCheck(stored.account), cardCrawl(stored.status, domain));
+  return stored;
+}
+
 export type KeyOwner = { uri: string; account: StoredAccount | null };
 
 // The actor a verified key belongs to: the one whose own document names the key. What a key document says of its
@@ -189,7 +197,9 @@ export async function keyOwner(env: Env, key: CryptographicKey, loader: Document
     if (actor === null || actor.public_key_id !== keyId) {
       return null;
     }
-    return { uri, account: (await store.cacheRemote({ account: actor, status: null }, null)).account };
+    const { account } = await store.cacheRemote({ account: actor, status: null }, null);
+    await queueCrawls(env, linkCheck(account));
+    return { uri, account };
   } catch {
     return null;
   }
@@ -213,12 +223,11 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
     return nothing;
   }
   const at = Date.now();
-  const store = coreStore(env);
   const loader = instanceLoader(env);
   const { object, source } = await objectAt(url.href, loader);
   if (isActor(object)) {
     const account = await remoteAccountOf(object, loader, at);
-    return account === null ? nothing : store.cacheRemote({ account, status: null }, viewerId);
+    return account === null ? nothing : cache(env, { account, status: null }, viewerId, localDomain);
   }
   if (!(object instanceof Note || object instanceof Question)) {
     return nothing;
@@ -231,7 +240,7 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
     return nothing;
   }
   const account = await actorAt(authorUri, loader, at);
-  return account === null ? nothing : store.cacheRemote({ account, status: note }, viewerId);
+  return account === null ? nothing : cache(env, { account, status: note }, viewerId, localDomain);
 }
 
 // What `@user@domain` or an https URL names on another server: an actor, or a public or unlisted note with its

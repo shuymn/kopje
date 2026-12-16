@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS statuses (
   emojis_json TEXT NOT NULL DEFAULT '[]',
   edits_json TEXT NOT NULL DEFAULT '[]',
   poll_json TEXT,
+  card_json TEXT,
   application_json TEXT,
   replies_count INTEGER NOT NULL DEFAULT 0,
   reblogs_count INTEGER NOT NULL DEFAULT 0,

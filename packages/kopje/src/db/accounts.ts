@@ -7,6 +7,7 @@ import {
   type StoredTag,
   type TagUse,
 } from "../core/account-state";
+import { carriedVerification, type VerifiedLink, withVerified } from "../core/links";
 import type { AccountHandle, AccountPage, AccountRow, Audience, PageBounds, StoredAccount } from "../core/model";
 import { normalizeTag } from "../core/stored";
 import { all, one, type SqlValue, update } from "./sql";
@@ -46,8 +47,20 @@ export function updateLocalProfile(
   accountId: string,
   patch: Partial<AccountRow>,
 ): StoredAccount | null {
-  update(sql, "accounts", { ...patch, updated_at: Date.now() }, "id = ? AND is_local = 1", accountId);
+  const current = patch.fields_json === undefined ? null : findAccount(sql, "id", accountId);
+  const fields =
+    current === null || patch.fields_json === undefined
+      ? {}
+      : { fields_json: carriedVerification(current, patch.fields_json) };
+  update(sql, "accounts", { ...patch, ...fields, updated_at: Date.now() }, "id = ? AND is_local = 1", accountId);
   return findAccount(sql, "id", accountId);
+}
+
+export function markLinksVerified(sql: SqlStorage, accountId: string, verified: readonly VerifiedLink[]): void {
+  const account = findAccount(sql, "id", accountId);
+  if (account !== null) {
+    update(sql, "accounts", { fields_json: withVerified(account, verified) }, "id = ?", accountId);
+  }
 }
 
 // The known accounts among the handles a text mentions; a handle without a domain is a local account's.

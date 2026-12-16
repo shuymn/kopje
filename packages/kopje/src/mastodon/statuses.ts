@@ -1,8 +1,10 @@
 import type { Context, Hono } from "hono";
 
+import { cardCrawl } from "../core/links";
 import type { MediaRefusal, StatusRecord, StatusRefusal } from "../core/model";
 import { API_VISIBILITIES, type Visibility } from "../core/visibility";
 import { coreStore } from "../db/core-store";
+import { queueCrawls } from "../federation/crawl";
 import { federateStatus } from "../federation/fanout";
 import { sha256Hex } from "../security/tokens";
 import { composed, draftOf } from "./compose";
@@ -83,6 +85,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     // A repeated Idempotency-Key answers with the status its first use made, which was announced then.
     if (created.created_at === draft.at) {
       await federateStatus(c.env, "Create", created);
+      await queueCrawls(c.env, cardCrawl(created, domain));
     }
     return c.json(presentStatus(created, domain, account.id));
   });
@@ -126,6 +129,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     // A change of language alone makes no new version, and none to tell of.
     if (edited.edited_at === draft.at) {
       await federateStatus(c.env, "Update", edited);
+      await queueCrawls(c.env, cardCrawl(edited, domain));
     }
     return c.json(presentStatus(edited, domain, account.id));
   });

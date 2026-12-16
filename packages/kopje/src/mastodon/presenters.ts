@@ -23,6 +23,7 @@ import {
   type Notification,
   OWNER_ROLE,
   type Poll,
+  type PreviewCard,
   type QuoteApproval,
   type QuotePolicyName,
   type Relationship,
@@ -220,7 +221,7 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
     emojis: JSON.parse(record.emojis_json) as CustomEmoji[],
     quote: null,
     quote_approval: quoteApproval(record, viewerId),
-    card: null,
+    card: record.card_json === null ? null : (JSON.parse(record.card_json) as PreviewCard),
     poll: presentPoll(record, viewerId),
   };
   if (viewerId === null) {
