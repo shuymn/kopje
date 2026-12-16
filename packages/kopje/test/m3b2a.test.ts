@@ -868,6 +868,8 @@ describe("scheduled statuses", () => {
         visibility: "unlisted",
         language: "en",
         in_reply_to_id: null,
+        quoted_status_id: null,
+        quote_approval_policy: null,
         media_ids: [media.id],
         poll: null,
         idempotency: null,

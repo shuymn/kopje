@@ -1,5 +1,6 @@
 import type { StoredFilter } from "./filters";
 import type { NewPoll } from "./poll";
+import type { QuoteAnswer, QuoteClaim, QuotePolicy, QuoteState, RemoteQuote } from "./quotes";
 import type { FollowActivity, FollowState } from "./reducers/follow";
 import type { Visibility } from "./visibility";
 
@@ -147,7 +148,10 @@ export type StatusRow = {
   reblog_of_id: string | null;
   quote_id: string | null;
   quote_uri: string | null;
-  quote_state: string | null;
+  quote_state: QuoteState | null;
+  quote_policy: string;
+  quote_approval_uri: string | null;
+  quote_request_uri: string | null;
   content_raw: string;
   content_html: string;
   spoiler_text: string;
@@ -218,6 +222,9 @@ export type StatusRecord = StatusRow &
     media: MediaRow[];
     parent: ParentRef | null;
     reblog: StatusRecord | null;
+    quoted: StatusRecord | null;
+    quotedReadable: boolean;
+    quotable: boolean;
     favourited: boolean;
     reblogged: boolean;
   };
@@ -230,6 +237,7 @@ export type StatusContext = { ancestors: StatusRecord[]; descendants: StatusReco
 export type StatusDraft = {
   mediaIds: string[];
   poll: NewPoll | null;
+  quotePolicy: QuotePolicy | null;
   content: Pick<
     StatusRow,
     | "content_raw"
@@ -250,6 +258,7 @@ export type NewStatus = StatusDraft & {
   accountId: string;
   visibility: Visibility;
   inReplyToId: string | null;
+  quotedStatusId: string | null;
   applicationJson: string | null;
   idempotencyHash: string | null;
 };
@@ -315,6 +324,7 @@ export type RemoteNote = {
   tags: string[];
   mentionUris: string[];
   media: RemoteMedia[];
+  quote: RemoteQuote;
   version: string;
 };
 
@@ -346,7 +356,8 @@ export type FollowRefusal = "forbidden";
 // note's `choice` is its name, which makes it a vote when the note answers a local poll that has that choice.
 export type InboundActivity = { id: string; actorUri: string } & (
   | { kind: "follow"; targetUri: string }
-  | { kind: "accept" | "reject"; objectUri: string }
+  | { kind: "accept" | "reject"; objectUri: string; resultUri: string | null }
+  | { kind: "quote-request"; targetUri: string; note: RemoteNote }
   | { kind: "undo"; objectUri: string }
   | { kind: "update"; account: RemoteAccount }
   | { kind: "delete"; targetUri: string }
@@ -359,7 +370,13 @@ export type InboundActivity = { id: string; actorUri: string } & (
 
 // What an inbound activity's commit asks to send: the answers to the follows it changed, and the local poll a vote
 // was counted in, whose audience learns the new tally. `stored` is the remote account or note it wrote.
-export type InboundOutcome = { follows: FollowOutcome[]; tallied: StatusRecord | null; stored: CachedRemote };
+export type InboundOutcome = {
+  follows: FollowOutcome[];
+  tallied: StatusRecord | null;
+  stored: CachedRemote;
+  quoteAnswer: QuoteAnswer | null;
+  quoteClaim: QuoteClaim | null;
+};
 
 // A page of a list that orders by id, newest first: below max_id, or above since_id or min_id.
 export type PageBounds = { maxId: string | null; sinceId: string | null; minId: string | null; limit: number };
@@ -430,7 +447,9 @@ export type NotificationType =
   | "follow"
   | "follow_request"
   | "update"
-  | "poll";
+  | "poll"
+  | "quote"
+  | "quoted_update";
 
 export type NotificationRecord = {
   id: string;

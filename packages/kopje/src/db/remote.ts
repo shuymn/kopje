@@ -11,6 +11,7 @@ import type {
   StatusRow,
   StoredAccount,
 } from "../core/model";
+import { approversPolicy, clampedQuotePolicy, type QuoteAnswer, type QuoteClaim } from "../core/quotes";
 import { type LifecycleState, reduceLifecycle } from "../core/reducers/lifecycle";
 import type { StoredMention } from "../core/stored";
 import { findAccount } from "./accounts";
@@ -19,6 +20,8 @@ import { commitRemoteInteraction, undoRemoteInteraction } from "./interactions";
 import { replaceRemoteMedia, versionWithMedia } from "./media";
 import { notifyEdit, notifyMentions, tellOfStatus } from "./notify";
 import { ballotOf, retallied, votePoll } from "./polls";
+import { answerQuoteRequest, receiveQuoteAnswer } from "./quote-approvals";
+import { linkRemoteQuote, notifyQuotedEdit, revokeStamp } from "./quotes";
 import { commitRemoteBlock, undoRemoteBlock } from "./relations";
 import { all, insert, one, update } from "./sql";
 import { canRead, countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
@@ -104,14 +107,31 @@ function mentionOf({ id, username, url, domain, uri }: StoredAccount): StoredMen
   return { id, username, url, acct: domain === null ? username : `${username}@${domain}`, uri };
 }
 
-// The tallies a note tells of its author's poll when it tells of the version of the status held here, as an Update
-// after each vote does.
-function retally(sql: SqlStorage, author: StoredAccount, statusId: string | null, status: RemoteNote["status"]): void {
-  const held = statusId === null || status.poll_json === null ? null : rowOf(sql, statusId);
+function quotePolicyOf(author: StoredAccount, note: RemoteNote): string {
+  return clampedQuotePolicy(approversPolicy(note.quote.approvers, author), note.status.visibility);
+}
+
+function linkQuote(sql: SqlStorage, author: StoredAccount, statusId: string, note: RemoteNote): void {
+  const held = rowOf(sql, statusId);
+  if (held !== null) {
+    update(sql, "statuses", { quote_policy: quotePolicyOf(author, note) }, "id = ?", held.id);
+    linkRemoteQuote(sql, held, note.quote.uri);
+  }
+}
+
+// What a note tells anew of the version of the status held here, as an Update without an edit does: its author's
+// poll's tallies after each vote, and the quote it names once that was approved.
+function refresh(sql: SqlStorage, author: StoredAccount, statusId: string | null, note: RemoteNote): void {
+  const { status } = note;
+  const held = statusId === null ? null : rowOf(sql, statusId);
   const versionOf = (row: { created_at: number; edited_at: number | null }) => row.edited_at ?? row.created_at;
-  if (held !== null && held.account_id === author.id && versionOf(held) === versionOf(status)) {
+  if (held === null || held.account_id !== author.id || versionOf(held) !== versionOf(status)) {
+    return;
+  }
+  if (status.poll_json !== null) {
     update(sql, "statuses", { poll_json: retallied(held, status.poll_json) }, "id = ?", held.id);
   }
+  linkQuote(sql, author, held.id, note);
 }
 
 type NoteEdit = { mentions_json: string; updatedAt: number; at: number };
@@ -134,6 +154,15 @@ function editRemoteNote(
   indexTags(sql, previous.id, note.tags);
   notifyMentions(sql, nextId, { ...previous, mentions_json }, previous.mentions_json);
   notifyEdit(sql, nextId, previous, updatedAt);
+  notifyQuotedEdit(sql, nextId, previous, updatedAt);
+}
+
+function isWanted(sql: SqlStorage, note: RemoteNote, mentioned: StoredAccount[], askedOrAnswers: boolean): boolean {
+  if (mentioned.some((account) => account.is_local === 1)) {
+    return true;
+  }
+  const quotes = note.quote.uri !== null && rowOf(sql, note.quote.uri, "uri") !== null;
+  return note.status.visibility !== "direct" && (askedOrAnswers || quotes);
 }
 
 // How a note reached this server: `asked` when an account here looked it up or follows its author.
@@ -141,9 +170,9 @@ type Arrival = { kind: "create" | "update"; asked: boolean; at: number };
 
 // The status's id once the note is stored or was already; null for a tombstoned note, an Update of a note CoreStore
 // does not hold, and a note nobody here has a use for: a direct one that mentions no account here, or any other
-// that was not asked for, mentions none and answers no status held here. A note already held changes only when this
-// version is newer than the stored one, and keeps its visibility and its place in its thread; the same version
-// still tells its poll's tallies.
+// that was not asked for, mentions none and neither answers nor quotes a status held here. A note already held
+// changes only when this version is newer than the stored one, and keeps its visibility and its place in its thread;
+// the same version still tells its poll's tallies and its quote.
 function storeRemoteNote(
   sql: SqlStorage,
   nextId: () => string,
@@ -157,7 +186,7 @@ function storeRemoteNote(
   const event = { kind, targetUri: status.uri, actorUri: author.uri, at, updatedAt, data: null };
   const step = reduceLifecycle(state, event);
   if (step.next.kind !== "live" || !step.changed) {
-    retally(sql, author, id, status);
+    refresh(sql, author, id, note);
     return step.next.kind === "live" ? id : null;
   }
   // Only the accounts CoreStore holds among the actors the note's Mention tags name.
@@ -166,11 +195,11 @@ function storeRemoteNote(
   const previous = id === null ? null : rowOf(sql, id);
   if (previous !== null) {
     editRemoteNote(sql, nextId, previous, note, { mentions_json, updatedAt, at });
+    linkQuote(sql, author, previous.id, note);
     return previous.id;
   }
   const parent = status.in_reply_to_uri === null ? null : rowOf(sql, status.in_reply_to_uri, "uri");
-  const mentionsLocal = mentioned.some((account) => account.is_local === 1);
-  if (!mentionsLocal && (status.visibility === "direct" || (!asked && parent === null))) {
+  if (!isWanted(sql, note, mentioned, asked || parent !== null)) {
     return null;
   }
   const created = nextId();
@@ -189,6 +218,7 @@ function storeRemoteNote(
   indexTags(sql, created, note.tags);
   countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility: status.visibility }, 1);
   tellOfStatus(sql, nextId, { id: created, account_id: author.id, visibility: status.visibility, mentions_json });
+  linkQuote(sql, author, created, note);
   return created;
 }
 
@@ -286,7 +316,7 @@ const sent = (outcome: FollowOutcome | null) => (outcome === null ? [] : [outcom
 function commitOther(
   sql: SqlStorage,
   nextId: () => string,
-  activity: Exclude<InboundActivity, { kind: "note" }>,
+  activity: Exclude<InboundActivity, { kind: "note" | "quote-request" }>,
   at: number,
 ): FollowOutcome[] {
   switch (activity.kind) {
@@ -296,7 +326,9 @@ function commitOther(
       }
       return [];
     case "delete":
-      deleteRemote(sql, activity.targetUri, activity.actorUri, at);
+      if (!revokeStamp(sql, activity.targetUri, activity.actorUri)) {
+        deleteRemote(sql, activity.targetUri, activity.actorUri, at);
+      }
       return [];
     case "like":
     case "announce":
@@ -319,17 +351,52 @@ function commitOther(
   }
 }
 
+function commitQuoteRequest(
+  sql: SqlStorage,
+  nextId: () => string,
+  request: Inbound<"quote-request">,
+  at: number,
+): QuoteAnswer | null {
+  const author = findAccount(sql, "uri", request.actorUri);
+  if (author === null || author.is_local === 1) {
+    return null;
+  }
+  const quotingId = storeRemoteNote(sql, nextId, author, request.note, { kind: "create", asked: true, at });
+  return answerQuoteRequest(sql, nextId, request, quotingId);
+}
+
+type Answered = { follows: FollowOutcome[]; quoteClaim: QuoteClaim | null };
+
+function commitAnswer(sql: SqlStorage, nextId: () => string, answer: Inbound<"accept" | "reject">): Answered {
+  const followed = commitInboundFollow(sql, nextId, answer);
+  return { follows: sent(followed), quoteClaim: followed === null ? receiveQuoteAnswer(sql, answer) : null };
+}
+
+const UNMOVED: InboundOutcome = {
+  follows: [],
+  tallied: null,
+  stored: { account: null, status: null },
+  quoteAnswer: null,
+  quoteClaim: null,
+};
+
 // The inbox pipeline's atomic commit, answering the follows it changed and the poll it counted a vote in. A
-// redelivered activity changes nothing; a redelivered Follow still answers, because its sender may never have
-// received the Accept.
+// redelivered activity changes nothing; a redelivered Follow or QuoteRequest still answers, because its sender may
+// never have received the answer.
 export function commitInbound(sql: SqlStorage, nextId: () => string, activity: InboundActivity): InboundOutcome {
   const at = Date.now();
   const first = firstDelivery(sql, activity.id, at);
+  if (activity.kind === "quote-request") {
+    return { ...UNMOVED, quoteAnswer: commitQuoteRequest(sql, nextId, activity, at) };
+  }
   if (activity.kind === "note") {
     const { tallied, stored } = first ? commitNote(sql, nextId, activity, at) : { tallied: null, stored: null };
-    return { follows: [], tallied, stored: { account: null, status: stored } };
+    return { ...UNMOVED, tallied, stored: { account: null, status: stored } };
+  }
+  if (first && (activity.kind === "accept" || activity.kind === "reject")) {
+    return { ...UNMOVED, ...commitAnswer(sql, nextId, activity) };
   }
   const follows = first || activity.kind === "follow" ? commitOther(sql, nextId, activity, at) : [];
   const updated = first && activity.kind === "update" ? findAccount(sql, "uri", activity.actorUri) : null;
-  return { follows, tallied: null, stored: { account: updated?.is_local === 0 ? updated : null, status: null } };
+  return { ...UNMOVED, follows, stored: { account: updated?.is_local === 0 ? updated : null, status: null } };
 }

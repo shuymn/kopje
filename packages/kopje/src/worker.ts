@@ -10,12 +10,13 @@ import {
   registerFederationRoutes,
   retryDelaySeconds,
 } from "./federation";
+import { isQuoteCheck, verifyQuote } from "./federation/quote-verification";
 import { fetchCard, isCardCrawl } from "./mastodon/cards";
 import { isLinkCheck, verifyLinks } from "./mastodon/link-verification";
 import { deliverPush, isPushMessage } from "./mastodon/push-delivery";
 import { createMastodonRoutes } from "./mastodon/routes";
 import { publishScheduled } from "./mastodon/scheduled";
-import { tellStreams } from "./mastodon/streaming";
+import { dispatchLive, tellStreams } from "./mastodon/streaming";
 import { logError } from "./platform/log";
 import { UserStream } from "./stream/user-stream";
 import { errorPage } from "./web/error-pages";
@@ -69,6 +70,9 @@ async function consume(env: Env, message: Message): Promise<"ack" | "retry"> {
     await verifyLinks(env, body);
   } else if (isCardCrawl(body)) {
     await fetchCard(env, body);
+  } else if (isQuoteCheck(body)) {
+    await verifyQuote(env, body);
+    await dispatchLive(env, body.domain);
   } else if ((body as { kind?: unknown } | null)?.kind === "setup-probe") {
     await coreStore(env).saveInstance({ last_queue_probe_at: Date.now() });
   } else {

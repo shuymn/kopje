@@ -1,6 +1,7 @@
 import type { FollowOutcome, MediaRow, StatusRecord, StatusRow, StoredAccount } from "../core/model";
 import { isExpired, pollOf, type StoredPoll } from "../core/poll";
 import type { StoredEmoji, StoredMention } from "../core/stored";
+import { isDistributable } from "../core/visibility";
 import { mediaUrl, typeOfStoredKey } from "../platform/media-files";
 import { profileFieldHtml } from "../security/html";
 
@@ -29,7 +30,7 @@ const ACTOR_CONTEXT = [
   },
 ];
 
-const NOTE_CONTEXT = [
+export const NOTE_CONTEXT = [
   AS_CONTEXT,
   {
     sensitive: "as:sensitive",
@@ -39,6 +40,15 @@ const NOTE_CONTEXT = [
     focalPoint: { "@container": "@list", "@id": "toot:focalPoint" },
     Emoji: "toot:Emoji",
     votersCount: "toot:votersCount",
+    gts: "https://gotosocial.org/ns#",
+    interactionPolicy: { "@id": "gts:interactionPolicy", "@type": "@id" },
+    canQuote: { "@id": "gts:canQuote", "@type": "@id" },
+    automaticApproval: { "@id": "gts:automaticApproval", "@type": "@id" },
+    manualApproval: { "@id": "gts:manualApproval", "@type": "@id" },
+    quote: { "@id": "https://w3id.org/fep/044f#quote", "@type": "@id" },
+    quoteAuthorization: { "@id": "https://w3id.org/fep/044f#quoteAuthorization", "@type": "@id" },
+    quoteUri: "http://fedibird.com/ns#quoteUri",
+    _misskey_quote: "https://misskey-hub.net/ns#_misskey_quote",
   },
 ];
 
@@ -186,7 +196,32 @@ function questionOf(poll: StoredPoll): Json {
   };
 }
 
-function noteObject(record: StatusRecord): Json {
+function quoteApprovers(record: StatusRecord): string[] {
+  const actorUri = record.account.uri;
+  if (!isDistributable(record.visibility)) {
+    return [actorUri];
+  }
+  if (record.quote_policy === "public") {
+    return [AS_PUBLIC];
+  }
+  return record.quote_policy === "followers" ? [`${actorUri}/followers`] : [actorUri];
+}
+
+function quoteProperties(record: StatusRecord): Json {
+  const policy = { interactionPolicy: { canQuote: { automaticApproval: quoteApprovers(record) } } };
+  const { quote_uri: quoteUri, quote_state: state, quote_approval_uri: stampUri } = record;
+  if (quoteUri === null && state !== "deleted") {
+    return policy;
+  }
+  return {
+    ...policy,
+    quote: quoteUri ?? { type: "Tombstone" },
+    ...(quoteUri === null ? {} : { _misskey_quote: quoteUri, quoteUri }),
+    ...(state === "accepted" && stampUri !== null ? { quoteAuthorization: stampUri } : {}),
+  };
+}
+
+export function noteObject(record: StatusRecord): Json {
   const mentions = JSON.parse(record.mentions_json) as StoredMention[];
   const tags = JSON.parse(record.tags_json) as StoredTag[];
   const emojis = JSON.parse(record.emojis_json) as StoredEmoji[];
@@ -219,6 +254,7 @@ function noteObject(record: StatusRecord): Json {
       ...allEmojis.map(emojiTag),
     ],
     ...(poll === null ? {} : questionOf(poll)),
+    ...quoteProperties(record),
   };
 }
 

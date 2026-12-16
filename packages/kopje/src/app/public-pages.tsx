@@ -17,8 +17,6 @@ import { page, siteOf, type Web } from "./context";
 
 export const PAGE_SIZE = 20;
 
-export const EMPTY_PAGING: Paging = { newest: null, oldest: null, more: false };
-
 // Mastodon 4.7.5's account and status routes (config/routes.rb:160-177), as Rails matches them.
 const MASTODON_ACCOUNT_ROUTES: readonly RegExp[] = [
   "@NAME",

@@ -12,6 +12,15 @@ import { unwrapStoredKey, wrappedKey } from "../security/key-wrap";
 
 export type Signer = { keyId: URL; privateKey: CryptoKey };
 
+export class DocumentRefused extends Error {
+  constructor(
+    url: string,
+    readonly status: number,
+  ) {
+    super(`${url} answered ${status}`);
+  }
+}
+
 const AP_ACCEPT = 'application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams"';
 
 // The key of a local account, or of the instance actor for null; that one is made on its first use.
@@ -48,7 +57,7 @@ async function fetchDocument(url: string, signer: Signer | null): Promise<Remote
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`${url} answered ${response.status}`);
+    throw new DocumentRefused(url, response.status);
   }
   const document: unknown = JSON.parse(new TextDecoder().decode(await readBoundedBytes(response)));
   const id = (document as { id?: unknown } | null)?.id;

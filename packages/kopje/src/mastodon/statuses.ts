@@ -2,14 +2,16 @@ import type { Context, Hono } from "hono";
 
 import { cardCrawl } from "../core/links";
 import type { MediaRefusal, StatusRecord, StatusRefusal } from "../core/model";
+import type { QuoteRefusal } from "../core/quotes";
 import { API_VISIBILITIES, type Visibility } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import { queueCrawls } from "../federation/crawl";
-import { federateStatus } from "../federation/fanout";
+import { federateState, federateStatus } from "../federation/fanout";
 import { sha256Hex } from "../security/tokens";
 import { composed, draftOf } from "./compose";
 import { type Api, domainOf, formFields, hostOf, invalidJson, notFoundJson, userFor, viewerFor } from "./http";
 import { presentHistory, presentStatus } from "./presenters";
+import { editedQuote, quoteFields, quoteRefusalJson } from "./quotes";
 import { scheduleStatus } from "./scheduled";
 import { screenedStatus, screenFor } from "./screening";
 import type { StatusApplication } from "./types";
@@ -21,11 +23,14 @@ import { deleteStored } from "./uploads";
 
 const STATUS = "/api/v1/statuses/:id{[0-9]+}";
 
-function refusal(c: Context<Api>, refused: StatusRefusal | MediaRefusal) {
+function refusal(c: Context<Api>, refused: StatusRefusal | MediaRefusal | QuoteRefusal) {
   if (refused === "media") {
     return invalidJson(c, "Media not found or already attached to another status");
   }
-  return refused === "missing" ? notFoundJson(c) : c.json({ error: "This action is not allowed" }, 403);
+  if (refused === "missing") {
+    return notFoundJson(c);
+  }
+  return refused === "forbidden" ? c.json({ error: "This action is not allowed" }, 403) : quoteRefusalJson(c, refused);
 }
 
 // The status as the request's viewer may read it, with that viewer's id (null when anonymous).
@@ -51,13 +56,15 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     if (!API_VISIBILITIES.includes(visibility as Visibility)) {
       return invalidJson(c, "Visibility is not included in the list");
     }
-    if ((form.quoted_status_id ?? "").trim() !== "") {
-      return invalidJson(c, "Quoting is not supported yet");
+    const quote = await quoteFields(c, form, account);
+    if (quote instanceof Response) {
+      return quote;
     }
     const text = composed(form, {
       spoilerText: "",
       sensitive: account.default_sensitive === 1,
       language: account.default_language || null,
+      quoting: quote.quotedStatusId !== null,
     });
     if ("error" in text) {
       return invalidJson(c, text.error);
@@ -65,12 +72,13 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     const domain = domainOf(account);
     const application: StatusApplication | null = app === null ? null : { name: app.name, website: app.website };
     const key = c.req.header("idempotency-key");
-    const draft = await draftOf(c.env, text, domain);
+    const draft = await draftOf(c.env, text, domain, quote);
     const status = {
       ...draft,
       accountId: account.id,
       visibility: visibility as Visibility,
       inReplyToId: form.in_reply_to_id ?? null,
+      quotedStatusId: quote.quotedStatusId,
       applicationJson: application === null ? null : JSON.stringify(application),
       idempotencyHash: null,
     };
@@ -111,17 +119,22 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       return notFoundJson(c);
     }
     const form = await formFields(c);
+    const quote = editedQuote(c, form, current.content_html);
+    if (quote instanceof Response) {
+      return quote;
+    }
     // A request that sets the warning decides the sensitivity again, as Mastodon's UpdateStatusService does.
     const text = composed(form, {
       spoilerText: current.spoiler_text,
       sensitive: form.spoiler_text === undefined && current.sensitive === 1,
       language: current.language,
+      quoting: current.quote_state !== null,
     });
     if ("error" in text) {
       return invalidJson(c, text.error);
     }
     const domain = domainOf(account);
-    const draft = await draftOf(c.env, text, domain);
+    const draft = await draftOf(c.env, text, domain, quote);
     const edited = await store.editStatus(id, account.id, draft);
     if (typeof edited === "string") {
       return refusal(c, edited);
@@ -130,6 +143,8 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     if (edited.edited_at === draft.at) {
       await federateStatus(c.env, "Update", edited);
       await queueCrawls(c.env, cardCrawl(edited, domain));
+    } else if (edited.quote_policy !== current.quote_policy) {
+      await federateState(c.env, edited);
     }
     return c.json(presentStatus(edited, domain, account.id));
   });

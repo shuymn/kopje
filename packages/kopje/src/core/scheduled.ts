@@ -1,4 +1,5 @@
 import type { MediaRow, NewStatus, StatusRecord } from "./model";
+import type { QuoteRefusal } from "./quotes";
 
 // A local account's scheduled statuses (the scheduled_statuses table), and what CoreStore is asked to do with them.
 
@@ -20,6 +21,6 @@ export type ScheduledAction =
 export type ScheduledOutcome = { scheduled: ScheduledRecord[]; published: StatusRecord[] };
 
 // "limit" past MAX_SCHEDULED_STATUSES.
-export type ScheduledRefusal = "missing" | "media" | "limit";
+export type ScheduledRefusal = "missing" | "media" | "limit" | QuoteRefusal;
 
 export const MAX_SCHEDULED_STATUSES = 300;

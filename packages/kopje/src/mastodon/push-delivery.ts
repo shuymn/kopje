@@ -40,7 +40,7 @@ export type PushMessage = {
 
 type NotificationEvent = Extract<LiveEvent, { event: "notification" }>;
 
-const TITLES: Record<NotificationType | "quote", (name: string) => string> = {
+const TITLES: Record<NotificationType, (name: string) => string> = {
   mention: (name) => `You were mentioned by ${name}`,
   status: (name) => `${name} just posted`,
   reblog: (name) => `${name} boosted your post`,
@@ -50,6 +50,7 @@ const TITLES: Record<NotificationType | "quote", (name: string) => string> = {
   poll: (name) => `A poll by ${name} has ended`,
   update: (name) => `${name} edited a post`,
   quote: (name) => `${name} quoted your post`,
+  quoted_update: (name) => `${name} edited a post you quoted`,
 };
 
 const BODY_CHARACTERS = 140;

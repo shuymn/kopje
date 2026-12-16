@@ -14,6 +14,8 @@ const MAX_CHECKED_FIELDS = 4;
 
 const CARDLESS_ANCHOR_CLASSES = ["mention", "hashtag"];
 
+const QUOTE_FALLBACK_CLASS = "quote-inline";
+
 function publicLink(value: string | undefined): string | null {
   const url = value === undefined ? null : webUrl(value);
   return url instanceof URL ? url.href : null;
@@ -76,7 +78,7 @@ export function showsCard(
 }
 
 export function cardLink(contentHtml: string): string | null {
-  for (const anchor of anchorsOf(contentHtml)) {
+  for (const anchor of anchorsOf(contentHtml, QUOTE_FALLBACK_CLASS)) {
     const classes = (anchor.class ?? "").split(/\s+/);
     const link = CARDLESS_ANCHOR_CLASSES.some((name) => classes.includes(name)) ? null : publicLink(anchor.href);
     if (link !== null) {

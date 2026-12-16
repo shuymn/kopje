@@ -14,6 +14,7 @@ export type TimelineScope =
   | { kind: "account"; accountId: string; tagged: string | null }
   // The public and unlisted replies to a status, oldest first.
   | { kind: "replies"; statusId: string }
+  | { kind: "quotes"; statusId: string }
   // What the account favourited and may still read, latest favourite first, paged by the favourites' ids.
   | { kind: "favourites"; accountId: string }
   // What the account bookmarked and may still read, latest bookmark first, paged by the bookmarks' ids.

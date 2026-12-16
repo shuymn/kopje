@@ -12,11 +12,21 @@ import type {
   StoredAccount,
 } from "../core/model";
 import { pollOf, savedPoll, type StoredPoll } from "../core/poll";
+import { clampedQuotePolicy, QUOTE_REQUEST_FRAGMENT, type QuoteRefusal } from "../core/quotes";
 import { canView, countsAsPost, isDistributable } from "../core/visibility";
 import { findAccount } from "./accounts";
 import { isFollowing } from "./follows";
 import { attachMedia, canAttach, mediaOf, mediaRow, versionWithMedia } from "./media";
 import { notifyEdit, notifyMentions, tellOfStatus, unnotify } from "./notify";
+import {
+  approveQuote,
+  localStamp,
+  mayQuote,
+  notifyQuotedEdit,
+  quoteDenialFor,
+  releaseQuotes,
+  setQuote,
+} from "./quotes";
 import { all, insert, one, update } from "./sql";
 import { hiddenIds, isBlocking, marksOf } from "./viewer";
 
@@ -79,19 +89,23 @@ export function recordsOf(sql: SqlStorage, rows: readonly StatusRow[], viewerId:
       ? null
       : { url: parent.url, username: author.username, domain: author.domain };
   };
-  const recordOf = (row: StatusRow): StatusRecord | null => {
+  const recordOf = (row: StatusRow, hops = 0): StatusRecord | null => {
     const account = accountOf(row.account_id);
     const original = row.reblog_of_id === null ? null : visibleRow(sql, row.reblog_of_id, viewerId);
-    const reblog = original === null ? null : recordOf(original);
+    const reblog = original === null ? null : recordOf(original, hops);
     if (account === null || (row.reblog_of_id !== null && reblog === null)) {
       return null;
     }
+    const quoted = row.quote_id === null ? null : visibleRow(sql, row.quote_id, viewerId);
     return {
       ...row,
       account,
       media: mediaOf(sql, row.id),
       parent: parentOf(row),
       reblog,
+      quoted: quoted === null || hops > 0 ? null : recordOf(quoted, hops + 1),
+      quotedReadable: quoted !== null,
+      quotable: mayQuote(sql, row, viewerId),
       favourited: viewerId !== null && isFavouritedBy(sql, row.id, viewerId),
       reblogged: viewerId !== null && isBoostedBy(sql, row.id, viewerId),
       ...marksOf(sql, row, viewerId),
@@ -145,59 +159,111 @@ export function countReply(sql: SqlStorage, row: Pick<StatusRow, "in_reply_to_id
 
 const pollJson = (poll: StoredPoll | null) => (poll === null ? null : JSON.stringify(poll));
 
-// A repeated Idempotency-Key answers with the status its first use made. null when the status it replies to is
-// missing or not the author's to read.
-export function createStatus(
-  sql: SqlStorage,
-  nextId: () => string,
-  input: NewStatus,
-): StatusRecord | MediaRefusal | null {
-  const { accountId, visibility, at } = input;
-  sql.exec("DELETE FROM status_idempotency WHERE expires_at <= ?", at);
-  const repeated =
-    input.idempotencyHash === null
-      ? null
-      : one<{ status_id: string }>(
-          sql,
-          "SELECT status_id FROM status_idempotency WHERE account_id = ? AND key_hash = ?",
-          accountId,
-          input.idempotencyHash,
-        );
-  if (repeated !== null) {
-    return readStatus(sql, repeated.status_id, accountId);
-  }
-  const author = findAccount(sql, "id", accountId);
-  const parent = input.inReplyToId === null ? null : visibleRow(sql, input.inReplyToId, accountId);
-  if (author === null || (input.inReplyToId !== null && parent === null)) {
+type QuoteAttempt = Pick<NewStatus, "accountId" | "visibility" | "quotedStatusId">;
+
+export function quoteTarget(sql: SqlStorage, attempt: QuoteAttempt): StatusRow | QuoteRefusal | "missing" | null {
+  if (attempt.quotedStatusId === null) {
     return null;
   }
-  if (!canAttach(sql, accountId, input.mediaIds, null)) {
-    return "media";
+  const target = visibleRow(sql, attempt.quotedStatusId, attempt.accountId);
+  if (target === null) {
+    return "missing";
   }
-  const id = nextId();
+  return attempt.visibility === "direct" ? "unquotable" : (quoteDenialFor(sql, target, attempt.accountId) ?? target);
+}
+
+function quoteCreated(sql: SqlStorage, nextId: () => string, created: StatusRow, target: StatusRow): void {
+  const local = target.is_local === 1;
+  const quoting = setQuote(sql, created, {
+    quote_id: target.id,
+    quote_uri: target.uri,
+    quote_state: "pending",
+    quote_request_uri: local ? null : `${created.uri}${QUOTE_REQUEST_FRAGMENT}`,
+  });
+  if (local) {
+    approveQuote(sql, nextId, quoting, target, localStamp(sql, nextId, target));
+  }
+}
+
+function repeatedStatus(sql: SqlStorage, input: NewStatus): { status_id: string } | null {
+  sql.exec("DELETE FROM status_idempotency WHERE expires_at <= ?", input.at);
+  return input.idempotencyHash === null
+    ? null
+    : one<{ status_id: string }>(
+        sql,
+        "SELECT status_id FROM status_idempotency WHERE account_id = ? AND key_hash = ?",
+        input.accountId,
+        input.idempotencyHash,
+      );
+}
+
+type Placement = { author: StoredAccount; parent: StatusRow | null; quoted: StatusRow | null };
+
+function placementOf(sql: SqlStorage, input: NewStatus): Placement | MediaRefusal | QuoteRefusal | null {
+  const { accountId } = input;
+  const author = findAccount(sql, "id", accountId);
+  const parent = input.inReplyToId === null ? null : visibleRow(sql, input.inReplyToId, accountId);
+  const quoted = quoteTarget(sql, input);
+  if (author === null || (input.inReplyToId !== null && parent === null) || quoted === "missing") {
+    return null;
+  }
+  if (typeof quoted === "string") {
+    return quoted;
+  }
+  return canAttach(sql, accountId, input.mediaIds, null) ? { author, parent, quoted } : "media";
+}
+
+function insertStatus(sql: SqlStorage, id: string, input: NewStatus, { author, parent }: Placement): void {
+  const { visibility, at } = input;
   const uri = `${author.uri}/statuses/${id}`;
   insert(sql, "statuses", {
     ...input.content,
     id,
     uri,
     url: `${author.url}/${id}`,
-    account_id: accountId,
+    account_id: author.id,
     is_local: 1,
     in_reply_to_id: parent?.id ?? null,
     in_reply_to_account_id: parent?.account_id ?? null,
     in_reply_to_uri: parent?.uri ?? null,
     replies_uri: `${uri}/replies`,
     visibility,
+    quote_policy: clampedQuotePolicy(input.quotePolicy ?? author.quote_policy, visibility),
     poll_json: pollJson(savedPoll(null, input.poll, at)),
     application_json: input.applicationJson,
     created_at: at,
   });
+}
+
+// A repeated Idempotency-Key answers with the status its first use made. null when the status it replies to is
+// missing or not the author's to read.
+export function createStatus(
+  sql: SqlStorage,
+  nextId: () => string,
+  input: NewStatus,
+): StatusRecord | MediaRefusal | QuoteRefusal | null {
+  const { accountId, visibility, at } = input;
+  const repeated = repeatedStatus(sql, input);
+  if (repeated !== null) {
+    return readStatus(sql, repeated.status_id, accountId);
+  }
+  const placed = placementOf(sql, input);
+  if (placed === null || typeof placed === "string") {
+    return placed;
+  }
+  const { parent, quoted } = placed;
+  const id = nextId();
+  insertStatus(sql, id, input, placed);
   attachMedia(sql, id, input.mediaIds);
   update(sql, "statuses", { edits_json: `[${versionWithMedia(sql, input.version, id)}]` }, "id = ?", id);
   indexTags(sql, id, input.tags);
   countStatus(sql, { account_id: accountId, visibility, is_local: 1 }, 1);
   countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility }, 1);
   tellOfStatus(sql, nextId, { id, account_id: accountId, visibility, mentions_json: input.content.mentions_json });
+  const created = quoted === null ? null : rowOf(sql, id);
+  if (quoted !== null && created !== null) {
+    quoteCreated(sql, nextId, created, quoted);
+  }
   if (input.idempotencyHash !== null) {
     insert(sql, "status_idempotency", {
       account_id: accountId,
@@ -209,7 +275,7 @@ export function createStatus(
   return readStatus(sql, id, accountId);
 }
 
-function ownRow(sql: SqlStorage, id: string, accountId: string): StatusRow | StatusRefusal {
+export function ownRow(sql: SqlStorage, id: string, accountId: string): StatusRow | StatusRefusal {
   const row = visibleRow(sql, id, accountId);
   if (row === null) {
     return "missing";
@@ -249,9 +315,12 @@ export function editStatus(
     shown.join() !== draft.mediaIds.join() ||
     row.poll_json !== null ||
     poll !== null;
+  const policy = draft.quotePolicy === null ? row.quote_policy : draft.quotePolicy;
+  const kept = { quote_policy: clampedQuotePolicy(policy, row.visibility) };
   if (changed) {
     const card = losesCard(row, draft, poll) ? { card_json: null } : {};
-    update(sql, "statuses", { ...content, ...card, poll_json: pollJson(poll), edited_at: draft.at }, "id = ?", id);
+    const edited = { ...content, ...card, ...kept, poll_json: pollJson(poll), edited_at: draft.at };
+    update(sql, "statuses", edited, "id = ?", id);
     attachMedia(sql, id, draft.mediaIds);
     sql.exec(
       "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?",
@@ -261,8 +330,9 @@ export function editStatus(
     indexTags(sql, id, draft.tags);
     notifyMentions(sql, nextId, { ...row, mentions_json: content.mentions_json }, row.mentions_json);
     notifyEdit(sql, nextId, row, draft.at);
+    notifyQuotedEdit(sql, nextId, row, draft.at);
   } else {
-    update(sql, "statuses", { language: content.language }, "id = ?", id);
+    update(sql, "statuses", { language: content.language, ...kept }, "id = ?", id);
   }
   return readStatus(sql, id, accountId) ?? "missing";
 }
@@ -284,6 +354,7 @@ export function removeStatus(sql: SqlStorage, row: StatusRow): void {
      WHERE is_local = 1 AND id IN (SELECT account_id FROM statuses WHERE reblog_of_id = ?)`,
     row.id,
   );
+  releaseQuotes(sql, row);
   sql.exec("DELETE FROM statuses WHERE id = ?", row.id);
   countStatus(sql, row, -1);
   countReply(sql, row, -1);

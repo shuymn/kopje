@@ -23,6 +23,7 @@ import {
 } from "./documents";
 import { receiveActivity } from "./inbox";
 import { cachedKeys, instanceLoader, signerFor } from "./loader";
+import { quoteAuthorizationDocument } from "./quote-documents";
 import { keyOwner } from "./remote";
 
 export { acceptsActivityPub } from "./documents";
@@ -283,6 +284,15 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
   app.get(
     "/ap/users/:username/following",
     forAccount((c, _site, found) => followCollection(c, found, "following")),
+  );
+
+  app.get(
+    "/ap/users/:username/quote_authorizations/:stamp{[0-9]+}",
+    forAccount(async (c, _site, found) => {
+      const stampUri = `${found.uri}/quote_authorizations/${param(c, "stamp")}`;
+      const stamp = await coreStore(c.env).stampedQuote(stampUri);
+      return stamp === null ? notFound(c) : activityJson(quoteAuthorizationDocument(stamp));
+    }),
   );
 
   app.get(

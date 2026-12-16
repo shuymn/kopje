@@ -15,6 +15,7 @@ import {
   sentActivity,
   voteActivity,
 } from "./documents";
+import { quoteRequestActivity } from "./quote-documents";
 
 // What a local account's own actions tell other servers: one Queue message per activity and inbox (delivery.ts),
 // to the inboxes CoreStore names for the activity's audience.
@@ -60,18 +61,34 @@ async function federateBoost(
   }
 }
 
+async function requestQuote(env: Env, quoting: StatusRecord): Promise<void> {
+  const { quoted } = quoting;
+  if (quoting.quote_state === "pending" && quoting.quote_request_uri !== null && quoted !== null) {
+    const request = quoteRequestActivity(quoting, quoted);
+    await fanOut(env, quoting.account_id, request, { followersOf: null, shared: [], personal: [quoted.account_id] });
+  }
+}
+
 // A local status as it was created, edited or deleted. Deleting a boost takes its Announce back.
-export function federateStatus(env: Env, change: "Create" | "Update" | "Delete", record: StatusRecord): Promise<void> {
+export async function federateStatus(
+  env: Env,
+  change: "Create" | "Update" | "Delete",
+  record: StatusRecord,
+): Promise<void> {
   if (record.reblog !== null) {
     return federateBoost(env, record.account, record, record.reblog, true);
   }
   const activity = change === "Delete" ? deleteActivity(record) : noteActivity(record, change);
-  return fanOut(env, record.account_id, activity, statusAudience(record));
+  await fanOut(env, record.account_id, activity, statusAudience(record));
+  if (change === "Create") {
+    await requestQuote(env, record);
+  }
 }
 
-// A local poll's tally after a vote was counted in it, for the poll's audience.
-export function federateTally(env: Env, poll: StatusRecord): Promise<void> {
-  return fanOut(env, poll.account_id, noteActivity(poll, "Update", Date.now()), statusAudience(poll));
+// A local status as it now reads without an edit, for its audience: a poll's tally after a vote was counted in it,
+// or a quote's approval or policy after it changed.
+export function federateState(env: Env, status: StatusRecord): Promise<void> {
+  return fanOut(env, status.account_id, noteActivity(status, "Update", Date.now()), statusAudience(status));
 }
 
 // A local account's vote: each choice in another server's poll goes to the poll's author, and one in a local poll
@@ -83,7 +100,7 @@ export async function federateVote(
   choices: readonly number[],
 ): Promise<void> {
   if (poll.is_local === 1) {
-    return federateTally(env, poll);
+    return federateState(env, poll);
   }
   const options = pollOf(poll)?.options ?? [];
   for (const choice of choices) {

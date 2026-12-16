@@ -15,7 +15,6 @@ import { accountPreview, accountTarget, statusPreview, statusTarget } from "../w
 import { page, type Web } from "./context";
 import {
   cursorBounds,
-  EMPTY_PAGING,
   l1Page,
   mastodonShell,
   missing,
@@ -82,14 +81,16 @@ async function interactorsThread(
   return { ancestors: [], list, paging };
 }
 
-// Quotes arrive in M3; their tab is empty until then.
-const NO_QUOTES: Thread = { ancestors: [], list: { kind: "quotes", statuses: [], parents: {} }, paging: EMPTY_PAGING };
+async function quotesThread(c: Context<Web>, site: Site, id: string, cursor: PageCursor): Promise<Thread> {
+  const { statuses, parents, paging } = await publicFeed(c, site, { kind: "quotes", statusId: id }, cursor);
+  return { ancestors: [], list: { kind: "quotes", statuses, parents }, paging };
+}
 
 function threadOf(c: Context<Web>, site: Site, id: string, kind: StatusTabKind, cursor: PageCursor): Promise<Thread> {
   if (kind === "replies") {
     return repliesThread(c, site, id, cursor);
   }
-  return kind === "quotes" ? Promise.resolve(NO_QUOTES) : interactorsThread(c, site, id, kind, cursor);
+  return kind === "quotes" ? quotesThread(c, site, id, cursor) : interactorsThread(c, site, id, kind, cursor);
 }
 
 async function repliesThread(c: Context<Web>, site: Site, id: string, cursor: PageCursor): Promise<Thread> {

@@ -41,7 +41,7 @@ function originOf(c: Context<Api>): Filters["origin"] {
   return flag(c.req.query("remote")) ? "remote" : null;
 }
 
-async function timeline(
+export async function timeline(
   c: Context<Api>,
   scope: TimelineScope,
   viewerId: string | null,

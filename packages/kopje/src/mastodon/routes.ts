@@ -13,6 +13,7 @@ import { registerNotificationRoutes } from "./notifications";
 import { registerOAuthRoutes } from "./oauth";
 import { registerPollRoutes } from "./polls";
 import { registerPushRoutes } from "./push";
+import { registerQuoteRoutes } from "./quotes";
 import { registerRelationRoutes } from "./relations";
 import { registerScheduledRoutes } from "./scheduled";
 import { registerSocialRoutes } from "./social";
@@ -41,6 +42,7 @@ export function createMastodonRoutes(): Hono<Api> {
 
   registerAccountRoutes(api);
   registerStatusRoutes(api);
+  registerQuoteRoutes(api);
   registerMediaRoutes(api);
   registerInteractionRoutes(api);
   registerPollRoutes(api);

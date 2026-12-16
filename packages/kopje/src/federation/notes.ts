@@ -7,6 +7,7 @@ import type { StoredPoll } from "../core/poll";
 import { statusVersion, type StoredEmoji } from "../core/stored";
 import { httpUrl } from "../platform/http-url";
 import { cutCodeUnits, cutJsonString, remotePlainText, sanitizeRemoteContent, SPOILER_BYTES } from "../security/html";
+import { remoteQuoteOf } from "./quote-notes";
 import { embeddedOnly, flagOf, hrefOf, linkOf, publicAudience, tagsOf, textOf } from "./vocab";
 
 // A note another server wrote, as CoreStore caches it: sanitized, with its audience read as one of the four
@@ -186,6 +187,7 @@ export async function remoteNoteOf(note: Note | Question, reading: NoteReading):
     tags: hashtags,
     mentionUris,
     media: await attachmentsOf(note, reading),
+    quote: remoteQuoteOf(reading.source),
     version: statusVersion(
       { html, spoilerText, sensitive: sensitive === 1, emojis, pollOptions },
       editedAt ?? createdAt,
