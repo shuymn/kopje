@@ -8,7 +8,7 @@ import { STANDALONE_HTTP_URL } from "../platform/http-url";
 // Sanitize::Config::MASTODON_STRICT as the reference, except that a@href keeps http(s) only (MASTODON_STRICT also
 // allows dat, ipfs, gemini and the like). sanitize-html reads with htmlparser2, a tokenizer rather than an
 // HTML5 tree builder; its output is safe because it only emits allowlisted tags with double-quoted, escaped attribute
-// values and escapes all other text (the vector suites check it with parse5).
+// values and escapes all other text.
 
 // RES-1: raw cap before sanitizing. Stored HTML sanitized again is cut at STORED_HTML_LIMIT instead.
 export const REMOTE_HTML_RAW_LIMIT = 50_000;

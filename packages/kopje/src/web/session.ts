@@ -66,9 +66,3 @@ export function returnPath(value: string | undefined | null): string {
   const resolved = `${url.pathname}${url.search}`;
   return url.origin === base && isLocalPath(resolved) ? resolved : DEFAULT_RETURN_PATH;
 }
-
-const ATTEMPT_ID = /^[A-Za-z0-9_-]{16,128}$/;
-
-export function attemptIdOf(value: string | undefined): string | null {
-  return value !== undefined && ATTEMPT_ID.test(value) ? value : null;
-}

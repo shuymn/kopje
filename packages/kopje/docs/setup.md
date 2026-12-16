@@ -21,7 +21,7 @@ and `UserStream` for WebSocket Hibernation streaming), one Cloudflare Queue, and
 4. **Secrets**:
    - `SETUP_TOKEN`: random secret (`>= 32` chars, e.g. `openssl rand -base64 33`) used once to unlock `/setup`. Delete
      `SETUP_TOKEN` after setup completes.
-   - `USER_KEK`: random secret (`openssl rand -base64 33`) used to AES-KW wrap local account ActivityPub signing keys.
+   - `USER_KEK`: random secret (`openssl rand -base64 33`) used to AES-256-GCM wrap local account ActivityPub signing keys.
      Store an offline backup copy safely; wrapped private keys cannot be unwrapped without `USER_KEK`.
    - `VAPID_JWK` (optional): ECDSA P-256 private JWK enabling Web Push notifications to mobile Mastodon clients.
 
@@ -49,5 +49,5 @@ in your shell environment:
 - `KOPJE_ORIGIN`: `https://<your-domain>`
 - `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: the service token permitted by your `/admin/*` Access policy
 
-Run `npm run admin -- --help` to list available commands: `health`, and `invitation list`, `invitation add <email>
-<username>` and `invitation remove <email>`.
+Run `npm run admin -- --help` to list available commands: `health`, `version`, `invitation list`,
+`invitation add <email> <username>`, `invitation remove <email>`, `export [--out <path>]`, and `import <path>`.
