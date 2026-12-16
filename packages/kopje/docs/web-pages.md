@@ -49,7 +49,7 @@ they are not built until an operator wants them on the web.
 ## Robots
 
 A page, and its 404 or 410, carries the robots meta that Mastodon 4.7.5's answer at the same URL carries, the path
-matched as Mastodon's router matches it (`config/routes.rb:160-179`); `test/web-robots.test.ts` holds each row below,
+matched as Mastodon's router matches it (`config/routes.rb:160-179`); `test/m1b.test.ts` holds the rows below,
 error answers included.
 
 - **`noindex` where Mastodon serves its web app's shell** (`home#index`, which marks every path but `/`): any `/@…`

@@ -1,0 +1,42 @@
+import type { StatusRecord } from "./model";
+
+// A page of statuses as CoreStore reads it. Ids are decimal strings of one width, so they order as text.
+
+export type TimelineScope =
+  // Every status of the account itself (and, from M2, of the accounts it follows).
+  | { kind: "home"; accountId: string }
+  | { kind: "public" }
+  | { kind: "tag"; tag: string }
+  // What the account's profile lists for the viewer (core/visibility.ts profileVisibilities).
+  | { kind: "account"; accountId: string; tagged: string | null }
+  // The public and unlisted replies to a status, oldest first.
+  | { kind: "replies"; statusId: string };
+
+export type TimelineQuery = {
+  scope: TimelineScope;
+  viewerId: string | null;
+  origin: "local" | "remote" | null;
+  excludeReplies: boolean;
+  excludeReblogs: boolean;
+  maxId: string | null;
+  sinceId: string | null;
+  minId: string | null;
+  limit: number;
+};
+
+// In the scope's order. `more` is true only when a further status lies past the page's far end: the newer side for a
+// page read from min_id, the older side otherwise (the opposite two for replies).
+export type TimelinePage = { statuses: StatusRecord[]; more: boolean };
+
+// Every id CoreStore mints from 2018 until 2453 has this many digits (a millisecond timestamp shifted 16 bits).
+const ID_DIGITS = 18;
+const CURSOR = /^[0-9]{1,19}$/;
+
+// A client's max_id, since_id or min_id as text that orders against the ids: null when it is not a decimal id.
+export function cursorId(value: string | null | undefined): string | null {
+  if (value === null || value === undefined || !CURSOR.test(value)) {
+    return null;
+  }
+  const digits = value.replace(/^0+(?=[0-9])/, "");
+  return digits.length > ID_DIGITS ? "9".repeat(ID_DIGITS) : digits.padStart(ID_DIGITS, "0");
+}
