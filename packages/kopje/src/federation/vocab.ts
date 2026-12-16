@@ -44,14 +44,20 @@ async function emojiOf(tag: Emoji, options: Options): Promise<StoredEmoji | null
     : null;
 }
 
-// An object's Mention, Hashtag and custom Emoji tags, each kind once per name and bounded. A tag is read as the
-// document embeds it: one given only by its URL is not fetched, so a document cannot make this server fetch at will.
-export async function tagsOf(object: ActivityObject, loader: DocumentLoader): Promise<Tags> {
-  const embedded: Options = {
+// Reads what a document embeds and nothing else: a part given only by its URL is not fetched, so a document cannot
+// make this server fetch at will.
+export function embeddedOnly(loader: DocumentLoader): Options {
+  return {
     documentLoader: (url) => Promise.reject(new Error(`${url} is not embedded`)),
     contextLoader: loader,
     suppressError: true,
   };
+}
+
+// An object's Mention, Hashtag and custom Emoji tags as the document embeds them, each kind once per name and
+// bounded.
+export async function tagsOf(object: ActivityObject, loader: DocumentLoader): Promise<Tags> {
+  const embedded = embeddedOnly(loader);
   const mentionUris = new Set<string>();
   const hashtags = new Set<string>();
   const emojis = new Map<string, StoredEmoji>();

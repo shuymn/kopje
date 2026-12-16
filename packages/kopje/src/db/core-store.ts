@@ -17,8 +17,13 @@ import type {
   InteractionOutcome,
   InteractorsQuery,
   Invitation,
+  LiveEvent,
+  MediaPatch,
+  MediaRefusal,
+  MediaRow,
   NewKey,
   NewLocalAccount,
+  NewMedia,
   NewStatus,
   NotificationPage,
   NotificationQuery,
@@ -35,6 +40,7 @@ import type {
   StatusDraft,
   StatusRecord,
   StatusRefusal,
+  StatusRow,
   StoredAccount,
 } from "../core/model";
 import type { TimelinePage, TimelineQuery } from "../core/timeline";
@@ -58,11 +64,13 @@ import {
 } from "./auth";
 import { commitFollow, followList, relationships } from "./follows";
 import { interactStatus, statusInteractors } from "./interactions";
+import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedBy, withBoosts } from "./live";
+import { createMedia, updateMedia } from "./media";
 import { appliedMigrations, migrate } from "./migrate";
 import { dismissNotifications, readNotifications } from "./notifications";
 import { cacheRemote, commitInbound } from "./remote";
 import { search } from "./search";
-import { createStatus, deleteStatus, editStatus, readStatus, statusContext } from "./statuses";
+import { createStatus, deleteStatus, editStatus, readMedia, readStatus, rowOf, statusContext } from "./statuses";
 import { readTimeline } from "./timelines";
 
 // CoreStore: the single SQLite-backed Durable Object for relational persistence and synchronous transactions.
@@ -79,9 +87,13 @@ export type StoreHealth = {
   readonly databaseSize: number;
 };
 
+// A burst no Worker drained is cut to its latest changes.
+const MAX_PENDING_LIVE = 500;
+
 export class CoreStore extends DurableObject<Env> {
   readonly #sql: SqlStorage;
   #lastId = 0n;
+  #pendingLive: LiveChange[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -94,6 +106,15 @@ export class CoreStore extends DurableObject<Env> {
 
   protected tx<T>(fn: (sql: SqlStorage) => T): T {
     return this.ctx.storage.transactionSync(() => fn(this.#sql));
+  }
+
+  // A transaction the streams are told of (db/live.ts): what it made, and what it did to `watched`.
+  #live<T>(fn: (sql: SqlStorage) => T, watched: readonly StatusRow[] = []): T {
+    const floor = this.#lastId.toString();
+    const result = this.tx(fn);
+    this.#pendingLive.push(...changesSince(this.#sql, floor, watched));
+    this.#pendingLive.splice(0, this.#pendingLive.length - MAX_PENDING_LIVE);
+    return result;
   }
 
   health(): StoreHealth {
@@ -186,16 +207,36 @@ export class CoreStore extends DurableObject<Env> {
     return this.tx((sql) => mutateInvitations(sql, change));
   }
 
-  createStatus(input: NewStatus): StatusRecord | null {
-    return this.tx((sql) => createStatus(sql, () => this.#nextId(), input));
+  createStatus(input: NewStatus): StatusRecord | MediaRefusal | null {
+    return this.#live((sql) => createStatus(sql, () => this.#nextId(), input));
   }
 
-  editStatus(id: string, accountId: string, draft: StatusDraft): StatusRecord | StatusRefusal {
-    return this.tx((sql) => editStatus(sql, () => this.#nextId(), id, accountId, draft));
+  editStatus(id: string, accountId: string, draft: StatusDraft): StatusRecord | StatusRefusal | MediaRefusal {
+    const row = rowOf(this.#sql, id);
+    const edit = (sql: SqlStorage) => editStatus(sql, () => this.#nextId(), id, accountId, draft);
+    return this.#live(edit, row === null ? [] : [row]);
   }
 
   deleteStatus(id: string, accountId: string): StatusRecord | StatusRefusal {
-    return this.tx((sql) => deleteStatus(sql, id, accountId));
+    const row = rowOf(this.#sql, id);
+    return this.#live((sql) => deleteStatus(sql, id, accountId), row === null ? [] : withBoosts(this.#sql, [row]));
+  }
+
+  createMedia(media: NewMedia): MediaRow {
+    return createMedia(this.#sql, () => this.#nextId(), media);
+  }
+
+  media(id: string, viewerId: string | null): MediaRow | null {
+    return readMedia(this.#sql, id, viewerId);
+  }
+
+  updateMedia(id: string, accountId: string, patch: MediaPatch): MediaRow | null {
+    return updateMedia(this.#sql, id, accountId, patch);
+  }
+
+  // What the commits since the last call tell the streams, each event once.
+  drainLive(): LiveEvent[] {
+    return this.#pendingLive.splice(0).flatMap((change) => liveEvents(this.#sql, change));
   }
 
   status(key: string, viewerId: string | null, by: "id" | "uri" = "id"): StatusRecord | null {
@@ -203,7 +244,7 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   interactStatus(action: InteractionAction): InteractionOutcome | StatusRefusal {
-    return this.tx((sql) => interactStatus(sql, () => this.#nextId(), action));
+    return this.#live((sql) => interactStatus(sql, () => this.#nextId(), action), boostNamedBy(this.#sql, action));
   }
 
   statusInteractors(query: InteractorsQuery): AccountPage | null {
@@ -243,11 +284,12 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   commitFollow(action: FollowAction): FollowOutcome | null {
-    return this.tx((sql) => commitFollow(sql, () => this.#nextId(), action));
+    return this.#live((sql) => commitFollow(sql, () => this.#nextId(), action));
   }
 
   commitActivity(activity: InboundActivity): FollowOutcome | null {
-    return this.tx((sql) => commitInbound(sql, () => this.#nextId(), activity));
+    const commit = (sql: SqlStorage) => commitInbound(sql, () => this.#nextId(), activity);
+    return this.#live(commit, statusesNamedBy(this.#sql, activity));
   }
 
   relationships(viewerId: string, ids: string[]): FollowLink[] {

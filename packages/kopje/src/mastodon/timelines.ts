@@ -21,17 +21,14 @@ function originOf(c: Context<Api>): Filters["origin"] {
   return flag(c.req.query("remote")) ? "remote" : null;
 }
 
-// No status has media until attachments exist (M3a), so only_media answers an empty page.
 async function timeline(c: Context<Api>, scope: TimelineScope, viewerId: string | null, filters: Partial<Filters>) {
-  if (flag(c.req.query("only_media"))) {
-    return c.json([]);
-  }
   const { statuses, newest, oldest } = await coreStore(c.env).timeline({
     scope,
     viewerId,
     origin: filters.origin ?? null,
     excludeReplies: filters.excludeReplies ?? false,
     excludeReblogs: filters.excludeReblogs ?? false,
+    onlyMedia: flag(c.req.query("only_media")),
     ...pageBounds(c, DEFAULT_LIMIT, MAX_LIMIT),
   });
   if (newest !== null && oldest !== null) {

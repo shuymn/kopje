@@ -12,6 +12,7 @@ import type { StoredMention } from "../core/stored";
 import { findAccount } from "./accounts";
 import { commitInboundFollow, isFollowedHere, removeRemoteAccount } from "./follows";
 import { commitRemoteInteraction, undoRemoteInteraction } from "./interactions";
+import { replaceRemoteMedia, versionWithMedia } from "./media";
 import { notifyEdit, notifyMentions } from "./notify";
 import { insert, one, update } from "./sql";
 import { countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
@@ -124,8 +125,9 @@ function storeRemoteNote(
   if (previous !== null) {
     const { created_at: _created, visibility: _visibility, in_reply_to_uri: _parent, ...content } = status;
     update(sql, "statuses", { ...content, mentions_json, edited_at: updatedAt, fetched_at: at }, "id = ?", previous.id);
+    replaceRemoteMedia(sql, nextId, previous, note.media);
     const append = "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?";
-    sql.exec(append, note.version, previous.id);
+    sql.exec(append, versionWithMedia(sql, note.version, previous.id), previous.id);
     indexTags(sql, previous.id, note.tags);
     notifyMentions(sql, nextId, { ...previous, mentions_json }, previous.mentions_json);
     notifyEdit(sql, nextId, previous, updatedAt);
@@ -145,9 +147,10 @@ function storeRemoteNote(
     in_reply_to_id: parent?.id ?? null,
     in_reply_to_account_id: parent?.account_id ?? null,
     mentions_json,
-    edits_json: `[${note.version}]`,
     fetched_at: at,
   });
+  replaceRemoteMedia(sql, nextId, { id: created, account_id: author.id }, note.media);
+  update(sql, "statuses", { edits_json: `[${versionWithMedia(sql, note.version, created)}]` }, "id = ?", created);
   indexTags(sql, created, note.tags);
   countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility: status.visibility }, 1);
   notifyMentions(sql, nextId, { id: created, account_id: author.id, mentions_json });

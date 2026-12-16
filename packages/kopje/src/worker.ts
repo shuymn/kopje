@@ -10,6 +10,7 @@ import {
   retryDelaySeconds,
 } from "./federation";
 import { createMastodonRoutes } from "./mastodon/routes";
+import { tellStreams } from "./mastodon/streaming";
 import { logError } from "./platform/log";
 import { UserStream } from "./stream/user-stream";
 import { errorPage } from "./web/error-pages";
@@ -19,6 +20,8 @@ export { CoreStore, UserStream };
 
 function createApp(): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+
+  app.use(tellStreams);
 
   app.get(MEDIA_ROUTE, serveMedia);
   app.on("HEAD", MEDIA_ROUTE, serveMedia);

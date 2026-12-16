@@ -130,10 +130,11 @@ async function webfingerSelf(username: string, domain: string): Promise<string |
   return typeof self?.href === "string" ? self.href : null;
 }
 
-function objectAt(uri: string, loader: DocumentLoader): Promise<ActivityObject> {
-  return loader(uri).then(({ document }) =>
-    ActivityObject.fromJsonLd(document, { documentLoader: loader, contextLoader: loader }),
-  );
+// The object a URI names, with its JSON as its server wrote it.
+async function objectAt(uri: string, loader: DocumentLoader): Promise<{ object: ActivityObject; source: unknown }> {
+  const { document } = await loader(uri);
+  const object = await ActivityObject.fromJsonLd(document, { documentLoader: loader, contextLoader: loader });
+  return { object, source: document };
 }
 
 async function actorAt(
@@ -142,7 +143,7 @@ async function actorAt(
   at: number,
   preferredKeyId?: string,
 ): Promise<RemoteAccount | null> {
-  const actor = await objectAt(uri, loader);
+  const { object: actor } = await objectAt(uri, loader);
   return isActor(actor) && hrefOf(actor.id) === uri ? remoteAccountOf(actor, loader, at, preferredKeyId) : null;
 }
 
@@ -193,7 +194,7 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
   const at = Date.now();
   const store = coreStore(env);
   const loader = instanceLoader(env);
-  const object = await objectAt(url.href, loader);
+  const { object, source } = await objectAt(url.href, loader);
   if (isActor(object)) {
     const account = await remoteAccountOf(object, loader, at);
     return account === null ? nothing : store.cacheRemote({ account, status: null }, viewerId);
@@ -203,7 +204,7 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
   }
   // A lookup is nobody's delivery: only a note anyone may read is cached from one.
   const authorUri = hrefOf(object.attributionId);
-  const note = await remoteNoteOf(object, { loader, domain: localDomain, followersUri: null, at });
+  const note = await remoteNoteOf(object, { loader, domain: localDomain, followersUri: null, at, source });
   const open = note !== null && isDistributable(note.status.visibility);
   if (note === null || !open || authorUri === null || !sameOrigin(note.status.uri, authorUri)) {
     return nothing;

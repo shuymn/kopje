@@ -101,6 +101,7 @@ function timelineOf(c: Context<Federated>, scope: TimelineScope, maxId: string |
     origin: null,
     excludeReplies: false,
     excludeReblogs: false,
+    onlyMedia: false,
     maxId,
     sinceId: null,
     minId: null,

@@ -1,5 +1,6 @@
-import type { FollowOutcome, StatusRecord, StatusRow, StoredAccount } from "../core/model";
+import type { FollowOutcome, MediaRow, StatusRecord, StatusRow, StoredAccount } from "../core/model";
 import type { StoredMention } from "../core/stored";
+import { mediaUrl, typeOfStoredKey } from "../platform/media-files";
 import { profileFieldHtml } from "../security/html";
 
 // The JSON-LD documents this server serves and sends. Their shapes are fixed, so they are written as plain objects
@@ -26,7 +27,16 @@ const ACTOR_CONTEXT = [
   },
 ];
 
-const NOTE_CONTEXT = [AS_CONTEXT, { sensitive: "as:sensitive", Hashtag: "as:Hashtag" }];
+const NOTE_CONTEXT = [
+  AS_CONTEXT,
+  {
+    sensitive: "as:sensitive",
+    Hashtag: "as:Hashtag",
+    toot: "http://joinmastodon.org/ns#",
+    blurhash: "toot:blurhash",
+    focalPoint: { "@container": "@list", "@id": "toot:focalPoint" },
+  },
+];
 
 export function acceptsActivityPub(acceptHeader: string | null | undefined): boolean {
   if (!acceptHeader) {
@@ -46,8 +56,17 @@ function publicKeyOf(actorUri: string, publicKeyPem: string | null): Json {
   return { id: `${actorUri}#main-key`, owner: actorUri, publicKeyPem };
 }
 
+// An uploaded avatar or header as the actor's icon or image; none for an account that shows the defaults.
+function profileImage(domain: string, storedKey: string | null): Json | null {
+  return storedKey === null
+    ? null
+    : { type: "Image", mediaType: typeOfStoredKey(storedKey), url: mediaUrl(domain, storedKey) };
+}
+
 export function actorDocument(account: StoredAccount, domain: string): Json {
   const { uri } = account;
+  const icon = profileImage(domain, account.avatar_key);
+  const image = profileImage(domain, account.header_key);
   const fields = JSON.parse(account.fields_json) as { name: string; value: string }[];
   return {
     "@context": ACTOR_CONTEXT,
@@ -67,6 +86,8 @@ export function actorDocument(account: StoredAccount, domain: string): Json {
     indexable: account.indexable === 1,
     published: isoOf(account.created_at),
     publicKey: publicKeyOf(uri, account.public_key_pem),
+    ...(icon === null ? {} : { icon }),
+    ...(image === null ? {} : { image }),
     attachment: fields.map((field) => ({
       type: "PropertyValue",
       name: field.name,
@@ -110,9 +131,27 @@ function audienceOf(record: StatusRecord, mentioned: string[]): { to: string[]; 
   }
 }
 
+type StoredMeta = { original?: { width?: number; height?: number }; focus?: { x: number; y: number } };
+
+// A local status's attachment as Mastodon writes one: the file where /media/ serves it, with what is known of it.
+function attachmentOf(media: MediaRow, domain: string): Json {
+  const { original, focus } = JSON.parse(media.meta_json) as StoredMeta;
+  return {
+    type: "Document",
+    mediaType: media.mime_type,
+    url: mediaUrl(domain, media.storage_key),
+    name: media.description === "" ? null : media.description,
+    ...(media.blurhash === null ? {} : { blurhash: media.blurhash }),
+    ...(focus === undefined ? {} : { focalPoint: [focus.x, focus.y] }),
+    ...(original?.width === undefined ? {} : { width: original.width }),
+    ...(original?.height === undefined ? {} : { height: original.height }),
+  };
+}
+
 function noteObject(record: StatusRecord): Json {
   const mentions = JSON.parse(record.mentions_json) as StoredMention[];
   const tags = JSON.parse(record.tags_json) as StoredTag[];
+  const domain = new URL(record.account.uri).host;
   return {
     id: record.uri,
     type: "Note",
@@ -129,6 +168,7 @@ function noteObject(record: StatusRecord): Json {
       record,
       mentions.map((mention) => mention.uri),
     ),
+    attachment: record.media.map((media) => attachmentOf(media, domain)),
     tag: [
       ...mentions.map((mention) => ({ type: "Mention", href: mention.uri, name: `@${mention.acct}` })),
       ...tags.map((tag) => ({ type: "Hashtag", href: tag.url, name: `#${tag.name}` })),

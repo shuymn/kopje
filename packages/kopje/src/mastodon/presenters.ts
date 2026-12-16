@@ -1,9 +1,10 @@
 import { escapeUTF8 } from "entities/escape";
 
-import type { FollowLink, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
+import type { FollowLink, MediaRow, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
 import type { StoredMention } from "../core/stored";
 import { isDistributable } from "../core/visibility";
-import { DEFAULT_AVATAR, DEFAULT_HEADER } from "../platform/brand-assets";
+import { DEFAULT_AVATAR, DEFAULT_HEADER, VIDEO_POSTER } from "../platform/brand-assets";
+import { mediaUrl } from "../platform/media-files";
 import { profileFieldHtml } from "../security/html";
 import {
   type Account,
@@ -11,6 +12,8 @@ import {
   type CredentialAccount,
   type CustomEmoji,
   type EditVersion,
+  type MediaAttachment,
+  type MediaMeta,
   type Mention,
   type Notification,
   OWNER_ROLE,
@@ -43,8 +46,8 @@ export function acctOf(account: { username: string; domain: string | null }): st
 }
 
 export function presentAccount(row: StoredAccount, domain: string): Account {
-  const avatar = row.avatar_remote_url ?? `https://${domain}${DEFAULT_AVATAR}`;
-  const header = row.header_remote_url ?? `https://${domain}${DEFAULT_HEADER}`;
+  const avatar = mediaUrl(domain, row.avatar_key) ?? row.avatar_remote_url ?? `https://${domain}${DEFAULT_AVATAR}`;
+  const header = mediaUrl(domain, row.header_key) ?? row.header_remote_url ?? `https://${domain}${DEFAULT_HEADER}`;
   const fields = JSON.parse(row.fields_json) as AccountField[];
   return {
     id: row.id,
@@ -133,6 +136,25 @@ function quoteApproval(record: StatusRecord, viewerId: string | null): QuoteAppr
   };
 }
 
+// An image without a preview of its own is its own preview; a video without one gets the plain poster, since some
+// clients drop a video whose preview_url is null.
+export function presentMedia(row: MediaRow, domain: string): MediaAttachment {
+  const url = mediaUrl(domain, row.storage_key) ?? row.remote_url;
+  const fallback = row.type === "video" || row.type === "gifv" ? `https://${domain}${VIDEO_POSTER}` : null;
+  return {
+    id: row.id,
+    type: row.type,
+    url,
+    preview_url: mediaUrl(domain, row.preview_key) ?? row.preview_remote_url ?? (row.type === "image" ? url : fallback),
+    remote_url: row.storage_key === null ? row.remote_url : null,
+    preview_remote_url: row.preview_remote_url,
+    text_url: null,
+    meta: JSON.parse(row.meta_json) as MediaMeta,
+    description: row.description === "" ? null : row.description,
+    blurhash: row.blurhash,
+  };
+}
+
 function presentMentions(mentionsJson: string): Mention[] {
   const stored = JSON.parse(mentionsJson) as StoredMention[];
   return stored.map(({ id, username, url, acct }) => ({ id, username, url, acct }));
@@ -162,7 +184,7 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
     reblog: record.reblog === null ? null : presentStatus(record.reblog, domain, viewerId),
     application: record.application_json === null ? null : (JSON.parse(record.application_json) as StatusApplication),
     account: presentAccount(record.account, domain),
-    media_attachments: [],
+    media_attachments: record.media.map((media) => presentMedia(media, domain)),
     mentions: presentMentions(record.mentions_json),
     tags: JSON.parse(record.tags_json) as Tag[],
     emojis: JSON.parse(record.emojis_json) as CustomEmoji[],
@@ -186,12 +208,18 @@ export function presentNotification(record: NotificationRecord, domain: string, 
   };
 }
 
-// A status's versions, oldest first.
-export function statusVersions(record: StatusRecord): EditVersion[] {
-  return JSON.parse(record.edits_json) as EditVersion[];
+// A status's versions, oldest first. edits_json keeps each version's attachments as the rows they were.
+export function statusVersions(record: StatusRecord, domain: string): EditVersion[] {
+  const stored = JSON.parse(record.edits_json) as (Omit<EditVersion, "media_attachments"> & {
+    media_attachments: MediaRow[];
+  })[];
+  return stored.map((version) => ({
+    ...version,
+    media_attachments: version.media_attachments.map((media) => presentMedia(media, domain)),
+  }));
 }
 
 export function presentHistory(record: StatusRecord, domain: string): StatusEdit[] {
   const account = presentAccount(record.account, domain);
-  return statusVersions(record).map((version) => ({ ...version, account }));
+  return statusVersions(record, domain).map((version) => ({ ...version, account }));
 }

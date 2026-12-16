@@ -33,6 +33,7 @@ export function migrate(storage: DurableObjectStorage): bigint {
     `SELECT id FROM (
        SELECT id FROM accounts UNION ALL SELECT id FROM statuses
        UNION ALL SELECT id FROM favourites UNION ALL SELECT id FROM notifications
+       UNION ALL SELECT id FROM media_attachments
      ) WHERE id NOT GLOB '*[^0-9]*' ORDER BY length(id) DESC, id DESC LIMIT 1`,
   );
   return highest === null ? 0n : BigInt(highest.id);

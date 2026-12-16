@@ -1,4 +1,6 @@
 import type {
+  MediaRefusal,
+  MediaRow,
   NewStatus,
   ParentRef,
   StatusContext,
@@ -11,6 +13,7 @@ import type {
 import { canView, countsAsPost, isDistributable } from "../core/visibility";
 import { findAccount } from "./accounts";
 import { isFollowing } from "./follows";
+import { attachMedia, canAttach, mediaOf, mediaRow, versionWithMedia } from "./media";
 import { notifyEdit, notifyMentions, unnotify } from "./notify";
 import { all, insert, one, update } from "./sql";
 
@@ -78,6 +81,7 @@ export function recordsOf(sql: SqlStorage, rows: readonly StatusRow[], viewerId:
     return {
       ...row,
       account,
+      media: mediaOf(sql, row.id),
       parent: parentOf(row),
       reblog,
       favourited: viewerId !== null && isFavouritedBy(sql, row.id, viewerId),
@@ -95,6 +99,15 @@ export function readStatus(
 ): StatusRecord | null {
   const row = visibleRow(sql, key, viewerId, by);
   return row === null ? null : (recordsOf(sql, [row], viewerId)[0] ?? null);
+}
+
+// An attachment as the viewer may read it: its owner's own, and anyone's once a status the viewer may read shows it.
+export function readMedia(sql: SqlStorage, id: string, viewerId: string | null): MediaRow | null {
+  const row = mediaRow(sql, id);
+  if (row === null || row.account_id === viewerId) {
+    return row;
+  }
+  return row.status_id !== null && visibleRow(sql, row.status_id, viewerId) !== null ? row : null;
 }
 
 export function indexTags(sql: SqlStorage, statusId: string, tags: readonly string[]): void {
@@ -123,7 +136,11 @@ export function countReply(sql: SqlStorage, row: Pick<StatusRow, "in_reply_to_id
 
 // A repeated Idempotency-Key answers with the status its first use made. null when the status it replies to is
 // missing or not the author's to read.
-export function createStatus(sql: SqlStorage, nextId: () => string, input: NewStatus): StatusRecord | null {
+export function createStatus(
+  sql: SqlStorage,
+  nextId: () => string,
+  input: NewStatus,
+): StatusRecord | MediaRefusal | null {
   const { accountId, visibility, at } = input;
   sql.exec("DELETE FROM status_idempotency WHERE expires_at <= ?", at);
   const repeated =
@@ -143,6 +160,9 @@ export function createStatus(sql: SqlStorage, nextId: () => string, input: NewSt
   if (author === null || (input.inReplyToId !== null && parent === null)) {
     return null;
   }
+  if (!canAttach(sql, accountId, input.mediaIds, null)) {
+    return "media";
+  }
   const id = nextId();
   const uri = `${author.uri}/statuses/${id}`;
   insert(sql, "statuses", {
@@ -157,10 +177,11 @@ export function createStatus(sql: SqlStorage, nextId: () => string, input: NewSt
     in_reply_to_uri: parent?.uri ?? null,
     replies_uri: `${uri}/replies`,
     visibility,
-    edits_json: `[${input.version}]`,
     application_json: input.applicationJson,
     created_at: at,
   });
+  attachMedia(sql, id, input.mediaIds);
+  update(sql, "statuses", { edits_json: `[${versionWithMedia(sql, input.version, id)}]` }, "id = ?", id);
   indexTags(sql, id, input.tags);
   countStatus(sql, { account_id: accountId, visibility, is_local: 1 }, 1);
   countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility }, 1);
@@ -184,29 +205,35 @@ function ownRow(sql: SqlStorage, id: string, accountId: string): StatusRow | Sta
   return row.account_id === accountId && row.is_local === 1 ? row : "forbidden";
 }
 
-// A new version when the text, warning or sensitivity changed; a change of language alone is saved without one, as
-// Mastodon does. A boost has no text to edit.
+// A new version when the text, warning, sensitivity or attachments changed; a change of language alone is saved
+// without one, as Mastodon does. A boost has no text to edit.
 export function editStatus(
   sql: SqlStorage,
   nextId: () => string,
   id: string,
   accountId: string,
   draft: StatusDraft,
-): StatusRecord | StatusRefusal {
+): StatusRecord | StatusRefusal | MediaRefusal {
   const row = ownRow(sql, id, accountId);
   if (typeof row === "string" || row.reblog_of_id !== null) {
     return typeof row === "string" ? row : "forbidden";
   }
+  if (!canAttach(sql, accountId, draft.mediaIds, id)) {
+    return "media";
+  }
   const { content } = draft;
+  const shown = mediaOf(sql, id).map((media) => media.id);
   const changed =
     row.content_raw !== content.content_raw ||
     row.spoiler_text !== content.spoiler_text ||
-    row.sensitive !== content.sensitive;
+    row.sensitive !== content.sensitive ||
+    shown.join() !== draft.mediaIds.join();
   if (changed) {
     update(sql, "statuses", { ...content, edited_at: draft.at }, "id = ?", id);
+    attachMedia(sql, id, draft.mediaIds);
     sql.exec(
       "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?",
-      draft.version,
+      versionWithMedia(sql, draft.version, id),
       id,
     );
     indexTags(sql, id, draft.tags);

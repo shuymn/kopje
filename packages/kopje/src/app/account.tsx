@@ -1,72 +1,16 @@
-import type { Context, Hono } from "hono";
+import type { Hono } from "hono";
 
 import { coreStore } from "../db/core-store";
-import { federateProfile } from "../federation/fanout";
-import { presentCredentialAccount } from "../mastodon/presenters";
-import { profileChange } from "../mastodon/profile";
 import { clientIp } from "../platform/http-url";
 import { logWarn } from "../platform/log";
 import { safeFetch } from "../platform/safe-fetch";
 import { verifyAccessJwt } from "../security/access-jwt";
 import { wrappedKey } from "../security/key-wrap";
 import { randomToken, sha256Hex } from "../security/tokens";
-import { PRIVATE_HEADERS } from "../web/headers";
-import { SettingsPage } from "../web/pages/settings";
-import { csrfMatches, csrfToken, returnPath, sameOrigin, SESSION_COOKIE } from "../web/session";
-import { noticeOf } from "../web/strings";
-import {
-  clearHostCookie,
-  formOf,
-  message,
-  page,
-  SESSION_LIFETIME_S,
-  sessionOf,
-  setHostCookie,
-  siteOf,
-  type Web,
-  type WebSession,
-} from "./context";
+import { returnPath, SESSION_COOKIE } from "../web/session";
+import { clearHostCookie, message, SESSION_LIFETIME_S, setHostCookie, signedInPost, type Web } from "./context";
 
-// Sign-in through Cloudflare Access, the web session, and the signed-in settings page (docs/web-pages.md).
-
-async function settingsPage(c: Context<Web>, session: WebSession, problems: string[]) {
-  const store = coreStore(c.env);
-  const [{ config }, granted] = await Promise.all([
-    store.instance(),
-    store.authorizations(session.account.id, session.hash),
-  ]);
-  const site = siteOf(config, c.req.url);
-  const apps = granted.apps.map((app) => ({
-    clientId: app.client_id,
-    name: app.name,
-    website: app.website,
-    scopes: [...new Set(app.scopes.split(" "))],
-    authorizedAt: new Date(app.authorized_at).toISOString(),
-  }));
-  return page(
-    c,
-    <SettingsPage
-      chrome={site}
-      account={presentCredentialAccount(session.account, site.domain)}
-      authorizations={{ apps, otherSessions: granted.otherSessions }}
-      csrf={await csrfToken(session.token)}
-      notice={problems.length > 0 ? null : noticeOf(c.req.query("notice"))}
-      problems={problems}
-    />,
-    problems.length > 0 ? 422 : 200,
-    PRIVATE_HEADERS,
-  );
-}
-
-async function signedInPost(
-  c: Context<Web>,
-): Promise<{ session: WebSession; form: Record<string, string> } | Response> {
-  const [session, form] = await Promise.all([sessionOf(c), formOf(c)]);
-  if (session === null || !sameOrigin(c.req.raw) || !(await csrfMatches(session.token, form.csrf))) {
-    return message(c, "forbidden");
-  }
-  return { session, form };
-}
+// Sign-in through Cloudflare Access and the web session (docs/web-pages.md).
 
 export function registerAccountRoutes(app: Hono<Web>): void {
   app.get("/login", async (c) => {
@@ -114,45 +58,5 @@ export function registerAccountRoutes(app: Hono<Web>): void {
     await coreStore(c.env).revoke({ accountId: account.id, sessionHash: hash, others: false });
     clearHostCookie(c, SESSION_COOKIE);
     return message(c, "signedOut");
-  });
-
-  app.get("/settings", async (c) => {
-    const session = await sessionOf(c);
-    return session === null ? c.redirect("/login?return=%2Fsettings", 302) : settingsPage(c, session, []);
-  });
-
-  app.post("/settings/profile", async (c) => {
-    const post = await signedInPost(c);
-    if (post instanceof Response) {
-      return post;
-    }
-    const change = profileChange(post.form);
-    if ("errors" in change) {
-      return settingsPage(c, post.session, change.errors);
-    }
-    const saved = await coreStore(c.env).updateProfile(post.session.account.id, change.patch);
-    if (saved !== null) {
-      await federateProfile(c.env, saved);
-    }
-    return c.redirect("/settings?notice=saved", 303);
-  });
-
-  app.post("/settings/authorizations/revoke", async (c) => {
-    const post = await signedInPost(c);
-    if (post instanceof Response) {
-      return post;
-    }
-    await coreStore(c.env).revoke({ accountId: post.session.account.id, clientId: post.form.client_id ?? "" });
-    return c.redirect("/settings?notice=revoked", 303);
-  });
-
-  app.post("/settings/sessions/revoke", async (c) => {
-    const post = await signedInPost(c);
-    if (post instanceof Response) {
-      return post;
-    }
-    const { account, hash } = post.session;
-    await coreStore(c.env).revoke({ accountId: account.id, sessionHash: hash, others: true });
-    return c.redirect("/settings?notice=sessions", 303);
   });
 }

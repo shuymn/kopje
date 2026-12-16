@@ -33,8 +33,9 @@ const MAX_INBOX_BYTES = 256 * 1024;
 
 type Federated = { Bindings: Env };
 
-// What the gate knows of a signed activity: `author` is its actor as CoreStore caches it, null once it was deleted.
-type Gate = { env: Env; loader: DocumentLoader; domain: string; author: StoredAccount | null };
+// What the gate knows of a signed activity: `author` is its actor as CoreStore caches it, null once it was deleted,
+// and `source` the activity's JSON as it was sent.
+type Gate = { env: Env; loader: DocumentLoader; domain: string; author: StoredAccount | null; source: unknown };
 type Named = { id: string; actorUri: string };
 
 async function actorUpdate(activity: Update, named: Named, gate: Gate): Promise<InboundActivity | null> {
@@ -58,8 +59,15 @@ async function noteChange(
   if (hrefOf(object.attributionId) !== named.actorUri || !sameOrigin(hrefOf(object.id), named.actorUri)) {
     return null;
   }
-  const reading = { loader: gate.loader, domain: gate.domain, followersUri: author.followers_uri, at: Date.now() };
-  const note = await remoteNoteOf(object, reading);
+  const { loader, domain } = gate;
+  const source = (gate.source as { object?: unknown } | null)?.object;
+  const note = await remoteNoteOf(object, {
+    loader,
+    domain,
+    followersUri: author.followers_uri,
+    at: Date.now(),
+    source,
+  });
   return note === null ? null : { ...named, kind: "note", change, note };
 }
 
@@ -174,7 +182,8 @@ export async function receiveActivity(c: Context<Federated>, { domain }: { domai
   if (signed instanceof Response) {
     return signed;
   }
-  const inbound = await inboundOf(signed.activity, { env: c.env, loader, domain, author: signed.author });
+  const gate = { env: c.env, loader, domain, author: signed.author, source: body.json };
+  const inbound = await inboundOf(signed.activity, gate);
   if (inbound !== null) {
     await deliverFollow(c.env, await coreStore(c.env).commitActivity(inbound));
   }

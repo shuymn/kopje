@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 
-import type { StatusRecord, StatusRefusal } from "../core/model";
+import type { MediaRefusal, StatusRecord, StatusRefusal } from "../core/model";
 import { API_VISIBILITIES, type Visibility } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import { federateStatus } from "../federation/fanout";
@@ -9,6 +9,7 @@ import { composed, draftOf } from "./compose";
 import { type Api, domainOf, formFields, hostOf, notFoundJson, userFor, viewerFor } from "./http";
 import { presentHistory, presentStatus } from "./presenters";
 import type { StatusApplication } from "./types";
+import { deleteStored } from "./uploads";
 
 // The status endpoints: create, read, edit, delete, history, source and context. A status the viewer may not read
 // answers as a missing one. Each change of a local status is told to the servers of its audience.
@@ -17,7 +18,10 @@ const STATUS = "/api/v1/statuses/:id{[0-9]+}";
 
 const invalid = (c: Context<Api>, error: string) => c.json({ error: `Validation failed: ${error}` }, 422);
 
-function refusal(c: Context<Api>, refused: StatusRefusal) {
+function refusal(c: Context<Api>, refused: StatusRefusal | MediaRefusal) {
+  if (refused === "media") {
+    return invalid(c, "Media not found or already attached to another status");
+  }
   return refused === "missing" ? notFoundJson(c) : c.json({ error: "This action is not allowed" }, 403);
 }
 
@@ -64,8 +68,8 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       applicationJson: application === null ? null : JSON.stringify(application),
       idempotencyHash: key === undefined ? null : await sha256Hex(key),
     });
-    if (created === null) {
-      return notFoundJson(c);
+    if (created === null || typeof created === "string") {
+      return refusal(c, created ?? "missing");
     }
     // A repeated Idempotency-Key answers with the status its first use made, which was announced then.
     if (created.created_at === draft.at) {
@@ -125,6 +129,10 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       return refusal(c, deleted);
     }
     await federateStatus(c.env, "Delete", deleted);
+    await deleteStored(
+      c.env,
+      deleted.media.flatMap((media) => [media.storage_key, media.preview_key]),
+    );
     // The text in place of the content, so a client can redraft the status.
     const { content: _content, ...status } = presentStatus(deleted, domainOf(account), account.id);
     return c.json({ ...status, text: deleted.content_raw });

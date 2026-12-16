@@ -255,3 +255,27 @@ CREATE TABLE IF NOT EXISTS notifications (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS notifications_account ON notifications (account_id, id DESC);
+
+-- A status's media, or an upload not on a status yet (status_id NULL). A local upload names its R2 objects
+-- (storage_key, preview_key: `<token>/<full|small>.<ext>` under /media/); another server's attachment names its
+-- remote_url and is never copied here. meta_json holds MediaMeta; `state` keeps room for asynchronous processing.
+CREATE TABLE IF NOT EXISTS media_attachments (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  status_id TEXT REFERENCES statuses(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL DEFAULT 0,
+  type TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  storage_key TEXT,
+  preview_key TEXT,
+  remote_url TEXT,
+  preview_remote_url TEXT,
+  state TEXT NOT NULL DEFAULT 'ready',
+  description TEXT NOT NULL DEFAULT '',
+  blurhash TEXT,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS media_attachments_status ON media_attachments (status_id, position ASC);
+CREATE INDEX IF NOT EXISTS media_attachments_account ON media_attachments (account_id, created_at DESC);

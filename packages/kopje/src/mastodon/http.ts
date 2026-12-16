@@ -11,11 +11,19 @@ export type Api = { Bindings: Env };
 const FORBIDDEN_FORM_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_FORM_DEPTH = 4;
 
-// A request body as flat form fields whatever it was sent as: JSON nests where a form writes `a[b][0]`. Files and
-// nulls are left out.
+// A request body as flat form fields whatever it was sent as: JSON nests where a form writes `a[b][0]`, repeated `[]`
+// form fields expand in order, and repeated scalar form fields keep their last value. Files and nulls are left out.
 export async function formFields(c: Context<Api>): Promise<Record<string, string>> {
+  const json = c.req.header("content-type")?.includes("json") === true;
   const entries: [string, string][] = [];
   const add = (key: string, value: unknown, depth: number): void => {
+    if (value instanceof Blob) {
+      return;
+    }
+    if (!json && Array.isArray(value) && key !== "" && !key.endsWith("[]")) {
+      add(key, value.at(-1), depth);
+      return;
+    }
     if (typeof value === "object" && value !== null) {
       if (depth >= MAX_FORM_DEPTH) {
         return;
@@ -29,9 +37,14 @@ export async function formFields(c: Context<Api>): Promise<Record<string, string
       entries.push([key, typeof value === "string" ? value : JSON.stringify(value)]);
     }
   };
-  const json = c.req.header("content-type")?.includes("json") === true;
-  add("", await (json ? c.req.json<unknown>() : c.req.parseBody()).catch(() => ({})), 0);
+  add("", await (json ? c.req.json<unknown>() : c.req.parseBody({ all: true })).catch(() => ({})), 0);
   return Object.fromEntries(entries);
+}
+
+// A list field's values in order, as a form (`name[]=a&name[]=b`), a JSON array or a single value sends it.
+export function listOf(form: Record<string, string>, name: string): string[] {
+  const item = new RegExp(`^${name}(?:\\[\\])?(?:\\[[0-9]+\\])?$`);
+  return Object.entries(form).flatMap(([key, value]) => (item.test(key) ? [value] : []));
 }
 
 export async function principalOf(c: Context<Api>): Promise<Principal | null> {

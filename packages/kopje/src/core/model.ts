@@ -20,8 +20,10 @@ export type AccountRow = {
   display_name: string;
   bio_raw: string;
   bio_html: string;
+  avatar_key: string | null;
   avatar_remote_url: string | null;
   avatar_description: string;
+  header_key: string | null;
   header_remote_url: string | null;
   header_description: string;
   fields_json: string;
@@ -158,13 +160,48 @@ export type StatusRow = {
   fetched_at: number | null;
 };
 
+// A status's attachment, or an upload not on a status yet. A local upload names its R2 objects in storage_key and
+// preview_key (`<token>/<full|small>.<ext>`); another server's names its remote_url.
+export type MediaRow = {
+  id: string;
+  account_id: string;
+  status_id: string | null;
+  position: number;
+  type: string;
+  mime_type: string;
+  storage_key: string | null;
+  preview_key: string | null;
+  remote_url: string | null;
+  preview_remote_url: string | null;
+  state: string;
+  description: string;
+  blurhash: string | null;
+  meta_json: string;
+  created_at: number;
+};
+
+// A local upload as the Worker stored it in R2.
+export type NewMedia = Pick<
+  MediaRow,
+  "account_id" | "type" | "mime_type" | "storage_key" | "preview_key" | "description" | "blurhash" | "meta_json"
+>;
+
+export type MediaPatch = Partial<Pick<MediaRow, "description" | "preview_key" | "meta_json">>;
+
+// An attachment of another server's note, which stays on that server.
+export type RemoteMedia = Pick<
+  MediaRow,
+  "type" | "mime_type" | "remote_url" | "description" | "blurhash" | "meta_json"
+>;
+
 // The status a reply answers, given only when the viewer may read it.
 export type ParentRef = { url: string | null; username: string; domain: string | null };
 
 // A boost carries its original in `reblog`, read only with it. `favourited` and `reblogged` are the viewer's own and
-// false for an anonymous one.
+// false for an anonymous one. `media` is in the order the status shows it.
 export type StatusRecord = StatusRow & {
   account: StoredAccount;
+  media: MediaRow[];
   parent: ParentRef | null;
   reblog: StatusRecord | null;
   favourited: boolean;
@@ -174,8 +211,10 @@ export type StatusRecord = StatusRow & {
 export type StatusContext = { ancestors: StatusRecord[]; descendants: StatusRecord[] };
 
 // A local status's text as the Worker validated and rendered it. `tags` are the lowercase names status_tags indexes,
-// and `version` is this text's entry in edits_json, written at `at`.
+// and `version` is this text's entry in edits_json, written at `at`. `mediaIds` are the author's uploads the status
+// shows, in order; CoreStore adds them to the version as it attaches them.
 export type StatusDraft = {
+  mediaIds: string[];
   content: Pick<
     StatusRow,
     "content_raw" | "content_html" | "spoiler_text" | "sensitive" | "language" | "mentions_json" | "tags_json"
@@ -195,6 +234,9 @@ export type NewStatus = StatusDraft & {
 
 // "missing" also when the account may not read the status; "forbidden" when it may but is not the author.
 export type StatusRefusal = "missing" | "forbidden";
+
+// A media id that names no upload of the author's, or one already on another status.
+export type MediaRefusal = "media";
 
 export type AccountHandle = { username: string; domain: string | null };
 
@@ -243,7 +285,13 @@ export type RemoteStatus = Pick<
 
 // A note as another server wrote it. `tags` are the lowercase names status_tags indexes, `mentionUris` the actors its
 // Mention tags name, and `version` this text's entry in edits_json.
-export type RemoteNote = { status: RemoteStatus; tags: string[]; mentionUris: string[]; version: string };
+export type RemoteNote = {
+  status: RemoteStatus;
+  tags: string[];
+  mentionUris: string[];
+  media: RemoteMedia[];
+  version: string;
+};
 
 export type RemoteObject = { account: RemoteAccount; status: RemoteNote | null };
 
@@ -346,3 +394,10 @@ export type NotificationQuery = PageBounds & {
 };
 
 export type NotificationPage = { notifications: NotificationRecord[]; more: boolean };
+
+// What the streams tell one local account: a status as that account reads it, new or edited, a deleted status as it
+// was, or a notification. `home` says the status belongs on the account's home timeline.
+export type LiveEvent =
+  | { event: "update" | "status.update"; accountId: string; home: boolean; status: StatusRecord }
+  | { event: "delete"; accountId: string; home: boolean; status: StatusRow }
+  | { event: "notification"; accountId: string; notification: NotificationRecord };

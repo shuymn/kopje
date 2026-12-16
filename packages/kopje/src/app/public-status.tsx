@@ -46,11 +46,11 @@ async function publicStatus(c: Context<Web>, handle: string, id: string): Promis
   return { ...owner, record: own && record.reblog === null ? record : null };
 }
 
-function historyOf(record: StatusRecord): PageHistory | null {
+function historyOf(record: StatusRecord, domain: string): PageHistory | null {
   if (record.edited_at === null) {
     return null;
   }
-  const versions = statusVersions(record).toReversed();
+  const versions = statusVersions(record, domain).toReversed();
   return {
     versions: versions.slice(0, HISTORY_VERSIONS),
     leftOut: Math.max(0, versions.length - HISTORY_VERSIONS),
@@ -118,7 +118,7 @@ async function statusPage(c: Context<Web>, handle: string, id: string, kind: Sta
     <StatusPage
       status={status}
       parent={parentLink(record)}
-      history={historyOf(record)}
+      history={historyOf(record, site.domain)}
       site={site}
       thread={{ ...thread, cursor }}
       embed={embedHtml(status, site.domain)}
