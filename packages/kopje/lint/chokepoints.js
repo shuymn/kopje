@@ -1,14 +1,7 @@
 import { packagePath } from "./paths.js";
 
-// Mechanical single-choke-point, Cloudflare Workers best-practice, and Durable Object isolation rules:
-// 1. Outbound `fetch(...)` is allowed ONLY in `src/platform/safe-fetch.ts`.
-// 2. Server-side `console.*` is allowed ONLY in `src/platform/log.ts` (structured JSON logging).
-// 3. `passThroughOnException()` and destructuring `waitUntil` are forbidden.
-// 4. `src/db/**` (CoreStore DO) must NEVER use WebSocket APIs (`acceptWebSocket`, `getWebSockets`, `WebSocketPair`).
-// 5. `src/stream/**` (UserStream DO) must NEVER touch SQLite (`.sql`, `.transactionSync`).
-// 6. Raw HTML injection is confined to `src/web/components/html.tsx` (`hono/html`) and
-//    `src/web/components/basics.tsx` (`dangerouslySetInnerHTML` over branded `SafeHtml`).
-// 7. Inline disable comments may NOT suppress size, complexity, or architectural guardrail rules.
+// Mechanical single-choke-point, Cloudflare Workers best-practice, and Durable Object isolation rules
+// with self-correcting "desirable-state" diagnostics.
 
 const SAFE_FETCH_FILE = "src/platform/safe-fetch.ts";
 const LOG_FILE = "src/platform/log.ts";
@@ -17,6 +10,8 @@ const HTML_RICH_FILE = "src/web/components/basics.tsx";
 
 const DB_BANNED_PROPS = new Set(["acceptWebSocket", "getWebSockets", "setWebSocketAutoResponse"]);
 const STREAM_BANNED_PROPS = new Set(["sql", "transactionSync", "transaction"]);
+const DO_NAMESPACE_PROPS = new Set(["STORE", "USER_STREAM"]);
+const DO_FORBIDDEN_PREFIXES = ["src/web/", "src/core/", "src/platform/", "src/security/", "src/stream/"];
 
 const GUARDED_RULES =
   /\b(?:max-lines|max-lines-per-function|max-dependencies|complexity|max-depth|kopje\/layering|kopje\/chokepoints)\b/;
@@ -41,6 +36,7 @@ export const chokepoints = {
     const inDb = file.startsWith("src/db/");
     const inStream = file.startsWith("src/stream/");
     const inClient = file.startsWith("src/client/");
+    const forbidDoBindings = DO_FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix));
 
     return {
       Program(node) {
@@ -49,7 +45,8 @@ export const chokepoints = {
           if (DISABLE_DIRECTIVE.test(line) && GUARDED_RULES.test(line)) {
             context.report({
               node,
-              message: "inline suppression of size, complexity, or architecture guardrails is forbidden",
+              message:
+                "inline suppression of size, complexity, or architecture guardrails is forbidden. Desirable state: decompose the module or function along a real domain responsibility boundary (e.g. input parsing vs. pure decision vs. storage/presentation) — do NOT code-golf or compress readable code to fit a limit.",
             });
             break;
           }
@@ -69,7 +66,8 @@ export const chokepoints = {
         ) {
           context.report({
             node,
-            message: "direct global fetch() is forbidden; use safeFetch from src/platform/safe-fetch.ts",
+            message:
+              "direct global fetch() is forbidden. Desirable state: route all outbound HTTP calls through safeFetch / readBoundedBytes in src/platform/safe-fetch.ts so HTTPS, SSRF checks, redirect validation, timeouts, and stream byte caps are enforced consistently.",
           });
         }
         if (
@@ -80,13 +78,15 @@ export const chokepoints = {
         ) {
           context.report({
             node,
-            message: "direct console.* is forbidden; use structured JSON helpers from src/platform/log.ts",
+            message:
+              "direct console.* is forbidden in server code. Desirable state: emit structured searchable JSON log events via logInfo / logWarn / logError from src/platform/log.ts (and never log tokens, cookies, or secrets).",
           });
         }
         if (node.callee.type === "MemberExpression" && propName(node.callee) === "passThroughOnException") {
           context.report({
             node,
-            message: "passThroughOnException() is forbidden; use explicit error handling",
+            message:
+              "passThroughOnException() is forbidden in Cloudflare Workers. Desirable state: catch failures explicitly, log structured context via logError, and return an explicit JSON or SSR error response.",
           });
         }
       },
@@ -100,7 +100,8 @@ export const chokepoints = {
           ) {
             context.report({
               node: prop,
-              message: "do not destructure waitUntil from ExecutionContext; call ctx.waitUntil(...) directly",
+              message:
+                "destructuring waitUntil from ExecutionContext loses its receiver (`Illegal invocation` in workerd). Desirable state: keep `ctx` intact and call `ctx.waitUntil(promise)` directly.",
             });
           }
         }
@@ -109,7 +110,8 @@ export const chokepoints = {
         if (inDb && node.callee.type === "Identifier" && node.callee.name === "WebSocketPair") {
           context.report({
             node,
-            message: "WebSockets belong to UserStream DO (src/stream/), never CoreStore (src/db/)",
+            message:
+              "WebSocketPair is forbidden in CoreStore (src/db/). Desirable state: keep CoreStore dedicated to synchronous SQLite persistence, and handle all WebSocket upgrades/broadcasts in UserStream (src/stream/).",
           });
         }
       },
@@ -119,15 +121,30 @@ export const chokepoints = {
           return;
         }
         if (inDb && DB_BANNED_PROPS.has(name)) {
-          context.report({ node, message: `CoreStore (src/db/) must not use WebSocket API .${name}` });
+          context.report({
+            node,
+            message: `CoreStore (src/db/) must not use WebSocket API .${name}. Desirable state: isolate all WebSocket Hibernation connections inside UserStream (src/stream/).`,
+          });
         }
         if (inStream && STREAM_BANNED_PROPS.has(name)) {
-          context.report({ node, message: `UserStream (src/stream/) must stay stateless and never access .${name}` });
+          context.report({
+            node,
+            message: `UserStream (src/stream/) must not access SQLite storage .${name}. Desirable state: keep UserStream 100% stateless in RAM and perform authentication/SQLite reads in the Worker before upgrading or broadcasting.`,
+          });
+        }
+        if (forbidDoBindings && DO_NAMESPACE_PROPS.has(name)) {
+          context.report({
+            node,
+            message: `accessing Durable Object binding .${name} is forbidden in ${file}. Desirable state: obtain CoreStore/UserStream stubs only in src/db/ or Worker controllers (src/worker.ts, src/app/, src/mastodon/, src/federation/), never via wrappers in platform/web/core.`,
+          });
         }
       },
       ImportDeclaration(node) {
         if (node.source.value === "hono/html" && file !== HTML_DOCTYPE_FILE) {
-          context.report({ node, message: `hono/html raw() is confined to ${HTML_DOCTYPE_FILE}` });
+          context.report({
+            node,
+            message: `hono/html raw() is confined to ${HTML_DOCTYPE_FILE}. Desirable state: render sanitized rich HTML exclusively through the <Rich> component in ${HTML_RICH_FILE} backed by branded SafeHtml (src/web/safe-html.ts).`,
+          });
         }
       },
       JSXAttribute(node) {
@@ -138,7 +155,7 @@ export const chokepoints = {
         ) {
           context.report({
             node,
-            message: `dangerouslySetInnerHTML is confined to Rich in ${HTML_RICH_FILE} using SafeHtml`,
+            message: `dangerouslySetInnerHTML is confined to <Rich> in ${HTML_RICH_FILE}. Desirable state: pass sanitized content through SafeHtml helpers (src/web/safe-html.ts) and render with <Rich>.`,
           });
         }
       },
@@ -152,7 +169,7 @@ export const chokepoints = {
         if (key === "dangerouslySetInnerHTML" && file !== HTML_RICH_FILE) {
           context.report({
             node,
-            message: `dangerouslySetInnerHTML is confined to Rich in ${HTML_RICH_FILE} using SafeHtml`,
+            message: `dangerouslySetInnerHTML is confined to <Rich> in ${HTML_RICH_FILE}. Desirable state: pass sanitized content through SafeHtml helpers (src/web/safe-html.ts) and render with <Rich>.`,
           });
         }
       },

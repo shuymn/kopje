@@ -63,6 +63,9 @@ const FOLLOW_EXPANSION = new Set<string>([
 
 export const DEFAULT_SCOPES = "read";
 
+// The redirect URI of an app that shows the code for the user to copy.
+export const OOB_REDIRECT = "urn:ietf:wg:oauth:2.0:oob";
+
 // `+` arrives already decoded to a space from forms and queries.
 export function parseScopes(text: string): string[] | null {
   const scopes = [...new Set(text.split(/[\s+]+/).filter((s) => s !== ""))];

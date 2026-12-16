@@ -108,9 +108,14 @@
       }
     },
     {
+      "files": ["packages/kopje/src/web/**/*.tsx", "packages/kopje/src/app/**/*.tsx"],
+      "rules": {
+        "kopje/web-strings": "error"
+      }
+    },
+    {
       "files": ["packages/kopje/src/web/**/*.tsx"],
       "rules": {
-        "kopje/web-strings": "error",
         "eslint/max-lines": ["error", { "max": 550, "skipBlankLines": true, "skipComments": true }]
       }
     },

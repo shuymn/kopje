@@ -112,7 +112,10 @@ describe("M0 skeleton & isolated Durable Objects", () => {
         (prefix) => route.path === prefix || route.path.startsWith(`${prefix}/`),
       );
       if (inNegativeSpace) {
-        expect(allowedStubs.has(route.handler)).toBe(true);
+        expect(
+          allowedStubs.has(route.handler),
+          `Route ${route.method} ${route.path} is in Kopje's intentional negative space. Desirable state: keep negative-space endpoints wired only to notServedJson (404) or emptyListJson ([]) in src/mastodon/routes.ts.`,
+        ).toBe(true);
       }
     }
 

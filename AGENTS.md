@@ -13,8 +13,9 @@ The server package is in `packages/kopje`, and `deploy/` is the instance templat
   - `src/core/visibility.ts` is the single source of truth for post visibility and addressing.
   - `src/core/reducers/` models ActivityPub state transitions as pure functions `(currentState, event) => TransitionResult<State, SideEffect>` across a 4-stage pipeline: Edge Gate (Worker) -> Pure Reducer (`src/core/reducers/`) -> Atomic Commit (`CoreStore` `transactionSync` + `activity_dedup` + monotonic timestamps / Tombstone absorbing state) -> Async Side-Effect Execution (`env.QUEUE` / `UserStream.broadcast` / Web Push).
 - **`src/federation/`**: Fedify integration, actor/inbox/outbox handlers, WebFinger, and outbound Queue delivery.
-- **`src/mastodon/`**: Mastodon client REST API routes, OAuth/session auth, and JSON presenters (hydrated in Worker from normalized `CoreStore` rows).
-- **`src/web/` & `src/client/`**: Server-rendered public web pages, `/setup` wizard, OAuth consent, account settings (`docs/web-pages.md`), and the minimal progressive-enhancement L1 client script (`public/assets/`).
+- **`src/mastodon/`**: Mastodon client REST API routes, OAuth token/app endpoints, and JSON presenters (hydrated in Worker from normalized `CoreStore` rows).
+- **`src/app/`**: Worker HTTP controllers for browser/CLI flows (`/setup` wizard, Cloudflare Access `/login` & `/logout`, `/settings`, `/oauth/authorize` consent, `/about` & legal pages, and `/admin/*` service-token endpoints).
+- **`src/web/` & `src/client/`**: Pure stateless server-rendered Hono JSX view components (`docs/web-pages.md`) and the minimal progressive-enhancement L1 client script (`public/assets/`). **Forbidden in `src/web/`**: Hono route registration, Durable Object access, or outbound `fetch`.
 - **`src/platform/` & `src/security/`**: Shared primitives and single choke-points:
   - `src/platform/safe-fetch.ts`: the ONLY allowed outbound `fetch` caller (enforces HTTPS, SSRF IP/host refusal, manual redirect validation with `response.body?.cancel()`, timeouts, and streaming byte caps).
   - `src/platform/log.ts`: the ONLY allowed server-side `console.*` caller (emits structured JSON logs).
@@ -38,9 +39,10 @@ Preserve the 4 future extension seams:
 
 - **Cloudflare standards**: Generate `Env` with `pnpm --filter kopje types` (never hand-write `Env`); extend `DurableObject<Env>` from `"cloudflare:workers"`; use `new_sqlite_classes` for DO migrations; stream R2/HTTP bodies (`ReadableStream`) instead of buffering unbounded payloads; never store request state at module scope; never use `passThroughOnException()` or destructure `ctx.waitUntil`; sanitize WebSocket close codes per RFC 6455 (`1000` or `3000–4999`, `<= 123`-byte reason).
 - **Mechanical guardrails** (CI fails on any violation, and inline suppression of guardrail rules is banned by `kopje/chokepoints`):
-  - `oxlint` (`.oxlintrc.json` + `packages/kopje/lint/`): `max-lines` (400), `max-lines-per-function` (80), `complexity` (12), `max-depth` (3), `max-dependencies` (15), `kopje/layering`, `kopje/chokepoints`, `kopje/web-strings`.
+  - `oxlint` (`.oxlintrc.json` + `packages/kopje/lint/`): `max-lines` (400), `complexity` (18), `max-depth` (4), `max-dependencies` (15), `kopje/layering`, `kopje/chokepoints`, `kopje/web-strings`.
   - `knip` (`knip.jsonc`): zero unused files, dependencies, exports, or types.
-  - `test-node/architecture-budget.test.ts`: hard caps on total `src/` non-empty LOC (`<= 15,000`), SQLite table count (`<= 30`), `CoreStore` public RPC method count (`<= 35`), and DO SQLite/WebSocket separation.
+  - `test-node/architecture-budget.test.ts`: stepped backend LOC canary, SQLite table count (`<= 22`), `CoreStore` public RPC method count (`<= 35`), and DO SQLite/WebSocket separation.
+  - **No Code-Golf Principle**: Never code-golf, shorten variable names, or cram lines together to fit a line or LOC budget. Decompose large modules along real domain boundaries, and if straightforward, idiomatic in-scope code legitimately reaches the milestone LOC canary, stop and report so the budget can be adjusted.
 
 ## Commands
 

@@ -10,10 +10,25 @@ export const MAX_RAW_LENGTH = 10_000;
 export const MAX_FIELDS = 4;
 export const MAX_FIELD_NAME = 255;
 export const MAX_FIELD_VALUE = 255;
+export const MAX_NOTE_LENGTH = 500;
 export const PROFILE_DESCRIPTION_LIMIT = 150;
 export const APP_NAME_LIMIT = 60;
+
+// configuration.accounts of /api/v1/instance and /api/v2/instance.
+export const ACCOUNT_LIMITS = {
+  max_featured_tags: 10,
+  max_pinned_statuses: 5,
+  max_profile_fields: MAX_FIELDS,
+  profile_field_name_limit: MAX_FIELD_NAME,
+  profile_field_value_limit: MAX_FIELD_VALUE,
+  max_display_name_length: MAX_DISPLAY_NAME,
+  max_note_length: MAX_NOTE_LENGTH,
+};
 export const APP_WEBSITE_LIMIT = 2000;
 export const LOCAL_USERNAME_BYTES = 64;
+// What /setup and an invitation accept for a new local account.
+export const NEW_USERNAME = /^[A-Za-z0-9_]{1,30}$/;
+export const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
 
 export const EMOJI_SHORTCODE = /^[A-Za-z0-9_]+$/;
 
