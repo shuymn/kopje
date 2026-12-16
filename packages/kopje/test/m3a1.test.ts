@@ -949,14 +949,11 @@ describe("image metadata", () => {
 });
 
 describe("what the API says it does", () => {
-  it("tells clients of no quote support, and refuses a quote instead of posting it as a plain status", async () => {
-    const instance = await get<{ api_versions: { mastodon: number } }>("/api/v2/instance");
-    expect(instance.api_versions).toEqual({ mastodon: 6 });
-
+  it("posts a plain status for a blank quoted_status_id, and no status for a quote of a missing one", async () => {
     const before = await idsOf(`/api/v1/accounts/${alice.id}/statuses`, alice);
-    const quote = { status: "Look at this", visibility: "public", quoted_status_id: before[0] ?? "1" };
+    const quote = { status: "Look at this", visibility: "public", quoted_status_id: "1" };
     const refused = await call("/api/v1/statuses", { json: quote, headers: bearer(alice) });
-    expect(await refusalOf(refused)).toEqual({ status: 422, error: "Validation failed: Quoting is not supported yet" });
+    expect(await refusalOf(refused)).toEqual({ status: 404, error: "Record not found" });
     expect(await idsOf(`/api/v1/accounts/${alice.id}/statuses`, alice)).toEqual(before);
     const plain = await publish(alice, "No quote here", "public", { quoted_status_id: " " });
     expect(plain.quote).toBeNull();

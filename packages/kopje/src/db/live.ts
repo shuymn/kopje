@@ -1,6 +1,7 @@
 import type { AccountState } from "../core/account-state";
 import { listShows } from "../core/lists";
 import type { InboundActivity, InteractionAction, LiveEvent, StatusRow } from "../core/model";
+import { QUOTE_REQUEST_FRAGMENT } from "../core/quotes";
 import { normalizeTag } from "../core/stored";
 import { keptState } from "./accounts";
 import { isFollowing, listsOf } from "./follows";
@@ -12,6 +13,8 @@ import { hiddenIds } from "./viewer";
 // What the streams are told of. CoreStore notes what each commit changed and keeps the notes in memory until the
 // Worker drains them, presents them and hands them to UserStream; a note lost with the instance costs one live
 // event and nothing a timeline or a notification list does not still say.
+
+const SHOWN = ["edits_json", "card_json", "quote_state", "quote_policy"] as const;
 
 export type LiveChange =
   | { kind: "status"; id: string; edited: boolean }
@@ -27,7 +30,7 @@ export function changesSince(sql: SqlStorage, floor: string, watched: readonly S
     const now = rowOf(sql, before.id);
     if (now === null) {
       changes.push({ kind: "delete", row: before });
-    } else if (now.edits_json !== before.edits_json || now.card_json !== before.card_json) {
+    } else if (SHOWN.some((column) => now[column] !== before[column])) {
       changes.push({ kind: "status", id: now.id, edited: true });
     }
   }
@@ -45,12 +48,11 @@ export function changesSince(sql: SqlStorage, floor: string, watched: readonly S
   ];
 }
 
-export function withBoosts(sql: SqlStorage, rows: readonly StatusRow[]): StatusRow[] {
+export function withDependents(sql: SqlStorage, rows: readonly StatusRow[]): StatusRow[] {
   const seen = new Set<string>();
   const keep = (row: StatusRow) => (seen.has(row.id) ? false : (seen.add(row.id), true));
-  return rows
-    .flatMap((row) => [row, ...all<StatusRow>(sql, "SELECT * FROM statuses WHERE reblog_of_id = ?", row.id)])
-    .filter(keep);
+  const dependents = "SELECT * FROM statuses WHERE reblog_of_id = ? OR quote_id = ?";
+  return rows.flatMap((row) => [row, ...all<StatusRow>(sql, dependents, row.id, row.id)]).filter(keep);
 }
 
 export function boostNamedBy(sql: SqlStorage, action: InteractionAction): StatusRow[] {
@@ -82,10 +84,14 @@ export function statusesNamedBy(sql: SqlStorage, activity: InboundActivity): Sta
     case "delete": {
       const note = rowOf(sql, activity.targetUri, "uri");
       if (note !== null) {
-        return withBoosts(sql, [note]);
+        return withDependents(sql, [note]);
+      }
+      const stamped = all<StatusRow>(sql, "SELECT * FROM statuses WHERE quote_approval_uri = ?", activity.targetUri);
+      if (stamped.length > 0) {
+        return stamped;
       }
       return activity.targetUri === activity.actorUri
-        ? withBoosts(
+        ? withDependents(
             sql,
             all<StatusRow>(
               sql,
@@ -98,6 +104,15 @@ export function statusesNamedBy(sql: SqlStorage, activity: InboundActivity): Sta
     case "undo": {
       const boost = rowOf(sql, activity.objectUri, "uri");
       return boost === null ? [] : [boost];
+    }
+    case "accept":
+    case "reject": {
+      const quoting = rowOf(sql, activity.objectUri.replace(QUOTE_REQUEST_FRAGMENT, ""), "uri");
+      return quoting === null ? [] : [quoting];
+    }
+    case "quote-request": {
+      const quoting = rowOf(sql, activity.note.status.uri, "uri");
+      return quoting === null ? [] : [quoting];
     }
     default:
       return [];

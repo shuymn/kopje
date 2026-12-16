@@ -13,6 +13,7 @@ import {
   Move,
   Note,
   Question,
+  QuoteRequest,
   Reject,
   Undo,
   Update,
@@ -20,20 +21,23 @@ import {
 import type { Context } from "hono";
 
 import { cardCrawl, linkCheck } from "../core/links";
-import type { InboundActivity, StoredAccount } from "../core/model";
+import type { InboundActivity, InboundOutcome, RemoteNote, StoredAccount } from "../core/model";
+import { type QuoteCheck, quoteCheck } from "../core/quotes";
 import { coreStore } from "../db/core-store";
 import { sameOrigin } from "../platform/http-url";
 import { readBoundedBytes } from "../platform/safe-fetch";
 import { queueCrawls } from "./crawl";
 import { deliverFollow } from "./delivery";
-import { federateTally } from "./fanout";
+import { federateState } from "./fanout";
 import { cachedKeys, instanceLoader } from "./loader";
 import { remoteNoteOf } from "./notes";
+import { deliverQuoteAnswer } from "./quotes";
 import { fetchActor, keyOwner, remoteAccountOf, resolveRemote } from "./remote";
 import { hrefOf, optionsOf, publicAudience, textOf } from "./vocab";
 
 // The inbox pipeline: the edge gate here (size, signature, actor and origin), the pure reducers and the atomic commit
-// in CoreStore (commitActivity), and the side effects through the Queue (deliverFollow, federateTally).
+// in CoreStore (commitActivity), and the side effects through the Queue (deliverFollow, federateState,
+// deliverQuoteAnswer, queueCrawls).
 
 const MAX_INBOX_BYTES = 256 * 1024;
 
@@ -50,8 +54,20 @@ async function actorUpdate(activity: Update, named: Named, gate: Gate): Promise<
   return account === null ? null : { ...named, kind: "update", account };
 }
 
-// The note or the Question a Create or an Update carries, when the activity's own actor wrote it on its own origin.
-// Its name is the choice it votes for when it answers a poll.
+// The note or the Question an activity carries, when the activity's own actor wrote it on its own origin. `source`
+// is the note's JSON as its server wrote it.
+async function ownNote(object: unknown, source: unknown, named: Named, gate: Gate): Promise<RemoteNote | null> {
+  const { author, loader, domain } = gate;
+  if (!(object instanceof Note || object instanceof Question) || author === null) {
+    return null;
+  }
+  if (hrefOf(object.attributionId) !== named.actorUri || !sameOrigin(hrefOf(object.id), named.actorUri)) {
+    return null;
+  }
+  return remoteNoteOf(object, { loader, domain, followersUri: author.followers_uri, at: Date.now(), source });
+}
+
+// A Create's or an Update's note. Its name is the choice it votes for when it answers a poll.
 async function noteChange(
   activity: Create | Update,
   named: Named,
@@ -59,23 +75,34 @@ async function noteChange(
   change: "create" | "update",
 ): Promise<InboundActivity | null> {
   const object = await activity.getObject(optionsOf(gate.loader));
-  const { author } = gate;
-  if (!(object instanceof Note || object instanceof Question) || author === null) {
+  const note = await ownNote(object, (gate.source as { object?: unknown } | null)?.object, named, gate);
+  const choice = object === null ? null : textOf(object.name) || null;
+  return note === null ? null : { ...named, kind: "note", change, note, choice };
+}
+
+async function documentAt(uri: string, loader: DocumentLoader): Promise<unknown> {
+  try {
+    return (await loader(uri)).document;
+  } catch {
     return null;
   }
-  if (hrefOf(object.attributionId) !== named.actorUri || !sameOrigin(hrefOf(object.id), named.actorUri)) {
-    return null;
-  }
-  const { loader, domain } = gate;
-  const source = (gate.source as { object?: unknown } | null)?.object;
-  const note = await remoteNoteOf(object, {
-    loader,
-    domain,
-    followersUri: author.followers_uri,
-    at: Date.now(),
-    source,
-  });
-  return note === null ? null : { ...named, kind: "note", change, note, choice: textOf(object.name) || null };
+}
+
+function isQuoteRequest(activity: Activity, source: unknown): boolean {
+  return activity instanceof QuoteRequest || (source as { type?: unknown } | null)?.type === "QuoteRequest";
+}
+
+async function quoteRequest(
+  activity: Activity,
+  named: Named,
+  targetUri: string,
+  gate: Gate,
+): Promise<InboundActivity | null> {
+  const reference = (gate.source as { instrument?: unknown } | null)?.instrument;
+  const embedded = typeof reference !== "string";
+  const source = embedded ? reference : await documentAt(reference, gate.loader);
+  const note = await ownNote(await activity.getInstrument(optionsOf(gate.loader)), source, named, gate);
+  return note === null ? null : { ...named, kind: "quote-request", targetUri, note };
 }
 
 // A boost of a public or unlisted audience. The status it boosts is fetched first when CoreStore does not hold it.
@@ -105,14 +132,17 @@ async function inboundOf(activity: Activity, gate: Gate): Promise<InboundActivit
     return null;
   }
   const named = { id, actorUri };
+  if (isQuoteRequest(activity, gate.source)) {
+    return quoteRequest(activity, named, objectUri, gate);
+  }
   if (activity instanceof Follow) {
     return { ...named, kind: "follow", targetUri: objectUri };
   }
   if (activity instanceof Accept) {
-    return { ...named, kind: "accept", objectUri };
+    return { ...named, kind: "accept", objectUri, resultUri: hrefOf(activity.resultId) };
   }
   if (activity instanceof Reject) {
-    return { ...named, kind: "reject", objectUri };
+    return { ...named, kind: "reject", objectUri, resultUri: null };
   }
   if (activity instanceof Undo) {
     return { ...named, kind: "undo", objectUri };
@@ -192,6 +222,21 @@ async function signedActivity(c: Context<Federated>, body: Body, loader: Documen
     : c.json({ error: "The signature is not the activity's actor's" }, 403);
 }
 
+async function tellOf(env: Env, domain: string, inbound: InboundActivity, outcome: InboundOutcome): Promise<void> {
+  for (const follow of outcome.follows) {
+    await deliverFollow(env, follow);
+  }
+  if (outcome.tallied !== null) {
+    await federateState(env, outcome.tallied);
+  }
+  await deliverQuoteAnswer(env, outcome.quoteAnswer);
+  const { account, status } = outcome.stored;
+  const stampUri = inbound.kind === "note" ? inbound.note.quote.stampUri : null;
+  const claimed: QuoteCheck | null =
+    outcome.quoteClaim === null ? null : { kind: "verify-quote", domain, ...outcome.quoteClaim };
+  await queueCrawls(env, linkCheck(account), cardCrawl(status, domain), quoteCheck(status, stampUri, domain), claimed);
+}
+
 export async function receiveActivity(c: Context<Federated>, { domain }: { domain: string }): Promise<Response> {
   const body = await bodyOf(c);
   if (body instanceof Response) {
@@ -204,15 +249,8 @@ export async function receiveActivity(c: Context<Federated>, { domain }: { domai
   }
   const gate = { env: c.env, loader, domain, author: signed.author, source: body.json };
   const inbound = await inboundOf(signed.activity, gate);
-  const outcome = inbound === null ? null : await coreStore(c.env).commitActivity(inbound);
-  for (const follow of outcome?.follows ?? []) {
-    await deliverFollow(c.env, follow);
-  }
-  if (outcome !== null && outcome.tallied !== null) {
-    await federateTally(c.env, outcome.tallied);
-  }
-  if (outcome !== null) {
-    await queueCrawls(c.env, linkCheck(outcome.stored.account), cardCrawl(outcome.stored.status, domain));
+  if (inbound !== null) {
+    await tellOf(c.env, domain, inbound, await coreStore(c.env).commitActivity(inbound));
   }
   return c.body(null, 202);
 }

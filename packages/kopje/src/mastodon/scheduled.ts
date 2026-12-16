@@ -18,6 +18,7 @@ import {
   pageOf,
 } from "./http";
 import { presentMedia } from "./presenters";
+import { quoteRefusalJson } from "./quotes";
 import { dispatchLive } from "./streaming";
 
 // A local account's scheduled statuses: written and validated as any status is, kept with their uploads until
@@ -52,6 +53,8 @@ function presentScheduled({ id, scheduled_at, status, idempotency, media }: Sche
       visibility: status.visibility,
       language: content.language,
       in_reply_to_id: status.inReplyToId,
+      quoted_status_id: status.quotedStatusId,
+      quote_approval_policy: status.quotePolicy,
       media_ids: status.mediaIds,
       poll:
         poll === null
@@ -73,8 +76,11 @@ function scheduledJson(c: Context<Api>, account: StoredAccount, outcome: Schedul
   if (outcome === "missing") {
     return notFoundJson(c);
   }
-  if (typeof outcome === "string") {
+  if (outcome === "media" || outcome === "limit") {
     return invalidJson(c, REFUSALS[outcome]);
+  }
+  if (typeof outcome === "string") {
+    return quoteRefusalJson(c, outcome);
   }
   const [record] = outcome.scheduled;
   return record === undefined ? notFoundJson(c) : c.json(presentScheduled(record, domainOf(account)));

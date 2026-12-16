@@ -158,6 +158,9 @@ CREATE TABLE IF NOT EXISTS statuses (
   quote_id TEXT REFERENCES statuses(id) ON DELETE SET NULL,
   quote_uri TEXT,
   quote_state TEXT,
+  quote_policy TEXT NOT NULL DEFAULT 'public',
+  quote_approval_uri TEXT,
+  quote_request_uri TEXT,
   content_raw TEXT NOT NULL DEFAULT '',
   content_html TEXT NOT NULL DEFAULT '',
   spoiler_text TEXT NOT NULL DEFAULT '',
@@ -187,6 +190,9 @@ CREATE INDEX IF NOT EXISTS statuses_replies ON statuses (in_reply_to_id, id ASC)
 CREATE UNIQUE INDEX IF NOT EXISTS statuses_reblog_unique ON statuses (account_id, reblog_of_id)
   WHERE reblog_of_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS statuses_reblogs_of ON statuses (reblog_of_id, id DESC);
+CREATE INDEX IF NOT EXISTS statuses_quotes ON statuses (quote_id, id DESC) WHERE quote_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS statuses_quote_approval ON statuses (quote_approval_uri)
+  WHERE quote_approval_uri IS NOT NULL;
 -- The polls whose end their author and voters here are yet to be told of.
 CREATE INDEX IF NOT EXISTS statuses_polls_untold ON statuses (json_extract(poll_json, '$.expires_at'))
   WHERE json_extract(poll_json, '$.told') = 0;

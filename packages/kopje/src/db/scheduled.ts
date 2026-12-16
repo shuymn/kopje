@@ -11,7 +11,7 @@ import { versionAt } from "../core/stored";
 import { canAttach, mediaRow } from "./media";
 import { tellOfEndedPolls } from "./polls";
 import { all, insert, one, update } from "./sql";
-import { createStatus, visibleRow } from "./statuses";
+import { createStatus, quoteTarget, visibleRow } from "./statuses";
 
 // The scheduled_statuses table: statuses their authors wrote to be published later, each keeping its uploads for
 // itself until then. The Cron's publication also tells of the polls that ended.
@@ -53,6 +53,10 @@ function schedule(sql: SqlStorage, nextId: () => string, action: Create): Schedu
   }
   if (status.inReplyToId !== null && visibleRow(sql, status.inReplyToId, accountId) === null) {
     return "missing";
+  }
+  const quoted = quoteTarget(sql, status);
+  if (typeof quoted === "string") {
+    return quoted;
   }
   if (!canAttach(sql, accountId, status.mediaIds, null)) {
     return "media";

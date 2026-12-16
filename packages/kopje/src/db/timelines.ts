@@ -23,9 +23,10 @@ const FOLLOWED_TAG_STATUSES = `SELECT t.status_id FROM status_tags t WHERE t.tag
 const LISTED = "SELECT value FROM json_each(?)";
 
 // The lists that leave out the accounts the viewer blocks or mutes, and the boosts of their statuses.
-const HIDING: ReadonlySet<TimelineScope["kind"]> = new Set(["home", "list", "public", "tag"]);
-// A mark outlives the right to read what it names: a followers-only status after an unfollow.
-const MARKED: ReadonlySet<TimelineScope["kind"]> = new Set(["favourites", "bookmarks"]);
+const HIDING: ReadonlySet<TimelineScope["kind"]> = new Set(["home", "list", "public", "tag", "quotes"]);
+// The lists whose statuses are each checked against the viewer: a mark outlives the right to read what it names (a
+// followers-only status after an unfollow), and a quote may be followers-only.
+const RECHECKED: ReadonlySet<TimelineScope["kind"]> = new Set(["favourites", "bookmarks", "quotes"]);
 
 function flagged(kind: "bookmark" | "pin", accountId: string): Filter {
   return {
@@ -115,6 +116,17 @@ function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | n
         where: ["s.in_reply_to_id = ?", "s.visibility IN ('public', 'unlisted')"],
         args: [scope.statusId],
       };
+    case "quotes":
+      return {
+        from: "statuses s",
+        where: [
+          "s.quote_id = ?",
+          "s.quote_state = 'accepted'",
+          "s.reblog_of_id IS NULL",
+          viewerId === null ? "s.visibility IN ('public', 'unlisted')" : "s.visibility <> 'direct'",
+        ],
+        args: [scope.statusId],
+      };
     case "favourites":
       return {
         from: "favourites f JOIN statuses s ON s.id = f.status_id",
@@ -183,7 +195,7 @@ export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePag
     page.reverse();
   }
   const cursors = page.map((row) => row.cursor_id).toSorted();
-  const readable = MARKED.has(query.scope.kind) ? page.filter((row) => canRead(sql, row, query.viewerId)) : page;
+  const readable = RECHECKED.has(query.scope.kind) ? page.filter((row) => canRead(sql, row, query.viewerId)) : page;
   const statuses = readable.map(({ cursor_id: _cursor, ...row }) => row);
   return {
     statuses: recordsOf(sql, statuses, query.viewerId),

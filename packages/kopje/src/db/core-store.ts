@@ -52,6 +52,7 @@ import type {
 } from "../core/model";
 import type { VoteRefusal } from "../core/poll";
 import type { PushAction, PushTarget, StoredPush } from "../core/push";
+import type { QuoteCase, QuotePolicy, QuoteRefusal, QuoteRevocation, QuoteRuling, QuoteStamp } from "../core/quotes";
 import type {
   ConversationAction,
   ConversationPage,
@@ -92,11 +93,12 @@ import {
 } from "./auth";
 import { changeLists, commitFollow, followList } from "./follows";
 import { interactStatus, statusInteractors } from "./interactions";
-import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedBy, withBoosts } from "./live";
+import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedBy, withDependents } from "./live";
 import { createMedia, updateMedia } from "./media";
 import { appliedMigrations, migrate } from "./migrate";
 import { dismissNotifications, readConversations, readNotifications, updateConversation } from "./notifications";
 import { pushSubscription, pushTargets } from "./push";
+import { quoteCase, revokeQuote, setQuotePolicy, settleQuote, stampedQuote } from "./quote-approvals";
 import { relate, relationships } from "./relations";
 import { cacheRemote, commitInbound } from "./remote";
 import { scheduledStatuses } from "./scheduled";
@@ -259,7 +261,7 @@ export class CoreStore extends DurableObject<Env> {
     return this.tx((sql) => mutateInvitations(sql, change));
   }
 
-  createStatus(input: NewStatus): StatusRecord | MediaRefusal | null {
+  createStatus(input: NewStatus): StatusRecord | MediaRefusal | QuoteRefusal | null {
     return this.#live((sql) => createStatus(sql, () => this.#nextId(), input));
   }
 
@@ -271,7 +273,33 @@ export class CoreStore extends DurableObject<Env> {
 
   deleteStatus(id: string, accountId: string): StatusRecord | StatusRefusal {
     const row = rowOf(this.#sql, id);
-    return this.#live((sql) => deleteStatus(sql, id, accountId), row === null ? [] : withBoosts(this.#sql, [row]));
+    const watched = row === null ? [] : withDependents(this.#sql, [row]);
+    return this.#live((sql) => deleteStatus(sql, id, accountId), watched);
+  }
+
+  #watching<T>(statusId: string, fn: (sql: SqlStorage) => T): T {
+    const row = rowOf(this.#sql, statusId);
+    return this.#live(fn, row === null ? [] : [row]);
+  }
+
+  setQuotePolicy(id: string, accountId: string, policy: QuotePolicy): StatusRecord | StatusRefusal {
+    return this.#watching(id, (sql) => setQuotePolicy(sql, id, accountId, policy));
+  }
+
+  revokeQuote(quotedId: string, quotingId: string, accountId: string): QuoteRevocation | StatusRefusal {
+    return this.#watching(quotingId, (sql) => revokeQuote(sql, quotedId, quotingId, accountId));
+  }
+
+  quoteCase(statusId: string): QuoteCase | null {
+    return quoteCase(this.#sql, statusId);
+  }
+
+  settleQuote(ruling: QuoteRuling): StatusRecord | null {
+    return this.#watching(ruling.statusId, (sql) => settleQuote(sql, () => this.#nextId(), ruling));
+  }
+
+  stampedQuote(stampUri: string): QuoteStamp | null {
+    return stampedQuote(this.#sql, stampUri);
   }
 
   saveCard(id: string, editedAt: number | null, cardJson: string): boolean {

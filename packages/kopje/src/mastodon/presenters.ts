@@ -12,6 +12,7 @@ import { profileFieldHtml } from "../security/html";
 import {
   type Account,
   type AccountField,
+  type ApiQuoteState,
   type Conversation,
   type CredentialAccount,
   type CustomEmoji,
@@ -24,10 +25,13 @@ import {
   OWNER_ROLE,
   type Poll,
   type PreviewCard,
+  type Quote,
   type QuoteApproval,
+  type QuotePolicyFlag,
   type QuotePolicyName,
   type Relationship,
   type Role,
+  type ShallowQuote,
   type Status,
   type StatusApplication,
   type StatusEdit,
@@ -131,17 +135,41 @@ export function presentRelationship(link: RelationLink): Relationship {
   };
 }
 
-// Who may quote the status: its author always, and others when it is public or unlisted and the author's policy lets
-// everyone. A followers-only policy admits nobody else until follows exist (M2).
-function quoteApproval(record: StatusRecord, viewerId: string | null): QuoteApproval {
-  const policy = record.account.quote_policy as QuotePolicyName;
-  const open = isDistributable(record.visibility);
-  const author = viewerId === record.account_id && record.visibility !== "direct";
+function quoteApproval(record: StatusRecord): QuoteApproval {
+  const policy = record.quote_policy as QuotePolicyFlag | "nobody";
   return {
-    automatic: !open || policy === "nobody" ? [] : [policy],
+    automatic: !isDistributable(record.visibility) || policy === "nobody" ? [] : [policy],
     manual: [],
-    current_user: author || (viewerId !== null && open && policy === "public") ? "automatic" : "denied",
+    current_user: record.quotable ? "automatic" : "denied",
   };
+}
+
+function quoteStateOf(record: StatusRecord): ApiQuoteState | null {
+  if (record.quote_state !== "accepted") {
+    return record.quote_state;
+  }
+  if (record.quote_id === null) {
+    return "deleted";
+  }
+  return record.quotedReadable ? "accepted" : "unauthorized";
+}
+
+function presentQuote(
+  record: StatusRecord,
+  domain: string,
+  viewerId: string | null,
+  depth: number,
+): Quote | ShallowQuote | null {
+  const state = quoteStateOf(record);
+  if (state === null) {
+    return null;
+  }
+  const shown = state === "accepted";
+  if (depth > 0) {
+    return { state, quoted_status_id: shown ? record.quote_id : null };
+  }
+  const quoted = shown ? record.quoted : null;
+  return { state, quoted_status: quoted === null ? null : presentStatus(quoted, domain, viewerId, depth + 1) };
 }
 
 // An image without a preview of its own is its own preview; a video without one gets the plain poster, since some
@@ -192,8 +220,9 @@ export function presentPoll(record: StatusRecord, viewerId: string | null): Poll
 }
 
 // `viewerId` is null for an anonymous viewer, who gets no viewer-relative fields. A boost is the booster's empty
-// status around its original, and says of the viewer what the original does.
-export function presentStatus(record: StatusRecord, domain: string, viewerId: string | null): Status {
+// status around its original, and says of the viewer what the original does. A quoted status is embedded one hop
+// deep (`depth` 0); the quote of a quoted status is named by its id alone.
+export function presentStatus(record: StatusRecord, domain: string, viewerId: string | null, depth = 0): Status {
   const proper = record.reblog ?? record;
   const status: Status = {
     id: record.id,
@@ -212,15 +241,15 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
     quotes_count: record.quotes_count,
     edited_at: record.edited_at === null ? null : isoOf(record.edited_at),
     content: record.content_html,
-    reblog: record.reblog === null ? null : presentStatus(record.reblog, domain, viewerId),
+    reblog: record.reblog === null ? null : presentStatus(record.reblog, domain, viewerId, depth),
     application: record.application_json === null ? null : (JSON.parse(record.application_json) as StatusApplication),
     account: presentAccount(record.account, domain),
     media_attachments: record.media.map((media) => presentMedia(media, domain)),
     mentions: presentMentions(record.mentions_json),
     tags: JSON.parse(record.tags_json) as Tag[],
     emojis: JSON.parse(record.emojis_json) as CustomEmoji[],
-    quote: null,
-    quote_approval: quoteApproval(record, viewerId),
+    quote: presentQuote(record, domain, viewerId, depth),
+    quote_approval: quoteApproval(record),
     card: record.card_json === null ? null : (JSON.parse(record.card_json) as PreviewCard),
     poll: presentPoll(record, viewerId),
   };

@@ -1,4 +1,5 @@
 import type { AccountHandle, StatusDraft, StoredAccount } from "../core/model";
+import type { QuotePolicy } from "../core/quotes";
 import { statusVersion, type StoredMention } from "../core/stored";
 import { coreStore } from "../db/core-store";
 import { resolveRemote } from "../federation/remote";
@@ -10,7 +11,11 @@ import { MAX_RAW_LENGTH, POLL_LIMITS, type Tag } from "./types";
 
 // A local status's text from a create or edit request to the draft CoreStore saves.
 
-export type ComposeDefaults = { spoilerText: string; sensitive: boolean; language: string | null };
+export type ComposeDefaults = { spoilerText: string; sensitive: boolean; language: string | null; quoting: boolean };
+
+export type DraftQuote = { policy: QuotePolicy | null; inlineHtml: string };
+
+const NO_QUOTE: DraftQuote = { policy: null, inlineHtml: "" };
 
 // A poll's choices and how long it runs, in seconds.
 export type PollFields = { options: string[]; expiresIn: number; multiple: boolean; hideTotals: boolean };
@@ -62,8 +67,8 @@ function pollFields(form: Record<string, string>): PollFields | { error: string 
 
 // The fields as Mastodon's PostStatusService and UpdateStatusService read them: a field the request leaves out keeps
 // its default, a content warning marks the status sensitive, and a language that is no code falls back. A status
-// with media needs no text; one that names no media_ids has none, also after an edit, and likewise one that asks
-// for no poll. A status has a poll or media, never both.
+// with media or a quote needs no text; one that names no media_ids has none, also after an edit, and likewise one
+// that asks for no poll. A status has a poll or media, never both.
 export function composed(form: Record<string, string>, defaults: ComposeDefaults): Composed | { error: string } {
   const text = lines(form.status ?? "");
   const spoilerText = lines(form.spoiler_text ?? defaults.spoilerText);
@@ -78,7 +83,7 @@ export function composed(form: Record<string, string>, defaults: ComposeDefaults
   if (poll !== null && mediaIds.length > 0) {
     return { error: "Polls cannot have media attached" };
   }
-  if (text.trim() === "" && mediaIds.length === 0) {
+  if (text.trim() === "" && mediaIds.length === 0 && !defaults.quoting) {
     return { error: "Text can't be blank" };
   }
   const tooLong = text.length + spoilerText.length > MAX_RAW_LENGTH;
@@ -116,14 +121,15 @@ async function mentionedAccounts(env: Env, handles: AccountHandle[], domain: str
 // Renders the text for the instance at `domain`, linking each mention of an account CoreStore knows. A mention that
 // names this domain is a local account's. The text and the poll's choices each show the instance's custom emojis
 // they name.
-export async function draftOf(env: Env, composed: Composed, domain: string) {
+export async function draftOf(env: Env, composed: Composed, domain: string, quote: DraftQuote = NO_QUOTE) {
   const { text, spoilerText, sensitive, language, mediaIds, poll } = composed;
   const parsed = parseStatusText(text);
   const local = (handle: AccountHandle) => (handle.domain === domain ? { ...handle, domain: null } : handle);
   const handles = parsed.mentions.map(local);
   const known = await mentionedAccounts(env, handles, domain);
   const accounts = new Map<string, StoredAccount>(known.map((account) => [handleKey(account), account]));
-  const html = statusHtml(parsed, { domain, mention: (handle) => accounts.get(handleKey(local(handle))) });
+  const written = statusHtml(parsed, { domain, mention: (handle) => accounts.get(handleKey(local(handle))) });
+  const html = `${written}${quote.inlineHtml}`;
   const mentions: StoredMention[] = [...accounts.values()].map((account) => ({
     id: account.id,
     username: account.username,
@@ -152,6 +158,7 @@ export async function draftOf(env: Env, composed: Composed, domain: string) {
     tags: parsed.tags,
     mediaIds,
     poll: poll === null ? null : { ...poll, emojis: pollEmojis },
+    quotePolicy: quote.policy,
     version: statusVersion({ html, spoilerText, sensitive, emojis, pollOptions: poll?.options ?? null }, at),
     at,
   };

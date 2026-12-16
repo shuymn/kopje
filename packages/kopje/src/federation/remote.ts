@@ -13,6 +13,7 @@ import {
 
 import { cardCrawl, linkCheck } from "../core/links";
 import type { CachedRemote, RemoteAccount, RemoteObject, StoredAccount } from "../core/model";
+import { quoteCheck } from "../core/quotes";
 import { isDistributable } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import { httpUrl, publicHostname, sameOrigin } from "../platform/http-url";
@@ -170,9 +171,15 @@ export async function fetchActor(
   }
 }
 
-async function cache(env: Env, remote: RemoteObject, viewerId: string | null, domain: string): Promise<CachedRemote> {
+export type Following = "quotes" | "nothing";
+
+type Lookup = { viewerId: string | null; domain: string; following: Following };
+
+async function cache(env: Env, remote: RemoteObject, { viewerId, domain, following }: Lookup): Promise<CachedRemote> {
   const stored = await coreStore(env).cacheRemote(remote, viewerId);
-  await queueCrawls(env, linkCheck(stored.account), cardCrawl(stored.status, domain));
+  const stampUri = remote.status?.quote.stampUri ?? null;
+  const quoted = following === "quotes" ? quoteCheck(stored.status, stampUri, domain) : null;
+  await queueCrawls(env, linkCheck(stored.account), cardCrawl(stored.status, domain), quoted);
   return stored;
 }
 
@@ -216,8 +223,9 @@ async function remoteAddress(query: string, localDomain: string): Promise<URL | 
   return url === null || url.host === localDomain ? null : url;
 }
 
-async function resolve(env: Env, query: string, localDomain: string, viewerId: string | null): Promise<CachedRemote> {
+async function resolve(env: Env, query: string, lookup: Lookup): Promise<CachedRemote> {
   const nothing = { account: null, status: null };
+  const localDomain = lookup.domain;
   const url = await remoteAddress(query, localDomain);
   if (url === null) {
     return nothing;
@@ -227,7 +235,7 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
   const { object, source } = await objectAt(url.href, loader);
   if (isActor(object)) {
     const account = await remoteAccountOf(object, loader, at);
-    return account === null ? nothing : cache(env, { account, status: null }, viewerId, localDomain);
+    return account === null ? nothing : cache(env, { account, status: null }, lookup);
   }
   if (!(object instanceof Note || object instanceof Question)) {
     return nothing;
@@ -240,19 +248,21 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
     return nothing;
   }
   const account = await actorAt(authorUri, loader, at);
-  return account === null ? nothing : cache(env, { account, status: note }, viewerId, localDomain);
+  return account === null ? nothing : cache(env, { account, status: note }, lookup);
 }
 
 // What `@user@domain` or an https URL names on another server: an actor, or a public or unlisted note with its
-// author. Nothing when it names this server, cannot be fetched, or is not one of those.
+// author. Nothing when it names this server, cannot be fetched, or is not one of those. A note that quotes is
+// verified through the Queue unless `following` is "nothing", which keeps a quoted note's own quote unfollowed.
 export async function resolveRemote(
   env: Env,
   query: string,
   localDomain: string,
   viewerId: string | null,
+  following: Following = "quotes",
 ): Promise<CachedRemote> {
   try {
-    return await resolve(env, query.trim(), localDomain, viewerId);
+    return await resolve(env, query.trim(), { viewerId, domain: localDomain, following });
   } catch (error) {
     logWarn("kopje.remote.unresolved", { message: error instanceof Error ? error.message : "unknown" });
     return { account: null, status: null };

@@ -124,7 +124,7 @@ export function statusLength(parsed: ParsedText, spoilerText: string): number {
 }
 
 // Mastodon's TextFormatter.shortened_link: the scheme and what follows the first 30 characters are hidden.
-function linkHtml(url: string): string {
+export function linkHtml(url: string): string {
   const prefix = /^https?:\/\/(?:www\.)?/i.exec(url)?.[0] ?? "";
   const rest = Array.from(url.slice(prefix.length));
   const shown = rest.slice(0, LINK_DISPLAY_LENGTH).join("");
