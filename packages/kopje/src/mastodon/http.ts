@@ -48,12 +48,19 @@ export function listOf(form: Record<string, string>, name: string): string[] {
   return Object.entries(form).flatMap(([key, value]) => (item.test(key) ? [value] : []));
 }
 
-export async function principalOf(c: Context<Api>): Promise<Principal | null> {
+export type BearerPrincipal = Principal & { token: string; tokenHash: string };
+
+export async function principalOf(c: Context<Api>): Promise<BearerPrincipal | null> {
   const token = /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
-  return token === undefined ? null : coreStore(c.env).authenticate("token", await sha256Hex(token));
+  if (token === undefined) {
+    return null;
+  }
+  const tokenHash = await sha256Hex(token);
+  const principal = await coreStore(c.env).authenticate("token", tokenHash);
+  return principal === null ? null : { ...principal, token, tokenHash };
 }
 
-export type UserPrincipal = Principal & { account: StoredAccount };
+export type UserPrincipal = BearerPrincipal & { account: StoredAccount };
 
 const invalidToken = (c: Context<Api>) => c.json({ error: "The access token is invalid" }, 401);
 const outsideScopes = (c: Context<Api>) => c.json({ error: "This action is outside the authorized scopes" }, 403);

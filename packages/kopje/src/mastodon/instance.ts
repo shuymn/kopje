@@ -5,6 +5,7 @@ import { coreStore } from "../db/core-store";
 import { DEFAULT_THUMBNAIL, DEFAULT_THUMBNAIL_DESCRIPTION, INSTANCE_ICONS } from "../platform/brand-assets";
 import { VARIANT_TYPES } from "../platform/media-files";
 import { SOFTWARE_REPOSITORY } from "../platform/package-version";
+import { vapidKeys } from "../security/web-push";
 import { MAX_STATUS_MEDIA } from "./compose";
 import type { Api } from "./http";
 import { presentAccount } from "./presenters";
@@ -73,6 +74,7 @@ export function registerInstanceRoutes(api: Hono<Api>): void {
   api.get("/api/v2/instance", async (c) => {
     const state = await coreStore(c.env).instance();
     const { host, config, users, contact, rules, thumbnail } = instanceFacts(state, c.req.url);
+    const vapid = vapidKeys(c.env.VAPID_JWK);
     return c.json({
       domain: host,
       title: config.title,
@@ -83,7 +85,11 @@ export function registerInstanceRoutes(api: Hono<Api>): void {
       thumbnail: { url: thumbnail, blurhash: null, versions: {}, description: DEFAULT_THUMBNAIL_DESCRIPTION },
       icon: INSTANCE_ICONS.map(({ path, size }) => ({ src: `https://${host}${path}`, size })),
       languages: ["en"],
-      configuration: { urls: { streaming: `wss://${host}`, about: `https://${host}/about` }, ...CONFIGURATION },
+      configuration: {
+        urls: { streaming: `wss://${host}`, about: `https://${host}/about` },
+        ...(vapid === null ? {} : { vapid: { public_key: vapid.publicKey } }),
+        ...CONFIGURATION,
+      },
       registrations: { enabled: false, approval_required: false, message: null },
       api_versions: { mastodon: MASTODON_API_LEVEL },
       contact: { email: config.contact_email, account: contact },

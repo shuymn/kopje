@@ -10,6 +10,7 @@ import { sha256Hex } from "../security/tokens";
 import type { StreamFrame } from "../stream/user-stream";
 import { type Api, hostOf } from "./http";
 import { presentConversation } from "./presenters";
+import { queuePushes } from "./push-delivery";
 import { screenedNotification, screenedStatus } from "./screening";
 import type { Tag } from "./types";
 
@@ -91,18 +92,30 @@ export async function tellFiltersChanged(env: Env, accountId: string): Promise<v
   }
 }
 
-// Tells the streams what CoreStore's commits changed since the last call. Best effort: a failure is logged and
-// costs live events only.
+// Tells the streams what CoreStore's commits changed since the last call, and queues a Web Push of each notification
+// shown. Best effort: a failure is logged and costs live events or pushes only.
 export async function dispatchLive(env: Env, domain: string): Promise<void> {
   try {
     const frames = new Map<string, StreamFrame[]>();
+    const notified: Extract<LiveEvent, { event: "notification" }>[] = [];
     for (const event of await coreStore(env).drainLive()) {
       const told = framesOf(event, domain).filter((frame) => frame.channels.length > 0);
       if (told.length > 0) {
         frames.set(event.accountId, [...(frames.get(event.accountId) ?? []), ...told]);
+        if (event.event === "notification") {
+          notified.push(event);
+        }
       }
     }
-    await Promise.all([...frames].map(([accountId, list]) => env.USER_STREAM.getByName(accountId).broadcast(list)));
+    const told = await Promise.allSettled([
+      ...[...frames].map(([accountId, list]) => env.USER_STREAM.getByName(accountId).broadcast(list)),
+      queuePushes(env, domain, notified),
+    ]);
+    for (const outcome of told) {
+      if (outcome.status === "rejected") {
+        dispatchFailed(outcome.reason);
+      }
+    }
   } catch (error) {
     dispatchFailed(error);
   }

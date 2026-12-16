@@ -1,4 +1,5 @@
 import { MAX_PINNED_STATUSES, type NotificationType } from "../core/model";
+import type { PushPolicy } from "../core/push";
 import type { Visibility } from "../core/visibility";
 
 // Canonical Mastodon REST API entity types and input limits shared by Worker presenters, REST handlers, and Web SSR.
@@ -282,6 +283,15 @@ export type Notification = {
   created_at: string;
   account: Account;
   status?: Status;
+};
+
+export type WebPushSubscription = {
+  id: string;
+  endpoint: string;
+  standard: boolean;
+  alerts: Record<string, boolean>;
+  policy: PushPolicy;
+  server_key: string;
 };
 
 export type StatusEdit = {

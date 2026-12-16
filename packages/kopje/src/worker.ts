@@ -10,6 +10,7 @@ import {
   registerFederationRoutes,
   retryDelaySeconds,
 } from "./federation";
+import { deliverPush, isPushMessage } from "./mastodon/push-delivery";
 import { createMastodonRoutes } from "./mastodon/routes";
 import { publishScheduled } from "./mastodon/scheduled";
 import { tellStreams } from "./mastodon/streaming";
@@ -54,22 +55,31 @@ function createApp(): Hono<{ Bindings: Env }> {
 
 const app = createApp();
 
+async function consume(env: Env, message: Message): Promise<"ack" | "retry"> {
+  const { body } = message;
+  if (isDeliveryMessage(body)) {
+    return deliver(env, body);
+  }
+  if (isPushMessage(body)) {
+    return deliverPush(env, body);
+  }
+  if ((body as { kind?: unknown } | null)?.kind === "setup-probe") {
+    await coreStore(env).saveInstance({ last_queue_probe_at: Date.now() });
+  } else {
+    logError("kopje.queue.unknown", { id: message.id });
+  }
+  return "ack";
+}
+
 export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),
   queue: async (batch, env) => {
     for (const message of batch.messages) {
-      const { body } = message;
-      if (isDeliveryMessage(body)) {
-        if ((await deliver(env, body)) === "retry") {
-          message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
-          continue;
-        }
-      } else if ((body as { kind?: unknown } | null)?.kind === "setup-probe") {
-        await coreStore(env).saveInstance({ last_queue_probe_at: Date.now() });
+      if ((await consume(env, message)) === "retry") {
+        message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
       } else {
-        logError("kopje.queue.unknown", { id: message.id });
+        message.ack();
       }
-      message.ack();
     }
   },
   // M4 wires the daily TTL cache GC here.
