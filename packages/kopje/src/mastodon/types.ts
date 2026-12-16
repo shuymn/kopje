@@ -1,4 +1,4 @@
-import type { NotificationType } from "../core/model";
+import { MAX_PINNED_STATUSES, type NotificationType } from "../core/model";
 import type { Visibility } from "../core/visibility";
 
 // Canonical Mastodon REST API entity types and input limits shared by Worker presenters, REST handlers, and Web SSR.
@@ -18,7 +18,7 @@ export const APP_NAME_LIMIT = 60;
 // configuration.accounts of /api/v1/instance and /api/v2/instance.
 export const ACCOUNT_LIMITS = {
   max_featured_tags: 10,
-  max_pinned_statuses: 5,
+  max_pinned_statuses: MAX_PINNED_STATUSES,
   max_profile_fields: MAX_FIELDS,
   profile_field_name_limit: MAX_FIELD_NAME,
   profile_field_value_limit: MAX_FIELD_VALUE,
@@ -263,6 +263,11 @@ export type Status = {
   card: PreviewCard | null;
   poll: Poll | null;
 };
+
+export type Conversation = { id: string; unread: boolean; accounts: Account[]; last_status: Status | null };
+
+// An account on the token's list of mutes.
+export type MutedAccount = Account & { mute_expires_at: string | null };
 
 export type Notification = {
   id: string;

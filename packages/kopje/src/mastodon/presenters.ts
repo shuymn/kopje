@@ -1,6 +1,7 @@
 import { escapeUTF8 } from "entities/escape";
 
-import type { FollowLink, MediaRow, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
+import type { ConversationRecord, MediaRow, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
+import type { RelationLink } from "../core/relations";
 import type { StoredMention } from "../core/stored";
 import { isDistributable } from "../core/visibility";
 import { DEFAULT_AVATAR, DEFAULT_HEADER, VIDEO_POSTER } from "../platform/brand-assets";
@@ -9,6 +10,7 @@ import { profileFieldHtml } from "../security/html";
 import {
   type Account,
   type AccountField,
+  type Conversation,
   type CredentialAccount,
   type CustomEmoji,
   type EditVersion,
@@ -79,6 +81,7 @@ export function presentAccount(row: StoredAccount, domain: string): Account {
     show_featured: true,
     emojis: JSON.parse(row.emojis_json) as CustomEmoji[],
     fields: row.domain === null ? fields.map((field) => ({ ...field, value: profileFieldHtml(field.value) })) : fields,
+    ...(row.moved === null ? {} : { moved: presentAccount(row.moved, domain) }),
   };
 }
 
@@ -102,7 +105,7 @@ export function presentCredentialAccount(row: StoredAccount, domain: string): Cr
   };
 }
 
-export function presentRelationship(link: FollowLink): Relationship {
+export function presentRelationship(link: RelationLink): Relationship {
   const following = link.following === "accepted";
   return {
     id: link.id,
@@ -111,15 +114,15 @@ export function presentRelationship(link: FollowLink): Relationship {
     notifying: false,
     languages: null,
     followed_by: link.followedBy === "accepted",
-    blocking: false,
-    blocked_by: false,
-    muting: false,
-    muting_notifications: false,
+    blocking: link.blocking,
+    blocked_by: link.blockedBy,
+    muting: link.muting,
+    muting_notifications: link.mutingNotifications,
     requested: link.following === "pending",
     requested_by: link.followedBy === "pending",
-    domain_blocking: false,
-    endorsed: false,
-    note: "",
+    domain_blocking: link.domainBlocking,
+    endorsed: link.endorsed,
+    note: link.note,
   };
 }
 
@@ -193,9 +196,18 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
     card: null,
     poll: null,
   };
-  return viewerId === null
-    ? status
-    : { ...status, favourited: proper.favourited, reblogged: proper.reblogged, muted: false, bookmarked: false };
+  if (viewerId === null) {
+    return status;
+  }
+  const { favourited, reblogged, muted, bookmarked, pinned } = proper;
+  return {
+    ...status,
+    favourited,
+    reblogged,
+    muted,
+    bookmarked,
+    ...(proper.account_id === viewerId ? { pinned } : {}),
+  };
 }
 
 export function presentNotification(record: NotificationRecord, domain: string, viewerId: string): Notification {
@@ -205,6 +217,15 @@ export function presentNotification(record: NotificationRecord, domain: string, 
     created_at: isoOf(record.created_at),
     account: presentAccount(record.account, domain),
     ...(record.status === null ? {} : { status: presentStatus(record.status, domain, viewerId) }),
+  };
+}
+
+export function presentConversation(record: ConversationRecord, domain: string, viewerId: string): Conversation {
+  return {
+    id: record.id,
+    unread: record.unread,
+    accounts: record.accounts.map((account) => presentAccount(account, domain)),
+    last_status: record.lastStatus === null ? null : presentStatus(record.lastStatus, domain, viewerId),
   };
 }
 

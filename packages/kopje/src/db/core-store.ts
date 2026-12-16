@@ -6,10 +6,12 @@ import type {
   AccountRow,
   Audience,
   CachedRemote,
+  ConversationRecord,
+  FlagRefusal,
   FollowAction,
-  FollowLink,
   FollowListQuery,
   FollowOutcome,
+  FollowRefusal,
   InboundActivity,
   InstanceRow,
   InstanceState,
@@ -43,6 +45,15 @@ import type {
   StatusRow,
   StoredAccount,
 } from "../core/model";
+import type {
+  ConversationAction,
+  ConversationPage,
+  ConversationQuery,
+  RelationAction,
+  RelationLink,
+  RelationOutcome,
+  RelationRefusal,
+} from "../core/relations";
 import type { TimelinePage, TimelineQuery } from "../core/timeline";
 import { PACKAGE_VERSION } from "../platform/package-version";
 import { ACCOUNT_BY, accountsNamed, deliveryInboxes, findAccount, updateLocalProfile } from "./accounts";
@@ -62,12 +73,13 @@ import {
   saveInstance,
   signInAccount,
 } from "./auth";
-import { commitFollow, followList, relationships } from "./follows";
+import { commitFollow, followList } from "./follows";
 import { interactStatus, statusInteractors } from "./interactions";
 import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedBy, withBoosts } from "./live";
 import { createMedia, updateMedia } from "./media";
 import { appliedMigrations, migrate } from "./migrate";
-import { dismissNotifications, readNotifications } from "./notifications";
+import { dismissNotifications, readConversations, readNotifications, updateConversation } from "./notifications";
+import { relate, relationships } from "./relations";
 import { cacheRemote, commitInbound } from "./remote";
 import { search } from "./search";
 import { createStatus, deleteStatus, editStatus, readMedia, readStatus, rowOf, statusContext } from "./statuses";
@@ -243,7 +255,7 @@ export class CoreStore extends DurableObject<Env> {
     return readStatus(this.#sql, key, viewerId, by);
   }
 
-  interactStatus(action: InteractionAction): InteractionOutcome | StatusRefusal {
+  interactStatus(action: InteractionAction): InteractionOutcome | StatusRefusal | FlagRefusal {
     return this.#live((sql) => interactStatus(sql, () => this.#nextId(), action), boostNamedBy(this.#sql, action));
   }
 
@@ -283,16 +295,28 @@ export class CoreStore extends DurableObject<Env> {
     return this.tx((sql) => cacheRemote(sql, () => this.#nextId(), remote, viewerId));
   }
 
-  commitFollow(action: FollowAction): FollowOutcome | null {
+  commitFollow(action: FollowAction): FollowOutcome | FollowRefusal | null {
     return this.#live((sql) => commitFollow(sql, () => this.#nextId(), action));
   }
 
-  commitActivity(activity: InboundActivity): FollowOutcome | null {
+  relate(action: RelationAction): RelationOutcome | RelationRefusal {
+    return this.tx((sql) => relate(sql, () => this.#nextId(), action));
+  }
+
+  conversations(query: ConversationQuery): ConversationPage {
+    return readConversations(this.#sql, query);
+  }
+
+  updateConversation(action: ConversationAction): ConversationRecord | null {
+    return this.tx((sql) => updateConversation(sql, action));
+  }
+
+  commitActivity(activity: InboundActivity): FollowOutcome[] {
     const commit = (sql: SqlStorage) => commitInbound(sql, () => this.#nextId(), activity);
     return this.#live(commit, statusesNamedBy(this.#sql, activity));
   }
 
-  relationships(viewerId: string, ids: string[]): FollowLink[] {
+  relationships(viewerId: string, ids: string[]): RelationLink[] {
     return relationships(this.#sql, viewerId, ids);
   }
 

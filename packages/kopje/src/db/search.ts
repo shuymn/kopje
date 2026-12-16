@@ -2,9 +2,11 @@ import type { SearchHits, SearchQuery, StatusRow } from "../core/model";
 import { findAccount } from "./accounts";
 import { all } from "./sql";
 import { canRead, recordsOf } from "./statuses";
+import { hiddenIds } from "./viewer";
 
 // What a search finds among the rows CoreStore holds: accounts by address, name or URL, statuses by URL or by the
-// text of the viewer's own and of indexable accounts' public ones, and hashtags by prefix.
+// text of the viewer's own and of indexable accounts' public ones, and hashtags by prefix. Nothing of an account
+// the viewer blocks or is blocked by.
 
 const ACCOUNTS = `
   SELECT id FROM accounts
@@ -30,11 +32,12 @@ export function search(sql: SqlStorage, query: SearchQuery, localDomain: string)
     query.tag,
     limit,
   );
+  const hidden = viewerId === null ? new Set<string>() : hiddenIds(sql, viewerId, false);
   return {
-    accounts: accounts.flatMap((row) => findAccount(sql, "id", row.id) ?? []),
+    accounts: accounts.flatMap((row) => (hidden.has(row.id) ? [] : (findAccount(sql, "id", row.id) ?? []))),
     statuses: recordsOf(
       sql,
-      statuses.filter((row) => canRead(sql, row, viewerId)),
+      statuses.filter((row) => !hidden.has(row.account_id) && canRead(sql, row, viewerId)),
       viewerId,
     ),
     hashtags: hashtags.map((row) => row.tag),

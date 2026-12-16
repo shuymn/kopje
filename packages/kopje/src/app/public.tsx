@@ -12,7 +12,6 @@ import type { FollowDirection, ProfileTab } from "../web/types";
 import { page, type Web } from "./context";
 import {
   cursorBounds,
-  EMPTY_PAGING,
   l1Page,
   mastodonShell,
   missing,
@@ -38,15 +37,19 @@ async function profile(c: Context<Web>, handle: string, tab: ProfileTab) {
   const scope = { kind: "account", accountId: account.id, tagged: tab.kind === "tagged" ? tab.tag : null } as const;
   const only = { excludeReplies: tab.kind === "posts", onlyMedia: tab.kind === "media" };
   const feed = await publicFeed(c, site, scope, cursor, only);
+  const pinned =
+    tab.kind === "posts" && cursor === null
+      ? await publicFeed(c, site, { kind: "pinned", accountId: account.id }, null)
+      : null;
   return l1Page(
     c,
     site,
     <ProfilePage
       account={presentAccount(account, site.domain)}
       tab={tab}
-      pins={[]}
+      pins={pinned?.statuses ?? []}
       statuses={feed.statuses}
-      parents={feed.parents}
+      parents={{ ...pinned?.parents, ...feed.parents }}
       cursor={cursor}
       paging={feed.paging}
       site={site}
@@ -102,20 +105,31 @@ export function registerPublicPages(app: Hono<Web>): void {
   app.get(`${HANDLE}/followers`, (c) => follows(c, c.req.param("handle"), "followers"));
   app.get(`${HANDLE}/following`, (c) => follows(c, c.req.param("handle"), "following"));
 
-  // Featured hashtags and accounts arrive in M3.
+  // The accounts the profile's owner endorses. Featured hashtags arrive in M3b.
   app.get(`${HANDLE}/featured`, async (c) => {
     const { site, account } = await ownerOf(c, c.req.param("handle"));
     if (account === null) {
       return missing(c, site);
     }
+    const cursor = pageCursor(c);
+    const { accounts, more } = await coreStore(c.env).followList({
+      accountId: account.id,
+      list: "endorsements",
+      ...cursorBounds(cursor),
+      sinceId: null,
+      limit: PAGE_SIZE,
+    });
     return page(
       c,
       <FeaturedPage
         account={presentAccount(account, site.domain)}
         tags={[]}
-        accounts={[]}
-        cursor={pageCursor(c)}
-        paging={EMPTY_PAGING}
+        accounts={accounts.map((endorsed) => presentAccount(endorsed, site.domain))}
+        cursor={cursor}
+        paging={pagingOf(
+          accounts.map((endorsed) => endorsed.id),
+          more,
+        )}
         site={site}
         shell={mastodonShell(c.req.url)}
       />,

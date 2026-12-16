@@ -1,5 +1,6 @@
 import type {
   AccountPage,
+  FlagRefusal,
   InboundActivity,
   InteractionAction,
   InteractionOutcome,
@@ -10,13 +11,15 @@ import type {
 } from "../core/model";
 import { boostVisibility, isDistributable, type Visibility } from "../core/visibility";
 import { accountPage, findAccount } from "./accounts";
+import { flagStatus, isFlagAction } from "./flags";
 import { isFollowedHere } from "./follows";
 import { notify, unnotify } from "./notify";
 import { one } from "./sql";
 import { canRead, countStatus, readStatus, removeStatus, rowOf, visibleRow } from "./statuses";
 
-// Favourites and boosts, a local account's and another server's alike. A counter moves only with the row that
-// stands for it, so repeating an action or its undo changes nothing.
+// Favourites and boosts, a local account's and another server's alike, and a local account's marks on a status
+// (db/flags.ts). A counter moves only with the row that stands for it, so repeating an action or its undo changes
+// nothing.
 
 // The id of the Like that now stands, or null when the account had favourited the status already.
 function addFavourite(
@@ -118,13 +121,44 @@ function removeBoost(sql: SqlStorage, actorId: string, by: "reblog_of_id" | "uri
   return row;
 }
 
+type Acted = { likeUri: string | null; boost: StatusRow | null; answerId: string };
+
+function act(
+  sql: SqlStorage,
+  nextId: () => string,
+  actor: StoredAccount,
+  target: StatusRow,
+  action: InteractionAction,
+): Acted | "forbidden" | FlagRefusal {
+  const done: Acted = { likeUri: null, boost: null, answerId: target.id };
+  if (isFlagAction(action.kind)) {
+    return flagStatus(sql, nextId, actor.id, target, action.kind) ?? done;
+  }
+  if (action.kind === "favourite") {
+    return { ...done, likeUri: addFavourite(sql, nextId, actor, target, null) };
+  }
+  if (action.kind === "unfavourite") {
+    return { ...done, likeUri: removeFavourite(sql, actor.id, "status_id", target.id) };
+  }
+  if (action.kind === "unreblog") {
+    return { ...done, boost: removeBoost(sql, actor.id, "reblog_of_id", target.id) };
+  }
+  const wanted = action.visibility ?? (actor.default_privacy as Visibility);
+  const visibility = boostVisibility(target.visibility, wanted);
+  if (visibility === null || (target.visibility === "private" && target.account_id !== actor.id)) {
+    return "forbidden";
+  }
+  const added = addBoost(sql, nextId, actor, target, { uri: null, visibility });
+  return { likeUri: null, boost: added.made ? added.row : null, answerId: added.row?.id ?? target.id };
+}
+
 // "missing" also when the account may not read the status; "forbidden" for a boost of a direct status, or of
 // another account's followers-only one.
 export function interactStatus(
   sql: SqlStorage,
   nextId: () => string,
   action: InteractionAction,
-): InteractionOutcome | StatusRefusal {
+): InteractionOutcome | StatusRefusal | FlagRefusal {
   const actor = findAccount(sql, "id", action.accountId);
   const named = visibleRow(sql, action.statusId, action.accountId);
   const target =
@@ -132,28 +166,15 @@ export function interactStatus(
   if (actor === null || actor.is_local !== 1 || target === null) {
     return "missing";
   }
-  let likeUri: string | null = null;
-  let boost: StatusRow | null = null;
-  let answerId = target.id;
-  if (action.kind === "favourite") {
-    likeUri = addFavourite(sql, nextId, actor, target, null);
-  } else if (action.kind === "unfavourite") {
-    likeUri = removeFavourite(sql, actor.id, "status_id", target.id);
-  } else if (action.kind === "unreblog") {
-    boost = removeBoost(sql, actor.id, "reblog_of_id", target.id);
-  } else {
-    const wanted = action.visibility ?? (actor.default_privacy as Visibility);
-    const visibility = boostVisibility(target.visibility, wanted);
-    if (visibility === null || (target.visibility === "private" && target.account_id !== actor.id)) {
-      return "forbidden";
-    }
-    const added = addBoost(sql, nextId, actor, target, { uri: null, visibility });
-    boost = added.made ? added.row : null;
-    answerId = added.row?.id ?? target.id;
+  const acted = act(sql, nextId, actor, target, action);
+  if (typeof acted === "string") {
+    return acted;
   }
-  const status = readStatus(sql, answerId, actor.id);
-  const acted = readStatus(sql, target.id, actor.id);
-  return status === null || acted === null ? "missing" : { status, target: acted, likeUri, boost };
+  const status = readStatus(sql, acted.answerId, actor.id);
+  const original = readStatus(sql, target.id, actor.id);
+  return status === null || original === null
+    ? "missing"
+    : { status, target: original, likeUri: acted.likeUri, boost: acted.boost };
 }
 
 type Inbound<Kind> = InboundActivity & { kind: Kind };

@@ -1,12 +1,14 @@
 import { Hono } from "hono";
 
 import { registerAccountRoutes } from "./accounts";
+import { registerConversationRoutes } from "./conversations";
 import type { Api } from "./http";
 import { registerInstanceRoutes } from "./instance";
 import { registerInteractionRoutes } from "./interactions";
 import { registerMediaRoutes } from "./media";
 import { registerNotificationRoutes } from "./notifications";
 import { registerOAuthRoutes } from "./oauth";
+import { registerRelationRoutes } from "./relations";
 import { registerSocialRoutes } from "./social";
 import { registerStatusRoutes } from "./statuses";
 import { registerStreamingRoutes } from "./streaming";
@@ -36,7 +38,9 @@ export function createMastodonRoutes(): Hono<Api> {
   registerInteractionRoutes(api);
   registerTimelineRoutes(api);
   registerSocialRoutes(api);
+  registerRelationRoutes(api);
   registerNotificationRoutes(api);
+  registerConversationRoutes(api);
 
   registerStreamingRoutes(api);
 

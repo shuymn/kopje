@@ -38,6 +38,8 @@ export type AccountRow = {
   default_sensitive: number;
   default_language: string | null;
   quote_policy: string;
+  moved_to_uri: string | null;
+  also_known_as_json: string;
   followers_count: number;
   following_count: number;
   statuses_count: number;
@@ -45,13 +47,16 @@ export type AccountRow = {
   updated_at: number;
 };
 
-// An account with its local credentials (both null for a remote account), the time of its latest public or
-// unlisted status, and the follow requests waiting for its answer.
+// An account with its local credentials (null for a remote account), the time of its latest public or unlisted
+// status, the follow requests waiting for its answer, and the account moved_to_uri names when CoreStore holds it
+// (whose own `moved` is not followed further).
 export type StoredAccount = AccountRow & {
   email: string | null;
   role: string | null;
+  domain_blocks_json: string | null;
   last_status_at: number | null;
   follow_requests_count: number;
+  moved: StoredAccount | null;
 };
 
 export type InstanceRow = {
@@ -197,16 +202,20 @@ export type RemoteMedia = Pick<
 // The status a reply answers, given only when the viewer may read it.
 export type ParentRef = { url: string | null; username: string; domain: string | null };
 
-// A boost carries its original in `reblog`, read only with it. `favourited` and `reblogged` are the viewer's own and
-// false for an anonymous one. `media` is in the order the status shows it.
-export type StatusRecord = StatusRow & {
-  account: StoredAccount;
-  media: MediaRow[];
-  parent: ParentRef | null;
-  reblog: StatusRecord | null;
-  favourited: boolean;
-  reblogged: boolean;
-};
+// What accounts marked a status with: the viewer's bookmark, its author's pin, and the viewer's mute of its thread.
+export type StatusMarks = { bookmarked: boolean; pinned: boolean; muted: boolean };
+
+// A boost carries its original in `reblog`, read only with it. `favourited`, `reblogged`, `bookmarked` and `muted`
+// are the viewer's own and false for an anonymous one. `media` is in the order the status shows it.
+export type StatusRecord = StatusRow &
+  StatusMarks & {
+    account: StoredAccount;
+    media: MediaRow[];
+    parent: ParentRef | null;
+    reblog: StatusRecord | null;
+    favourited: boolean;
+    reblogged: boolean;
+  };
 
 export type StatusContext = { ancestors: StatusRecord[]; descendants: StatusRecord[] };
 
@@ -262,6 +271,8 @@ export type RemoteAccount = Pick<
   | "bot"
   | "discoverable"
   | "indexable"
+  | "moved_to_uri"
+  | "also_known_as_json"
   | "created_at"
   | "updated_at"
 > & { domain: string };
@@ -313,7 +324,11 @@ export type FollowOutcome = {
   sends: { activity: FollowActivity; followUri: string }[];
 };
 
-// `objectUri` is the Follow an Accept or a Reject answers, and the Follow, Like or Announce an Undo takes back.
+// "forbidden" for a follow one of the two accounts' blocks rules out.
+export type FollowRefusal = "forbidden";
+
+// `objectUri` is the Follow an Accept or a Reject answers, and the Follow, Like, Announce or Block an Undo takes
+// back. A Move's `target` is the account its actor says it moved to, as that account's server describes it now.
 export type InboundActivity = { id: string; actorUri: string } & (
   | { kind: "follow"; targetUri: string }
   | { kind: "accept" | "reject"; objectUri: string }
@@ -323,14 +338,20 @@ export type InboundActivity = { id: string; actorUri: string } & (
   | { kind: "note"; change: "create" | "update"; note: RemoteNote }
   | { kind: "like"; targetUri: string }
   | { kind: "announce"; targetUri: string; visibility: "public" | "unlisted" }
+  | { kind: "block"; targetUri: string }
+  | { kind: "move"; target: RemoteAccount }
 );
-
-export type FollowLink = { id: string; following: FollowState | null; followedBy: FollowState | null };
 
 // A page of a list that orders by id, newest first: below max_id, or above since_id or min_id.
 export type PageBounds = { maxId: string | null; sinceId: string | null; minId: string | null; limit: number };
 
-export type FollowListQuery = PageBounds & { accountId: string; list: "followers" | "following" | "requests" };
+// The accounts a local account blocks, mutes for now, or endorses on its profile.
+export type RelationList = "blocks" | "mutes" | "endorsements";
+
+export type FollowListQuery = PageBounds & {
+  accountId: string;
+  list: "followers" | "following" | "requests" | RelationList;
+};
 
 // The accounts that boosted or favourited a status, as `viewerId` may read it.
 export type InteractorsQuery = PageBounds & {
@@ -345,8 +366,16 @@ export type SearchQuery = { text: string; tag: string; viewerId: string | null; 
 
 export type SearchHits = { accounts: StoredAccount[]; statuses: StatusRecord[]; hashtags: string[] };
 
+export const MAX_PINNED_STATUSES = 5;
+
+// A mark set on a status or taken off it. A mute marks the whole thread the status is in.
+export type FlagAction = "bookmark" | "unbookmark" | "pin" | "unpin" | "mute" | "unmute";
+
+// A pin of a status that is not the account's own public or unlisted one, or one past MAX_PINNED_STATUSES.
+export type FlagRefusal = "unpinnable" | "pin-limit";
+
 export type InteractionAction = {
-  kind: "favourite" | "unfavourite" | "reblog" | "unreblog";
+  kind: "favourite" | "unfavourite" | "reblog" | "unreblog" | FlagAction;
   accountId: string;
   // A boost's id stands for its original.
   statusId: string;
@@ -395,9 +424,21 @@ export type NotificationQuery = PageBounds & {
 
 export type NotificationPage = { notifications: NotificationRecord[]; more: boolean };
 
+// A local account's conversation: the other accounts its direct statuses are exchanged with (itself when there is
+// none) and the latest of those statuses the account may still read. `cursor` is what a list of them is paged by.
+export type ConversationRecord = {
+  id: string;
+  unread: boolean;
+  accounts: StoredAccount[];
+  lastStatus: StatusRecord | null;
+  cursor: string;
+};
+
 // What the streams tell one local account: a status as that account reads it, new or edited, a deleted status as it
-// was, or a notification. `home` says the status belongs on the account's home timeline.
+// was, a notification, or a conversation a direct status moved. `home` says the status belongs on the account's
+// home timeline.
 export type LiveEvent =
   | { event: "update" | "status.update"; accountId: string; home: boolean; status: StatusRecord }
   | { event: "delete"; accountId: string; home: boolean; status: StatusRow }
-  | { event: "notification"; accountId: string; notification: NotificationRecord };
+  | { event: "notification"; accountId: string; notification: NotificationRecord }
+  | { event: "conversation"; accountId: string; conversation: ConversationRecord };

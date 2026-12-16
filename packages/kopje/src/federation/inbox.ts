@@ -4,11 +4,13 @@ import {
   Accept,
   Activity,
   Announce,
+  Block,
   Create,
   Delete,
   Follow,
   isActor,
   Like,
+  Move,
   Note,
   Reject,
   Undo,
@@ -23,7 +25,7 @@ import { readBoundedBytes } from "../platform/safe-fetch";
 import { deliverFollow } from "./delivery";
 import { cachedKeys, instanceLoader } from "./loader";
 import { remoteNoteOf } from "./notes";
-import { keyOwner, remoteAccountOf, resolveRemote } from "./remote";
+import { fetchActor, keyOwner, remoteAccountOf, resolveRemote } from "./remote";
 import { hrefOf, optionsOf, publicAudience } from "./vocab";
 
 // The inbox pipeline: the edge gate here (size, signature, actor and origin), the pure reducers and the atomic commit
@@ -83,6 +85,13 @@ async function boost(activity: Announce, named: Named, targetUri: string, gate: 
   return { ...named, kind: "announce", targetUri, visibility };
 }
 
+// The account a Move's actor says it moved to (its `target`, or its `object` when it names none), fetched anew: only
+// that account's own list of aliases can confirm the move.
+async function move(activity: Move, named: Named, objectUri: string, gate: Gate): Promise<InboundActivity | null> {
+  const target = await fetchActor(hrefOf(activity.targetId) ?? objectUri, gate.loader, gate.domain);
+  return target === null ? null : { ...named, kind: "move", target };
+}
+
 async function inboundOf(activity: Activity, gate: Gate): Promise<InboundActivity | null> {
   const id = hrefOf(activity.id);
   const actorUri = hrefOf(activity.actorId);
@@ -108,6 +117,12 @@ async function inboundOf(activity: Activity, gate: Gate): Promise<InboundActivit
   }
   if (activity instanceof Like) {
     return { ...named, kind: "like", targetUri: objectUri };
+  }
+  if (activity instanceof Block) {
+    return { ...named, kind: "block", targetUri: objectUri };
+  }
+  if (activity instanceof Move) {
+    return move(activity, named, objectUri, gate);
   }
   if (activity instanceof Announce) {
     return boost(activity, named, objectUri, gate);
@@ -184,8 +199,9 @@ export async function receiveActivity(c: Context<Federated>, { domain }: { domai
   }
   const gate = { env: c.env, loader, domain, author: signed.author, source: body.json };
   const inbound = await inboundOf(signed.activity, gate);
-  if (inbound !== null) {
-    await deliverFollow(c.env, await coreStore(c.env).commitActivity(inbound));
+  const outcomes = inbound === null ? [] : await coreStore(c.env).commitActivity(inbound);
+  for (const outcome of outcomes) {
+    await deliverFollow(c.env, outcome);
   }
   return c.body(null, 202);
 }

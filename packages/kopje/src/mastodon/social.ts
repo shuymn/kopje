@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 
-import type { AccountPage, FollowAction, FollowListQuery, SearchHits } from "../core/model";
+import type { AccountPage, FollowAction, FollowListQuery, SearchHits, StoredAccount } from "../core/model";
 import { cursorId } from "../core/timeline";
 import { coreStore } from "../db/core-store";
 import { deliverFollow } from "../federation/delivery";
@@ -9,6 +9,7 @@ import { WEB_URL_LIMIT } from "../platform/http-url";
 import { accountFor, type Api, flag, hostOf, limitOf, linkHeader, notFoundJson, pageBounds, viewerFor } from "./http";
 import { presentAccount, presentRelationship, presentStatus } from "./presenters";
 import { normalizeTag } from "./text";
+import type { Account } from "./types";
 
 // The social graph: search and remote lookup, follows and their requests, and the lists of both directions.
 
@@ -81,6 +82,9 @@ async function follow(c: Context<Api>, kind: FollowAction["kind"]) {
   const pair = answering ? { followerId: other, targetId: account.id } : { followerId: account.id, targetId: other };
   const store = coreStore(c.env);
   const outcome = await store.commitFollow({ kind, ...pair });
+  if (outcome === "forbidden") {
+    return c.json({ error: "This action is not allowed" }, 403);
+  }
   if (outcome === null || (answering && !outcome.changed)) {
     return notFoundJson(c);
   }
@@ -90,13 +94,17 @@ async function follow(c: Context<Api>, kind: FollowAction["kind"]) {
 }
 
 // A page of accounts with the next and previous pages in Link.
-export function accountsJson(c: Context<Api>, { accounts }: AccountPage) {
+export function accountsJson(
+  c: Context<Api>,
+  { accounts }: AccountPage,
+  present: (account: StoredAccount) => Account = (account) => presentAccount(account, hostOf(c)),
+) {
   const newest = accounts[0];
   const oldest = accounts.at(-1);
   if (newest !== undefined && oldest !== undefined) {
     c.header("link", linkHeader(c, newest.id, oldest.id));
   }
-  return c.json(accounts.map((account) => presentAccount(account, hostOf(c))));
+  return c.json(accounts.map(present));
 }
 
 async function accountList(c: Context<Api>, accountId: string, list: FollowListQuery["list"]) {

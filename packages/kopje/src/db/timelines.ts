@@ -4,11 +4,41 @@ import { profileVisibilities } from "../core/visibility";
 import { ACCEPTED_TARGETS, isFollowing } from "./follows";
 import { all, type SqlValue } from "./sql";
 import { canRead, recordsOf } from "./statuses";
+import { hiddenFrom, isBlocking } from "./viewer";
 
 // `cursor` is the column a page is ordered and bounded by: the statuses' ids unless a scope names another.
 type Filter = { from: string; where: string[]; args: SqlValue[]; cursor?: string };
 
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
+
+const NOTHING: Filter = { from: "statuses s", where: ["0"], args: [] };
+const ORIGINAL_AUTHOR = "(SELECT o.account_id FROM statuses o WHERE o.id = s.reblog_of_id)";
+
+// The lists that leave out the accounts the viewer blocks or mutes, and the boosts of their statuses.
+const HIDING: ReadonlySet<TimelineScope["kind"]> = new Set(["home", "public", "tag"]);
+// A mark outlives the right to read what it names: a followers-only status after an unfollow.
+const MARKED: ReadonlySet<TimelineScope["kind"]> = new Set(["favourites", "bookmarks"]);
+
+function flagged(kind: "bookmark" | "pin", accountId: string): Filter {
+  return {
+    from: "status_flags f JOIN statuses s ON s.id = f.status_id",
+    where: ["f.account_id = ?", "f.kind = ?"],
+    args: [accountId, kind],
+    cursor: "f.id",
+  };
+}
+
+type Listed = Pick<Filter, "where" | "args">;
+
+// What an account's profile lists for the viewer: nothing for a viewer the account blocks.
+function profileFilter(sql: SqlStorage, accountId: string, viewerId: string | null): Listed | null {
+  if (viewerId !== null && isBlocking(sql, accountId, viewerId)) {
+    return null;
+  }
+  const follows = viewerId !== null && isFollowing(sql, viewerId, accountId);
+  const visibilities = profileVisibilities(accountId, viewerId, follows);
+  return { where: [`s.visibility IN (${marks(visibilities)})`], args: [...visibilities] };
+}
 
 function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | null): Filter {
   switch (scope.kind) {
@@ -27,12 +57,14 @@ function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | n
         args: [scope.tag],
       };
     case "account": {
-      const follows = viewerId !== null && isFollowing(sql, viewerId, scope.accountId);
-      const visibilities = profileVisibilities(scope.accountId, viewerId, follows);
+      const listed = profileFilter(sql, scope.accountId, viewerId);
+      if (listed === null) {
+        return NOTHING;
+      }
       const filter: Filter = {
         from: "statuses s",
-        where: ["s.account_id = ?", `s.visibility IN (${marks(visibilities)})`],
-        args: [scope.accountId, ...visibilities],
+        where: ["s.account_id = ?", ...listed.where],
+        args: [scope.accountId, ...listed.args],
       };
       if (scope.tagged !== null) {
         filter.where.push("s.id IN (SELECT status_id FROM status_tags WHERE tag = ?)");
@@ -53,6 +85,15 @@ function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | n
         args: [scope.accountId],
         cursor: "f.id",
       };
+    case "bookmarks":
+      return flagged("bookmark", scope.accountId);
+    case "pinned": {
+      const listed = profileFilter(sql, scope.accountId, viewerId);
+      const pins = flagged("pin", scope.accountId);
+      return listed === null
+        ? NOTHING
+        : { ...pins, where: [...pins.where, ...listed.where], args: [...pins.args, ...listed.args] };
+    }
   }
 }
 
@@ -64,6 +105,12 @@ export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePag
       args.push(value);
     }
   };
+  if (query.viewerId !== null && HIDING.has(query.scope.kind)) {
+    const hidden = hiddenFrom(query.viewerId, true);
+    where.push(`s.account_id NOT IN (${hidden.ids})`);
+    where.push(`(s.reblog_of_id IS NULL OR ${ORIGINAL_AUTHOR} NOT IN (${hidden.ids}))`);
+    args.push(...hidden.args, ...hidden.args);
+  }
   if (query.origin !== null) {
     add("s.is_local = ?", query.origin === "local" ? 1 : 0);
   }
@@ -99,8 +146,7 @@ export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePag
     page.reverse();
   }
   const cursors = page.map((row) => row.cursor_id).toSorted();
-  // A favourite outlives the right to read what it names: a followers-only status after an unfollow.
-  const readable = query.scope.kind === "favourites" ? page.filter((row) => canRead(sql, row, query.viewerId)) : page;
+  const readable = MARKED.has(query.scope.kind) ? page.filter((row) => canRead(sql, row, query.viewerId)) : page;
   const statuses = readable.map(({ cursor_id: _cursor, ...row }) => row);
   return {
     statuses: recordsOf(sql, statuses, query.viewerId),

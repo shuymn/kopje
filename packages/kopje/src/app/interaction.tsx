@@ -118,7 +118,7 @@ export function registerInteractionRoutes(app: Hono<Web>): void {
       followerId: session.account.id,
       targetId: form.account_id ?? "",
     });
-    if (outcome === null) {
+    if (outcome === null || outcome === "forbidden") {
       return page(c, <NotFound site={site} />, 404, PRIVATE_HEADERS);
     }
     await deliverFollow(c.env, outcome);

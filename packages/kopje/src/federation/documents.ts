@@ -230,12 +230,22 @@ export function likeObject(likeUri: string, actor: StoredAccount, target: Status
   return { id: likeUri, type: "Like", actor: actor.uri, object: target.uri };
 }
 
-// A Like or an Announce as it is sent, or the Undo that takes it back when `undo` is set.
+// A Like, an Announce or a Block as it is sent, or the Undo that takes it back when `undo` is set.
 export function sentActivity(activity: Json, undo: boolean): Json {
   const { id, actor, to, cc } = activity;
   return undo
     ? { "@context": AS_CONTEXT, id: `${String(id)}/undo`, type: "Undo", actor, to, cc, object: activity }
     : { "@context": AS_CONTEXT, ...activity };
+}
+
+// A Block of an account on another server, or the Undo that takes it back, for that account alone.
+export function blockActivity(
+  actor: StoredAccount,
+  target: StoredAccount,
+  block: { uri: string; undo: boolean },
+): Json {
+  const sent = { id: block.uri, type: "Block", actor: actor.uri, object: target.uri, to: [target.uri], cc: [] };
+  return sentActivity(sent, block.undo);
 }
 
 // The account's actor as it now is, for the servers that cache it.

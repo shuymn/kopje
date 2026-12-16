@@ -14,8 +14,9 @@ import { canView, countsAsPost, isDistributable } from "../core/visibility";
 import { findAccount } from "./accounts";
 import { isFollowing } from "./follows";
 import { attachMedia, canAttach, mediaOf, mediaRow, versionWithMedia } from "./media";
-import { notifyEdit, notifyMentions, unnotify } from "./notify";
+import { notifyEdit, notifyMentions, tellOfStatus, unnotify } from "./notify";
 import { all, insert, one, update } from "./sql";
+import { hiddenIds, isBlocking, marksOf } from "./viewer";
 
 // Status rows and their counters. Each mutation runs inside one CoreStore transaction.
 
@@ -31,8 +32,13 @@ export function rowOf(sql: SqlStorage, key: string, by: keyof typeof STATUS_BY =
   return one<StatusRow>(sql, `SELECT * FROM statuses WHERE ${STATUS_BY[by]}`, key);
 }
 
+// An account reads nothing of an author that blocks it.
 export function canRead(sql: SqlStorage, row: StatusRow, viewerId: string | null): boolean {
-  return canView(row, viewerId, () => viewerId !== null && isFollowing(sql, viewerId, row.account_id));
+  if (viewerId === null) {
+    return canView(row, null);
+  }
+  const follows = () => isFollowing(sql, viewerId, row.account_id);
+  return canView(row, viewerId, follows) && !isBlocking(sql, row.account_id, viewerId);
 }
 
 export function visibleRow(
@@ -53,8 +59,8 @@ function isBoostedBy(sql: SqlStorage, statusId: string, accountId: string): bool
   return one(sql, "SELECT id FROM statuses WHERE account_id = ? AND reblog_of_id = ?", accountId, statusId) !== null;
 }
 
-// Rows with their authors, the parents the viewer may read and the viewer's own favourite and boost of each; each
-// account is read once. VIS-6: a boost is read only with its original, so one whose original the viewer may not read
+// Rows with their authors, the parents the viewer may read, the viewer's own favourite and boost of each and its
+// marks (db/viewer.ts); each account is read once. VIS-6: a boost is read only with its original, so one whose original the viewer may not read
 // is left out.
 export function recordsOf(sql: SqlStorage, rows: readonly StatusRow[], viewerId: string | null): StatusRecord[] {
   const accounts = new Map<string, StoredAccount | null>();
@@ -86,6 +92,7 @@ export function recordsOf(sql: SqlStorage, rows: readonly StatusRow[], viewerId:
       reblog,
       favourited: viewerId !== null && isFavouritedBy(sql, row.id, viewerId),
       reblogged: viewerId !== null && isBoostedBy(sql, row.id, viewerId),
+      ...marksOf(sql, row, viewerId),
     };
   };
   return rows.flatMap((row) => recordOf(row) ?? []);
@@ -185,7 +192,7 @@ export function createStatus(
   indexTags(sql, id, input.tags);
   countStatus(sql, { account_id: accountId, visibility, is_local: 1 }, 1);
   countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility }, 1);
-  notifyMentions(sql, nextId, { id, account_id: accountId, mentions_json: input.content.mentions_json });
+  tellOfStatus(sql, nextId, { id, account_id: accountId, visibility, mentions_json: input.content.mentions_json });
   if (input.idempotencyHash !== null) {
     insert(sql, "status_idempotency", {
       account_id: accountId,
@@ -275,7 +282,7 @@ export function deleteStatus(sql: SqlStorage, id: string, accountId: string): St
 }
 
 // The reply chain above a status, oldest first, and every reply below it in the order written. A status the viewer
-// may not read is left out, and the chain continues past it.
+// may not read, or of an account it blocks or mutes, is left out, and the chain continues past it.
 export function statusContext(sql: SqlStorage, id: string, viewerId: string | null): StatusContext | null {
   if (visibleRow(sql, id, viewerId) === null) {
     return null;
@@ -304,10 +311,11 @@ export function statusContext(sql: SqlStorage, id: string, viewerId: string | nu
     id,
     limits.descendants,
   );
+  const hidden = viewerId === null ? new Set<string>() : hiddenIds(sql, viewerId, true);
   const readable = (rows: StatusRow[]) =>
     recordsOf(
       sql,
-      rows.filter((row) => canRead(sql, row, viewerId)),
+      rows.filter((row) => !hidden.has(row.account_id) && canRead(sql, row, viewerId)),
       viewerId,
     );
   return { ancestors: readable(ancestors), descendants: readable(descendants) };
