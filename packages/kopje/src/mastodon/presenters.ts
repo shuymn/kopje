@@ -1,6 +1,7 @@
 import { escapeUTF8 } from "entities/escape";
 
-import type { FollowLink, StatusRecord, StoredAccount } from "../core/model";
+import type { FollowLink, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
+import type { StoredMention } from "../core/stored";
 import { isDistributable } from "../core/visibility";
 import { DEFAULT_AVATAR, DEFAULT_HEADER } from "../platform/brand-assets";
 import { profileFieldHtml } from "../security/html";
@@ -11,6 +12,7 @@ import {
   type CustomEmoji,
   type EditVersion,
   type Mention,
+  type Notification,
   OWNER_ROLE,
   type QuoteApproval,
   type QuotePolicyName,
@@ -131,8 +133,15 @@ function quoteApproval(record: StatusRecord, viewerId: string | null): QuoteAppr
   };
 }
 
-// `viewerId` is null for an anonymous viewer, who gets no viewer-relative fields.
+function presentMentions(mentionsJson: string): Mention[] {
+  const stored = JSON.parse(mentionsJson) as StoredMention[];
+  return stored.map(({ id, username, url, acct }) => ({ id, username, url, acct }));
+}
+
+// `viewerId` is null for an anonymous viewer, who gets no viewer-relative fields. A boost is the booster's empty
+// status around its original, and says of the viewer what the original does.
 export function presentStatus(record: StatusRecord, domain: string, viewerId: string | null): Status {
+  const proper = record.reblog ?? record;
   const status: Status = {
     id: record.id,
     created_at: isoOf(record.created_at),
@@ -150,11 +159,11 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
     quotes_count: record.quotes_count,
     edited_at: record.edited_at === null ? null : isoOf(record.edited_at),
     content: record.content_html,
-    reblog: null,
+    reblog: record.reblog === null ? null : presentStatus(record.reblog, domain, viewerId),
     application: record.application_json === null ? null : (JSON.parse(record.application_json) as StatusApplication),
     account: presentAccount(record.account, domain),
     media_attachments: [],
-    mentions: JSON.parse(record.mentions_json) as Mention[],
+    mentions: presentMentions(record.mentions_json),
     tags: JSON.parse(record.tags_json) as Tag[],
     emojis: JSON.parse(record.emojis_json) as CustomEmoji[],
     quote: null,
@@ -164,7 +173,17 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
   };
   return viewerId === null
     ? status
-    : { ...status, favourited: false, reblogged: false, muted: false, bookmarked: false };
+    : { ...status, favourited: proper.favourited, reblogged: proper.reblogged, muted: false, bookmarked: false };
+}
+
+export function presentNotification(record: NotificationRecord, domain: string, viewerId: string): Notification {
+  return {
+    id: record.id,
+    type: record.type,
+    created_at: isoOf(record.created_at),
+    account: presentAccount(record.account, domain),
+    ...(record.status === null ? {} : { status: presentStatus(record.status, domain, viewerId) }),
+  };
 }
 
 // A status's versions, oldest first.
@@ -175,18 +194,4 @@ export function statusVersions(record: StatusRecord): EditVersion[] {
 export function presentHistory(record: StatusRecord, domain: string): StatusEdit[] {
   const account = presentAccount(record.account, domain);
   return statusVersions(record).map((version) => ({ ...version, account }));
-}
-
-// The entry edits_json keeps for a local status's text as written at `at`.
-export function statusVersion(content: { html: string; spoilerText: string; sensitive: boolean }, at: number) {
-  const version: EditVersion = {
-    content: content.html,
-    spoiler_text: content.spoilerText,
-    sensitive: content.sensitive,
-    created_at: isoOf(at),
-    poll: null,
-    media_attachments: [],
-    emojis: [],
-  };
-  return JSON.stringify(version);
 }

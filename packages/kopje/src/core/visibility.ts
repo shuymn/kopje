@@ -21,6 +21,15 @@ export function countsAsPost(visibility: Visibility): boolean {
   return visibility !== "direct";
 }
 
+// The visibility a boost takes: its original's when that is followers-only, otherwise the one asked for. null for
+// a direct original, which nobody boosts.
+export function boostVisibility(original: Visibility, wanted: Visibility): Visibility | null {
+  if (original === "direct") {
+    return null;
+  }
+  return original === "private" || wanted === "direct" ? "private" : wanted;
+}
+
 type Addressed = { visibility: Visibility; account_id: string; mentions_json: string };
 
 // Who may read a status: anyone a public or unlisted one, its author any of their own, an accepted follower a private

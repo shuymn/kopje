@@ -30,8 +30,10 @@ export function migrate(storage: DurableObjectStorage): bigint {
   }
   const highest = one<{ id: string }>(
     sql,
-    `SELECT id FROM (SELECT id FROM accounts UNION ALL SELECT id FROM statuses)
-     WHERE id NOT GLOB '*[^0-9]*' ORDER BY length(id) DESC, id DESC LIMIT 1`,
+    `SELECT id FROM (
+       SELECT id FROM accounts UNION ALL SELECT id FROM statuses
+       UNION ALL SELECT id FROM favourites UNION ALL SELECT id FROM notifications
+     ) WHERE id NOT GLOB '*[^0-9]*' ORDER BY length(id) DESC, id DESC LIMIT 1`,
   );
   return highest === null ? 0n : BigInt(highest.id);
 }

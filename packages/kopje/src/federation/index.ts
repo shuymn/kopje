@@ -108,14 +108,14 @@ function timelineOf(c: Context<Federated>, scope: TimelineScope, maxId: string |
   });
 }
 
-async function outbox(c: Context<Federated>, { domain }: Site, account: StoredAccount): Promise<Response> {
+async function outbox(c: Context<Federated>, account: StoredAccount): Promise<Response> {
   const id = `${account.uri}/outbox`;
   const { paged, maxId, pageId, next } = pageOf(c, id);
   if (!paged) {
     return activityJson(collectionDocument(id, account.statuses_count, true));
   }
   const { statuses, more } = await timelineOf(c, { kind: "account", accountId: account.id, tagged: null }, maxId);
-  const items = outboxItems(statuses, domain);
+  const items = outboxItems(statuses);
   return activityJson(collectionPageDocument(pageId, id, items, next(more, statuses.at(-1)?.id)));
 }
 
@@ -156,7 +156,7 @@ async function signedViewerId(c: Context<Federated>): Promise<string | null> {
 }
 
 // A local status under its author's name: a public or unlisted one for anyone, another for the signed viewer it
-// lets read it.
+// lets read it. A boost is no note.
 async function localNote(c: Context<Federated>, username: string, id: string, signed: boolean) {
   const store = coreStore(c.env);
   let record: StatusRecord | null = await store.status(id, null);
@@ -164,13 +164,15 @@ async function localNote(c: Context<Federated>, username: string, id: string, si
     const viewerId = await signedViewerId(c);
     record = viewerId === null ? null : await store.status(id, viewerId);
   }
-  const own = record?.is_local === 1 && record.account.username.toLowerCase() === username.toLowerCase();
-  return own ? record : null;
+  if (record === null || record.is_local !== 1 || record.reblog !== null) {
+    return null;
+  }
+  return record.account.username.toLowerCase() === username.toLowerCase() ? record : null;
 }
 
-async function note(c: Context<Federated>, { domain }: Site, username: string, id: string): Promise<Response> {
+async function note(c: Context<Federated>, username: string, id: string): Promise<Response> {
   const record = await localNote(c, username, id, true);
-  return record === null ? notFound(c) : activityJson(noteDocument(record, domain));
+  return record === null ? notFound(c) : activityJson(noteDocument(record));
 }
 
 export function registerFederationRoutes(app: Hono<Federated>): void {
@@ -256,7 +258,10 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
     "/ap/users/:username",
     forAccount((_c, { domain }, found) => activityJson(actorDocument(found, domain))),
   );
-  app.get("/ap/users/:username/outbox", forAccount(outbox));
+  app.get(
+    "/ap/users/:username/outbox",
+    forAccount((c, _site, found) => outbox(c, found)),
+  );
   app.get(
     "/ap/users/:username/followers",
     forAccount((c, _site, found) => followCollection(c, found, "followers")),
@@ -268,7 +273,7 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
 
   app.get(
     "/ap/users/:username/statuses/:id{[0-9]+}",
-    served((c, site) => note(c, site, param(c, "username"), param(c, "id"))),
+    served((c) => note(c, param(c, "username"), param(c, "id"))),
   );
   app.get(
     "/ap/users/:username/statuses/:id{[0-9]+}/replies",
@@ -291,7 +296,7 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
   );
   app.get("/:handle{@[^/@]+}/:id{[0-9]{1,19}}", (c, next) =>
     acceptsActivityPub(c.req.header("accept"))
-      ? served((context, site) => note(context, site, c.req.param("handle").slice(1), c.req.param("id")))(c)
+      ? served((context) => note(context, c.req.param("handle").slice(1), c.req.param("id")))(c)
       : next(),
   );
 }

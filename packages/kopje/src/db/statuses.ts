@@ -11,6 +11,7 @@ import type {
 import { canView, countsAsPost, isDistributable } from "../core/visibility";
 import { findAccount } from "./accounts";
 import { isFollowing } from "./follows";
+import { notifyEdit, notifyMentions, unnotify } from "./notify";
 import { all, insert, one, update } from "./sql";
 
 // Status rows and their counters. Each mutation runs inside one CoreStore transaction.
@@ -21,20 +22,37 @@ const IDEMPOTENCY_TTL_MS = 60 * 60 * 1000;
 const SIGNED_IN_CONTEXT = { ancestors: 4096, descendants: 4096 };
 const ANONYMOUS_CONTEXT = { ancestors: 40, descendants: 60 };
 
-function rowOf(sql: SqlStorage, id: string): StatusRow | null {
-  return one<StatusRow>(sql, "SELECT * FROM statuses WHERE id = ?", id);
+const STATUS_BY = { id: "id = ?", uri: "uri = ?" };
+
+export function rowOf(sql: SqlStorage, key: string, by: keyof typeof STATUS_BY = "id"): StatusRow | null {
+  return one<StatusRow>(sql, `SELECT * FROM statuses WHERE ${STATUS_BY[by]}`, key);
 }
 
 export function canRead(sql: SqlStorage, row: StatusRow, viewerId: string | null): boolean {
   return canView(row, viewerId, () => viewerId !== null && isFollowing(sql, viewerId, row.account_id));
 }
 
-function visibleRow(sql: SqlStorage, id: string, viewerId: string | null): StatusRow | null {
-  const row = rowOf(sql, id);
+export function visibleRow(
+  sql: SqlStorage,
+  key: string,
+  viewerId: string | null,
+  by: keyof typeof STATUS_BY = "id",
+): StatusRow | null {
+  const row = rowOf(sql, key, by);
   return row !== null && canRead(sql, row, viewerId) ? row : null;
 }
 
-// Rows with their authors and the parents the viewer may read; each account is read once.
+function isFavouritedBy(sql: SqlStorage, statusId: string, accountId: string): boolean {
+  return one(sql, "SELECT id FROM favourites WHERE account_id = ? AND status_id = ?", accountId, statusId) !== null;
+}
+
+function isBoostedBy(sql: SqlStorage, statusId: string, accountId: string): boolean {
+  return one(sql, "SELECT id FROM statuses WHERE account_id = ? AND reblog_of_id = ?", accountId, statusId) !== null;
+}
+
+// Rows with their authors, the parents the viewer may read and the viewer's own favourite and boost of each; each
+// account is read once. VIS-6: a boost is read only with its original, so one whose original the viewer may not read
+// is left out.
 export function recordsOf(sql: SqlStorage, rows: readonly StatusRow[], viewerId: string | null): StatusRecord[] {
   const accounts = new Map<string, StoredAccount | null>();
   const accountOf = (id: string) => {
@@ -50,31 +68,54 @@ export function recordsOf(sql: SqlStorage, rows: readonly StatusRow[], viewerId:
       ? null
       : { url: parent.url, username: author.username, domain: author.domain };
   };
-  return rows.flatMap((row) => {
+  const recordOf = (row: StatusRow): StatusRecord | null => {
     const account = accountOf(row.account_id);
-    return account === null ? [] : [{ ...row, account, parent: parentOf(row) }];
-  });
+    const original = row.reblog_of_id === null ? null : visibleRow(sql, row.reblog_of_id, viewerId);
+    const reblog = original === null ? null : recordOf(original);
+    if (account === null || (row.reblog_of_id !== null && reblog === null)) {
+      return null;
+    }
+    return {
+      ...row,
+      account,
+      parent: parentOf(row),
+      reblog,
+      favourited: viewerId !== null && isFavouritedBy(sql, row.id, viewerId),
+      reblogged: viewerId !== null && isBoostedBy(sql, row.id, viewerId),
+    };
+  };
+  return rows.flatMap((row) => recordOf(row) ?? []);
 }
 
-export function readStatus(sql: SqlStorage, id: string, viewerId: string | null): StatusRecord | null {
-  const row = visibleRow(sql, id, viewerId);
+export function readStatus(
+  sql: SqlStorage,
+  key: string,
+  viewerId: string | null,
+  by: keyof typeof STATUS_BY = "id",
+): StatusRecord | null {
+  const row = visibleRow(sql, key, viewerId, by);
   return row === null ? null : (recordsOf(sql, [row], viewerId)[0] ?? null);
 }
 
-function indexTags(sql: SqlStorage, statusId: string, tags: readonly string[]): void {
+export function indexTags(sql: SqlStorage, statusId: string, tags: readonly string[]): void {
   sql.exec("DELETE FROM status_tags WHERE status_id = ?", statusId);
   for (const tag of new Set(tags)) {
     insert(sql, "status_tags", { tag, status_id: statusId });
   }
 }
 
-function countStatus(sql: SqlStorage, row: Pick<StatusRow, "account_id" | "visibility">, by: 1 | -1): void {
-  if (countsAsPost(row.visibility)) {
+// A local account's statuses_count; another server's account keeps the count its own server tells.
+export function countStatus(
+  sql: SqlStorage,
+  row: Pick<StatusRow, "account_id" | "visibility" | "is_local">,
+  by: 1 | -1,
+): void {
+  if (row.is_local === 1 && countsAsPost(row.visibility)) {
     sql.exec("UPDATE accounts SET statuses_count = max(0, statuses_count + ?) WHERE id = ?", by, row.account_id);
   }
 }
 
-function countReply(sql: SqlStorage, row: Pick<StatusRow, "in_reply_to_id" | "visibility">, by: 1 | -1): void {
+export function countReply(sql: SqlStorage, row: Pick<StatusRow, "in_reply_to_id" | "visibility">, by: 1 | -1): void {
   if (row.in_reply_to_id !== null && isDistributable(row.visibility)) {
     sql.exec("UPDATE statuses SET replies_count = max(0, replies_count + ?) WHERE id = ?", by, row.in_reply_to_id);
   }
@@ -121,8 +162,9 @@ export function createStatus(sql: SqlStorage, nextId: () => string, input: NewSt
     created_at: at,
   });
   indexTags(sql, id, input.tags);
-  countStatus(sql, { account_id: accountId, visibility }, 1);
+  countStatus(sql, { account_id: accountId, visibility, is_local: 1 }, 1);
   countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility }, 1);
+  notifyMentions(sql, nextId, { id, account_id: accountId, mentions_json: input.content.mentions_json });
   if (input.idempotencyHash !== null) {
     insert(sql, "status_idempotency", {
       account_id: accountId,
@@ -143,16 +185,17 @@ function ownRow(sql: SqlStorage, id: string, accountId: string): StatusRow | Sta
 }
 
 // A new version when the text, warning or sensitivity changed; a change of language alone is saved without one, as
-// Mastodon does.
+// Mastodon does. A boost has no text to edit.
 export function editStatus(
   sql: SqlStorage,
+  nextId: () => string,
   id: string,
   accountId: string,
   draft: StatusDraft,
 ): StatusRecord | StatusRefusal {
   const row = ownRow(sql, id, accountId);
-  if (typeof row === "string") {
-    return row;
+  if (typeof row === "string" || row.reblog_of_id !== null) {
+    return typeof row === "string" ? row : "forbidden";
   }
   const { content } = draft;
   const changed =
@@ -167,10 +210,30 @@ export function editStatus(
       id,
     );
     indexTags(sql, id, draft.tags);
+    notifyMentions(sql, nextId, { ...row, mentions_json: content.mentions_json }, row.mentions_json);
+    notifyEdit(sql, nextId, row, draft.at);
   } else {
     update(sql, "statuses", { language: content.language }, "id = ?", id);
   }
   return readStatus(sql, id, accountId) ?? "missing";
+}
+
+// Deletes a status or a boost and takes it out of every counter it moved. A status's boosts go with it (ON DELETE
+// CASCADE), each out of its local booster's count first.
+export function removeStatus(sql: SqlStorage, row: StatusRow): void {
+  sql.exec(
+    `UPDATE accounts SET statuses_count = max(0, statuses_count - 1)
+     WHERE is_local = 1 AND id IN (SELECT account_id FROM statuses WHERE reblog_of_id = ?)`,
+    row.id,
+  );
+  sql.exec("DELETE FROM statuses WHERE id = ?", row.id);
+  countStatus(sql, row, -1);
+  countReply(sql, row, -1);
+  const original = row.reblog_of_id === null ? null : rowOf(sql, row.reblog_of_id);
+  if (original !== null) {
+    sql.exec("UPDATE statuses SET reblogs_count = max(0, reblogs_count - 1) WHERE id = ?", original.id);
+    unnotify(sql, { accountId: original.account_id, type: "reblog", actorId: row.account_id, statusId: original.id });
+  }
 }
 
 // The record as it was, for the answer that lets a client redraft it.
@@ -180,9 +243,7 @@ export function deleteStatus(sql: SqlStorage, id: string, accountId: string): St
     return row;
   }
   const record = recordsOf(sql, [row], accountId)[0];
-  sql.exec("DELETE FROM statuses WHERE id = ?", id);
-  countStatus(sql, row, -1);
-  countReply(sql, row, -1);
+  removeStatus(sql, row);
   return record ?? "missing";
 }
 

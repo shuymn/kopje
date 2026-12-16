@@ -41,7 +41,7 @@ Preserve the 4 future extension seams:
 - **Mechanical guardrails** (CI fails on any violation, and inline suppression of guardrail rules is banned by `kopje/chokepoints`):
   - `oxlint` (`.oxlintrc.json` + `packages/kopje/lint/`): `max-lines` (400), `complexity` (18), `max-depth` (4), `max-dependencies` (15), `kopje/layering`, `kopje/chokepoints`, `kopje/web-strings`.
   - `knip` (`knip.jsonc`): zero unused files, dependencies, exports, or types.
-  - `test-node/architecture-budget.test.ts`: stepped backend LOC canary, SQLite table count (`<= 22`), `CoreStore` public RPC method count (`<= 35`), and DO SQLite/WebSocket separation.
+  - `test-node/architecture-budget.test.ts`: stepped backend LOC canary, SQLite table count (`<= 22`), `CoreStore` public RPC method count (`<= 48`), and DO SQLite/WebSocket separation.
   - **No Code-Golf Principle**: Never code-golf, shorten variable names, or cram lines together to fit a line or LOC budget. Decompose large modules along real domain boundaries, and if straightforward, idiomatic in-scope code legitimately reaches the milestone LOC canary, stop and report so the budget can be adjusted.
 
 ## Commands

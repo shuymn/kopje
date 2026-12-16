@@ -161,7 +161,15 @@ export type StatusRow = {
 // The status a reply answers, given only when the viewer may read it.
 export type ParentRef = { url: string | null; username: string; domain: string | null };
 
-export type StatusRecord = StatusRow & { account: StoredAccount; parent: ParentRef | null };
+// A boost carries its original in `reblog`, read only with it. `favourited` and `reblogged` are the viewer's own and
+// false for an anonymous one.
+export type StatusRecord = StatusRow & {
+  account: StoredAccount;
+  parent: ParentRef | null;
+  reblog: StatusRecord | null;
+  favourited: boolean;
+  reblogged: boolean;
+};
 
 export type StatusContext = { ancestors: StatusRecord[]; descendants: StatusRecord[] };
 
@@ -207,6 +215,7 @@ export type RemoteAccount = Pick<
   | "avatar_remote_url"
   | "header_remote_url"
   | "fields_json"
+  | "emojis_json"
   | "locked"
   | "bot"
   | "discoverable"
@@ -226,11 +235,17 @@ export type RemoteStatus = Pick<
   | "visibility"
   | "sensitive"
   | "language"
+  | "tags_json"
+  | "emojis_json"
   | "created_at"
   | "edited_at"
 >;
 
-export type RemoteObject = { account: RemoteAccount; status: RemoteStatus | null };
+// A note as another server wrote it. `tags` are the lowercase names status_tags indexes, `mentionUris` the actors its
+// Mention tags name, and `version` this text's entry in edits_json.
+export type RemoteNote = { status: RemoteStatus; tags: string[]; mentionUris: string[]; version: string };
+
+export type RemoteObject = { account: RemoteAccount; status: RemoteNote | null };
 
 export type CachedRemote = { account: StoredAccount | null; status: StatusRecord | null };
 
@@ -250,22 +265,30 @@ export type FollowOutcome = {
   sends: { activity: FollowActivity; followUri: string }[];
 };
 
+// `objectUri` is the Follow an Accept or a Reject answers, and the Follow, Like or Announce an Undo takes back.
 export type InboundActivity = { id: string; actorUri: string } & (
   | { kind: "follow"; targetUri: string }
-  | { kind: "accept" | "reject" | "undo"; followUri: string }
+  | { kind: "accept" | "reject"; objectUri: string }
+  | { kind: "undo"; objectUri: string }
   | { kind: "update"; account: RemoteAccount }
   | { kind: "delete"; targetUri: string }
+  | { kind: "note"; change: "create" | "update"; note: RemoteNote }
+  | { kind: "like"; targetUri: string }
+  | { kind: "announce"; targetUri: string; visibility: "public" | "unlisted" }
 );
 
 export type FollowLink = { id: string; following: FollowState | null; followedBy: FollowState | null };
 
-export type FollowListQuery = {
-  accountId: string;
-  list: "followers" | "following" | "requests";
-  maxId: string | null;
-  sinceId: string | null;
-  minId: string | null;
-  limit: number;
+// A page of a list that orders by id, newest first: below max_id, or above since_id or min_id.
+export type PageBounds = { maxId: string | null; sinceId: string | null; minId: string | null; limit: number };
+
+export type FollowListQuery = PageBounds & { accountId: string; list: "followers" | "following" | "requests" };
+
+// The accounts that boosted or favourited a status, as `viewerId` may read it.
+export type InteractorsQuery = PageBounds & {
+  statusId: string;
+  list: "reblogs" | "favourites";
+  viewerId: string | null;
 };
 
 export type AccountPage = { accounts: StoredAccount[]; more: boolean };
@@ -273,3 +296,53 @@ export type AccountPage = { accounts: StoredAccount[]; more: boolean };
 export type SearchQuery = { text: string; tag: string; viewerId: string | null; limit: number };
 
 export type SearchHits = { accounts: StoredAccount[]; statuses: StatusRecord[]; hashtags: string[] };
+
+export type InteractionAction = {
+  kind: "favourite" | "unfavourite" | "reblog" | "unreblog";
+  accountId: string;
+  // A boost's id stands for its original.
+  statusId: string;
+  // The visibility asked for a boost; null for the account's default.
+  visibility: Visibility | null;
+};
+
+// `status` is what the endpoint answers with: the boost after a reblog, otherwise `target`, the status acted on.
+// `likeUri` and `boost` name the Like or the Announce the action made or took back; both are null when it changed
+// nothing.
+export type InteractionOutcome = {
+  status: StatusRecord;
+  target: StatusRecord;
+  likeUri: string | null;
+  boost: Pick<StatusRow, "uri" | "visibility" | "created_at"> | null;
+};
+
+// Who an activity is delivered to; a local account among them receives nothing.
+export type Audience = {
+  // The local account whose accepted followers on other servers receive it, each server once at its shared inbox.
+  followersOf: string | null;
+  // Accounts reached at their server's shared inbox when it has one.
+  shared: string[];
+  // Accounts reached at their own inbox only.
+  personal: string[];
+};
+
+export type NotificationType = "mention" | "status" | "reblog" | "favourite" | "follow" | "follow_request" | "update";
+
+export type NotificationRecord = {
+  id: string;
+  type: NotificationType;
+  created_at: number;
+  account: StoredAccount;
+  status: StatusRecord | null;
+};
+
+// `id` asks for that one notification; `types` null for every type.
+export type NotificationQuery = PageBounds & {
+  accountId: string;
+  id: string | null;
+  types: string[] | null;
+  excludeTypes: string[];
+  fromAccountId: string | null;
+};
+
+export type NotificationPage = { notifications: NotificationRecord[]; more: boolean };

@@ -1,15 +1,30 @@
 import type { DocumentLoader } from "@fedify/fedify/runtime";
 import { verifyRequest } from "@fedify/fedify/sig";
-import { Accept, Activity, Delete, Follow, isActor, Reject, Undo, Update } from "@fedify/vocab";
+import {
+  Accept,
+  Activity,
+  Announce,
+  Create,
+  Delete,
+  Follow,
+  isActor,
+  Like,
+  Note,
+  Reject,
+  Undo,
+  Update,
+} from "@fedify/vocab";
 import type { Context } from "hono";
 
-import type { InboundActivity } from "../core/model";
+import type { InboundActivity, StoredAccount } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { sameOrigin } from "../platform/http-url";
 import { readBoundedBytes } from "../platform/safe-fetch";
 import { deliverFollow } from "./delivery";
 import { cachedKeys, instanceLoader } from "./loader";
-import { hrefOf, keyOwner, remoteAccountOf } from "./remote";
+import { remoteNoteOf } from "./notes";
+import { keyOwner, remoteAccountOf, resolveRemote } from "./remote";
+import { hrefOf, optionsOf, publicAudience } from "./vocab";
 
 // The inbox pipeline: the edge gate here (size, signature, actor and origin), the pure reducers and the atomic commit
 // in CoreStore (commitActivity), and the side effects through the Queue (deliverFollow).
@@ -18,34 +33,84 @@ const MAX_INBOX_BYTES = 256 * 1024;
 
 type Federated = { Bindings: Env };
 
-async function inboundOf(activity: Activity, loader: DocumentLoader): Promise<InboundActivity | null> {
+// What the gate knows of a signed activity: `author` is its actor as CoreStore caches it, null once it was deleted.
+type Gate = { env: Env; loader: DocumentLoader; domain: string; author: StoredAccount | null };
+type Named = { id: string; actorUri: string };
+
+async function actorUpdate(activity: Update, named: Named, gate: Gate): Promise<InboundActivity | null> {
+  const object = await activity.getObject(optionsOf(gate.loader));
+  const account = isActor(object) ? await remoteAccountOf(object, gate.loader, Date.now()) : null;
+  return account === null ? null : { ...named, kind: "update", account };
+}
+
+// The note a Create or an Update carries, when the activity's own actor wrote it on its own origin.
+async function noteChange(
+  activity: Create | Update,
+  named: Named,
+  gate: Gate,
+  change: "create" | "update",
+): Promise<InboundActivity | null> {
+  const object = await activity.getObject(optionsOf(gate.loader));
+  const { author } = gate;
+  if (!(object instanceof Note) || author === null) {
+    return null;
+  }
+  if (hrefOf(object.attributionId) !== named.actorUri || !sameOrigin(hrefOf(object.id), named.actorUri)) {
+    return null;
+  }
+  const reading = { loader: gate.loader, domain: gate.domain, followersUri: author.followers_uri, at: Date.now() };
+  const note = await remoteNoteOf(object, reading);
+  return note === null ? null : { ...named, kind: "note", change, note };
+}
+
+// A boost of a public or unlisted audience. The status it boosts is fetched first when CoreStore does not hold it.
+async function boost(activity: Announce, named: Named, targetUri: string, gate: Gate): Promise<InboundActivity | null> {
+  const visibility = publicAudience(activity);
+  if (visibility === null) {
+    return null;
+  }
+  if ((await coreStore(gate.env).status(targetUri, null, "uri")) === null) {
+    await resolveRemote(gate.env, targetUri, gate.domain, null);
+  }
+  return { ...named, kind: "announce", targetUri, visibility };
+}
+
+async function inboundOf(activity: Activity, gate: Gate): Promise<InboundActivity | null> {
   const id = hrefOf(activity.id);
   const actorUri = hrefOf(activity.actorId);
   const objectUri = hrefOf(activity.objectId);
   if (id === null || actorUri === null || objectUri === null) {
     return null;
   }
+  const named = { id, actorUri };
   if (activity instanceof Follow) {
-    return { id, actorUri, kind: "follow", targetUri: objectUri };
+    return { ...named, kind: "follow", targetUri: objectUri };
   }
   if (activity instanceof Accept) {
-    return { id, actorUri, kind: "accept", followUri: objectUri };
+    return { ...named, kind: "accept", objectUri };
   }
   if (activity instanceof Reject) {
-    return { id, actorUri, kind: "reject", followUri: objectUri };
+    return { ...named, kind: "reject", objectUri };
   }
   if (activity instanceof Undo) {
-    return { id, actorUri, kind: "undo", followUri: objectUri };
+    return { ...named, kind: "undo", objectUri };
   }
   if (activity instanceof Delete) {
-    return { id, actorUri, kind: "delete", targetUri: objectUri };
+    return { ...named, kind: "delete", targetUri: objectUri };
   }
-  if (!(activity instanceof Update) || objectUri !== actorUri) {
-    return null;
+  if (activity instanceof Like) {
+    return { ...named, kind: "like", targetUri: objectUri };
   }
-  const object = await activity.getObject({ documentLoader: loader, contextLoader: loader, suppressError: true });
-  const account = isActor(object) ? await remoteAccountOf(object, loader, Date.now()) : null;
-  return account === null ? null : { id, actorUri, kind: "update", account };
+  if (activity instanceof Announce) {
+    return boost(activity, named, objectUri, gate);
+  }
+  if (activity instanceof Create) {
+    return noteChange(activity, named, gate, "create");
+  }
+  if (activity instanceof Update) {
+    return objectUri === actorUri ? actorUpdate(activity, named, gate) : noteChange(activity, named, gate, "update");
+  }
+  return null;
 }
 
 // A server announces a deleted actor to every server it knows. One this server never cached has a key nobody can
@@ -73,7 +138,9 @@ async function bodyOf(c: Context<Federated>): Promise<Body | Response> {
 
 // The activity of a request its own actor signed: the key is one the actor's document names, and the activity's id
 // is on the actor's origin.
-async function signedActivity(c: Context<Federated>, body: Body, loader: DocumentLoader): Promise<Activity | Response> {
+type Signed = { activity: Activity; author: StoredAccount | null };
+
+async function signedActivity(c: Context<Federated>, body: Body, loader: DocumentLoader): Promise<Signed | Response> {
   const signed = new Request(c.req.url, { method: "POST", headers: c.req.raw.headers, body: body.bytes });
   const key = await verifyRequest(signed, {
     documentLoader: loader,
@@ -93,21 +160,21 @@ async function signedActivity(c: Context<Federated>, body: Body, loader: Documen
     return c.json({ error: "Not an activity" }, 400);
   }
   return signer.uri === hrefOf(activity.actorId) && sameOrigin(hrefOf(activity.id), signer.uri)
-    ? activity
+    ? { activity, author: signer.account }
     : c.json({ error: "The signature is not the activity's actor's" }, 403);
 }
 
-export async function receiveActivity(c: Context<Federated>): Promise<Response> {
+export async function receiveActivity(c: Context<Federated>, { domain }: { domain: string }): Promise<Response> {
   const body = await bodyOf(c);
   if (body instanceof Response) {
     return body;
   }
   const loader = instanceLoader(c.env);
-  const activity = await signedActivity(c, body, loader);
-  if (activity instanceof Response) {
-    return activity;
+  const signed = await signedActivity(c, body, loader);
+  if (signed instanceof Response) {
+    return signed;
   }
-  const inbound = await inboundOf(activity, loader);
+  const inbound = await inboundOf(signed.activity, { env: c.env, loader, domain, author: signed.author });
   if (inbound !== null) {
     await deliverFollow(c.env, await coreStore(c.env).commitActivity(inbound));
   }

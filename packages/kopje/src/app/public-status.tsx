@@ -14,12 +14,15 @@ import { emojiAllowance } from "../web/view/emoji";
 import { accountPreview, accountTarget, statusPreview, statusTarget } from "../web/view/remote";
 import { page, type Web } from "./context";
 import {
+  cursorBounds,
   EMPTY_PAGING,
   l1Page,
   mastodonShell,
   missing,
   ownerOf,
+  PAGE_SIZE,
   pageCursor,
+  pagingOf,
   parentLink,
   publicFeed,
 } from "./public-pages";
@@ -38,8 +41,9 @@ type Owned = Awaited<ReturnType<typeof ownerOf>> & { record: StatusRecord | null
 
 async function publicStatus(c: Context<Web>, handle: string, id: string): Promise<Owned> {
   const [owner, record] = await Promise.all([ownerOf(c, handle), coreStore(c.env).status(id, null)]);
+  // A boost has no page of its own.
   const own = record !== null && record.is_local === 1 && record.account_id === owner.account?.id;
-  return { ...owner, record: own ? record : null };
+  return { ...owner, record: own && record.reblog === null ? record : null };
 }
 
 function historyOf(record: StatusRecord): PageHistory | null {
@@ -53,9 +57,39 @@ function historyOf(record: StatusRecord): PageHistory | null {
   };
 }
 
-// Boosts, favourites and quotes arrive with federation (M2); their tabs are empty until then.
-function emptyTab(kind: Exclude<StatusTabKind, "replies">): TabList {
-  return kind === "quotes" ? { kind, statuses: [], parents: {} } : { kind, accounts: [] };
+// The accounts that boosted or favourited the status, newest account first.
+async function interactorsThread(
+  c: Context<Web>,
+  site: Site,
+  id: string,
+  kind: "reblogs" | "favourites",
+  cursor: PageCursor,
+): Promise<Thread> {
+  const page = await coreStore(c.env).statusInteractors({
+    statusId: id,
+    list: kind,
+    viewerId: null,
+    ...cursorBounds(cursor),
+    sinceId: null,
+    limit: PAGE_SIZE,
+  });
+  const accounts = page?.accounts ?? [];
+  const paging = pagingOf(
+    accounts.map((account) => account.id),
+    page?.more ?? false,
+  );
+  const list: TabList = { kind, accounts: accounts.map((account) => presentAccount(account, site.domain)) };
+  return { ancestors: [], list, paging };
+}
+
+// Quotes arrive in M3; their tab is empty until then.
+const NO_QUOTES: Thread = { ancestors: [], list: { kind: "quotes", statuses: [], parents: {} }, paging: EMPTY_PAGING };
+
+function threadOf(c: Context<Web>, site: Site, id: string, kind: StatusTabKind, cursor: PageCursor): Promise<Thread> {
+  if (kind === "replies") {
+    return repliesThread(c, site, id, cursor);
+  }
+  return kind === "quotes" ? Promise.resolve(NO_QUOTES) : interactorsThread(c, site, id, kind, cursor);
 }
 
 async function repliesThread(c: Context<Web>, site: Site, id: string, cursor: PageCursor): Promise<Thread> {
@@ -77,10 +111,7 @@ async function statusPage(c: Context<Web>, handle: string, id: string, kind: Sta
   }
   const cursor = pageCursor(c);
   const status = presentStatus(record, site.domain, null);
-  const thread: Thread =
-    kind === "replies"
-      ? await repliesThread(c, site, id, cursor)
-      : { ancestors: [], list: emptyTab(kind), paging: EMPTY_PAGING };
+  const thread = await threadOf(c, site, id, kind, cursor);
   return l1Page(
     c,
     site,

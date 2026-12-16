@@ -172,6 +172,10 @@ CREATE TABLE IF NOT EXISTS statuses (
 CREATE INDEX IF NOT EXISTS statuses_account ON statuses (account_id, id DESC);
 CREATE INDEX IF NOT EXISTS statuses_public ON statuses (visibility, is_local, id DESC);
 CREATE INDEX IF NOT EXISTS statuses_replies ON statuses (in_reply_to_id, id ASC);
+-- A boost is a status row of its own: reblog_of_id names the original and its text stays empty.
+CREATE UNIQUE INDEX IF NOT EXISTS statuses_reblog_unique ON statuses (account_id, reblog_of_id)
+  WHERE reblog_of_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS statuses_reblogs_of ON statuses (reblog_of_id, id DESC);
 
 -- A status's hashtags, lowercase, for the hashtag timelines.
 CREATE TABLE IF NOT EXISTS status_tags (
@@ -223,3 +227,31 @@ CREATE TABLE IF NOT EXISTS follows (
 
 CREATE INDEX IF NOT EXISTS follows_following ON follows (follower_id, state, target_id);
 CREATE INDEX IF NOT EXISTS follows_followers ON follows (target_id, state, follower_id);
+
+-- account_id favourited status_id; activity_uri is the id of the Like that says so.
+CREATE TABLE IF NOT EXISTS favourites (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  status_id TEXT NOT NULL REFERENCES statuses(id) ON DELETE CASCADE,
+  activity_uri TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  UNIQUE (account_id, status_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS favourites_account ON favourites (account_id, id DESC);
+CREATE INDEX IF NOT EXISTS favourites_status ON favourites (status_id, id DESC);
+
+-- What a local account (account_id) is told of: actor_id did `type`, to status_id when the type has one. dedup_key
+-- keeps one notification per event however often it is delivered.
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  actor_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  status_id TEXT REFERENCES statuses(id) ON DELETE CASCADE,
+  dedup_key TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (account_id, dedup_key)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS notifications_account ON notifications (account_id, id DESC);

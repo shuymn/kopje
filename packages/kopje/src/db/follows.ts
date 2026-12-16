@@ -8,8 +8,9 @@ import type {
   StoredAccount,
 } from "../core/model";
 import { type FollowEvent, type FollowState, reduceFollow } from "../core/reducers/follow";
-import { findAccount } from "./accounts";
-import { all, one, type SqlValue } from "./sql";
+import { accountPage, findAccount } from "./accounts";
+import { notifyFollow } from "./notify";
+import { one } from "./sql";
 
 // The follows table and the two counters it moves. Each mutation runs inside one CoreStore transaction.
 
@@ -33,9 +34,27 @@ export function isFollowing(sql: SqlStorage, followerId: string, targetId: strin
   return stateOf(sql, followerId, targetId) === "accepted";
 }
 
+// Whether a local account follows the account: what another server's account posts is kept here only then, or
+// when it names or answers something here.
+export function isFollowedHere(sql: SqlStorage, accountId: string): boolean {
+  const follower = one(
+    sql,
+    `SELECT f.follower_id FROM follows f JOIN accounts a ON a.id = f.follower_id
+     WHERE f.target_id = ? AND f.state = 'accepted' AND a.is_local = 1 LIMIT 1`,
+    accountId,
+  );
+  return follower !== null;
+}
+
 type EventOf = (at: number) => FollowEvent;
 
-function apply(sql: SqlStorage, follower: StoredAccount, target: StoredAccount, eventOf: EventOf): FollowOutcome {
+function apply(
+  sql: SqlStorage,
+  nextId: () => string,
+  follower: StoredAccount,
+  target: StoredAccount,
+  eventOf: EventOf,
+): FollowOutcome {
   const row = one<FollowRow>(sql, PAIR, follower.id, target.id);
   const at = Math.max(Date.now(), (row?.updated_at ?? 0) + 1);
   const current = row === null ? null : { followUri: row.follow_uri, state: row.state, updatedAt: row.updated_at };
@@ -54,6 +73,9 @@ function apply(sql: SqlStorage, follower: StoredAccount, target: StoredAccount, 
       at,
       at,
     );
+  }
+  if (step.changed) {
+    notifyFollow(sql, nextId, target.id, follower.id, step.next?.state ?? null);
   }
   const sends: FollowOutcome["sends"] = [];
   for (const effect of step.effects) {
@@ -79,11 +101,11 @@ export function commitFollow(sql: SqlStorage, nextId: () => string, action: Foll
   }
   if (action.kind !== "request") {
     const { kind } = action;
-    return apply(sql, follower, target, (at) => ({ kind, at }));
+    return apply(sql, nextId, follower, target, (at) => ({ kind, at }));
   }
   const followUri = `${follower.uri}#follows/${nextId()}`;
   const openness = target.locked === 1 ? "local-locked" : "local-open";
-  return apply(sql, follower, target, (at) => ({
+  return apply(sql, nextId, follower, target, (at) => ({
     kind: "request",
     followUri,
     at,
@@ -96,7 +118,7 @@ type Inbound<Kind> = InboundActivity & { kind: Kind };
 const BY_URI = "SELECT * FROM follows WHERE follow_uri = ?";
 
 // null when the follower is not a cached remote account, the target not a local one, or the id another relation's.
-function commitRemoteFollow(sql: SqlStorage, activity: Inbound<"follow">): FollowOutcome | null {
+function commitRemoteFollow(sql: SqlStorage, nextId: () => string, activity: Inbound<"follow">): FollowOutcome | null {
   const follower = findAccount(sql, "uri", activity.actorUri);
   const target = findAccount(sql, "uri", activity.targetUri);
   if (follower === null || target === null || follower.is_local === 1 || target.is_local === 0) {
@@ -107,18 +129,20 @@ function commitRemoteFollow(sql: SqlStorage, activity: Inbound<"follow">): Follo
     return null;
   }
   const targetLocked = target.locked === 1;
-  return apply(sql, follower, target, (at) => ({ kind: "inbound", followUri: activity.id, at, targetLocked }));
+  const followUri = activity.id;
+  return apply(sql, nextId, follower, target, (at) => ({ kind: "inbound", followUri, at, targetLocked }));
 }
 
 // null when the activity names no relation, or one its actor is not the answering (Undo: the following) party of.
 export function commitInboundFollow(
   sql: SqlStorage,
+  nextId: () => string,
   activity: Inbound<"follow" | "accept" | "reject" | "undo">,
 ): FollowOutcome | null {
   if (activity.kind === "follow") {
-    return commitRemoteFollow(sql, activity);
+    return commitRemoteFollow(sql, nextId, activity);
   }
-  const { kind, followUri } = activity;
+  const { kind, objectUri: followUri } = activity;
   const row = one<FollowRow>(sql, BY_URI, followUri);
   const follower = row === null ? null : findAccount(sql, "id", row.follower_id);
   const target = row === null ? null : findAccount(sql, "id", row.target_id);
@@ -126,7 +150,7 @@ export function commitInboundFollow(
   if (follower === null || target === null || actor === null || actor.uri !== activity.actorUri) {
     return null;
   }
-  return actor.is_local === 1 ? null : apply(sql, follower, target, (at) => ({ kind, followUri, at }));
+  return actor.is_local === 1 ? null : apply(sql, nextId, follower, target, (at) => ({ kind, followUri, at }));
 }
 
 export function relationships(sql: SqlStorage, viewerId: string, ids: readonly string[]): FollowLink[] {
@@ -137,37 +161,41 @@ export function relationships(sql: SqlStorage, viewerId: string, ids: readonly s
   );
 }
 
-// Newest account first, paged by the listed accounts' ids as a timeline is by its statuses'.
 export function followList(sql: SqlStorage, query: FollowListQuery): AccountPage {
   const [member, owner] = query.list === "following" ? ["target_id", "follower_id"] : ["follower_id", "target_id"];
-  const where = [`${owner} = ?`, "state = ?"];
-  const args: SqlValue[] = [query.accountId, query.list === "requests" ? "pending" : "accepted"];
-  if (query.maxId !== null) {
-    where.push(`${member} < ?`);
-    args.push(query.maxId);
-  }
-  const above = query.minId ?? query.sinceId;
-  if (above !== null) {
-    where.push(`${member} > ?`);
-    args.push(above);
-  }
-  const ascending = query.minId !== null;
-  const rows = all<{ id: string }>(
-    sql,
-    `SELECT ${member} AS id FROM follows WHERE ${where.join(" AND ")}
-     ORDER BY ${member} ${ascending ? "ASC" : "DESC"} LIMIT ?`,
-    ...args,
-    query.limit + 1,
-  );
-  const page = rows.slice(0, query.limit);
-  if (ascending) {
-    page.reverse();
-  }
-  return { accounts: page.flatMap((row) => findAccount(sql, "id", row.id) ?? []), more: rows.length > query.limit };
+  const state = query.list === "requests" ? "pending" : "accepted";
+  const listing = { member, from: "follows", where: [`${owner} = ?`, "state = ?"], args: [query.accountId, state] };
+  return accountPage(sql, listing, query);
 }
 
-// Deletes a cached remote account, taking its accepted follows out of the local accounts' counters first.
+// Deletes a cached remote account. Its follows, favourites, boosts and replies go with it (ON DELETE CASCADE), so
+// each is taken out of the counter it moved first.
 export function removeRemoteAccount(sql: SqlStorage, id: string): void {
+  sql.exec(
+    `UPDATE statuses SET favourites_count = max(0, favourites_count - 1)
+     WHERE id IN (SELECT status_id FROM favourites WHERE account_id = ?)`,
+    id,
+  );
+  sql.exec(
+    `UPDATE statuses SET reblogs_count = max(0, reblogs_count - 1)
+     WHERE id IN (SELECT reblog_of_id FROM statuses WHERE account_id = ?)`,
+    id,
+  );
+  sql.exec(
+    `UPDATE statuses SET replies_count = max(0, replies_count - (
+       SELECT count(*) FROM statuses r
+       WHERE r.in_reply_to_id = statuses.id AND r.account_id = ? AND r.visibility IN ('public', 'unlisted')))
+     WHERE id IN (SELECT in_reply_to_id FROM statuses WHERE account_id = ?)`,
+    id,
+    id,
+  );
+  sql.exec(
+    `UPDATE accounts SET statuses_count = max(0, statuses_count - (
+       SELECT count(*) FROM statuses b JOIN statuses t ON t.id = b.reblog_of_id
+       WHERE b.account_id = accounts.id AND t.account_id = ?))
+     WHERE is_local = 1`,
+    id,
+  );
   sql.exec(
     `UPDATE accounts SET following_count = max(0, following_count - 1)
      WHERE id IN (SELECT follower_id FROM follows WHERE target_id = ? AND state = 'accepted')`,

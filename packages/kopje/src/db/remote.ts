@@ -3,15 +3,18 @@ import type {
   FollowOutcome,
   InboundActivity,
   RemoteAccount,
+  RemoteNote,
   RemoteObject,
-  RemoteStatus,
   StoredAccount,
 } from "../core/model";
 import { type LifecycleState, reduceLifecycle } from "../core/reducers/lifecycle";
+import type { StoredMention } from "../core/stored";
 import { findAccount } from "./accounts";
-import { commitInboundFollow, removeRemoteAccount } from "./follows";
+import { commitInboundFollow, isFollowedHere, removeRemoteAccount } from "./follows";
+import { commitRemoteInteraction, undoRemoteInteraction } from "./interactions";
+import { notifyEdit, notifyMentions } from "./notify";
 import { insert, one, update } from "./sql";
-import { readStatus } from "./statuses";
+import { countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
 
 // Cached remote accounts and statuses, and the tombstones their owners' deletions leave. A local row is never
 // written here: every statement names is_local = 0.
@@ -88,30 +91,67 @@ function upsertRemoteAccount(
   return findAccount(sql, "uri", remote.uri);
 }
 
-function upsertRemoteStatus(
+function mentionOf({ id, username, url, domain, uri }: StoredAccount): StoredMention {
+  return { id, username, url, acct: domain === null ? username : `${username}@${domain}`, uri };
+}
+
+// How a note reached this server: `asked` when an account here looked it up or follows its author.
+type Arrival = { kind: "create" | "update"; asked: boolean; at: number };
+
+// The status's id once the note is stored or was already; null for a tombstoned note, an Update of a note CoreStore
+// does not hold, and a note nobody here has a use for: a direct one that mentions no account here, or any other
+// that was not asked for, mentions none and answers no status held here. A note already held changes only when this
+// version is newer than the stored one, and keeps its visibility and its place in its thread.
+function storeRemoteNote(
   sql: SqlStorage,
   nextId: () => string,
   author: StoredAccount,
-  remote: RemoteStatus,
-  at: number,
+  note: RemoteNote,
+  { kind, asked, at }: Arrival,
 ): string | null {
-  const { state, id } = lifecycleOf(sql, remote.uri);
-  const updatedAt = remote.edited_at ?? remote.created_at;
-  const event = { kind: "create", targetUri: remote.uri, actorUri: author.uri, at, updatedAt, data: null } as const;
+  const { status } = note;
+  const { state, id } = lifecycleOf(sql, status.uri);
+  const updatedAt = status.edited_at ?? status.created_at;
+  const event = { kind, targetUri: status.uri, actorUri: author.uri, at, updatedAt, data: null };
   const step = reduceLifecycle(state, event);
-  if (step.next.kind !== "live") {
+  if (step.next.kind !== "live" || !step.changed) {
+    return step.next.kind === "live" ? id : null;
+  }
+  // Only the accounts CoreStore holds among the actors the note's Mention tags name.
+  const mentioned = note.mentionUris.flatMap((uri) => findAccount(sql, "uri", uri) ?? []);
+  const mentions_json = JSON.stringify(mentioned.map(mentionOf));
+  const previous = id === null ? null : rowOf(sql, id);
+  if (previous !== null) {
+    const { created_at: _created, visibility: _visibility, in_reply_to_uri: _parent, ...content } = status;
+    update(sql, "statuses", { ...content, mentions_json, edited_at: updatedAt, fetched_at: at }, "id = ?", previous.id);
+    const append = "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?";
+    sql.exec(append, note.version, previous.id);
+    indexTags(sql, previous.id, note.tags);
+    notifyMentions(sql, nextId, { ...previous, mentions_json }, previous.mentions_json);
+    notifyEdit(sql, nextId, previous, updatedAt);
+    return previous.id;
+  }
+  const parent = status.in_reply_to_uri === null ? null : rowOf(sql, status.in_reply_to_uri, "uri");
+  const mentionsLocal = mentioned.some((account) => account.is_local === 1);
+  if (!mentionsLocal && (status.visibility === "direct" || (!asked && parent === null))) {
     return null;
   }
-  if (step.changed && id === null) {
-    const created = nextId();
-    insert(sql, "statuses", { ...remote, id: created, account_id: author.id, is_local: 0, fetched_at: at });
-    return created;
-  }
-  if (step.changed && id !== null) {
-    const { created_at: _created, ...patch } = remote;
-    update(sql, "statuses", { ...patch, fetched_at: at }, "id = ? AND is_local = 0", id);
-  }
-  return id;
+  const created = nextId();
+  insert(sql, "statuses", {
+    ...status,
+    id: created,
+    account_id: author.id,
+    is_local: 0,
+    in_reply_to_id: parent?.id ?? null,
+    in_reply_to_account_id: parent?.account_id ?? null,
+    mentions_json,
+    edits_json: `[${note.version}]`,
+    fetched_at: at,
+  });
+  indexTags(sql, created, note.tags);
+  countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility: status.visibility }, 1);
+  notifyMentions(sql, nextId, { id: created, account_id: author.id, mentions_json });
+  return created;
 }
 
 export function cacheRemote(
@@ -125,7 +165,7 @@ export function cacheRemote(
   if (account === null || remote.status === null) {
     return { account, status: null };
   }
-  const id = upsertRemoteStatus(sql, nextId, account, remote.status, at);
+  const id = storeRemoteNote(sql, nextId, account, remote.status, { kind: "create", asked: true, at });
   return { account, status: id === null ? null : readStatus(sql, id, viewerId) };
 }
 
@@ -142,10 +182,22 @@ function deleteRemote(sql: SqlStorage, targetUri: string, actorUri: string, at: 
     step.next.deletedAt,
     step.next.expiresAt,
   );
-  if (id !== null && targetUri === actorUri) {
+  const status = id === null || targetUri === actorUri ? null : rowOf(sql, id);
+  if (status !== null) {
+    removeStatus(sql, status);
+  } else if (id !== null && targetUri === actorUri) {
     removeRemoteAccount(sql, id);
-  } else if (id !== null) {
-    sql.exec("DELETE FROM statuses WHERE id = ? AND is_local = 0", id);
+  }
+}
+
+type Inbound<Kind> = InboundActivity & { kind: Kind };
+
+// A note by the activity's own actor, which the edge gate checked the note names as its author.
+function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"note">, at: number): void {
+  const author = findAccount(sql, "uri", activity.actorUri);
+  if (author !== null && author.is_local === 0) {
+    const arrival = { kind: activity.change, asked: isFollowedHere(sql, author.id), at };
+    storeRemoteNote(sql, nextId, author, activity.note, arrival);
   }
 }
 
@@ -155,20 +207,35 @@ export function commitInbound(sql: SqlStorage, nextId: () => string, activity: I
   const at = Date.now();
   const first = firstDelivery(sql, activity.id, at);
   if (activity.kind === "follow") {
-    return commitInboundFollow(sql, activity);
+    return commitInboundFollow(sql, nextId, activity);
   }
   if (!first) {
     return null;
   }
-  if (activity.kind === "update") {
-    if (activity.account.uri === activity.actorUri) {
-      upsertRemoteAccount(sql, nextId, activity.account, "update", at);
+  switch (activity.kind) {
+    case "update":
+      if (activity.account.uri === activity.actorUri) {
+        upsertRemoteAccount(sql, nextId, activity.account, "update", at);
+      }
+      return null;
+    case "delete":
+      deleteRemote(sql, activity.targetUri, activity.actorUri, at);
+      return null;
+    case "note":
+      commitNote(sql, nextId, activity, at);
+      return null;
+    case "like":
+    case "announce":
+      commitRemoteInteraction(sql, nextId, activity);
+      return null;
+    case "undo": {
+      const unfollowed = commitInboundFollow(sql, nextId, activity);
+      if (unfollowed === null) {
+        undoRemoteInteraction(sql, activity);
+      }
+      return unfollowed;
     }
-    return null;
+    default:
+      return commitInboundFollow(sql, nextId, activity);
   }
-  if (activity.kind === "delete") {
-    deleteRemote(sql, activity.targetUri, activity.actorUri, at);
-    return null;
-  }
-  return commitInboundFollow(sql, activity);
 }

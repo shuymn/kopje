@@ -1,31 +1,26 @@
-import { type DocumentLoader, exportSpki, LanguageString } from "@fedify/fedify/runtime";
+import { type DocumentLoader, exportSpki } from "@fedify/fedify/runtime";
 import {
   type Actor,
   Application,
   type CryptographicKey,
   Object as ActivityObject,
   isActor,
-  type Link,
   Note,
   PropertyValue,
   Service,
 } from "@fedify/vocab";
 
-import type { CachedRemote, RemoteAccount, RemoteStatus, StoredAccount } from "../core/model";
+import type { CachedRemote, RemoteAccount, StoredAccount } from "../core/model";
+import { isDistributable } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import { httpUrl, publicHostname, sameOrigin } from "../platform/http-url";
 import { logWarn } from "../platform/log";
 import { readBoundedBytes, safeFetch } from "../platform/safe-fetch";
-import {
-  cutCodeUnits,
-  cutJsonString,
-  remotePlainText,
-  sanitizeRemoteBio,
-  sanitizeRemoteContent,
-  SPOILER_BYTES,
-} from "../security/html";
-import { acceptsActivityPub, AS_PUBLIC } from "./documents";
+import { cutCodeUnits, sanitizeRemoteBio } from "../security/html";
+import { acceptsActivityPub } from "./documents";
 import { instanceLoader } from "./loader";
+import { remoteNoteOf } from "./notes";
+import { flagOf, hrefOf, linkOf, type Options, optionsOf, tagsOf, textOf } from "./vocab";
 
 // Remote actors and notes as CoreStore caches them: fetched with the instance actor's signature, read through
 // @fedify/vocab, and sanitized before they are stored.
@@ -36,17 +31,6 @@ const MAX_DISPLAY_NAME = 256;
 const MAX_FIELDS = 4;
 const MAX_FIELD_NAME = 255;
 const MAX_WEBFINGER_BYTES = 64 * 1024;
-
-type Options = { documentLoader: DocumentLoader; contextLoader: DocumentLoader; suppressError: boolean };
-
-const textOf = (value: { toString(): string } | null) => value?.toString() ?? "";
-const flagOf = (value: boolean | null) => (value === true ? 1 : 0);
-export const hrefOf = (url: URL | null | undefined) => url?.href ?? null;
-
-function linkOf(value: URL | Link | null | undefined): string | null {
-  const url = value instanceof URL ? value : (value?.href ?? null);
-  return hrefOf(httpUrl(url?.href));
-}
 
 // The actor's key, which is its own only when it lives on the actor's origin. When `preferredKeyId` is given, picks
 // that key among a multi-key actor's listed keys.
@@ -89,7 +73,7 @@ export async function remoteAccountOf(
   at: number,
   preferredKeyId?: string,
 ): Promise<RemoteAccount | null> {
-  const options = { documentLoader: loader, contextLoader: loader, suppressError: true };
+  const options = optionsOf(loader);
   const username = textOf(actor.preferredUsername);
   const key = await signingKeyOf(actor, options, preferredKeyId);
   const { id, inboxId } = actor;
@@ -114,43 +98,13 @@ export async function remoteAccountOf(
     avatar_remote_url: linkOf(icon?.url),
     header_remote_url: linkOf(image?.url),
     fields_json: await profileFields(actor, options),
+    emojis_json: JSON.stringify((await tagsOf(actor, loader)).emojis),
     locked: flagOf(actor.manuallyApprovesFollowers),
     bot: flagOf(actor instanceof Service || actor instanceof Application),
     discoverable: flagOf(actor.discoverable),
     indexable: flagOf(actor.indexable),
     created_at: actor.published?.epochMilliseconds ?? at,
     updated_at: actor.updated?.epochMilliseconds ?? at,
-  };
-}
-
-function visibilityOf(note: Note): "public" | "unlisted" | null {
-  const isPublic = (ids: URL[]) => ids.some((id) => id.href === AS_PUBLIC);
-  if (isPublic(note.toIds)) {
-    return "public";
-  }
-  return isPublic(note.ccIds) ? "unlisted" : null;
-}
-
-// null for a note that is not public or unlisted.
-function remoteStatusOf(note: Note, at: number): RemoteStatus | null {
-  const visibility = visibilityOf(note);
-  const uri = hrefOf(note.id);
-  if (uri === null || visibility === null) {
-    return null;
-  }
-  const localized = note.contents.find((content) => content instanceof LanguageString);
-  return {
-    uri,
-    url: linkOf(note.url) ?? uri,
-    in_reply_to_uri: hrefOf(note.replyTargetId),
-    replies_uri: hrefOf(note.repliesId),
-    content_html: sanitizeRemoteContent(textOf(note.content)),
-    spoiler_text: cutJsonString(remotePlainText(textOf(note.summary)), SPOILER_BYTES),
-    visibility,
-    sensitive: flagOf(note.sensitive),
-    language: localized instanceof LanguageString ? localized.locale.language : null,
-    created_at: note.published?.epochMilliseconds ?? at,
-    edited_at: note.updated?.epochMilliseconds ?? null,
   };
 }
 
@@ -247,13 +201,15 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
   if (!(object instanceof Note)) {
     return nothing;
   }
+  // A lookup is nobody's delivery: only a note anyone may read is cached from one.
   const authorUri = hrefOf(object.attributionId);
-  const status = remoteStatusOf(object, at);
-  if (status === null || authorUri === null || !sameOrigin(status.uri, authorUri)) {
+  const note = await remoteNoteOf(object, { loader, domain: localDomain, followersUri: null, at });
+  const open = note !== null && isDistributable(note.status.visibility);
+  if (note === null || !open || authorUri === null || !sameOrigin(note.status.uri, authorUri)) {
     return nothing;
   }
   const account = await actorAt(authorUri, loader, at);
-  return account === null ? nothing : store.cacheRemote({ account, status }, viewerId);
+  return account === null ? nothing : store.cacheRemote({ account, status: note }, viewerId);
 }
 
 // What `@user@domain` or an https URL names on another server: an actor, or a public or unlisted note with its
