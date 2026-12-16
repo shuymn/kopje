@@ -11,6 +11,7 @@ import type {
   Status,
   StatusEdit,
 } from "../src/mastodon/types";
+import { stripImageMetadata } from "../src/platform/image-strip";
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
 import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./m2a-support";
@@ -154,6 +155,12 @@ const fetchMedia = (url: string | null) => exports.default.fetch(new Request(url
 const objectOf = (url: string | null) => {
   const [, , token = "", file = ""] = pathOf(url).split("/");
   return env.MEDIA.head(`files/${token}/${file.split(".")[0] ?? ""}`);
+};
+
+const storedBytes = async (url: string | null) => {
+  const [, , token = "", file = ""] = pathOf(url).split("/");
+  const object = await env.MEDIA.get(`files/${token}/${file.split(".")[0] ?? ""}`);
+  return new Uint8Array((await object?.arrayBuffer()) ?? new ArrayBuffer(0));
 };
 
 const sent = (): DeliveryMessage[] => remote.queued.splice(0);
@@ -725,6 +732,234 @@ describe("profile images", () => {
       expect(named).toEqual({ type: "Image", mediaType: `image/${extension}`, url: account[kind] });
     }
     expect(await objectOf(before)).toBeNull();
+  });
+});
+
+const le16 = (value: number) => [value & 0xff, value >> 8];
+const le32 = (value: number) => [...le16(value & 0xffff), ...le16(value >>> 16)];
+const be16 = (value: number) => [value >> 8, value & 0xff];
+const be32 = (value: number) => [...be16(value >>> 16), ...be16(value & 0xffff)];
+const textOf = (data: Uint8Array) => String.fromCodePoint(...data);
+
+const jpegSegment = (marker: number, ...parts: (string | number[])[]) => {
+  const payload = [...bytesOf(...parts)];
+  return [0xff, marker, ...be16(payload.length + 2), ...payload];
+};
+const ifdEntry = (tag: number, type: number, count: number, value: number[]) => [
+  ...le16(tag),
+  ...le16(type),
+  ...le32(count),
+  ...value,
+];
+function cameraExif(orientation: number | null): number[] {
+  const count = orientation === null ? 2 : 3;
+  const maker = 8 + 2 + count * 12 + 4;
+  const make = codes("SecretCamera\0");
+  const directory = [
+    ...le16(count),
+    ...ifdEntry(0x010f, 2, make.length, le32(maker)),
+    ...(orientation === null ? [] : ifdEntry(0x0112, 3, 1, [...le16(orientation), 0, 0])),
+    ...ifdEntry(0x8825, 4, 1, le32(maker + make.length)),
+    ...le32(0),
+  ];
+  return jpegSegment(0xe1, "Exif\0\0II", le16(42), le32(8), directory, make, "GPS 37.7749 -122.4194");
+}
+const JFIF = jpegSegment(0xe0, "JFIF\0", [1, 1, 0, 0, 1, 0, 1, 0, 0]);
+const ICC = jpegSegment(0xe2, "ICC_PROFILE\0", [1, 1], "profile");
+const ADOBE = jpegSegment(0xee, "Adobe", [0, 100, 0, 0, 0, 0, 1]);
+const FRAME = jpegSegment(0xc0, [8, 0, 5, 0, 7, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]);
+const STUFFED_AND_RESTARTED_DATA = [0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56];
+const SCAN = [...jpegSegment(0xda, [3, 1, 0, 2, 0x11, 3, 0x11, 0, 0x3f, 0]), ...STUFFED_AND_RESTARTED_DATA];
+const END = [0xff, 0xd9];
+const ORIENTED = (orientation: number) =>
+  jpegSegment(0xe1, "Exif\0\0MM", be16(42), be32(8), be16(1), be16(0x0112), be16(3), be32(1), be16(orientation), [
+    ...be16(0),
+    ...be32(0),
+  ]);
+const photo = (orientation: number | null) =>
+  bytesOf(
+    [0xff, 0xd8],
+    JFIF,
+    cameraExif(orientation),
+    jpegSegment(0xe1, "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>secret-xmp</x:xmpmeta>"),
+    ICC,
+    jpegSegment(0xed, "Photoshop 3.0\0secret-iptc"),
+    ADOBE,
+    jpegSegment(0xfe, "secret comment"),
+    FRAME,
+    SCAN,
+    jpegSegment(0xfe, "secret after the scan"),
+    END,
+    "secret trailer",
+  );
+const cleanPhoto = (kept: number[]) => bytesOf([0xff, 0xd8], JFIF, kept, ICC, ADOBE, FRAME, SCAN, END);
+
+const pngChunk = (type: string, text: string) => [...be32(text.length), ...codes(type), ...codes(text), 0, 0, 0, 0];
+const PNG_HEADER_END = 33;
+const taggedPng = bytesOf(
+  [...PNG.subarray(0, PNG_HEADER_END)],
+  pngChunk("eXIf", "secret-exif"),
+  pngChunk("tEXt", "Comment\0secret-text"),
+  pngChunk("iTXt", "XML:com.adobe.xmp\0secret-xmp"),
+  pngChunk("tIME", "secret!"),
+  [...PNG.subarray(PNG_HEADER_END)],
+  "secret trailer",
+);
+
+const riffChunk = (fourcc: string, data: number[]) => [
+  ...codes(fourcc),
+  ...le32(data.length),
+  ...data,
+  ...(data.length % 2 === 0 ? [] : [0]),
+];
+const riff = (...chunks: number[][]) => bytesOf("RIFF", le32(4 + chunks.flat().length), "WEBP", ...chunks);
+const VP8X_ALPHA = 0x10;
+const VP8X_EXIF = 0x08;
+const VP8X_XMP = 0x04;
+const extended = (flags: number) => riffChunk("VP8X", [flags, 0, 0, 0, 8, 0, 0, 4, 0, 0]);
+const ALPHA = riffChunk("ALPH", [0, 1, 2]);
+const taggedWebp = riff(
+  extended(VP8X_ALPHA | VP8X_EXIF | VP8X_XMP),
+  ALPHA,
+  riffChunk("EXIF", codes("secret-exif")),
+  riffChunk("XMP ", codes("<x:xmpmeta>secret-xmp</x:xmpmeta>")),
+);
+
+const gifExtension = (label: number, ...blocks: (string | number[])[]) => [
+  0x21,
+  label,
+  ...blocks.flatMap((block) => [block.length, ...bytesOf(block)]),
+  0,
+];
+const GIF_SCREEN = [...bytesOf("GIF89a", [8, 0, 3, 0, 0, 0, 0])];
+const LOOP = gifExtension(0xff, "NETSCAPE2.0", [1, 0, 0]);
+const GRAPHIC_CONTROL = gifExtension(0xf9, [0, 10, 0, 0]);
+const GIF_FRAME = [0x2c, 0, 0, 0, 0, 8, 0, 3, 0, 0, 2, 2, 0x4c, 0x01, 0];
+// XMP in a GIF is not cut into sub-blocks: a "magic trailer" follows it, in which every byte leads to the terminator.
+const GIF_XMP = [
+  0x21,
+  0xff,
+  11,
+  ...codes("XMP DataXMP<x:xmpmeta>secret-xmp</x:xmpmeta>"),
+  1,
+  ...Array.from({ length: 256 }, (_, index) => 255 - index),
+  0,
+];
+const taggedGif = bytesOf(
+  GIF_SCREEN,
+  LOOP,
+  gifExtension(0xfe, "secret comment"),
+  GIF_XMP,
+  GRAPHIC_CONTROL,
+  GIF_FRAME,
+  ";secret trailer",
+);
+const cleanGif = bytesOf(GIF_SCREEN, LOOP, GRAPHIC_CONTROL, GIF_FRAME, ";");
+
+describe("image metadata", () => {
+  it("stores a photo without its place, camera and comments, and keeps how it is turned", async () => {
+    const turned = await upload(alice, { file: fileOf(photo(6), "portrait.jpg", "image/jpeg") });
+    expect(turned.meta?.original).toEqual({ width: 5, height: 7, size: "5x7", aspect: 5 / 7 });
+    const stored = await storedBytes(turned.url);
+    expect(stored).toEqual(cleanPhoto(ORIENTED(6)));
+    expect(textOf(stored)).not.toMatch(/secret|GPS|xmp|Photoshop/i);
+    expect(new Uint8Array(await (await fetchMedia(turned.url)).arrayBuffer())).toEqual(stored);
+
+    const mirrored = await upload(alice, { file: fileOf(photo(2), "mirrored.jpg", "image/jpeg") });
+    expect(mirrored.meta?.original).toMatchObject({ width: 7, height: 5 });
+    expect(await storedBytes(mirrored.url)).toEqual(cleanPhoto(ORIENTED(2)));
+    for (const orientation of [1, null]) {
+      const upright = await upload(alice, { file: fileOf(photo(orientation), "upright.jpg", "image/jpeg") });
+      expect(upright.meta?.original).toMatchObject({ width: 7, height: 5 });
+      expect(await storedBytes(upright.url)).toEqual(cleanPhoto([]));
+    }
+  });
+
+  it("stores each other image type without its metadata, and the image itself as it was", async () => {
+    const cleanWebp = riff(extended(VP8X_ALPHA), ALPHA);
+    for (const [tagged, clean] of [
+      [taggedPng, PNG],
+      [taggedWebp, cleanWebp],
+      [taggedGif, cleanGif],
+    ] as const) {
+      const media = await upload(alice, { file: fileOf(tagged, "tagged", "") });
+      const stored = await storedBytes(media.url);
+      expect(stored).toEqual(clean);
+      expect(textOf(stored)).not.toMatch(/secret/);
+    }
+    expect(new DataView(cleanWebp.buffer).getUint32(4, true)).toBe(cleanWebp.length - 8);
+  });
+
+  it("strips a thumbnail and a profile image as it does an attachment", async () => {
+    const video = await upload(alice, {
+      file: fileOf(MP4, "v.mp4", "video/mp4"),
+      thumbnail: fileOf(taggedPng, "thumb.png", "image/png"),
+    });
+    expect(await storedBytes(video.url)).toEqual(MP4);
+    expect(await storedBytes(video.preview_url)).toEqual(PNG);
+
+    const parts = { avatar: fileOf(photo(8), "me.jpg", "image/jpeg"), header: fileOf(taggedGif, "top.gif", "") };
+    const response = await multipart("/api/v1/accounts/update_credentials", parts, bearer(alice), "PATCH");
+    expect(response.status).toBe(200);
+    const account = await response.json<CredentialAccount>();
+    expect(await storedBytes(account.avatar)).toEqual(cleanPhoto(ORIENTED(8)));
+    expect(await storedBytes(account.header)).toEqual(cleanGif);
+    sent();
+  });
+
+  it("refuses an image that ends inside one of its own parts", async () => {
+    const cut = (data: Uint8Array, length: number) => fileOf(data.subarray(0, length), "cut", "");
+    const comment = taggedGif.indexOf(0xfe);
+    for (const file of [
+      cut(photo(6), 40),
+      cut(taggedPng, PNG_HEADER_END + 10),
+      cut(taggedWebp, taggedWebp.length - 4),
+      cut(taggedGif, comment + 4),
+    ]) {
+      expect(await refusalOf(await multipart("/api/v2/media", { file }, bearer(alice)))).toEqual({
+        status: 422,
+        error: "Validation failed: File content type is invalid",
+      });
+    }
+    const refused = await multipart(
+      "/api/v1/accounts/update_credentials",
+      { avatar: cut(taggedPng, PNG_HEADER_END + 10) },
+      bearer(alice),
+      "PATCH",
+    );
+    expect(refused.status).toBe(422);
+  });
+
+  it("reads the orientation of either byte order, and ignores one that is not a single short", () => {
+    const framed = (exif: number[]) => bytesOf([0xff, 0xd8], exif, FRAME);
+    expect(stripImageMetadata(framed(ORIENTED(7)), "image/jpeg")).toEqual({
+      bytes: framed(ORIENTED(7)),
+      transposed: true,
+    });
+    expect(stripImageMetadata(framed(ORIENTED(3)), "image/jpeg")?.transposed).toBe(false);
+    const long = jpegSegment(0xe1, "Exif\0\0II", le16(42), le32(8), le16(1), ifdEntry(0x0112, 4, 1, le32(6)), le32(0));
+    const beyond = jpegSegment(0xe1, "Exif\0\0II", le16(42), le32(4096));
+    for (const exif of [long, beyond, jpegSegment(0xe1, "Exif\0\0")]) {
+      expect(stripImageMetadata(framed(exif), "image/jpeg")).toEqual({ bytes: framed([]), transposed: false });
+    }
+    expect(stripImageMetadata(framed([...cameraExif(1), ...ORIENTED(6)]), "image/jpeg")?.bytes).toEqual(framed([]));
+    expect(stripImageMetadata(framed([0xff, 0xe1, 0, 1]), "image/jpeg")).toBeNull();
+    expect(stripImageMetadata(MP4, "video/mp4")).toBeNull();
+  });
+});
+
+describe("what the API says it does", () => {
+  it("tells clients of no quote support, and refuses a quote instead of posting it as a plain status", async () => {
+    const instance = await get<{ api_versions: { mastodon: number } }>("/api/v2/instance");
+    expect(instance.api_versions).toEqual({ mastodon: 6 });
+
+    const before = await idsOf(`/api/v1/accounts/${alice.id}/statuses`, alice);
+    const quote = { status: "Look at this", visibility: "public", quoted_status_id: before[0] ?? "1" };
+    const refused = await call("/api/v1/statuses", { json: quote, headers: bearer(alice) });
+    expect(await refusalOf(refused)).toEqual({ status: 422, error: "Validation failed: Quoting is not supported yet" });
+    expect(await idsOf(`/api/v1/accounts/${alice.id}/statuses`, alice)).toEqual(before);
+    const plain = await publish(alice, "No quote here", "public", { quoted_status_id: " " });
+    expect(plain.quote).toBeNull();
   });
 });
 

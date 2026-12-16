@@ -24,7 +24,7 @@ Read [Before you deploy](deploy/README.md#before-you-deploy) in the instance tem
 
 - [Setup](packages/kopje/docs/setup.md): prerequisites, `/setup` wizard, and `kopje-admin`
 - [Upgrade](packages/kopje/docs/upgrade.md): updates, migrations, and rollback
-- [Backup](packages/kopje/docs/backup.md): logical export, import, and encrypted backup
+- [Backup](packages/kopje/docs/backup.md): logical export and import, `USER_KEK`, and the `MEDIA` bucket
 - [Observability](packages/kopje/docs/observability.md): structured Workers Logs and Traces
 - [Public web pages](packages/kopje/docs/web-pages.md): server-rendered UI rules
 

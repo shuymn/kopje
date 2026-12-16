@@ -40,13 +40,11 @@ Attach your custom domain to the Worker (Settings -> Domains & Routes), open `ht
 Configure these in the Cloudflare dashboard (Settings -> Variables and Secrets) or via `npx wrangler secret put <NAME>`
 (`keep_vars: true` preserves dashboard variables across deploys):
 
-| Name                                                             | Kind     | Purpose                                                                                                                         |
-| ---------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `SETUP_TOKEN`                                                    | secret   | Remove once `/setup` completes                                                                                                  |
-| `USER_KEK`                                                       | secret   | Wraps local ActivityPub private keys                                                                                            |
-| `VAPID_JWK`                                                      | secret   | Optional EC P-256 private JWK enabling Web Push notifications                                                                   |
-| `BACKUP_AGE_RECIPIENT`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET` | variable | Optional daily encrypted backup settings ([backup.md](https://github.com/shuymn/kopje/blob/main/packages/kopje/docs/backup.md)) |
-| `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`         | secret   | Credentials for the S3-compatible backup bucket                                                                                 |
+| Name          | Kind   | Purpose                                                       |
+| ------------- | ------ | ------------------------------------------------------------- |
+| `SETUP_TOKEN` | secret | Remove once `/setup` completes                                |
+| `USER_KEK`    | secret | Wraps local ActivityPub private keys                          |
+| `VAPID_JWK`   | secret | Optional EC P-256 private JWK enabling Web Push notifications |
 
 Generate a `VAPID_JWK` with Node.js:
 
@@ -56,9 +54,16 @@ node -e "crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign
 
 ## Media uploads (images, video, and audio)
 
-Image uploads are normalized through the Cloudflare Images binding (`IMAGES`) and stored in R2 (`MEDIA`). Standard
-browser-compatible video (`video/mp4`, `video/webm`) and audio (`audio/mpeg`, `audio/mp4`, `audio/ogg`) uploads are
-stored directly in R2 after MIME/header validation — no external container or Docker daemon is required.
+Image uploads have their embedded metadata (EXIF and GPS, XMP, comments) removed without re-encoding and are stored in
+R2 (`MEDIA`); a JPEG keeps only its display orientation. The Cloudflare Images binding (`IMAGES`) makes each still
+image's preview and blurhash. Standard browser-compatible video (`video/mp4`, `video/webm`) and audio (`audio/mpeg`,
+`audio/mp4`, `audio/ogg`) uploads are stored directly in R2 after MIME/header validation — no external container or
+Docker daemon is required.
+
+## Backups
+
+Kopje does not back itself up. Export `CoreStore` with `kopje-admin`, copy the `MEDIA` R2 bucket, and keep `USER_KEK`
+offline, as [backup.md](https://github.com/shuymn/kopje/blob/main/packages/kopje/docs/backup.md) describes.
 
 ## The admin CLI
 

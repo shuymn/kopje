@@ -11,9 +11,20 @@ R2 bucket, with local ActivityPub private keys wrapped by `USER_KEK`.
    accounts, wrapped keys, social graph, posts, bookmarks, lists, filters, and media metadata.
 3. **R2 `MEDIA` bucket objects**: uploaded local media files under `files/<token>/<full|small>`.
 
-## Automated daily encrypted backup
+## Taking a backup
 
-When `BACKUP_AGE_RECIPIENT`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, and
-`BACKUP_S3_SECRET_ACCESS_KEY` are configured on the Worker, the scheduled handler encrypts the logical dump with `age`
-to your public recipient key and uploads it to the S3-compatible bucket without exposing plaintext state to the backup
-target.
+Kopje does not back itself up: the Worker's scheduled handler copies nothing off your Cloudflare account. Take each
+backup by hand, or from a scheduler of your own:
+
+1. **Export `CoreStore`** with `kopje-admin export`, which writes the logical NDJSON dump. The dump holds wrapped
+   private keys and non-public posts, so encrypt it before it leaves your machine (for example with `age`).
+2. **Copy the `MEDIA` bucket** with any S3-compatible tool against R2's S3 API (for example `rclone sync`).
+3. **Keep `USER_KEK` offline**, apart from the dump it unlocks.
+
+`kopje-admin export` and `kopje-admin import` are planned for milestone M4: `kopje-admin --help` lists them, and
+until they land running either reports an unknown command.
+
+## Restore
+
+Deploy a fresh instance with the same `USER_KEK`, load the dump with `kopje-admin import`, and copy the saved objects
+back into the `MEDIA` bucket under their original keys.

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 
 import { registerAppRoutes } from "./app";
+import { MEDIA_PROXY_ROUTE, MEDIA_ROUTE, serveMedia, serveMediaProxy } from "./app/media";
 import { CoreStore, coreStore } from "./db/core-store";
 import {
   acceptsActivityPub,
@@ -15,7 +16,6 @@ import { tellStreams } from "./mastodon/streaming";
 import { logError } from "./platform/log";
 import { UserStream } from "./stream/user-stream";
 import { errorPage } from "./web/error-pages";
-import { MEDIA_PROXY_ROUTE, MEDIA_ROUTE, serveMedia, serveMediaProxy } from "./web/media";
 
 export { CoreStore, UserStream };
 

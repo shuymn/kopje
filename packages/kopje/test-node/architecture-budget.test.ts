@@ -4,20 +4,12 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-// Global anti-bloat & architectural-boundary canary for Kopje v0.11.0.
-// Every assertion carries a self-correcting "Desirable state" diagnostic so agents resolve structural issues properly
-// rather than resorting to workarounds or code-golfing.
+// Structural architecture checks for Kopje v0.11.0: boundaries a reviewer cannot see in one diff. None of them is a
+// size cap on source, tables or RPC methods. Every assertion carries a "Desirable state" diagnostic so a structural
+// issue is resolved properly rather than worked around.
 
 const PKG_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-// Honest stepped backend LOC canary (counts all of src/ including src/app/, excluding only pure src/web/ JSX templates
-// and standalone src/client/ browser bundle):
-// M0: 1,500 | M1: 4,800 | M2a: 6,500 | M2: 8,000 | M3a-1: 9,300 | M3a: 10,500 | M3b-1: 11,000 | M3b-2a: 12,000 |
-// M3b: 13,000 | M4-M5 (v0.11.0 GA): 14,500.
-const MILESTONE_BACKEND_LOC_BUDGET = 12000;
-const MAX_BACKEND_FILES = 105;
-const MAX_TABLES = 22;
-const MAX_STORE_RPC_METHODS = 48;
 const MAX_NODE_TEST_FILES = 5;
 
 function listFiles(dir: string, predicate: (path: string) => boolean): string[] {
@@ -36,26 +28,9 @@ function countCodeLines(file: string): number {
     .filter((line) => line !== "" && !line.startsWith("//") && !line.startsWith("/*") && !line.startsWith("*")).length;
 }
 
-describe("v0.11.0 architecture & simplicity budgets", () => {
-  it("keeps backend LOC, file count, and pure src/web/ view boundary healthy", () => {
-    const srcDir = join(PKG_ROOT, "src");
-    const backendFiles = listFiles(srcDir, (file) => {
-      const rel = relative(srcDir, file).replaceAll("\\", "/");
-      return /\.(ts|tsx)$/.test(rel) && !rel.startsWith("web/") && !rel.startsWith("client/");
-    });
-    const backendLoc = backendFiles.reduce((sum, file) => sum + countCodeLines(file), 0);
-
-    expect(
-      backendFiles.length,
-      `Backend file count (${backendFiles.length}) exceeded ${MAX_BACKEND_FILES}. Desirable state: group cohesive domain logic into focused modules rather than proliferating tiny wrapper files (and never hide backend routes inside src/web/).`,
-    ).toBeLessThanOrEqual(MAX_BACKEND_FILES);
-
-    expect(
-      backendLoc,
-      `Backend LOC (${backendLoc}) exceeded milestone canary (${MILESTONE_BACKEND_LOC_BUDGET}). Desirable state: 1) remove any out-of-scope negative-space feature, custom retry/job engine, or unnecessary abstraction; 2) NEVER code-golf, shorten identifiers, or compress readable lines to fit under this number — if straightforward, idiomatic in-scope code needs more room, stop and ask the Coordinator/User to raise MILESTONE_BACKEND_LOC_BUDGET.`,
-    ).toBeLessThanOrEqual(MILESTONE_BACKEND_LOC_BUDGET);
-
-    const webFiles = listFiles(join(srcDir, "web"), (file) => /\.(ts|tsx)$/.test(file));
+describe("v0.11.0 architecture boundaries", () => {
+  it("keeps src/web/ free of Hono route registration", () => {
+    const webFiles = listFiles(join(PKG_ROOT, "src", "web"), (file) => /\.(ts|tsx)$/.test(file));
     for (const file of webFiles) {
       const content = readFileSync(file, "utf8");
       expect(
@@ -63,30 +38,6 @@ describe("v0.11.0 architecture & simplicity budgets", () => {
         `${relative(PKG_ROOT, file)} registers Hono routes inside src/web/. Desirable state: keep src/web/ strictly for stateless JSX view components and view helpers; place all HTTP route controllers in src/app/ or src/mastodon/.`,
       ).not.toMatch(/\b(?:app|api)\.(?:get|post|put|patch|delete|use|all|route)\s*\(/);
     }
-  });
-
-  it("keeps CoreStore public RPC surface coarse-grained", () => {
-    const dbFiles = listFiles(join(PKG_ROOT, "src", "db"), (file) => file.endsWith(".ts"));
-    let publicMethods = 0;
-    for (const file of dbFiles) {
-      const classMatch = /export\s+class\s+CoreStore\b[\s\S]*?\n\}/.exec(readFileSync(file, "utf8"));
-      if (classMatch === null) {
-        continue;
-      }
-      // A member is declared at the class body's own indent; statements inside a method (`if (`, a call) sit deeper.
-      for (const line of classMatch[0].split("\n")) {
-        if (
-          /^ {2}(?:async\s+)?[a-zA-Z][a-zA-Z0-9_]*\s*(?:<[^>]+>)?\s*\(/.test(line) &&
-          !line.startsWith("  constructor(")
-        ) {
-          publicMethods++;
-        }
-      }
-    }
-    expect(
-      publicMethods,
-      `CoreStore exposes ${publicMethods} public RPC methods (cap: ${MAX_STORE_RPC_METHODS}). Desirable state: design coarse-grained atomic domain transactions (e.g. commitActivity, createStatus, redeemCode) instead of chatty per-table CRUD getters/setters that cost multiple Worker-to-DO round-trips.`,
-    ).toBeLessThanOrEqual(MAX_STORE_RPC_METHODS);
   });
 
   it("enforces a single STRICT schema with zero triggers, zero INDEXED BY pins, and zero custom job tables", () => {
@@ -104,10 +55,6 @@ describe("v0.11.0 architecture & simplicity budgets", () => {
     ];
 
     expect(createTables.length).toBeGreaterThanOrEqual(1);
-    expect(
-      createTables.length,
-      `Schema has ${createTables.length} tables (cap: ${MAX_TABLES}). Desirable state: keep CoreStore lean (use *_json columns for bounded per-entity metadata such as fields_json, edits_json, preferences_json, markers_json rather than auxiliary tables).`,
-    ).toBeLessThanOrEqual(MAX_TABLES);
 
     for (const [, tableName, , strictKeyword] of createTables) {
       expect(

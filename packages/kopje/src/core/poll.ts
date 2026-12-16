@@ -72,8 +72,6 @@ export function retalliedPoll(before: StoredPoll | null, told: StoredPoll): Stor
   return before !== null && sameChoices(before, told) ? { ...told, votes: before.votes, told: before.told } : told;
 }
 
-const MAX_POLL_VOTERS = 10_000;
-
 export function castVote(
   poll: StoredPoll,
   voterId: string,
@@ -89,9 +87,6 @@ export function castVote(
     return "invalid";
   }
   const earlier = poll.votes[voterId] ?? [];
-  if (earlier.length === 0 && Object.keys(poll.votes).length >= MAX_POLL_VOTERS) {
-    return "expired";
-  }
   if (poll.multiple ? choices.some((choice) => earlier.includes(choice)) : earlier.length > 0) {
     return "voted";
   }

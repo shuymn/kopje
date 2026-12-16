@@ -388,6 +388,27 @@ describe("custom emojis", () => {
     expect(plain.emojis).toEqual([]);
   });
 
+  it("stores an emoji's image without the metadata it carried", async () => {
+    const comment = Uint8Array.from([
+      0,
+      0,
+      0,
+      14,
+      ...[..."tEXtsecret-comment"].map((char) => char.charCodeAt(0)),
+      0,
+      0,
+      0,
+      0,
+    ]);
+    const tagged = new File([PNG.subarray(0, 33), comment, PNG.subarray(33)], "a.png", { type: "image/png" });
+    const added = await addEmoji({ shortcode: "tagged", file: tagged });
+    expect(added.status).toBe(201);
+    const token = (await added.json<LocalEmoji>()).storage_key.split("/")[0] ?? "";
+    const object = await env.MEDIA.get(`files/${token}/full`);
+    expect(new Uint8Array((await object?.arrayBuffer()) ?? new ArrayBuffer(0))).toEqual(PNG);
+    expect((await admin("/admin/emojis/tagged", "DELETE")).status).toBe(204);
+  });
+
   it("deletes an emoji with its image", async () => {
     const key = new URL(blobcat.url).pathname.split("/")[2] ?? "";
     expect(await env.MEDIA.head(`files/${key}/full`)).not.toBeNull();
