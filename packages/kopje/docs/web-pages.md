@@ -20,13 +20,12 @@ they are not built until an operator wants them on the web.
 - **One stylesheet, served minified.** All pages share `src/web/kopje.css`, plain CSS with native nesting and
   `light-dark()` and no preprocessor, published by `scripts/build-assets.mjs` as `/assets/kopje.<hash>.css` with only
   comments and whitespace removed, so a comment explaining a rule stays in the source. The served file's budget is
-  16 KiB raw and 5 KiB gzip (`test-node/stylesheet.test.ts`).
+  16 KiB raw and 5 KiB gzip (`scripts/build-assets.mjs`).
 - **Icons and default images under `/assets`.** Every page head links the favicon (`favicon.ico`, 16, 32 and 48 px),
   `favicon-192.png` and `apple-touch-icon.png`, named in `src/platform/brand-assets.ts` with the default avatar,
   header and thumbnail and the plain video poster. There is no web manifest, since the pages' CSP has no
   `manifest-src`. These files keep stable names and are revalidated rather than immutable; a changed icon takes a new
-  file name, because browsers keep favicons in a cache of their own. They ship without metadata
-  (`test-node/static-assets.test.ts`).
+  file name, because browsers keep favicons in a cache of their own. They ship without metadata.
 - **Current browsers only.** Pages may use current HTML and CSS, such as `<dialog>` opened with
   `command="show-modal"`, without fallbacks for older browsers. A fallback for an HTML feature would be script, which
   the pages admit only per component (above); for CSS it is a choice made for now, until an operator's visitors need
@@ -84,7 +83,7 @@ error answers included.
 Every page follows these, with the tokens and components named. The embed (`src/web/pages/embed.tsx`) is the one
 exception for frame, landmarks and chrome, and still uses the tokens. Where a rule is checked, the check is named.
 
-**Tokens** (`src/web/kopje.css`, held by `test-node/stylesheet.test.ts`):
+**Tokens** (`src/web/kopje.css`, held by `browser/pages.spec.ts`):
 
 - Spacing is the scale `--s1` to `--s6`: icon to label, one group (a field's label, control and hint; a name and its
   address), items in a row, blocks inside a card or section, a card's padding and between cards, and a page's sections.
@@ -108,7 +107,7 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   a commented exception, as the bleeds are. A token is defined exactly once, in the top-level `:root`, at its
   canonical value; the only redefinitions are `--pad` as a step on narrow screens and `--tone` as a colour token in a
   status's rule, and no custom property is registered (`@property`), so no component can redefine a token to pass
-  these checks (`test-node/stylesheet.test.ts`).
+  these checks (`browser/pages.spec.ts`).
 - An icon follows its text: 16 px beside `--t1`, 18 px beside `--t2` (`IconSize`), and the icons of one row (a counts
   row, its Share, a meta line) are one size (browser job). A custom emoji is 1em high wherever it is and centred on the
   capitals beside it (browser job), the one em size outside rich content; its 20px attributes keep its box until it
@@ -118,13 +117,13 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
 
 - Buttons have one box (`button, .btn`, and a file input's button), as wide as their content, and five kinds: the
   default (a bare button), `.primary`, `.quiet`, `.danger` and `.icon`; no other modifier exists, in the stylesheet (any
-  class of a compound that is a button, wherever it is written) or the markup (`test-node/stylesheet.test.ts`, browser
+  class of a compound that is a button, wherever it is written) or the markup (`browser/pages.spec.ts`, browser
   job). A page has at most one `.primary` (browser job), and a step that passed offers its action as a default one.
   Revoking an app and signing out the other sessions (which those devices cannot undo) are `.danger`; signing out and
   leaving setup are default. An icon alone is `.btn.icon`, 44 px square (browser job). The ALT badge and a quiet link
   are components of their own, not button kinds.
 - Every class the stylesheet styles is named whole by a literal in a class expression of the source, or is one of the
-  sanitized content's own classes (`test-node/stylesheet.test.ts`): no rule is left for markup that is gone, and no
+  sanitized content's own classes (`browser/pages.spec.ts`): no rule is left for markup that is gone, and no
   class is built from a value.
 - A paged list is `PagedList`: the empty line, the list, then `Pager`, built on `LinkButton`, showing only the sides
   offered (`rel="prev"` and `rel="next"`), the older one at the row's end. `src/web/view/pager.ts` decides them; the
@@ -197,7 +196,7 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
 - Muted text has two roles: `.muted` at the text's size and `.hint` small. An empty line reads "No <things> yet.";
   replies counted but none shown are on other servers, and the line says so; an account that hides its follow lists
   says so ("<name> hides this list.").
-- Counts are lowercase (`test/web-format.test.ts`). No colon comes before a date or time ("Ends <date>"); other
+- Counts are lowercase. No colon comes before a date or time ("Ends <date>"); other
   label and value pairs are a `dl` without colons. A sentence ends with a period, a fragment does not.
 - An account is named by its full `@user@domain`. On the line under a name (`Who`, account rows, the profile card)
   it is muted and takes the line's size; inside a sentence (the sign-in confirmation, the consent page's account,
@@ -230,12 +229,12 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   description shows no marker; an image's link is still named, in hidden text.
 - An attachment of an account whose domain a block with `reject_media` rules is a link to its remote file, as Mastodon
   links one it never downloaded, with no preview or player; the account shows the default avatar and header and no
-  custom emoji (`test/web-reject-media.test.ts`).
+  custom emoji (`browser/pages.spec.ts`).
 - A copy field is named by a short noun ("Handle", "Post URL", "Embed code", "Code"), with what to do with the value
   in a hint under it. Its button shows its result in place: a check for a moment after a success, an alert after a
   failure and the failure's note in the hint's place (the space of the longer kept), the result text in a visually
   hidden status element; the field never changes height (browser job). A result that settles after the dialog closed,
-  or after a newer click, changes nothing (`test-node/copy.test.ts`). A page without the L1 bundle (the handoff
+  or after a newer click, changes nothing (`browser/pages.spec.ts`). A page without the L1 bundle (the handoff
   pages, the code page) shows the value alone, with no button, status element or kept space, since nothing would run
   them (browser job).
 - Settings shows one profile-field row for each field an account may store (`MAX_FIELDS`), so a save from settings

@@ -19,7 +19,7 @@ The server package is in `packages/kopje`, and `deploy/` is the instance templat
 - **`src/platform/` & `src/security/`**: Shared primitives and single choke-points:
   - `src/platform/safe-fetch.ts`: the ONLY allowed outbound `fetch` caller (enforces HTTPS, SSRF IP/host refusal, manual redirect validation with `response.body?.cancel()`, timeouts, and streaming byte caps).
   - `src/platform/log.ts`: the ONLY allowed server-side `console.*` caller (emits structured JSON logs).
-  - `src/security/`: Cloudflare Access JWT verification, AES-KW key wrapping (`USER_KEK`), HTML sanitization (`SafeHtml`), OAuth scopes/PKCE/timing-safe token comparison, and RFC 8291 VAPID Web Push.
+  - `src/security/`: Cloudflare Access JWT verification, PBKDF2 + AES-256-GCM key wrapping (`USER_KEK`), HTML sanitization (`SafeHtml`), OAuth scopes/PKCE/timing-safe token comparison, and RFC 8291 VAPID Web Push.
 - **`migrations/`**: `STRICT` SQLite schema files (`0001_init.sql` during `0.11.0` pre-release; append-only `0002_*.sql` after `kopje-v0.11.0` ships).
 
 ## Negative Space & Preserved Extension Seams

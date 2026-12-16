@@ -12,6 +12,7 @@ updates: see [deploy/README.md](https://github.com/shuymn/kopje/tree/main/deploy
 
 - [docs/setup.md](docs/setup.md): prerequisites, `/setup` wizard, and `kopje-admin`
 - [docs/upgrade.md](docs/upgrade.md): updates and rollback
+- [docs/migration-guide.md](docs/migration-guide.md): migrating an existing 0.10.x instance to 0.11.0
 - [docs/backup.md](docs/backup.md): logical export and import, `USER_KEK`, and the `MEDIA` bucket
 - [docs/observability.md](docs/observability.md): Workers Logs and Traces
 - [CHANGELOG.md](CHANGELOG.md): release notes

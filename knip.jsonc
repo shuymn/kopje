@@ -1,8 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreExportsUsedInFile": true,
-  // Pre-pinned SDK dependencies reserved for M1-M3 roadmap slices so isolated worktree workers run offline.
-  "ignoreDependencies": ["@fedify/testing", "es-toolkit", "parse5"],
   "workspaces": {
     ".": {
       "entry": ["scripts/*.test.mjs"],
@@ -27,15 +25,6 @@
         "test-node/**/*.ts",
         "*.config.ts",
       ],
-      // Preserved foundation primitives and SSR views wired incrementally across M1-M3; unused files and unresolved
-      // imports remain strictly enforced everywhere.
-      "ignoreIssues": {
-        "src/client/copy.ts": ["exports"],
-        "src/mastodon/{routes,types}.ts": ["exports", "types"],
-        "src/platform/*.ts": ["exports", "types"],
-        "src/security/*.ts": ["exports", "types"],
-        "src/web/**/*.{ts,tsx}": ["exports", "types"],
-      },
     },
     "deploy": {},
   },

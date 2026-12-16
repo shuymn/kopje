@@ -8,12 +8,55 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Instance changes
+
+- **Breaking (`0.11.0` architecture & storage reset)**: `Store` and the `MediaProcessor` container are replaced by two
+  focused Durable Object classes — `CoreStore` (synchronous SQLite `STRICT` persistence initialized from
+  `migrations/0001_init.sql`) and `UserStream` (stateless per-account WebSocket Hibernation streaming) — with one Queue
+  and one R2 bucket.
+- **`wrangler.jsonc`**: removes the `MEDIA_PROCESSOR` container binding and adds the `USER_STREAM` (`UserStream`)
+  Durable Object binding alongside `STORE` (`CoreStore`). Fresh installs use `deploy/wrangler.jsonc` as shipped.
+- **Migrating from `0.10.x`**: no migration runs in place on the `0.10.x` SQLite schema. Export the `0.10.x` instance
+  with `kopje-admin dump`, convert it to `kopje-ndjson` version 1, and import it into a freshly set up `0.11.0` instance
+  with `kopje-admin import` by following [docs/migration-guide.md](docs/migration-guide.md). `USER_KEK`, wrapped local
+  signing keys, existing R2 `files/<token>/{full,small}` media objects, local actor URIs, `https://<domain>/ap/o/<uuid>`
+  status URIs, and hex quote authorization stamps carry over without re-keying or moving R2 objects.
+
+### Added
+
+- Logical NDJSON backup and restore (`GET /admin/export`, `POST /admin/import`, `kopje-admin export [--out <path>]`, and
+  `kopje-admin import <path>`), validated line by line with Valibot and pre-checked against `USER_KEK` and the instance
+  domain before committing ([docs/backup.md](docs/backup.md)).
+- Per-account `UserStream` WebSocket Hibernation streaming (`/api/v1/streaming` for `user`, `user:notification`,
+  `public`, `public:local`, `public:remote`, `hashtag`, `hashtag:local`, `list`, and `direct`).
+- Lossless uploaded image metadata stripping in the Worker (`src/platform/image-strip.ts`, removing EXIF/GPS, XMP, and
+  comments across JPEG, PNG, WebP, and GIF while preserving ICC profiles and JPEG display orientation), Cloudflare Images
+  preview and blurhash generation, and direct R2 streaming for browser-playable video (`video/mp4`, `video/webm`) and
+  audio (`audio/mpeg`, `audio/mp4`, `audio/ogg`).
+- Daily Cron TTL garbage collection pruning expired sessions, OAuth codes, idempotency keys, tombstones, old activity
+  dedup entries, abandoned uploads (with their orphaned R2 objects), and unreferenced remote statuses and accounts older
+  than 30 days.
+- Step-by-step `0.10.x` to `0.11.0` operator and coding-agent migration runbook
+  ([docs/migration-guide.md](docs/migration-guide.md)).
+
 ### Changed
 
-- Breaking (`0.11.0` zero-base redesign): `Store` and `MediaProcessor` are replaced by two focused Durable Object
-  classes — `CoreStore` (synchronous SQLite `STRICT` persistence via `0001_init.sql`) and `UserStream` (per-account
-  stateless WebSocket Hibernation streaming) — with all JSON/HTML presentation, Fedify HTTP/LD verification, R2/Images
-  media handling, and Queue/Cron orchestration running in the stateless Worker.
+- Rebuilt the Worker, `@fedify/fedify` ActivityPub surface, and `CoreStore` around pure domain reducers and normalized
+  rows hydrated in the Worker, advertising `api_versions.mastodon: 8`: statuses, edit history, thread `context`, polls,
+  scheduled statuses, local and remote custom emojis, media v1/v2, timelines, lists (including `exclusive`), followed
+  and featured hashtags, Worker-JS Filters v1/v2, markers and preferences, bookmarks/pins/thread mutes, DM
+  conversations, blocks/timed mutes/domain blocks, account `Move`, VAPID Web Push (`aes128gcm` and `aesgcm`),
+  Queue-driven `rel="me"` profile link verification and OpenGraph/Twitter/oEmbed preview cards, Mastodon 4.5 + FEP-044f
+  and Misskey quote posts, and the preserved server-rendered public web pages (`/setup`, `/login`, `/settings`,
+  `/oauth/authorize`, profiles, posts, quotes, embeds, tags, handoff, `/about`, and legal pages).
+
+### Removed
+
+- Multi-tenant administration and analytics surface (`/api/v1/admin/*` and `/api/v2/admin/*`, remote `Flag` reports,
+  account warnings and suspensions, announcements, trends, directory, follow suggestions, annual reports).
+- Featured Collections (FEP-7aa9), proactive remote reply-tree crawlers, remote media and card-image R2 mirroring, the
+  `MediaProcessor` FFmpeg container, legacy Wildebeest cutover CLI commands, and Worker-scheduled S3 backups (manual
+  `kopje-admin export` + R2 sync is the backup flow; see [docs/backup.md](docs/backup.md)).
 
 ## [0.10.3] - 2026-12-05
 
