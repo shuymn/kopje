@@ -18,6 +18,7 @@ export type ConsentFields = {
   state?: string | undefined;
   code_challenge?: string | undefined;
   code_challenge_method?: string | undefined;
+  csrf?: string | undefined;
 };
 
 export const ConsentPage: FC<{

@@ -8,6 +8,7 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: fileURLToPath(new URL("./wrangler.jsonc", import.meta.url)) },
       miniflare: {
+        bindings: { SETUP_TOKEN: "setup-token-of-at-least-32-characters", USER_KEK: "test-user-kek" },
         ratelimits: {
           APP_REGISTRATION_LIMIT: { namespace_id: "4201", simple: { limit: 1_000_000, period: 60 } },
           LOGIN_LIMIT: { namespace_id: "4202", simple: { limit: 1_000_000, period: 60 } },

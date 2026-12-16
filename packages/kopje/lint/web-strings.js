@@ -4,8 +4,6 @@
 const NAMED_ATTRIBUTES = new Set(["aria-label", "title", "alt", "placeholder", "label"]);
 const LETTER = /\p{L}/u;
 
-// The words a string-valued expression may render: a literal, a template's text, either branch of a condition and the
-// right side of && or ||.
 function words(node) {
   switch (node?.type) {
     case "Literal":
@@ -23,7 +21,11 @@ function words(node) {
 
 export const webStrings = {
   create(context) {
-    const report = (node, what, text) => context.report({ node, message: `${what} ${JSON.stringify(text)}` });
+    const report = (node, what, text) =>
+      context.report({
+        node,
+        message: `hardcoded UI string ${JSON.stringify(text)} in JSX (${what}). Desirable state: add UI copy to the string catalogue (src/web/messages.ts + src/web/strings.ts) and read it via \`const { m } = useUi()\` so all rendered Web UI text stays centralized and localizable.`,
+      });
     return {
       JSXText(node) {
         if (LETTER.test(node.value)) {

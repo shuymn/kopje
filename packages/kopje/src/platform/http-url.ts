@@ -63,3 +63,7 @@ export function webUrl(input: string | URL): URL | WebUrlRefusal {
   }
   return url.href.length > WEB_URL_LIMIT ? "url-too-long" : url;
 }
+
+export function clientIp(request: Request): string {
+  return request.headers.get("cf-connecting-ip") ?? "unknown";
+}

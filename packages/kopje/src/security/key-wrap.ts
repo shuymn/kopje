@@ -3,7 +3,7 @@
 //   wrapping key : PBKDF2 (SHA-256, 10000 iterations) of the UTF-8 KEK with a 16-byte random salt -> AES-256-GCM
 //   privkey      : AES-GCM of the PKCS#8 DER, IV = the same 16-byte salt, no additional data, 128-bit tag appended
 //   pubkey       : SPKI DER as a single base64 line between "-----BEGIN PUBLIC KEY-----" and the END line
-// Keys are RSASSA-PKCS1-v1_5 with SHA-256 and a 4096-bit modulus.
+// Keys are RSASSA-PKCS1-v1_5 with SHA-256 and a 2048-bit modulus, as Mastodon makes them.
 
 export type WrappedKey = { privkey: Uint8Array; salt: Uint8Array };
 
@@ -18,7 +18,7 @@ export type KeyGen = () => Promise<CryptoKeyPair>;
 
 export const generateRsaKeyPair: KeyGen = async () =>
   (await crypto.subtle.generateKey(
-    { ...RSA_ALGORITHM, modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]) },
+    { ...RSA_ALGORITHM, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
     ["sign", "verify"],
   )) as CryptoKeyPair;

@@ -1,6 +1,14 @@
 import { Hono } from "hono";
 
+import type { InstanceState } from "../core/model";
+import { coreStore } from "../db/core-store";
 import { DEFAULT_THUMBNAIL, DEFAULT_THUMBNAIL_DESCRIPTION, INSTANCE_ICONS } from "../platform/brand-assets";
+import { SOFTWARE_REPOSITORY } from "../platform/package-version";
+import { accountFor, type Api, formFields } from "./http";
+import { registerOAuthRoutes } from "./oauth";
+import { presentAccount, presentCredentialAccount } from "./presenters";
+import { profileChange } from "./profile";
+import { ACCOUNT_LIMITS, type InstanceRule } from "./types";
 
 // Baseline Mastodon API router for M0 skeleton; M1-M3 wire domain endpoints here.
 // Negative-space endpoints share notServedJson / emptyListJson stubs and never grow full implementations.
@@ -16,73 +24,107 @@ export function emptyListJson() {
   return Response.json([]);
 }
 
-export function createMastodonRoutes(): Hono<{ Bindings: Env }> {
-  const api = new Hono<{ Bindings: Env }>();
+const CONFIGURATION = {
+  accounts: ACCOUNT_LIMITS,
+  statuses: { max_characters: 500, max_media_attachments: 4, characters_reserved_per_url: 23 },
+  media_attachments: {
+    supported_mime_types: ["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "audio/mpeg"],
+    image_size_limit: 16 * 1024 * 1024,
+    video_size_limit: 40 * 1024 * 1024,
+  },
+  polls: { max_options: 4, max_characters_per_option: 50, min_expiration: 300, max_expiration: 2_629_746 },
+};
 
-  api.get("/api/v1/instance", (c) => {
-    const host = new URL(c.req.url).host;
+// What both instance versions say, read once; an install not set up yet answers for the request's host.
+function instanceFacts({ config, admin, members }: InstanceState, requestUrl: string) {
+  const host = config.domain ?? new URL(requestUrl).host;
+  return {
+    host,
+    config,
+    users: members.length,
+    contact: admin === null ? null : presentAccount(admin, host),
+    rules: JSON.parse(config.rules_json) as InstanceRule[],
+    thumbnail: `https://${host}${DEFAULT_THUMBNAIL}`,
+  };
+}
+
+export function createMastodonRoutes(): Hono<Api> {
+  const api = new Hono<Api>();
+
+  api.get("/api/v1/instance", async (c) => {
+    const state = await coreStore(c.env).instance();
+    const { host, config, users, contact, rules, thumbnail } = instanceFacts(state, c.req.url);
     return c.json({
       uri: host,
-      title: "Kopje",
-      short_description: "",
-      description: "",
-      email: "",
+      title: config.title,
+      short_description: config.short_description,
+      description: config.extended_description,
+      email: config.contact_email,
       version: MASTODON_COMPAT_VERSION,
       urls: { streaming_api: `wss://${host}` },
-      stats: { user_count: 0, status_count: 0, domain_count: 0 },
-      thumbnail: `https://${host}${DEFAULT_THUMBNAIL}`,
+      stats: { user_count: users, status_count: 0, domain_count: 0 },
+      thumbnail,
       languages: ["en"],
       registrations: false,
       approval_required: false,
       invites_enabled: false,
-      configuration: {
-        accounts: { max_featured_tags: 10 },
-        statuses: { max_characters: 500, max_media_attachments: 4, characters_reserved_per_url: 23 },
-        media_attachments: {
-          supported_mime_types: ["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "audio/mpeg"],
-          image_size_limit: 16 * 1024 * 1024,
-          video_size_limit: 40 * 1024 * 1024,
-        },
-        polls: { max_options: 4, max_characters_per_option: 50, min_expiration: 300, max_expiration: 2_629_746 },
-      },
-      contact_account: null,
-      rules: [],
+      configuration: CONFIGURATION,
+      contact_account: contact,
+      rules,
     });
   });
 
-  api.get("/api/v2/instance", (c) => {
-    const host = new URL(c.req.url).host;
+  api.get("/api/v2/instance", async (c) => {
+    const state = await coreStore(c.env).instance();
+    const { host, config, users, contact, rules, thumbnail } = instanceFacts(state, c.req.url);
     return c.json({
       domain: host,
-      title: "Kopje",
+      title: config.title,
       version: MASTODON_COMPAT_VERSION,
-      source_url: "https://github.com/shuymn/kopje",
-      description: "",
-      usage: { users: { active_month: 0 } },
-      thumbnail: {
-        url: `https://${host}${DEFAULT_THUMBNAIL}`,
-        blurhash: null,
-        versions: {},
-        description: DEFAULT_THUMBNAIL_DESCRIPTION,
-      },
+      source_url: SOFTWARE_REPOSITORY,
+      description: config.short_description,
+      usage: { users: { active_month: users } },
+      thumbnail: { url: thumbnail, blurhash: null, versions: {}, description: DEFAULT_THUMBNAIL_DESCRIPTION },
       icon: INSTANCE_ICONS.map(({ path, size }) => ({ src: `https://${host}${path}`, size })),
       languages: ["en"],
-      configuration: {
-        urls: { streaming: `wss://${host}` },
-        accounts: { max_featured_tags: 10, max_pinned_statuses: 5 },
-        statuses: { max_characters: 500, max_media_attachments: 4, characters_reserved_per_url: 23 },
-        media_attachments: {
-          supported_mime_types: ["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "audio/mpeg"],
-          image_size_limit: 16 * 1024 * 1024,
-          video_size_limit: 40 * 1024 * 1024,
-        },
-        polls: { max_options: 4, max_characters_per_option: 50, min_expiration: 300, max_expiration: 2_629_746 },
-      },
+      configuration: { urls: { streaming: `wss://${host}`, about: `https://${host}/about` }, ...CONFIGURATION },
       registrations: { enabled: false, approval_required: false, message: null },
       api_versions: { mastodon: MASTODON_API_LEVEL },
-      contact: { email: "", account: null },
-      rules: [],
+      contact: { email: config.contact_email, account: contact },
+      rules,
     });
+  });
+
+  registerOAuthRoutes(api);
+
+  api.get("/api/v1/accounts/verify_credentials", async (c) => {
+    const account = await accountFor(c, ["profile", "read:accounts"]);
+    return account instanceof Response ? account : c.json(presentCredentialAccount(account, new URL(account.uri).host));
+  });
+
+  api.patch("/api/v1/accounts/update_credentials", async (c) => {
+    const account = await accountFor(c, "write:accounts");
+    if (account instanceof Response) {
+      return account;
+    }
+    const change = profileChange(await formFields(c));
+    if ("errors" in change) {
+      return c.json({ error: `Validation failed: ${change.errors.join(", ")}` }, 422);
+    }
+    const saved = (await coreStore(c.env).updateProfile(account.id, change.patch)) ?? account;
+    return c.json(presentCredentialAccount(saved, new URL(saved.uri).host));
+  });
+
+  api.get("/api/v1/accounts/lookup", async (c) => {
+    const host = new URL(c.req.url).host;
+    const [username = "", domain = host] = (c.req.query("acct") ?? "").replace(/^@/, "").split("@");
+    const account = domain.toLowerCase() === host ? await coreStore(c.env).account("username", username) : null;
+    return account === null ? notServedJson() : c.json(presentAccount(account, host));
+  });
+
+  api.get("/api/v1/accounts/:id{[0-9]+}", async (c) => {
+    const account = await coreStore(c.env).account("id", c.req.param("id"));
+    return account === null ? notServedJson() : c.json(presentAccount(account, new URL(c.req.url).host));
   });
 
   api.get("/api/v1/streaming/health", (c) => c.text("OK"));

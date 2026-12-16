@@ -7,7 +7,6 @@
     "@fedify/testing",
     "@fedify/vocab",
     "blurhash",
-    "entities",
     "es-toolkit",
     "fast-check",
     "linkify-it",
