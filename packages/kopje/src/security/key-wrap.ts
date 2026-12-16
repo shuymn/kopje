@@ -86,6 +86,17 @@ export async function generateWrappedKey(
   return { privkey: await wrapPkcs8(kek, pkcs8, salt), salt, pubkey: await exportPublicKeyPem(pair.publicKey) };
 }
 
+// A signing key as local_credentials and instance_config keep it: the salt and the wrapped PKCS#8, each in base64.
+export async function wrappedKey(kek: string): Promise<{ wrapped_privkey: string; pubkey_pem: string }> {
+  const { privkey, salt, pubkey } = await generateWrappedKey(kek);
+  return { wrapped_privkey: `${bytesToBase64(salt)}.${bytesToBase64(privkey)}`, pubkey_pem: pubkey };
+}
+
+export async function unwrapStoredKey(kek: string, stored: string): Promise<CryptoKey> {
+  const [salt = "", privkey = ""] = stored.split(".");
+  return importPrivateKey(await unwrapPkcs8(kek, { salt: base64ToBytes(salt), privkey: base64ToBytes(privkey) }));
+}
+
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) {

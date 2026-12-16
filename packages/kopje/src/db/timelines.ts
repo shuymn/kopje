@@ -1,6 +1,7 @@
 import type { StatusRow } from "../core/model";
 import type { TimelinePage, TimelineQuery, TimelineScope } from "../core/timeline";
 import { profileVisibilities } from "../core/visibility";
+import { ACCEPTED_TARGETS, isFollowing } from "./follows";
 import { all, type SqlValue } from "./sql";
 import { recordsOf } from "./statuses";
 
@@ -8,10 +9,14 @@ type Filter = { from: string; where: string[]; args: SqlValue[] };
 
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
-function scopeFilter(scope: TimelineScope, viewerId: string | null): Filter {
+function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | null): Filter {
   switch (scope.kind) {
     case "home":
-      return { from: "statuses s", where: ["s.account_id = ?"], args: [scope.accountId] };
+      return {
+        from: "statuses s",
+        where: [`(s.account_id = ? OR (s.visibility <> 'direct' AND s.account_id IN (${ACCEPTED_TARGETS})))`],
+        args: [scope.accountId, scope.accountId],
+      };
     case "public":
       return { from: "statuses s", where: ["s.visibility = 'public'"], args: [] };
     case "tag":
@@ -21,7 +26,8 @@ function scopeFilter(scope: TimelineScope, viewerId: string | null): Filter {
         args: [scope.tag],
       };
     case "account": {
-      const visibilities = profileVisibilities(scope.accountId, viewerId);
+      const follows = viewerId !== null && isFollowing(sql, viewerId, scope.accountId);
+      const visibilities = profileVisibilities(scope.accountId, viewerId, follows);
       const filter: Filter = {
         from: "statuses s",
         where: ["s.account_id = ?", `s.visibility IN (${marks(visibilities)})`],
@@ -43,7 +49,7 @@ function scopeFilter(scope: TimelineScope, viewerId: string | null): Filter {
 }
 
 export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePage {
-  const { from, where, args } = scopeFilter(query.scope, query.viewerId);
+  const { from, where, args } = scopeFilter(sql, query.scope, query.viewerId);
   const add = (condition: string, value?: SqlValue) => {
     where.push(condition);
     if (value !== undefined) {

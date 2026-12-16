@@ -1,13 +1,22 @@
+import type { FollowActivity, FollowState } from "./reducers/follow";
 import type { Visibility } from "./visibility";
 
 // Normalized CoreStore rows as the Worker reads them (migrations/0001_init.sql). Booleans are 0 | 1, times are epoch ms.
 
 export type AccountRow = {
   id: string;
+  is_local: number;
   username: string;
   domain: string | null;
   uri: string;
   url: string;
+  inbox_uri: string | null;
+  shared_inbox_uri: string | null;
+  outbox_uri: string | null;
+  followers_uri: string | null;
+  following_uri: string | null;
+  public_key_id: string | null;
+  public_key_pem: string | null;
   display_name: string;
   bio_raw: string;
   bio_html: string;
@@ -31,11 +40,17 @@ export type AccountRow = {
   following_count: number;
   statuses_count: number;
   created_at: number;
+  updated_at: number;
 };
 
-// An account with its local credentials (both null for a remote account) and the time of its latest public or
-// unlisted status.
-export type StoredAccount = AccountRow & { email: string | null; role: string | null; last_status_at: number | null };
+// An account with its local credentials (both null for a remote account), the time of its latest public or
+// unlisted status, and the follow requests waiting for its answer.
+export type StoredAccount = AccountRow & {
+  email: string | null;
+  role: string | null;
+  last_status_at: number | null;
+  follow_requests_count: number;
+};
 
 export type InstanceRow = {
   domain: string | null;
@@ -58,6 +73,8 @@ export type InstanceRow = {
   setup_draft_json: string | null;
   last_cron_at: number | null;
   last_queue_probe_at: number | null;
+  instance_wrapped_privkey: string | null;
+  instance_pubkey_pem: string | null;
 };
 
 // `statuses` counts the local accounts' statuses.
@@ -172,3 +189,87 @@ export type NewStatus = StatusDraft & {
 export type StatusRefusal = "missing" | "forbidden";
 
 export type AccountHandle = { username: string; domain: string | null };
+
+export type RemoteAccount = Pick<
+  AccountRow,
+  | "uri"
+  | "url"
+  | "username"
+  | "inbox_uri"
+  | "shared_inbox_uri"
+  | "outbox_uri"
+  | "followers_uri"
+  | "following_uri"
+  | "public_key_id"
+  | "public_key_pem"
+  | "display_name"
+  | "bio_html"
+  | "avatar_remote_url"
+  | "header_remote_url"
+  | "fields_json"
+  | "locked"
+  | "bot"
+  | "discoverable"
+  | "indexable"
+  | "created_at"
+  | "updated_at"
+> & { domain: string };
+
+export type RemoteStatus = Pick<
+  StatusRow,
+  | "uri"
+  | "url"
+  | "in_reply_to_uri"
+  | "replies_uri"
+  | "content_html"
+  | "spoiler_text"
+  | "visibility"
+  | "sensitive"
+  | "language"
+  | "created_at"
+  | "edited_at"
+>;
+
+export type RemoteObject = { account: RemoteAccount; status: RemoteStatus | null };
+
+export type CachedRemote = { account: StoredAccount | null; status: StatusRecord | null };
+
+export type SigningKey = { keyId: string; wrappedPrivkey: string };
+
+export type FollowAction = {
+  kind: "request" | "unfollow" | "authorize" | "refuse";
+  followerId: string;
+  targetId: string;
+};
+
+export type FollowOutcome = {
+  follower: StoredAccount;
+  target: StoredAccount;
+  state: FollowState | null;
+  changed: boolean;
+  sends: { activity: FollowActivity; followUri: string }[];
+};
+
+export type InboundActivity = { id: string; actorUri: string } & (
+  | { kind: "follow"; targetUri: string }
+  | { kind: "accept" | "reject" | "undo"; followUri: string }
+  | { kind: "update"; account: RemoteAccount }
+  | { kind: "delete"; targetUri: string }
+);
+
+export type FollowLink = { id: string; following: FollowState | null; followedBy: FollowState | null };
+
+export type FollowListQuery = {
+  accountId: string;
+  list: "followers" | "following" | "requests";
+  maxId: string | null;
+  sinceId: string | null;
+  minId: string | null;
+  limit: number;
+};
+
+export type AccountPage = { accounts: StoredAccount[]; more: boolean };
+
+export type SearchQuery = { text: string; tag: string; viewerId: string | null; limit: number };
+
+export type SearchHits = { accounts: StoredAccount[]; statuses: StatusRecord[]; hashtags: string[] };

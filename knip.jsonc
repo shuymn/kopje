@@ -2,16 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreExportsUsedInFile": true,
   // Pre-pinned SDK dependencies reserved for M1-M3 roadmap slices so isolated worktree workers run offline.
-  "ignoreDependencies": [
-    "@fedify/fedify",
-    "@fedify/testing",
-    "@fedify/vocab",
-    "blurhash",
-    "es-toolkit",
-    "fast-check",
-    "parse5",
-    "valibot",
-  ],
+  "ignoreDependencies": ["@fedify/testing", "blurhash", "es-toolkit", "parse5", "valibot"],
   "workspaces": {
     ".": {
       "entry": ["scripts/*.test.mjs"],

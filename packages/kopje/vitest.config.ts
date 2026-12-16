@@ -2,6 +2,19 @@ import { fileURLToPath } from "node:url";
 
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
+
+// The files of one worker share one CoreStore (isolate: false), and two of them need it as a new install leaves it:
+// skeleton.test.ts reads the defaults and m1a.test.ts runs /setup. They come first, so each is the first file of its
+// worker or follows only the other; every later file sets up the install itself when it finds none.
+const FIRST = ["skeleton.test.ts", "m1a.test.ts"];
+
+class InstallOrder extends BaseSequencer {
+  override sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const first = FIRST.flatMap((name) => files.filter((file) => file.moduleId.endsWith(`/${name}`)));
+    return Promise.resolve([...first, ...files.filter((file) => !first.includes(file))]);
+  }
+}
 
 export default defineConfig({
   plugins: [
@@ -29,6 +42,7 @@ export default defineConfig({
       },
     },
     isolate: false,
+    sequence: { sequencer: InstallOrder },
     testTimeout: 20_000,
     fsModuleCache: false,
   },

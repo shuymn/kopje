@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS instance_config (
   setup_draft_json TEXT,
   last_cron_at INTEGER,
   last_queue_probe_at INTEGER,
+  instance_wrapped_privkey TEXT,
+  instance_pubkey_pem TEXT,
   created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
   updated_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
 ) STRICT;
@@ -188,3 +190,36 @@ CREATE TABLE IF NOT EXISTS status_idempotency (
   expires_at INTEGER NOT NULL,
   PRIMARY KEY (account_id, key_hash)
 ) STRICT;
+
+-- An inbound activity's id, kept so a redelivery changes nothing; pruned by received_at.
+CREATE TABLE IF NOT EXISTS activity_dedup (
+  activity_uri TEXT PRIMARY KEY,
+  received_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS activity_dedup_received ON activity_dedup (received_at);
+
+-- A remote actor or object its owner deleted. Until expires_at nothing brings the URI back.
+CREATE TABLE IF NOT EXISTS tombstones (
+  target_uri TEXT PRIMARY KEY,
+  actor_uri TEXT NOT NULL,
+  deleted_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS tombstones_expires ON tombstones (expires_at);
+
+-- follower_id follows target_id once state is 'accepted'; 'pending' awaits the target's answer. follow_uri is the id
+-- of the Follow activity that made this generation of the relation.
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  target_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  follow_uri TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (follower_id, target_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS follows_following ON follows (follower_id, state, target_id);
+CREATE INDEX IF NOT EXISTS follows_followers ON follows (target_id, state, follower_id);

@@ -4,6 +4,7 @@ import type { InstanceRow, InstanceState } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { EMAIL_SHAPE, NEW_USERNAME } from "../mastodon/types";
 import { clientIp, publicShapeViolation } from "../platform/http-url";
+import { wrappedKey } from "../security/key-wrap";
 import { constantTimeEqual, randomToken, sha256Hex } from "../security/tokens";
 import { instant } from "../web/format";
 import { PRIVATE_HEADERS } from "../web/headers";
@@ -17,17 +18,7 @@ import {
   type SetupStep,
 } from "../web/setup-pages";
 import type { AccessDraft, SetupView } from "../web/types";
-import {
-  clearHostCookie,
-  formOf,
-  hostCookie,
-  message,
-  page,
-  sessionOf,
-  setHostCookie,
-  type Web,
-  wrappedKey,
-} from "./context";
+import { clearHostCookie, formOf, hostCookie, message, page, sessionOf, setHostCookie, type Web } from "./context";
 import { type AccessMode, type AccessRequest, botFightMode, reconcileAccess, SetupProblem } from "./setup-cloudflare";
 
 // The /setup wizard. Until the admin exists it is opened by SETUP_TOKEN, held as a session of its own; afterwards only

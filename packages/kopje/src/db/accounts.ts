@@ -5,13 +5,16 @@ const ACCOUNT = `
   SELECT a.*, c.email, c.role,
     (SELECT s.created_at FROM statuses s
      WHERE s.account_id = a.id AND s.visibility IN ('public', 'unlisted')
-     ORDER BY s.id DESC LIMIT 1) AS last_status_at
+     ORDER BY s.id DESC LIMIT 1) AS last_status_at,
+    (SELECT count(*) FROM follows f WHERE f.target_id = a.id AND f.state = 'pending') AS follow_requests_count
   FROM accounts a LEFT JOIN local_credentials c ON c.account_id = a.id WHERE`;
 
 export const ACCOUNT_BY = {
   id: "a.id = ?",
   username: "lower(a.username) = lower(?) AND a.domain IS NULL",
   email: "c.email = ?",
+  uri: "a.uri = ?",
+  key: "a.public_key_id = ?",
 };
 
 export function findAccount(sql: SqlStorage, by: keyof typeof ACCOUNT_BY, value: string): StoredAccount | null {

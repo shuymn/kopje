@@ -13,9 +13,9 @@ import { packagePath } from "./paths.js";
 
 const ALLOWED_INTERNAL = {
   worker: new Set(["worker", "app", "federation", "mastodon", "web", "db", "stream", "core", "platform", "security"]),
-  app: new Set(["app", "mastodon", "web", "db", "stream", "core", "platform", "security"]),
+  app: new Set(["app", "federation", "mastodon", "web", "db", "stream", "core", "platform", "security"]),
   federation: new Set(["federation", "db", "stream", "core", "platform", "security"]),
-  mastodon: new Set(["mastodon", "db", "stream", "core", "platform", "security"]),
+  mastodon: new Set(["mastodon", "federation", "db", "stream", "core", "platform", "security"]),
   web: new Set(["web", "mastodon", "core", "platform", "security"]),
   db: new Set(["db", "core", "platform", "security"]),
   stream: new Set(["stream", "core", "platform"]),
