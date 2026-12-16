@@ -153,3 +153,36 @@ export async function openPushToken(jwk: JsonWebKey, tokenHash: string, sealed: 
     return null;
   }
 }
+
+export type VapidKeys = { jwk: JsonWebKey; publicKey: string };
+
+const P256_SCALAR_LENGTH = 32;
+
+function p256Scalar(value: unknown): Uint8Array | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  try {
+    const bytes = base64url.decode(value);
+    return bytes.length === P256_SCALAR_LENGTH ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+export function vapidKeys(rawJwk: string | undefined): VapidKeys | null {
+  let jwk: JsonWebKey | null;
+  try {
+    jwk = JSON.parse(rawJwk ?? "") as JsonWebKey | null;
+  } catch {
+    return null;
+  }
+  if (typeof jwk !== "object" || jwk === null || jwk.kty !== "EC" || jwk.crv !== "P-256") {
+    return null;
+  }
+  const x = p256Scalar(jwk.x);
+  const y = p256Scalar(jwk.y);
+  return x === null || y === null || p256Scalar(jwk.d) === null
+    ? null
+    : { jwk, publicKey: base64url.encode(Uint8Array.of(0x04, ...x, ...y)) };
+}

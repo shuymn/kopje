@@ -122,12 +122,14 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   expires_at INTEGER NOT NULL
 ) STRICT;
 
+-- push_json holds the token's one Web Push subscription (StoredPush), which goes with the token when it is revoked.
 CREATE TABLE IF NOT EXISTS oauth_tokens (
   token_hash TEXT PRIMARY KEY,
   client_id TEXT NOT NULL REFERENCES oauth_apps(client_id) ON DELETE CASCADE,
   account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
   scopes TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  push_json TEXT
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS oauth_tokens_account ON oauth_tokens (account_id, client_id);

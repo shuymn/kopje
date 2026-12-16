@@ -1,11 +1,11 @@
 import type { Hono } from "hono";
-import { base64url } from "jose";
 
 import type { OAuthAppRow } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { clientIp, httpUrl } from "../platform/http-url";
 import { DEFAULT_SCOPES, OOB_REDIRECT, parseScopes, SCOPES, withinScopes } from "../security/scopes";
 import { hashSecret, PKCE_VERIFIER, pkceChallenge, randomToken, sha256Hex, verifySecret } from "../security/tokens";
+import { vapidKeys } from "../security/web-push";
 import { type Api, formFields, principalOf } from "./http";
 import { APP_NAME_LIMIT, APP_WEBSITE_LIMIT } from "./types";
 
@@ -40,21 +40,9 @@ function appProblem(name: string, uris: string[], scopes: string[] | null, websi
   return scopes === null ? "Scopes doesn't match configured on the server" : null;
 }
 
-// The VAPID public key as clients subscribe with it: the uncompressed P-256 point, base64url.
-function vapidKey(env: Env): string | undefined {
-  try {
-    const jwk = JSON.parse(env.VAPID_JWK ?? "") as JsonWebKey;
-    const x = base64url.decode(jwk.x ?? "");
-    const y = base64url.decode(jwk.y ?? "");
-    return x.length === 32 && y.length === 32 ? base64url.encode(new Uint8Array([4, ...x, ...y])) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function presentApp(app: OAuthAppRow, env: Env) {
   const uris = JSON.parse(app.redirect_uris_json) as string[];
-  const vapid = vapidKey(env);
+  const vapid = vapidKeys(env.VAPID_JWK);
   return {
     id: app.client_id,
     name: app.name,
@@ -62,7 +50,7 @@ function presentApp(app: OAuthAppRow, env: Env) {
     scopes: app.scopes.split(" "),
     redirect_uris: uris,
     redirect_uri: uris.join("\n"),
-    ...(vapid === undefined ? {} : { vapid_key: vapid }),
+    ...(vapid === null ? {} : { vapid_key: vapid.publicKey }),
   };
 }
 

@@ -32,6 +32,7 @@ import type {
   NewStatus,
   NotificationPage,
   NotificationQuery,
+  NotificationType,
   OAuthAppRow,
   OAuthCodeRow,
   OAuthTokenRow,
@@ -49,6 +50,7 @@ import type {
   StoredAccount,
 } from "../core/model";
 import type { VoteRefusal } from "../core/poll";
+import type { PushAction, PushTarget, StoredPush } from "../core/push";
 import type {
   ConversationAction,
   ConversationPage,
@@ -85,6 +87,7 @@ import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedB
 import { createMedia, updateMedia } from "./media";
 import { appliedMigrations, migrate } from "./migrate";
 import { dismissNotifications, readConversations, readNotifications, updateConversation } from "./notifications";
+import { pushSubscription, pushTargets } from "./push";
 import { relate, relationships } from "./relations";
 import { cacheRemote, commitInbound } from "./remote";
 import { scheduledStatuses } from "./scheduled";
@@ -216,6 +219,14 @@ export class CoreStore extends DurableObject<Env> {
 
   revoke(by: Revocation): void {
     revokeGrant(this.#sql, by);
+  }
+
+  pushSubscription(action: PushAction): StoredPush | null {
+    return this.tx((sql) => pushSubscription(sql, () => this.#nextId(), action));
+  }
+
+  pushTargets(accountId: string, notification: { type: NotificationType; actorId: string }): PushTarget[] {
+    return pushTargets(this.#sql, accountId, notification);
   }
 
   authorizations(accountId: string, sessionHash: string) {
