@@ -7,7 +7,7 @@ import { silences } from "./viewer";
 // What a commit tells local accounts: the notifications table's writes, and a direct status's place in its
 // participants' conversations. Only a local account is told, never of a notification for what it did itself, once
 // per event (each statement inserts through the accounts table and leaves a repeated dedup_key alone), and never of
-// what it silenced (db/viewer.ts).
+// what it silenced (db/viewer.ts). The end of a poll is the one event its own author is told of.
 
 type Event = { accountId: string; type: NotificationType; actorId: string; statusId: string | null };
 
@@ -31,7 +31,7 @@ export function notify(sql: SqlStorage, nextId: () => string, event: Event, occu
     keyOf(event, occurrence),
     Date.now(),
     event.accountId,
-    event.actorId,
+    event.type === "poll" ? "" : event.actorId,
   );
 }
 

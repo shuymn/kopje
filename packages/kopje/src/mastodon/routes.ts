@@ -2,6 +2,7 @@ import { Hono } from "hono";
 
 import { registerAccountRoutes } from "./accounts";
 import { registerConversationRoutes } from "./conversations";
+import { registerEmojiRoutes } from "./emojis";
 import { registerFilterRoutes } from "./filters";
 import type { Api } from "./http";
 import { registerInstanceRoutes } from "./instance";
@@ -10,7 +11,9 @@ import { registerListRoutes } from "./lists";
 import { registerMediaRoutes } from "./media";
 import { registerNotificationRoutes } from "./notifications";
 import { registerOAuthRoutes } from "./oauth";
+import { registerPollRoutes } from "./polls";
 import { registerRelationRoutes } from "./relations";
+import { registerScheduledRoutes } from "./scheduled";
 import { registerSocialRoutes } from "./social";
 import { registerStatusRoutes } from "./statuses";
 import { registerStreamingRoutes } from "./streaming";
@@ -31,6 +34,7 @@ export function createMastodonRoutes(): Hono<Api> {
   const api = new Hono<Api>();
 
   registerInstanceRoutes(api);
+  registerEmojiRoutes(api);
 
   registerOAuthRoutes(api);
 
@@ -38,6 +42,8 @@ export function createMastodonRoutes(): Hono<Api> {
   registerStatusRoutes(api);
   registerMediaRoutes(api);
   registerInteractionRoutes(api);
+  registerPollRoutes(api);
+  registerScheduledRoutes(api);
   registerTimelineRoutes(api);
   registerSocialRoutes(api);
   registerRelationRoutes(api);

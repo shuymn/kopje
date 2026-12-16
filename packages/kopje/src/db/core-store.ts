@@ -15,6 +15,7 @@ import type {
   FollowOutcome,
   FollowRefusal,
   InboundActivity,
+  InboundOutcome,
   InstanceRow,
   InstanceState,
   InteractionAction,
@@ -47,6 +48,7 @@ import type {
   StatusRow,
   StoredAccount,
 } from "../core/model";
+import type { VoteRefusal } from "../core/poll";
 import type {
   ConversationAction,
   ConversationPage,
@@ -56,6 +58,7 @@ import type {
   RelationOutcome,
   RelationRefusal,
 } from "../core/relations";
+import type { ScheduledAction, ScheduledOutcome, ScheduledRefusal } from "../core/scheduled";
 import type { TimelinePage, TimelineQuery } from "../core/timeline";
 import { PACKAGE_VERSION } from "../platform/package-version";
 import { ACCOUNT_BY, accountState, accountsNamed, deliveryInboxes, findAccount, updateLocalProfile } from "./accounts";
@@ -65,6 +68,7 @@ import {
   createOAuthApp,
   createOAuthCode,
   createOAuthToken,
+  type EmojiChange,
   mutateInvitations,
   readAuthorizations,
   readInstance,
@@ -83,6 +87,7 @@ import { appliedMigrations, migrate } from "./migrate";
 import { dismissNotifications, readConversations, readNotifications, updateConversation } from "./notifications";
 import { relate, relationships } from "./relations";
 import { cacheRemote, commitInbound } from "./remote";
+import { scheduledStatuses } from "./scheduled";
 import { search } from "./search";
 import { createStatus, deleteStatus, editStatus, readMedia, readStatus, rowOf, statusContext } from "./statuses";
 import { readTimeline } from "./timelines";
@@ -155,8 +160,8 @@ export class CoreStore extends DurableObject<Env> {
     return readInstance(this.#sql);
   }
 
-  saveInstance(patch: Partial<InstanceRow>): void {
-    saveInstance(this.#sql, patch);
+  saveInstance(patch: Partial<InstanceRow>, emoji?: EmojiChange): string | null {
+    return this.tx((sql) => saveInstance(sql, patch, emoji));
   }
 
   bootstrap(domain: string, access: Partial<InstanceRow>, owner: NewLocalAccount): boolean {
@@ -257,7 +262,7 @@ export class CoreStore extends DurableObject<Env> {
     return readStatus(this.#sql, key, viewerId, by);
   }
 
-  interactStatus(action: InteractionAction): InteractionOutcome | StatusRefusal | FlagRefusal {
+  interactStatus(action: InteractionAction): InteractionOutcome | StatusRefusal | FlagRefusal | VoteRefusal {
     return this.#live((sql) => interactStatus(sql, () => this.#nextId(), action), boostNamedBy(this.#sql, action));
   }
 
@@ -313,7 +318,7 @@ export class CoreStore extends DurableObject<Env> {
     return this.tx((sql) => updateConversation(sql, action));
   }
 
-  commitActivity(activity: InboundActivity): FollowOutcome[] {
+  commitActivity(activity: InboundActivity): InboundOutcome {
     const commit = (sql: SqlStorage) => commitInbound(sql, () => this.#nextId(), activity);
     return this.#live(commit, statusesNamedBy(this.#sql, activity));
   }
@@ -332,6 +337,11 @@ export class CoreStore extends DurableObject<Env> {
 
   accountState(action: StateAction): AccountState | StateRefusal {
     return this.tx((sql) => accountState(sql, () => this.#nextId(), action));
+  }
+
+  // A local account's scheduled statuses, and the Cron's publication of those that are due (db/scheduled.ts).
+  scheduledStatuses(action: ScheduledAction): ScheduledOutcome | ScheduledRefusal {
+    return this.#live((sql) => scheduledStatuses(sql, () => this.#nextId(), action));
   }
 }
 

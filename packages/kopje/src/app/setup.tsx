@@ -54,8 +54,8 @@ async function setupOf(c: Context<Web>): Promise<Setup> {
   return { state, draft, auth: open ? { mode: "setup", secret } : null };
 }
 
-function saveDraft(c: Context<Web>, draft: Draft): Promise<void> {
-  return coreStore(c.env).saveInstance({ setup_draft_json: JSON.stringify(draft) });
+async function saveDraft(c: Context<Web>, draft: Draft): Promise<void> {
+  await coreStore(c.env).saveInstance({ setup_draft_json: JSON.stringify(draft) });
 }
 
 function hostProblem(host: string): string | null {

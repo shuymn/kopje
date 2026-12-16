@@ -9,7 +9,7 @@ import { MAX_STATUS_MEDIA } from "./compose";
 import type { Api } from "./http";
 import { presentAccount } from "./presenters";
 import { MAX_STATUS_CHARACTERS, URL_CHARACTERS } from "./text";
-import { ACCOUNT_LIMITS, type InstanceRule } from "./types";
+import { ACCOUNT_LIMITS, type InstanceRule, POLL_LIMITS } from "./types";
 import { IMAGE_BYTES, PLAYABLE_BYTES } from "./uploads";
 
 // What the instance says of itself: both versions of the instance document, with the limits clients compose within.
@@ -29,7 +29,7 @@ const CONFIGURATION = {
     image_size_limit: IMAGE_BYTES,
     video_size_limit: PLAYABLE_BYTES,
   },
-  polls: { max_options: 4, max_characters_per_option: 50, min_expiration: 300, max_expiration: 2_629_746 },
+  polls: POLL_LIMITS,
 };
 
 // What both instance versions say, read once; an install not set up yet answers for the request's host.

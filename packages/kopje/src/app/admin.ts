@@ -1,13 +1,19 @@
 import type { Hono } from "hono";
 
+import { type LocalEmoji, localEmojis } from "../core/stored";
 import { coreStore } from "../db/core-store";
-import { formFields } from "../mastodon/http";
+import { NEW_SHORTCODE } from "../mastodon/emojis";
+import { flag, formFields } from "../mastodon/http";
 import { EMAIL_SHAPE, NEW_USERNAME } from "../mastodon/types";
+import { deleteStored, storeImage, uploadOf } from "../mastodon/uploads";
 import { safeFetch } from "../platform/safe-fetch";
 import { verifyAccessClaims } from "../security/access-jwt";
 
+const EMOJI_BYTES = 256 * 1024;
+
 // /admin/*, the admin CLI's endpoints: behind the Access application of their own, whose assertion must name the
-// admin or the configured service token.
+// admin or the configured service token. The instance's custom emojis are kept in its configuration, each image in
+// R2.
 export function registerAdminRoutes(app: Hono<{ Bindings: Env }>): void {
   app.use("/admin/*", async (c, next) => {
     const { config, admin } = await coreStore(c.env).instance();
@@ -41,6 +47,45 @@ export function registerAdminRoutes(app: Hono<{ Bindings: Env }>): void {
 
   app.delete("/admin/invitations/:email", async (c) => {
     await coreStore(c.env).invitations({ remove: c.req.param("email").toLowerCase() });
+    return c.body(null, 204);
+  });
+
+  app.get("/admin/emojis", async (c) => c.json(localEmojis((await coreStore(c.env).instance()).config)));
+
+  app.post("/admin/emojis", async (c) => {
+    const form = await formFields(c);
+    const shortcode = (form.shortcode ?? "").trim();
+    const file = await uploadOf(c, "file");
+    if (!NEW_SHORTCODE.test(shortcode) || file === null || file.size > EMOJI_BYTES) {
+      const needs = "a shortcode of 2 to 30 letters, digits or underscores and an image of up to 256 KiB";
+      return c.json({ error: `An emoji needs ${needs}` }, 422);
+    }
+    const store = coreStore(c.env);
+    if (localEmojis((await store.instance()).config).some((emoji) => emoji.shortcode === shortcode)) {
+      return c.json({ error: "The shortcode is already taken" }, 409);
+    }
+    const stored = await storeImage(c.env, file, "full");
+    if ("error" in stored) {
+      return c.json({ error: `File ${stored.error}` }, 422);
+    }
+    const emoji: LocalEmoji = {
+      shortcode,
+      storage_key: stored.key,
+      category: form.category?.trim() || null,
+      visible_in_picker: form.visible_in_picker === undefined || flag(form.visible_in_picker),
+    };
+    if ((await store.saveInstance({}, { add: emoji })) === null) {
+      await deleteStored(c.env, [stored.key]);
+      return c.json({ error: "The shortcode is already taken" }, 409);
+    }
+    return c.json(emoji, 201);
+  });
+
+  app.delete("/admin/emojis/:shortcode", async (c) => {
+    const removedKey = await coreStore(c.env).saveInstance({}, { remove: c.req.param("shortcode") });
+    if (removedKey !== null) {
+      await deleteStored(c.env, [removedKey]);
+    }
     return c.body(null, 204);
   });
 }

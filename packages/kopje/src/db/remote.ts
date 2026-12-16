@@ -2,9 +2,11 @@ import type {
   CachedRemote,
   FollowOutcome,
   InboundActivity,
+  InboundOutcome,
   RemoteAccount,
   RemoteNote,
   RemoteObject,
+  StatusRecord,
   StoredAccount,
 } from "../core/model";
 import { type LifecycleState, reduceLifecycle } from "../core/reducers/lifecycle";
@@ -14,9 +16,10 @@ import { commitFollow, commitInboundFollow, isFollowedHere, removeRemoteAccount 
 import { commitRemoteInteraction, undoRemoteInteraction } from "./interactions";
 import { replaceRemoteMedia, versionWithMedia } from "./media";
 import { notifyEdit, notifyMentions, tellOfStatus } from "./notify";
+import { ballotOf, retallied, votePoll } from "./polls";
 import { commitRemoteBlock, undoRemoteBlock } from "./relations";
 import { all, insert, one, update } from "./sql";
-import { countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
+import { canRead, countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
 
 // Cached remote accounts and statuses, and the tombstones their owners' deletions leave. A local row is never
 // written here: every statement names is_local = 0.
@@ -97,13 +100,24 @@ function mentionOf({ id, username, url, domain, uri }: StoredAccount): StoredMen
   return { id, username, url, acct: domain === null ? username : `${username}@${domain}`, uri };
 }
 
+// The tallies a note tells of its author's poll when it tells of the version of the status held here, as an Update
+// after each vote does.
+function retally(sql: SqlStorage, author: StoredAccount, statusId: string | null, status: RemoteNote["status"]): void {
+  const held = statusId === null || status.poll_json === null ? null : rowOf(sql, statusId);
+  const versionOf = (row: { created_at: number; edited_at: number | null }) => row.edited_at ?? row.created_at;
+  if (held !== null && held.account_id === author.id && versionOf(held) === versionOf(status)) {
+    update(sql, "statuses", { poll_json: retallied(held, status.poll_json) }, "id = ?", held.id);
+  }
+}
+
 // How a note reached this server: `asked` when an account here looked it up or follows its author.
 type Arrival = { kind: "create" | "update"; asked: boolean; at: number };
 
 // The status's id once the note is stored or was already; null for a tombstoned note, an Update of a note CoreStore
 // does not hold, and a note nobody here has a use for: a direct one that mentions no account here, or any other
 // that was not asked for, mentions none and answers no status held here. A note already held changes only when this
-// version is newer than the stored one, and keeps its visibility and its place in its thread.
+// version is newer than the stored one, and keeps its visibility and its place in its thread; the same version
+// still tells its poll's tallies.
 function storeRemoteNote(
   sql: SqlStorage,
   nextId: () => string,
@@ -117,6 +131,7 @@ function storeRemoteNote(
   const event = { kind, targetUri: status.uri, actorUri: author.uri, at, updatedAt, data: null };
   const step = reduceLifecycle(state, event);
   if (step.next.kind !== "live" || !step.changed) {
+    retally(sql, author, id, status);
     return step.next.kind === "live" ? id : null;
   }
   // Only the accounts CoreStore holds among the actors the note's Mention tags name.
@@ -125,7 +140,9 @@ function storeRemoteNote(
   const previous = id === null ? null : rowOf(sql, id);
   if (previous !== null) {
     const { created_at: _created, visibility: _visibility, in_reply_to_uri: _parent, ...content } = status;
-    update(sql, "statuses", { ...content, mentions_json, edited_at: updatedAt, fetched_at: at }, "id = ?", previous.id);
+    const poll_json = retallied(previous, status.poll_json);
+    const edited = { ...content, mentions_json, poll_json, edited_at: updatedAt, fetched_at: at };
+    update(sql, "statuses", edited, "id = ?", previous.id);
     replaceRemoteMedia(sql, nextId, previous, note.media);
     const append = "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?";
     sql.exec(append, versionWithMedia(sql, note.version, previous.id), previous.id);
@@ -196,13 +213,25 @@ function deleteRemote(sql: SqlStorage, targetUri: string, actorUri: string, at: 
 
 type Inbound<Kind> = InboundActivity & { kind: Kind };
 
-// A note by the activity's own actor, which the edge gate checked the note names as its author.
-function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"note">, at: number): void {
+// A note by the activity's own actor, which the edge gate checked the note names as its author. A new note that
+// answers a local poll with one of its choices is a vote and makes no status: the poll is answered when the vote was
+// counted, which takes an actor that may read the poll.
+function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"note">, at: number): StatusRecord | null {
   const author = findAccount(sql, "uri", activity.actorUri);
-  if (author !== null && author.is_local === 0) {
+  if (author === null || author.is_local === 1) {
+    return null;
+  }
+  const parentUri = activity.note.status.in_reply_to_uri;
+  const parent = activity.change === "update" || parentUri === null ? null : rowOf(sql, parentUri, "uri");
+  const ballot = ballotOf(parent, activity.choice);
+  if (ballot === null) {
     const arrival = { kind: activity.change, asked: isFollowedHere(sql, author.id), at };
     storeRemoteNote(sql, nextId, author, activity.note, arrival);
+    return null;
   }
+  const { status, choice } = ballot;
+  const counted = canRead(sql, status, author.id) && votePoll(sql, author.id, status, [choice], at) === null;
+  return counted ? readStatus(sql, status.id, status.account_id) : null;
 }
 
 const LOCAL_FOLLOWERS = `
@@ -234,17 +263,13 @@ function commitMove(sql: SqlStorage, nextId: () => string, activity: Inbound<"mo
 
 const sent = (outcome: FollowOutcome | null) => (outcome === null ? [] : [outcome]);
 
-// The inbox pipeline's atomic commit, answering the follows it changed. A redelivered activity changes nothing; a
-// redelivered Follow still answers, because its sender may never have received the Accept.
-export function commitInbound(sql: SqlStorage, nextId: () => string, activity: InboundActivity): FollowOutcome[] {
-  const at = Date.now();
-  const first = firstDelivery(sql, activity.id, at);
-  if (activity.kind === "follow") {
-    return sent(commitInboundFollow(sql, nextId, activity));
-  }
-  if (!first) {
-    return [];
-  }
+// What an inbound activity that is no note does to the follows, answering those it changed.
+function commitOther(
+  sql: SqlStorage,
+  nextId: () => string,
+  activity: Exclude<InboundActivity, { kind: "note" }>,
+  at: number,
+): FollowOutcome[] {
   switch (activity.kind) {
     case "update":
       if (activity.account.uri === activity.actorUri) {
@@ -253,9 +278,6 @@ export function commitInbound(sql: SqlStorage, nextId: () => string, activity: I
       return [];
     case "delete":
       deleteRemote(sql, activity.targetUri, activity.actorUri, at);
-      return [];
-    case "note":
-      commitNote(sql, nextId, activity, at);
       return [];
     case "like":
     case "announce":
@@ -276,4 +298,17 @@ export function commitInbound(sql: SqlStorage, nextId: () => string, activity: I
     default:
       return sent(commitInboundFollow(sql, nextId, activity));
   }
+}
+
+// The inbox pipeline's atomic commit, answering the follows it changed and the poll it counted a vote in. A
+// redelivered activity changes nothing; a redelivered Follow still answers, because its sender may never have
+// received the Accept.
+export function commitInbound(sql: SqlStorage, nextId: () => string, activity: InboundActivity): InboundOutcome {
+  const at = Date.now();
+  const first = firstDelivery(sql, activity.id, at);
+  if (activity.kind === "note") {
+    return { follows: [], tallied: first ? commitNote(sql, nextId, activity, at) : null };
+  }
+  const follows = first || activity.kind === "follow" ? commitOther(sql, nextId, activity, at) : [];
+  return { follows, tallied: null };
 }

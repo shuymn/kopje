@@ -14,7 +14,10 @@ import { ACCOUNT_LIMITS, accountsJson } from "./social";
 
 const STATUS = "/api/v1/statuses/:id{[0-9]+}";
 
-const SCOPE_OF: Record<InteractionAction["kind"], Scope> = {
+// A vote has its endpoint under the poll (mastodon/polls.ts).
+type Kind = Exclude<InteractionAction["kind"], "vote">;
+
+const SCOPE_OF: Record<Kind, Scope> = {
   favourite: "write:favourites",
   unfavourite: "write:favourites",
   reblog: "write:statuses",
@@ -27,15 +30,19 @@ const SCOPE_OF: Record<InteractionAction["kind"], Scope> = {
   unmute: "write:mutes",
 };
 
-const REFUSALS = {
+export const REFUSALS = {
   forbidden: "This status cannot be boosted",
   unpinnable: "Only your own public or unlisted post can be pinned",
   "pin-limit": "You have already pinned the maximum number of posts",
+  expired: "The poll has already ended",
+  invalid: "The chosen vote option does not exist",
+  voted: "You have already voted on this poll",
+  own: "You cannot vote in your own polls",
 };
 
 // One step of the token's account on a status, told to the status's server (and, for a boost, to the account's
 // followers) when it changed something, and answered with the status as it then stands.
-async function interact(c: Context<Api>, kind: InteractionAction["kind"]) {
+async function interact(c: Context<Api>, kind: Kind) {
   const account = await accountFor(c, SCOPE_OF[kind]);
   if (account instanceof Response) {
     return account;
@@ -73,7 +80,7 @@ async function interactors(c: Context<Api>, list: "reblogs" | "favourites") {
 }
 
 export function registerInteractionRoutes(api: Hono<Api>): void {
-  for (const kind of Object.keys(SCOPE_OF) as InteractionAction["kind"][]) {
+  for (const kind of Object.keys(SCOPE_OF) as Kind[]) {
     api.post(`${STATUS}/${kind}`, (c) => interact(c, kind));
   }
   api.get(`${STATUS}/favourited_by`, (c) => interactors(c, "favourites"));

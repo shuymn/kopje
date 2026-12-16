@@ -227,10 +227,7 @@ describe("/setup wizard", () => {
     await worker.queue(batch as unknown as MessageBatch, env);
     expect(acked).toEqual(["probe", "other"]);
 
-    const pending: Promise<unknown>[] = [];
-    const ctx = { waitUntil: (promise: Promise<unknown>) => pending.push(promise) } as unknown as ExecutionContext;
-    worker.scheduled({} as ScheduledController, env, ctx);
-    await Promise.all(pending);
+    await worker.scheduled({} as ScheduledController, env);
     const ran = await (await call("/setup", { jar })).text();
     expect(ran).toContain("The queue consumer received a probe at");
     expect(ran).toContain("The cron trigger ran at");

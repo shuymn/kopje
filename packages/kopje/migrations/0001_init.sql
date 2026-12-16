@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS instance_config (
   terms_updated_at INTEGER,
   terms_effective_date TEXT,
   rules_json TEXT NOT NULL DEFAULT '[]',
+  custom_emojis_json TEXT NOT NULL DEFAULT '[]',
   admin_account_id TEXT REFERENCES accounts(id),
   access_team_domain TEXT,
   access_account_id TEXT,
@@ -139,7 +140,8 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 ) STRICT;
 
 -- A status, local or remote. in_reply_to_uri and replies_uri keep the thread seam even when a parent is unfetched;
--- edits_json holds every version (EditVersion), oldest first.
+-- edits_json holds every version (EditVersion), oldest first. poll_json holds the status's poll (StoredPoll) with
+-- its tallies and each voter's choices, so a poll's id is its status's.
 CREATE TABLE IF NOT EXISTS statuses (
   id TEXT PRIMARY KEY,
   uri TEXT NOT NULL UNIQUE,
@@ -164,6 +166,7 @@ CREATE TABLE IF NOT EXISTS statuses (
   tags_json TEXT NOT NULL DEFAULT '[]',
   emojis_json TEXT NOT NULL DEFAULT '[]',
   edits_json TEXT NOT NULL DEFAULT '[]',
+  poll_json TEXT,
   application_json TEXT,
   replies_count INTEGER NOT NULL DEFAULT 0,
   reblogs_count INTEGER NOT NULL DEFAULT 0,
@@ -181,6 +184,9 @@ CREATE INDEX IF NOT EXISTS statuses_replies ON statuses (in_reply_to_id, id ASC)
 CREATE UNIQUE INDEX IF NOT EXISTS statuses_reblog_unique ON statuses (account_id, reblog_of_id)
   WHERE reblog_of_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS statuses_reblogs_of ON statuses (reblog_of_id, id DESC);
+-- The polls whose end their author and voters here are yet to be told of.
+CREATE INDEX IF NOT EXISTS statuses_polls_untold ON statuses (json_extract(poll_json, '$.expires_at'))
+  WHERE json_extract(poll_json, '$.told') = 0;
 
 -- A status's hashtags, lowercase, for the hashtag timelines.
 CREATE TABLE IF NOT EXISTS status_tags (
@@ -347,3 +353,17 @@ CREATE TABLE IF NOT EXISTS lists (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS lists_account ON lists (account_id, id);
+
+-- A status its author wrote to be published at scheduled_at. params_json holds the status as it will be created
+-- (ScheduledParams), and media_ids_json the uploads it keeps for itself until then.
+CREATE TABLE IF NOT EXISTS scheduled_statuses (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  scheduled_at INTEGER NOT NULL,
+  params_json TEXT NOT NULL,
+  media_ids_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS scheduled_statuses_account ON scheduled_statuses (account_id, scheduled_at ASC);
+CREATE INDEX IF NOT EXISTS scheduled_statuses_due ON scheduled_statuses (scheduled_at ASC);

@@ -8,12 +8,14 @@ import { sha256Hex } from "../security/tokens";
 import { composed, draftOf } from "./compose";
 import { type Api, domainOf, formFields, hostOf, invalidJson, notFoundJson, userFor, viewerFor } from "./http";
 import { presentHistory, presentStatus } from "./presenters";
+import { scheduleStatus } from "./scheduled";
 import { screenedStatus, screenFor } from "./screening";
 import type { StatusApplication } from "./types";
 import { deleteStored } from "./uploads";
 
 // The status endpoints: create, read, edit, delete, history, source and context. A status the viewer may not read
-// answers as a missing one. Each change of a local status is told to the servers of its audience.
+// answers as a missing one. Each change of a local status is told to the servers of its audience. A status created
+// with scheduled_at is kept for the Cron to publish (mastodon/scheduled.ts).
 
 const STATUS = "/api/v1/statuses/:id{[0-9]+}";
 
@@ -59,14 +61,19 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     const application: StatusApplication | null = app === null ? null : { name: app.name, website: app.website };
     const key = c.req.header("idempotency-key");
     const draft = await draftOf(c.env, text, domain);
-    const created = await coreStore(c.env).createStatus({
+    const status = {
       ...draft,
       accountId: account.id,
       visibility: visibility as Visibility,
       inReplyToId: form.in_reply_to_id ?? null,
       applicationJson: application === null ? null : JSON.stringify(application),
-      idempotencyHash: key === undefined ? null : await sha256Hex(key),
-    });
+      idempotencyHash: null,
+    };
+    if (form.scheduled_at !== undefined) {
+      return scheduleStatus(c, account, form.scheduled_at, { status, idempotency: key ?? null });
+    }
+    const idempotencyHash = key === undefined ? null : await sha256Hex(key);
+    const created = await coreStore(c.env).createStatus({ ...status, idempotencyHash });
     if (created === null || typeof created === "string") {
       return refusal(c, created ?? "missing");
     }

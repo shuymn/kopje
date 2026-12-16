@@ -1,15 +1,16 @@
 import { type DocumentLoader, LanguageString } from "@fedify/fedify/runtime";
-import { Audio, Document, Image, type Note, Video } from "@fedify/vocab";
+import { Audio, Document, Image, type Note, type Object as ActivityObject, Question, Video } from "@fedify/vocab";
 import { isBlurhashValid } from "blurhash";
 
 import type { RemoteMedia, RemoteNote } from "../core/model";
-import { statusVersion } from "../core/stored";
+import type { StoredPoll } from "../core/poll";
+import { statusVersion, type StoredEmoji } from "../core/stored";
 import { httpUrl } from "../platform/http-url";
 import { cutCodeUnits, cutJsonString, remotePlainText, sanitizeRemoteContent, SPOILER_BYTES } from "../security/html";
 import { embeddedOnly, flagOf, hrefOf, linkOf, publicAudience, tagsOf, textOf } from "./vocab";
 
 // A note another server wrote, as CoreStore caches it: sanitized, with its audience read as one of the four
-// visibilities and its tags as mentions, hashtags and custom emoji.
+// visibilities and its tags as mentions, hashtags and custom emoji. A Question is a note with a poll.
 
 export type NoteReading = {
   loader: DocumentLoader;
@@ -27,6 +28,8 @@ const MAX_DESCRIPTION = 1500;
 const MAX_BLURHASH = 100;
 const MAX_DIMENSION = 65_535;
 const MEDIA_TYPE = /^(?:image|video|audio)\/[\w.+-]{1,100}$/;
+const MAX_POLL_OPTIONS = 20;
+const MAX_OPTION_TITLE = 255;
 
 type Extras = { blurhash: string | null; focus: { x: number; y: number } | null };
 
@@ -88,7 +91,7 @@ function remoteMediaOf(item: Document, url: string, extras: Extras | undefined):
 
 // The note's first few attachments with an https URL, as the document embeds them. Their files stay on their
 // server: only the URLs are kept.
-async function attachmentsOf(note: Note, reading: NoteReading): Promise<RemoteMedia[]> {
+async function attachmentsOf(note: Note | Question, reading: NoteReading): Promise<RemoteMedia[]> {
   const extras = extrasByUrl(reading.source);
   const media: RemoteMedia[] = [];
   for await (const item of note.getAttachments(embeddedOnly(reading.loader))) {
@@ -105,14 +108,47 @@ async function attachmentsOf(note: Note, reading: NoteReading): Promise<RemoteMe
 
 // A note that names the public collection nowhere is followers-only when it names its author's followers, and
 // direct otherwise: only the accounts it mentions read it.
-function visibilityOf(note: Note, followersUri: string | null): RemoteNote["status"]["visibility"] {
+function visibilityOf(note: Note | Question, followersUri: string | null): RemoteNote["status"]["visibility"] {
   const addressed = [...note.toIds, ...note.ccIds].map((id) => id.href);
   const toFollowers = followersUri !== null && addressed.includes(followersUri);
   return publicAudience(note) ?? (toFollowers ? "private" : "direct");
 }
 
+// A Question's poll as its server tells it: the choices under oneOf, or under anyOf when a voter may make several,
+// each with the count its `replies` gives, and the end `closed` or `endTime` names. null for one without choices.
+async function remotePoll(question: Question, reading: NoteReading, emojis: StoredEmoji[]): Promise<StoredPoll | null> {
+  const embedded = embeddedOnly(reading.loader);
+  const read = async (choices: AsyncIterable<ActivityObject>) => {
+    const options: StoredPoll["options"] = [];
+    for await (const choice of choices) {
+      const title = cutCodeUnits(textOf(choice.name), MAX_OPTION_TITLE);
+      if (title !== "" && options.length < MAX_POLL_OPTIONS) {
+        options.push({ title, votes_count: (await choice.getReplies(embedded))?.totalItems ?? 0 });
+      }
+    }
+    return options;
+  };
+  const single = await read(question.getExclusiveOptions(embedded));
+  const options = single.length > 0 ? single : await read(question.getInclusiveOptions(embedded));
+  if (options.length === 0) {
+    return null;
+  }
+  const { closed } = question;
+  const closedAt = typeof closed === "boolean" ? (closed ? reading.at : null) : (closed?.epochMilliseconds ?? null);
+  return {
+    options,
+    expires_at: closedAt ?? question.endTime?.epochMilliseconds ?? null,
+    multiple: single.length === 0,
+    hide_totals: false,
+    voters_count: question.voters,
+    votes: {},
+    emojis,
+    told: false,
+  };
+}
+
 // null for a note without an id.
-export async function remoteNoteOf(note: Note, reading: NoteReading): Promise<RemoteNote | null> {
+export async function remoteNoteOf(note: Note | Question, reading: NoteReading): Promise<RemoteNote | null> {
   const uri = hrefOf(note.id);
   if (uri === null) {
     return null;
@@ -128,6 +164,8 @@ export async function remoteNoteOf(note: Note, reading: NoteReading): Promise<Re
     name,
     url: `https://${reading.domain}/tags/${encodeURIComponent(name)}`,
   }));
+  const poll = note instanceof Question ? await remotePoll(note, reading, emojis) : null;
+  const pollOptions = poll?.options.map((option) => option.title) ?? null;
   return {
     status: {
       uri,
@@ -141,12 +179,16 @@ export async function remoteNoteOf(note: Note, reading: NoteReading): Promise<Re
       language: localized instanceof LanguageString ? localized.locale.language : null,
       tags_json: JSON.stringify(tags),
       emojis_json: JSON.stringify(emojis),
+      poll_json: poll === null ? null : JSON.stringify(poll),
       created_at: createdAt,
       edited_at: editedAt,
     },
     tags: hashtags,
     mentionUris,
     media: await attachmentsOf(note, reading),
-    version: statusVersion({ html, spoilerText, sensitive: sensitive === 1, emojis }, editedAt ?? createdAt),
+    version: statusVersion(
+      { html, spoilerText, sensitive: sensitive === 1, emojis, pollOptions },
+      editedAt ?? createdAt,
+    ),
   };
 }

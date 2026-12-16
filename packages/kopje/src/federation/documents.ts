@@ -1,5 +1,6 @@
 import type { FollowOutcome, MediaRow, StatusRecord, StatusRow, StoredAccount } from "../core/model";
-import type { StoredMention } from "../core/stored";
+import { isExpired, pollOf, type StoredPoll } from "../core/poll";
+import type { StoredEmoji, StoredMention } from "../core/stored";
 import { mediaUrl, typeOfStoredKey } from "../platform/media-files";
 import { profileFieldHtml } from "../security/html";
 
@@ -21,6 +22,7 @@ const ACTOR_CONTEXT = [
     toot: "http://joinmastodon.org/ns#",
     discoverable: "toot:discoverable",
     indexable: "toot:indexable",
+    Emoji: "toot:Emoji",
     schema: "http://schema.org#",
     PropertyValue: "schema:PropertyValue",
     value: "schema:value",
@@ -35,6 +37,8 @@ const NOTE_CONTEXT = [
     toot: "http://joinmastodon.org/ns#",
     blurhash: "toot:blurhash",
     focalPoint: { "@container": "@list", "@id": "toot:focalPoint" },
+    Emoji: "toot:Emoji",
+    votersCount: "toot:votersCount",
   },
 ];
 
@@ -61,6 +65,21 @@ function profileImage(domain: string, storedKey: string | null): Json | null {
   return storedKey === null
     ? null
     : { type: "Image", mediaType: typeOfStoredKey(storedKey), url: mediaUrl(domain, storedKey) };
+}
+
+// One of this instance's custom emojis as a tag of the document that names it; `url` is its image under /media/.
+export function emojiTag({ shortcode, url }: Pick<StoredEmoji, "shortcode" | "url">): Json {
+  const { host, pathname } = new URL(url);
+  return {
+    id: `https://${host}/ap/emojis/${shortcode}`,
+    type: "Emoji",
+    name: `:${shortcode}:`,
+    icon: { type: "Image", mediaType: typeOfStoredKey(pathname.replace("/media/", "")), url },
+  };
+}
+
+export function emojiDocument(emoji: Pick<StoredEmoji, "shortcode" | "url">): Json {
+  return { "@context": NOTE_CONTEXT, ...emojiTag(emoji) };
 }
 
 export function actorDocument(account: StoredAccount, domain: string): Json {
@@ -93,6 +112,7 @@ export function actorDocument(account: StoredAccount, domain: string): Json {
       name: field.name,
       value: profileFieldHtml(field.value),
     })),
+    tag: (JSON.parse(account.emojis_json) as StoredEmoji[]).map(emojiTag),
   };
 }
 
@@ -148,13 +168,37 @@ function attachmentOf(media: MediaRow, domain: string): Json {
   };
 }
 
+// What makes a note a Question, as Mastodon writes one: the choices under oneOf, or under anyOf when a voter may
+// make several, each with its count. A poll that hides its totals tells no count until it ended.
+function questionOf(poll: StoredPoll): Json {
+  const ended = isExpired(poll, Date.now());
+  const choices = poll.options.map((option) => ({
+    type: "Note",
+    name: option.title,
+    replies: { type: "Collection", totalItems: ended || !poll.hide_totals ? option.votes_count : null },
+  }));
+  const end = poll.expires_at === null ? null : isoOf(poll.expires_at);
+  return {
+    [poll.multiple ? "anyOf" : "oneOf"]: choices,
+    endTime: end,
+    ...(ended ? { closed: end } : {}),
+    votersCount: poll.voters_count,
+  };
+}
+
 function noteObject(record: StatusRecord): Json {
   const mentions = JSON.parse(record.mentions_json) as StoredMention[];
   const tags = JSON.parse(record.tags_json) as StoredTag[];
+  const emojis = JSON.parse(record.emojis_json) as StoredEmoji[];
   const domain = new URL(record.account.uri).host;
+  const poll = pollOf(record);
+  const seenEmojis = new Set<string>();
+  const allEmojis = [...emojis, ...(poll?.emojis ?? [])].filter((emoji) =>
+    seenEmojis.has(emoji.shortcode) ? false : (seenEmojis.add(emoji.shortcode), true),
+  );
   return {
     id: record.uri,
-    type: "Note",
+    type: poll === null ? "Note" : "Question",
     attributedTo: record.account.uri,
     content: record.content_html,
     summary: record.spoiler_text === "" ? null : record.spoiler_text,
@@ -172,7 +216,9 @@ function noteObject(record: StatusRecord): Json {
     tag: [
       ...mentions.map((mention) => ({ type: "Mention", href: mention.uri, name: `@${mention.acct}` })),
       ...tags.map((tag) => ({ type: "Hashtag", href: tag.url, name: `#${tag.name}` })),
+      ...allEmojis.map(emojiTag),
     ],
+    ...(poll === null ? {} : questionOf(poll)),
   };
 }
 
@@ -180,16 +226,29 @@ export function noteDocument(record: StatusRecord): Json {
   return { "@context": NOTE_CONTEXT, ...noteObject(record) };
 }
 
-// An Update is named after the edit it tells of, so each edit is an activity of its own.
-function noteActivityObject(record: StatusRecord, type: "Create" | "Update"): Json {
+// An Update is named after the time of what it tells of (`updatedAt`: an edit, or a poll's new tally), so each is an
+// activity of its own.
+function noteActivityObject(record: StatusRecord, type: "Create" | "Update", updatedAt: number): Json {
   const note = noteObject(record);
-  const id =
-    type === "Create" ? `${record.uri}/activity` : `${record.uri}#updates/${record.edited_at ?? record.created_at}`;
+  const id = type === "Create" ? `${record.uri}/activity` : `${record.uri}#updates/${updatedAt}`;
   return { id, type, actor: record.account.uri, published: note.published, to: note.to, cc: note.cc, object: note };
 }
 
-export function noteActivity(record: StatusRecord, type: "Create" | "Update"): Json {
-  return { "@context": NOTE_CONTEXT, ...noteActivityObject(record, type) };
+export function noteActivity(
+  record: StatusRecord,
+  type: "Create" | "Update",
+  updatedAt = record.edited_at ?? record.created_at,
+): Json {
+  return { "@context": NOTE_CONTEXT, ...noteActivityObject(record, type, updatedAt) };
+}
+
+// A local account's vote for one choice of another server's poll, as Mastodon writes one: a note named after the
+// choice that answers the poll, for the poll's author alone.
+export function voteActivity(voter: StoredAccount, poll: StatusRecord, choice: number, title: string): Json {
+  const id = `${voter.uri}#votes/${poll.id}/${choice}`;
+  const to = [poll.account.uri];
+  const note = { id, type: "Note", name: title, attributedTo: voter.uri, inReplyTo: poll.uri, to };
+  return { "@context": AS_CONTEXT, id: `${id}/activity`, type: "Create", actor: voter.uri, to, object: note };
 }
 
 // Addressed to everyone, since any server may hold a copy; a direct status's only to the remote actors it mentioned.
@@ -285,7 +344,7 @@ export function collectionPageDocument(pageId: string, partOf: string, items: un
 export function outboxItems(records: StatusRecord[]): Json[] {
   return records.map((record) =>
     record.reblog === null
-      ? noteActivityObject(record, "Create")
+      ? noteActivityObject(record, "Create", record.created_at)
       : announceObject(record, record.account, record.reblog),
   );
 }
