@@ -12,6 +12,7 @@ const ID_TABLES = [
   "media_attachments",
   "status_flags",
   "conversations",
+  "lists",
 ];
 
 export function appliedMigrations(sql: SqlStorage): string[] {

@@ -1,7 +1,7 @@
 import type { StatusRow } from "../core/model";
 import type { TimelinePage, TimelineQuery, TimelineScope } from "../core/timeline";
 import { profileVisibilities } from "../core/visibility";
-import { ACCEPTED_TARGETS, isFollowing } from "./follows";
+import { ACCEPTED_TARGETS, isFollowing, listsOf } from "./follows";
 import { all, type SqlValue } from "./sql";
 import { canRead, recordsOf } from "./statuses";
 import { hiddenFrom, isBlocking } from "./viewer";
@@ -14,8 +14,16 @@ const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 const NOTHING: Filter = { from: "statuses s", where: ["0"], args: [] };
 const ORIGINAL_AUTHOR = "(SELECT o.account_id FROM statuses o WHERE o.id = s.reblog_of_id)";
 
+// The members of any of the account's exclusive lists.
+const EXCLUSIVE_MEMBERS = `SELECT m.value FROM lists l, json_each(l.member_ids_json) m
+  WHERE l.account_id = ? AND l.exclusive = 1`;
+const FOLLOWED_TAG_STATUSES = `SELECT t.status_id FROM status_tags t WHERE t.tag IN (
+  SELECT json_extract(f.value, '$.name') FROM local_credentials c, json_each(c.followed_tags_json) f
+  WHERE c.account_id = ?)`;
+const LISTED = "SELECT value FROM json_each(?)";
+
 // The lists that leave out the accounts the viewer blocks or mutes, and the boosts of their statuses.
-const HIDING: ReadonlySet<TimelineScope["kind"]> = new Set(["home", "public", "tag"]);
+const HIDING: ReadonlySet<TimelineScope["kind"]> = new Set(["home", "list", "public", "tag"]);
 // A mark outlives the right to read what it names: a followers-only status after an unfollow.
 const MARKED: ReadonlySet<TimelineScope["kind"]> = new Set(["favourites", "bookmarks"]);
 
@@ -40,14 +48,43 @@ function profileFilter(sql: SqlStorage, accountId: string, viewerId: string | nu
   return { where: [`s.visibility IN (${marks(visibilities)})`], args: [...visibilities] };
 }
 
+// As core/lists.ts listShows decides for one status.
+function listFilter(sql: SqlStorage, accountId: string, listId: string): Filter {
+  const [list] = listsOf(sql, accountId, listId);
+  if (list === undefined) {
+    return NOTHING;
+  }
+  const replies = ["s.in_reply_to_account_id IS NULL", "s.in_reply_to_account_id IN (s.account_id, ?)"];
+  const args: SqlValue[] = [list.member_ids_json, accountId];
+  if (list.replies_policy === "list") {
+    replies.push(`s.in_reply_to_account_id IN (${LISTED})`);
+    args.push(list.member_ids_json);
+  } else if (list.replies_policy === "followed") {
+    replies.push(`s.in_reply_to_account_id IN (${ACCEPTED_TARGETS})`);
+    args.push(accountId);
+  }
+  return {
+    from: "statuses s",
+    where: ["s.visibility <> 'direct'", `s.account_id IN (${LISTED})`, `(${replies.join(" OR ")})`],
+    args,
+  };
+}
+
 function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | null): Filter {
   switch (scope.kind) {
     case "home":
       return {
         from: "statuses s",
-        where: [`(s.account_id = ? OR (s.visibility <> 'direct' AND s.account_id IN (${ACCEPTED_TARGETS})))`],
-        args: [scope.accountId, scope.accountId],
+        where: [
+          `(s.account_id = ?
+            OR (s.visibility <> 'direct' AND s.account_id IN (${ACCEPTED_TARGETS})
+              AND s.account_id NOT IN (${EXCLUSIVE_MEMBERS}))
+            OR (s.visibility = 'public' AND s.reblog_of_id IS NULL AND s.id IN (${FOLLOWED_TAG_STATUSES})))`,
+        ],
+        args: [scope.accountId, scope.accountId, scope.accountId, scope.accountId],
       };
+    case "list":
+      return listFilter(sql, scope.accountId, scope.listId);
     case "public":
       return { from: "statuses s", where: ["s.visibility = 'public'", "s.reblog_of_id IS NULL"], args: [] };
     case "tag":

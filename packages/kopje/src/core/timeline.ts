@@ -3,8 +3,11 @@ import type { StatusRecord } from "./model";
 // A page of statuses as CoreStore reads it. Ids are decimal strings of one width, so they order as text.
 
 export type TimelineScope =
-  // Every status of the account itself, and what the accounts it follows let their followers read.
+  // Every status of the account itself, what the accounts it follows let their followers read (but for the members
+  // of any of its exclusive lists), and the public statuses under a hashtag it follows.
   | { kind: "home"; accountId: string }
+  // What the members of a list of the account's let it read, but for the replies the list's policy leaves out.
+  | { kind: "list"; accountId: string; listId: string }
   | { kind: "public" }
   | { kind: "tag"; tag: string }
   // What the account's profile lists for the viewer (core/visibility.ts profileVisibilities).

@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 
 import type { MediaRow } from "../core/model";
 import { coreStore } from "../db/core-store";
-import { accountFor, type Api, domainOf, formFields, notFoundJson } from "./http";
+import { accountFor, type Api, domainOf, formFields, invalidJson, notFoundJson } from "./http";
 import { presentMedia } from "./presenters";
 import type { MediaMeta } from "./types";
 import {
@@ -20,8 +20,6 @@ import {
 
 const MEDIA = "/api/v1/media/:id{[0-9]+}";
 const MAX_DESCRIPTION = 1500;
-
-const invalid = (c: Context<Api>, error: string) => c.json({ error: `Validation failed: ${error}` }, 422);
 
 type Details = { description?: string; focus?: { x: number; y: number } };
 
@@ -70,20 +68,20 @@ async function upload(c: Context<Api>) {
   }
   const details = detailsOf(await formFields(c));
   if ("error" in details) {
-    return invalid(c, details.error);
+    return invalidJson(c, details.error);
   }
   const file = await uploadOf(c, "file");
   if (file === null) {
-    return invalid(c, "File can't be blank");
+    return invalidJson(c, "File can't be blank");
   }
   const stored = await storeAttachment(c.env, file);
   if ("error" in stored) {
-    return invalid(c, `File ${stored.error}`);
+    return invalidJson(c, `File ${stored.error}`);
   }
   const thumbnail = await thumbnailOf(c, stored.type);
   if (thumbnail !== null && "error" in thumbnail) {
     await deleteStored(c.env, [stored.storage_key]);
-    return invalid(c, thumbnail.error);
+    return invalidJson(c, thumbnail.error);
   }
   const { meta, ...columns } = stored;
   const focus = details.focus === undefined ? {} : { focus: details.focus };
@@ -117,11 +115,11 @@ async function change(c: Context<Api>) {
   }
   const details = detailsOf(await formFields(c));
   if ("error" in details) {
-    return invalid(c, details.error);
+    return invalidJson(c, details.error);
   }
   const thumbnail = await thumbnailOf(c, current.type);
   if (thumbnail !== null && "error" in thumbnail) {
-    return invalid(c, thumbnail.error);
+    return invalidJson(c, thumbnail.error);
   }
   const focus = details.focus === undefined ? {} : { focus: details.focus };
   const meta = { ...(JSON.parse(current.meta_json) as MediaMeta), ...thumbnail?.meta, ...focus };

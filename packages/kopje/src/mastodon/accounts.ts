@@ -1,15 +1,29 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 
+import { type AccountState, namesTag } from "../core/account-state";
 import type { AccountRow, StoredAccount } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { federateProfile } from "../federation/fanout";
-import { accountFor, type Api, domainOf, formFields, hostOf, notFoundJson } from "./http";
-import { presentAccount, presentCredentialAccount } from "./presenters";
+import {
+  accountFor,
+  type Api,
+  domainOf,
+  formFields,
+  hostOf,
+  invalidJson,
+  notFoundJson,
+  stateOf,
+  viewerFor,
+} from "./http";
+import { presentAccount, presentCredentialAccount, presentFeaturedTags, presentTag } from "./presenters";
 import { profileChange } from "./profile";
+import { isHashtagName, normalizeTag } from "./text";
 import { deleteStored, exceedsUpload, PROFILE_IMAGE_BYTES, storeImage, uploadOf } from "./uploads";
 
-// The account endpoints: the token's own account and its profile, and any account by address or id. A saved profile
-// is told to the servers of the account's followers.
+// The account endpoints: the token's own account with its profile, preferences and featured hashtags, and any
+// account by address or id. A saved profile is told to the servers of the account's followers.
+
+const MAX_TAG_SUGGESTIONS = 10;
 
 export const PROFILE_IMAGES = ["avatar", "header"] as const;
 export type ProfileImage = (typeof PROFILE_IMAGES)[number];
@@ -48,7 +62,88 @@ export async function saveProfile(
   return saved;
 }
 
+// The token's account's state with how it uses hashtags.
+async function ownTagUse(c: Context<Api>): Promise<{ state: AccountState; username: string } | Response> {
+  const account = await accountFor(c, "read:accounts");
+  return account instanceof Response
+    ? account
+    : { state: await stateOf(c.env, account.id, true), username: account.username };
+}
+
+function registerFeaturedTagRoutes(api: Hono<Api>): void {
+  api.get("/api/v1/featured_tags", async (c) => {
+    const own = await ownTagUse(c);
+    return own instanceof Response
+      ? own
+      : c.json(presentFeaturedTags(own.state, own.username, hostOf(c)).map((tag) => tag.featured));
+  });
+  // The hashtags of the account's latest statuses it does not feature yet.
+  api.get("/api/v1/featured_tags/suggestions", async (c) => {
+    const own = await ownTagUse(c);
+    if (own instanceof Response) {
+      return own;
+    }
+    const { featuredTags, tagUse } = own.state;
+    const unused = (tagUse?.recent ?? []).filter((name) => !namesTag(featuredTags, name));
+    return c.json(unused.slice(0, MAX_TAG_SUGGESTIONS).map((name) => presentTag(name, hostOf(c))));
+  });
+  api.post("/api/v1/featured_tags", async (c) => {
+    const account = await accountFor(c, "write:accounts");
+    if (account instanceof Response) {
+      return account;
+    }
+    const name = ((await formFields(c)).name ?? "").trim().replace(/^[#\uFF03]/, "");
+    const key = normalizeTag(name);
+    if (!isHashtagName(key)) {
+      return invalidJson(c, "Name is not a valid hashtag");
+    }
+    const state = await coreStore(c.env).accountState({ kind: "feature-tag", accountId: account.id, name });
+    if (typeof state === "string") {
+      return invalidJson(c, "You have reached the maximum number of featured hashtags");
+    }
+    const tags = presentFeaturedTags(state, account.username, hostOf(c));
+    return c.json(tags.find((tag) => tag.key === key)?.featured);
+  });
+  api.delete("/api/v1/featured_tags/:id{[0-9]+}", async (c) => {
+    const account = await accountFor(c, "write:accounts");
+    if (account instanceof Response) {
+      return account;
+    }
+    const unfeatured = { kind: "unfeature-tag", accountId: account.id, id: c.req.param("id") } as const;
+    return typeof (await coreStore(c.env).accountState(unfeatured)) === "string" ? notFoundJson(c) : c.json({});
+  });
+  api.get("/api/v1/accounts/:id{[0-9]+}/featured_tags", async (c) => {
+    const viewer = await viewerFor(c, "read:accounts");
+    if (viewer instanceof Response) {
+      return viewer;
+    }
+    const account = await coreStore(c.env).account("id", c.req.param("id"));
+    if (account === null) {
+      return notFoundJson(c);
+    }
+    const state = await stateOf(c.env, account.id, true);
+    return c.json(presentFeaturedTags(state, account.username, hostOf(c)).map((tag) => tag.featured));
+  });
+}
+
 export function registerAccountRoutes(api: Hono<Api>): void {
+  registerFeaturedTagRoutes(api);
+
+  api.get("/api/v1/preferences", async (c) => {
+    const account = await accountFor(c, ["profile", "read:accounts"]);
+    if (account instanceof Response) {
+      return account;
+    }
+    return c.json({
+      "posting:default:visibility": account.default_privacy,
+      "posting:default:sensitive": account.default_sensitive === 1,
+      "posting:default:language": account.default_language || null,
+      "reading:expand:media": "default",
+      "reading:expand:spoilers": false,
+      ...(await stateOf(c.env, account.id)).preferences,
+    });
+  });
+
   api.get("/api/v1/accounts/verify_credentials", async (c) => {
     const account = await accountFor(c, ["profile", "read:accounts"]);
     return account instanceof Response ? account : c.json(presentCredentialAccount(account, domainOf(account)));

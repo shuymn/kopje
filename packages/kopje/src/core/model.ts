@@ -1,3 +1,4 @@
+import type { StoredFilter } from "./filters";
 import type { FollowActivity, FollowState } from "./reducers/follow";
 import type { Visibility } from "./visibility";
 
@@ -348,9 +349,10 @@ export type PageBounds = { maxId: string | null; sinceId: string | null; minId: 
 // The accounts a local account blocks, mutes for now, or endorses on its profile.
 export type RelationList = "blocks" | "mutes" | "endorsements";
 
+// `listId` asks for the members of that list of the account's.
 export type FollowListQuery = PageBounds & {
   accountId: string;
-  list: "followers" | "following" | "requests" | RelationList;
+  list: "followers" | "following" | "requests" | RelationList | { listId: string };
 };
 
 // The accounts that boosted or favourited a status, as `viewerId` may read it.
@@ -436,9 +438,17 @@ export type ConversationRecord = {
 
 // What the streams tell one local account: a status as that account reads it, new or edited, a deleted status as it
 // was, a notification, or a conversation a direct status moved. `home` says the status belongs on the account's
-// home timeline.
+// home timeline and `lists` names the lists of the account's whose timelines it belongs on. `filters` are the
+// account's own, for the Worker to apply.
 export type LiveEvent =
-  | { event: "update" | "status.update"; accountId: string; home: boolean; status: StatusRecord }
-  | { event: "delete"; accountId: string; home: boolean; status: StatusRow }
-  | { event: "notification"; accountId: string; notification: NotificationRecord }
+  | {
+      event: "update" | "status.update";
+      accountId: string;
+      home: boolean;
+      lists: string[];
+      filters: StoredFilter[];
+      status: StatusRecord;
+    }
+  | { event: "delete"; accountId: string; home: boolean; lists: string[]; status: StatusRow }
+  | { event: "notification"; accountId: string; filters: StoredFilter[]; notification: NotificationRecord }
   | { event: "conversation"; accountId: string; conversation: ConversationRecord };

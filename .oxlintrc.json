@@ -108,6 +108,17 @@
       }
     },
     {
+      "files": [
+        "packages/kopje/src/worker.ts",
+        "packages/kopje/src/app/index.ts",
+        "packages/kopje/src/mastodon/routes.ts",
+        "packages/kopje/src/db/core-store.ts"
+      ],
+      "rules": {
+        "import/max-dependencies": ["error", { "max": 24, "ignoreTypeImports": true }]
+      }
+    },
+    {
       "files": ["packages/kopje/src/web/**/*.tsx", "packages/kopje/src/app/**/*.tsx"],
       "rules": {
         "kopje/web-strings": "error"

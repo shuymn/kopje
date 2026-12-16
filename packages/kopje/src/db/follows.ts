@@ -1,3 +1,4 @@
+import { type ListAction, type ListRefusal, type ListRow, MAX_LISTS, memberIds } from "../core/lists";
 import type {
   AccountPage,
   FollowAction,
@@ -10,10 +11,11 @@ import type {
 import { type FollowEvent, type FollowState, reduceFollow } from "../core/reducers/follow";
 import { accountPage, findAccount } from "./accounts";
 import { notifyFollow } from "./notify";
-import { one } from "./sql";
+import { all, insert, one, update } from "./sql";
 import { hiddenIds, relationListing } from "./viewer";
 
-// The follows table and the two counters it moves. Each mutation runs inside one CoreStore transaction.
+// The follows table with the two counters it moves, and the lists table, whose members are accounts their owner
+// follows. Each mutation runs inside one CoreStore transaction.
 
 type FollowRow = {
   follower_id: string;
@@ -47,6 +49,82 @@ export function isFollowedHere(sql: SqlStorage, accountId: string): boolean {
   return follower !== null;
 }
 
+// The account's lists: every one, the one of `id`, or those that name `memberId`.
+export function listsOf(
+  sql: SqlStorage,
+  accountId: string,
+  id: string | null = null,
+  memberId: string | null = null,
+): ListRow[] {
+  return all<ListRow>(
+    sql,
+    `SELECT * FROM lists WHERE account_id = ? AND (? IS NULL OR id = ?)
+       AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(member_ids_json) m WHERE m.value = ?))
+     ORDER BY id ASC`,
+    accountId,
+    id,
+    id,
+    memberId,
+    memberId,
+  );
+}
+
+// Takes an account off the lists of `ownerId`, or off every list for null.
+function unlist(sql: SqlStorage, memberId: string, ownerId: string | null): void {
+  sql.exec(
+    `UPDATE lists SET member_ids_json = (
+       SELECT json_group_array(m.value) FROM json_each(lists.member_ids_json) m WHERE m.value <> ?)
+     WHERE (? IS NULL OR account_id = ?)
+       AND EXISTS (SELECT 1 FROM json_each(lists.member_ids_json) m WHERE m.value = ?)`,
+    memberId,
+    ownerId,
+    ownerId,
+    memberId,
+  );
+}
+
+// The lists the action leaves the account with or names: the list as it then stands, or as it was before a delete.
+export function changeLists(
+  sql: SqlStorage,
+  nextId: () => string,
+  { accountId, ...change }: ListAction,
+): ListRow[] | ListRefusal {
+  if (change.kind === "read") {
+    return listsOf(sql, accountId, change.id, change.memberId);
+  }
+  if (change.kind === "create") {
+    if (listsOf(sql, accountId).length >= MAX_LISTS) {
+      return "limit";
+    }
+    const id = nextId();
+    insert(sql, "lists", { id, account_id: accountId, ...change.fields, created_at: Date.now() });
+    return listsOf(sql, accountId, id);
+  }
+  const [list] = listsOf(sql, accountId, change.id);
+  if (list === undefined) {
+    return "missing";
+  }
+  if (change.kind === "delete") {
+    sql.exec("DELETE FROM lists WHERE id = ?", list.id);
+    return [list];
+  }
+  if (change.kind === "update") {
+    const { title, replies_policy, exclusive } = list;
+    update(sql, "lists", { title, replies_policy, exclusive, ...change.fields }, "id = ?", list.id);
+    return listsOf(sql, accountId, list.id);
+  }
+  if (change.kind === "add" && !change.memberIds.every((id) => isFollowing(sql, accountId, id))) {
+    return "unfollowed";
+  }
+  const current = memberIds(list);
+  const members =
+    change.kind === "add"
+      ? [...new Set([...current, ...change.memberIds])]
+      : current.filter((id) => !change.memberIds.includes(id));
+  update(sql, "lists", { member_ids_json: JSON.stringify(members) }, "id = ?", list.id);
+  return listsOf(sql, accountId, list.id);
+}
+
 type EventOf = (at: number) => FollowEvent;
 
 function apply(
@@ -62,9 +140,10 @@ function apply(
   const step = reduceFollow(current, eventOf(at));
   if (step.changed && step.next === null) {
     sql.exec("DELETE FROM follows WHERE follower_id = ? AND target_id = ?", follower.id, target.id);
-    // An endorsement lasts only as long as the follow it needs.
+    // An endorsement and a place on a list last only as long as the follow they need.
     const unendorse = "UPDATE account_relations SET endorsed = 0 WHERE account_id = ? AND target_id = ?";
     sql.exec(unendorse, follower.id, target.id);
+    unlist(sql, target.id, follower.id);
   } else if (step.changed && step.next !== null) {
     sql.exec(
       `INSERT INTO follows (follower_id, target_id, follow_uri, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -183,6 +262,15 @@ export function commitInboundFollow(
 
 export function followList(sql: SqlStorage, query: FollowListQuery): AccountPage {
   const { list, accountId } = query;
+  if (typeof list === "object") {
+    const members = {
+      member: "m.value",
+      from: "lists l, json_each(l.member_ids_json) m",
+      where: ["l.account_id = ?", "l.id = ?"],
+      args: [accountId, list.listId],
+    };
+    return accountPage(sql, members, query);
+  }
   if (list === "blocks" || list === "mutes" || list === "endorsements") {
     return accountPage(sql, relationListing(accountId, list), query);
   }
@@ -193,8 +281,9 @@ export function followList(sql: SqlStorage, query: FollowListQuery): AccountPage
 }
 
 // Deletes a cached remote account. Its follows, favourites, boosts and replies go with it (ON DELETE CASCADE), so
-// each is taken out of the counter it moved first.
+// each is taken out of the counter it moved first, and the account off the lists that name it.
 export function removeRemoteAccount(sql: SqlStorage, id: string): void {
+  unlist(sql, id, null);
   sql.exec(
     `UPDATE statuses SET favourites_count = max(0, favourites_count - 1)
      WHERE id IN (SELECT status_id FROM favourites WHERE account_id = ?)`,

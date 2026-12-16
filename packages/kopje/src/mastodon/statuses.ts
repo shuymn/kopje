@@ -6,8 +6,9 @@ import { coreStore } from "../db/core-store";
 import { federateStatus } from "../federation/fanout";
 import { sha256Hex } from "../security/tokens";
 import { composed, draftOf } from "./compose";
-import { type Api, domainOf, formFields, hostOf, notFoundJson, userFor, viewerFor } from "./http";
+import { type Api, domainOf, formFields, hostOf, invalidJson, notFoundJson, userFor, viewerFor } from "./http";
 import { presentHistory, presentStatus } from "./presenters";
+import { screenedStatus, screenFor } from "./screening";
 import type { StatusApplication } from "./types";
 import { deleteStored } from "./uploads";
 
@@ -16,11 +17,9 @@ import { deleteStored } from "./uploads";
 
 const STATUS = "/api/v1/statuses/:id{[0-9]+}";
 
-const invalid = (c: Context<Api>, error: string) => c.json({ error: `Validation failed: ${error}` }, 422);
-
 function refusal(c: Context<Api>, refused: StatusRefusal | MediaRefusal) {
   if (refused === "media") {
-    return invalid(c, "Media not found or already attached to another status");
+    return invalidJson(c, "Media not found or already attached to another status");
   }
   return refused === "missing" ? notFoundJson(c) : c.json({ error: "This action is not allowed" }, 403);
 }
@@ -46,7 +45,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     const form = await formFields(c);
     const visibility = form.visibility ?? account.default_privacy;
     if (!API_VISIBILITIES.includes(visibility as Visibility)) {
-      return invalid(c, "Visibility is not included in the list");
+      return invalidJson(c, "Visibility is not included in the list");
     }
     const text = composed(form, {
       spoilerText: "",
@@ -54,7 +53,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       language: account.default_language || null,
     });
     if ("error" in text) {
-      return invalid(c, text.error);
+      return invalidJson(c, text.error);
     }
     const domain = domainOf(account);
     const application: StatusApplication | null = app === null ? null : { name: app.name, website: app.website };
@@ -80,7 +79,10 @@ export function registerStatusRoutes(api: Hono<Api>): void {
 
   api.get(STATUS, async (c) => {
     const read = await readable(c);
-    return read instanceof Response ? read : c.json(presentStatus(read.record, hostOf(c), read.viewerId));
+    if (read instanceof Response) {
+      return read;
+    }
+    return c.json(screenedStatus(read.record, hostOf(c), await screenFor(c.env, read.viewerId, null)));
   });
 
   api.put(STATUS, async (c) => {
@@ -103,7 +105,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       language: current.language,
     });
     if ("error" in text) {
-      return invalid(c, text.error);
+      return invalidJson(c, text.error);
     }
     const domain = domainOf(account);
     const draft = await draftOf(c.env, text, domain);
@@ -160,11 +162,15 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       return viewer;
     }
     const viewerId = viewer?.id ?? null;
-    const context = await coreStore(c.env).statusContext(c.req.param("id"), viewerId);
+    const [context, screen] = await Promise.all([
+      coreStore(c.env).statusContext(c.req.param("id"), viewerId),
+      screenFor(c.env, viewerId, "thread"),
+    ]);
     if (context === null) {
       return notFoundJson(c);
     }
-    const present = (records: StatusRecord[]) => records.map((record) => presentStatus(record, hostOf(c), viewerId));
+    const present = (records: StatusRecord[]) =>
+      records.flatMap((record) => screenedStatus(record, hostOf(c), screen) ?? []);
     return c.json({ ancestors: present(context.ancestors), descendants: present(context.descendants) });
   });
 }

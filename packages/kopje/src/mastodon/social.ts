@@ -7,7 +7,7 @@ import { deliverFollow } from "../federation/delivery";
 import { resolveRemote } from "../federation/remote";
 import { WEB_URL_LIMIT } from "../platform/http-url";
 import { accountFor, type Api, flag, hostOf, limitOf, linkHeader, notFoundJson, pageBounds, viewerFor } from "./http";
-import { presentAccount, presentRelationship, presentStatus } from "./presenters";
+import { presentAccount, presentRelationship, presentStatus, presentTag } from "./presenters";
 import { normalizeTag } from "./text";
 import type { Account } from "./types";
 
@@ -60,10 +60,7 @@ async function search(c: Context<Api>, version: 1 | 2) {
   return c.json({
     accounts: wanted("accounts") ? hits.accounts.map((account) => presentAccount(account, host)) : [],
     statuses: wanted("statuses") ? hits.statuses.map((status) => presentStatus(status, host, viewerId)) : [],
-    hashtags:
-      version === 1
-        ? hashtags
-        : hashtags.map((name) => ({ name, url: `https://${host}/tags/${encodeURIComponent(name)}`, history: [] })),
+    hashtags: version === 1 ? hashtags : hashtags.map((name) => presentTag(name, host)),
   });
 }
 

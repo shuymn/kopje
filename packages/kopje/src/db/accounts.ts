@@ -1,4 +1,14 @@
+import {
+  type AccountState,
+  changeState,
+  EMPTY_STATE,
+  type StateAction,
+  type StateRefusal,
+  type StoredTag,
+  type TagUse,
+} from "../core/account-state";
 import type { AccountHandle, AccountPage, AccountRow, Audience, PageBounds, StoredAccount } from "../core/model";
+import { normalizeTag } from "../core/stored";
 import { all, one, type SqlValue, update } from "./sql";
 
 const ACCOUNT = `
@@ -105,4 +115,89 @@ export function deliveryInboxes(sql: SqlStorage, audience: Audience): string[] {
   reach(audience.shared, true);
   reach(audience.personal, false);
   return [...inboxes];
+}
+
+type StateRow = {
+  followed_tags_json: string;
+  featured_tags_json: string;
+  filters_json: string;
+  markers_json: string;
+  preferences_json: string;
+};
+
+// What a local account keeps for itself; null for an account that is not local.
+export function keptState(sql: SqlStorage, accountId: string): AccountState | null {
+  const row = one<StateRow>(
+    sql,
+    `SELECT followed_tags_json, featured_tags_json, filters_json, markers_json, preferences_json
+     FROM local_credentials WHERE account_id = ?`,
+    accountId,
+  );
+  if (row === null) {
+    return null;
+  }
+  return {
+    followedTags: JSON.parse(row.followed_tags_json) as AccountState["followedTags"],
+    featuredTags: JSON.parse(row.featured_tags_json) as AccountState["featuredTags"],
+    filters: JSON.parse(row.filters_json) as AccountState["filters"],
+    markers: JSON.parse(row.markers_json) as AccountState["markers"],
+    preferences: JSON.parse(row.preferences_json) as AccountState["preferences"],
+    tagUse: null,
+  };
+}
+
+const POSTED = "s.account_id = ? AND s.reblog_of_id IS NULL AND s.visibility IN ('public', 'unlisted')";
+// Mastodon reads an account's recently used hashtags from its latest 1,000 statuses.
+const RECENT_STATUSES = 1000;
+const RECENT_TAGS = 20;
+
+function tagUseOf(sql: SqlStorage, accountId: string, featured: readonly StoredTag[]): TagUse {
+  const use: TagUse = { featured: {}, recent: [] };
+  for (const { name } of featured) {
+    const tag = normalizeTag(name);
+    const counted = one<{ statuses: number; last_status_at: number | null }>(
+      sql,
+      `SELECT count(*) AS statuses, max(s.created_at) AS last_status_at
+       FROM status_tags t JOIN statuses s ON s.id = t.status_id WHERE t.tag = ? AND ${POSTED}`,
+      tag,
+      accountId,
+    );
+    use.featured[tag] = { statuses: counted?.statuses ?? 0, lastStatusAt: counted?.last_status_at ?? null };
+  }
+  const recent = all<{ tag: string }>(
+    sql,
+    `SELECT t.tag FROM status_tags t
+     WHERE t.status_id IN (SELECT s.id FROM statuses s WHERE ${POSTED} ORDER BY s.id DESC LIMIT ?)
+     GROUP BY t.tag ORDER BY max(t.status_id) DESC LIMIT ?`,
+    accountId,
+    RECENT_STATUSES,
+    RECENT_TAGS,
+  );
+  use.recent = recent.map((row) => row.tag);
+  return use;
+}
+
+// The state as it stands after the action. A read of an account that keeps none answers with an empty one.
+export function accountState(
+  sql: SqlStorage,
+  nextId: () => string,
+  { accountId, ...action }: StateAction,
+): AccountState | StateRefusal {
+  const kept = keptState(sql, accountId);
+  if (action.kind === "read") {
+    const state = kept ?? EMPTY_STATE;
+    return { ...state, tagUse: action.tagUse ? tagUseOf(sql, accountId, state.featuredTags) : null };
+  }
+  const next = kept === null ? "missing" : changeState(kept, action, nextId, Date.now());
+  if (typeof next === "string") {
+    return next;
+  }
+  const columns = {
+    followed_tags_json: JSON.stringify(next.followedTags),
+    featured_tags_json: JSON.stringify(next.featuredTags),
+    filters_json: JSON.stringify(next.filters),
+    markers_json: JSON.stringify(next.markers),
+  };
+  update(sql, "local_credentials", columns, "account_id = ?", accountId);
+  return { ...next, tagUse: action.kind === "feature-tag" ? tagUseOf(sql, accountId, next.featuredTags) : null };
 }
