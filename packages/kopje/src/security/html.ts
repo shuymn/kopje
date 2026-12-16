@@ -2,6 +2,8 @@ import { escapeUTF8 } from "entities/escape";
 import { Parser } from "htmlparser2";
 import sanitizeHtml from "sanitize-html";
 
+import { STANDALONE_HTTP_URL } from "../platform/http-url";
+
 // Remote HTML as Kopje stores and serves it (HTML-1, HTML-3): sanitize-html with Mastodon's
 // Sanitize::Config::MASTODON_STRICT as the reference, except that a@href keeps http(s) only (MASTODON_STRICT also
 // allows dat, ipfs, gemini and the like). sanitize-html reads with htmlparser2, a tokenizer rather than an
@@ -367,7 +369,7 @@ export function oembedIframe(html: string): IframeAttributes | null {
 // A local profile field's value as HTML: a value that is one link becomes a rel="me" anchor.
 export function profileFieldHtml(value: string): string {
   const text = escapeUTF8(value);
-  return /^https?:\/\/\S+$/.test(value)
+  return STANDALONE_HTTP_URL.test(value)
     ? `<a href="${text}" rel="me nofollow noopener" target="_blank">${text}</a>`
     : text;
 }

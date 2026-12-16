@@ -87,6 +87,40 @@ export async function safeFetch(input: string | URL | Request, options: SafeFetc
   throw new SafeFetchError("too-many-redirects");
 }
 
+async function readPrefix(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<{ bytes: Uint8Array; whole: boolean }> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let whole = true;
+  try {
+    while (whole) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      const kept = value.subarray(0, maxBytes - total);
+      chunks.push(kept);
+      total += kept.byteLength;
+      if (kept.byteLength < value.byteLength) {
+        whole = false;
+        await reader.cancel();
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes, whole };
+}
+
 export async function readBoundedBytes(
   response: Pick<Response, "headers" | "body">,
   maxBytes = DEFAULT_MAX_BODY_BYTES,
@@ -99,31 +133,16 @@ export async function readBoundedBytes(
   if (response.body === null) {
     return new Uint8Array(0);
   }
-  const stream = response.body as ReadableStream<Uint8Array>;
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        throw new SafeFetchError("body-too-large");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
+  const { bytes, whole } = await readPrefix(response.body as ReadableStream<Uint8Array>, maxBytes);
+  if (!whole) {
+    throw new SafeFetchError("body-too-large");
   }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
+  return bytes;
+}
+
+export async function readLeadingBytes(response: Pick<Response, "body">, maxBytes: number): Promise<Uint8Array> {
+  if (response.body === null) {
+    return new Uint8Array(0);
   }
-  return out;
+  return (await readPrefix(response.body as ReadableStream<Uint8Array>, maxBytes)).bytes;
 }

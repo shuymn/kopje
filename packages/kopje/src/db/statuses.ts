@@ -1,3 +1,4 @@
+import { cardLink, showsCard } from "../core/links";
 import type {
   MediaRefusal,
   MediaRow,
@@ -216,6 +217,11 @@ function ownRow(sql: SqlStorage, id: string, accountId: string): StatusRow | Sta
   return row.account_id === accountId && row.is_local === 1 ? row : "forbidden";
 }
 
+function losesCard(row: StatusRow, draft: StatusDraft, poll: StoredPoll | null): boolean {
+  const relinked = cardLink(draft.content.content_html) !== cardLink(row.content_html);
+  return draft.mediaIds.length > 0 || poll !== null || relinked;
+}
+
 // A new version when the text, warning, sensitivity or attachments changed, and for every edit of a status with a
 // poll, whose end the edit sets anew; a change of language alone is saved without one, as Mastodon does. A boost
 // has no text to edit.
@@ -244,7 +250,8 @@ export function editStatus(
     row.poll_json !== null ||
     poll !== null;
   if (changed) {
-    update(sql, "statuses", { ...content, poll_json: pollJson(poll), edited_at: draft.at }, "id = ?", id);
+    const card = losesCard(row, draft, poll) ? { card_json: null } : {};
+    update(sql, "statuses", { ...content, ...card, poll_json: pollJson(poll), edited_at: draft.at }, "id = ?", id);
     attachMedia(sql, id, draft.mediaIds);
     sql.exec(
       "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?",
@@ -258,6 +265,15 @@ export function editStatus(
     update(sql, "statuses", { language: content.language }, "id = ?", id);
   }
   return readStatus(sql, id, accountId) ?? "missing";
+}
+
+export function saveCard(sql: SqlStorage, id: string, editedAt: number | null, cardJson: string): boolean {
+  const row = rowOf(sql, id);
+  if (row === null || row.edited_at !== editedAt || !showsCard(row, mediaOf(sql, id).length)) {
+    return false;
+  }
+  update(sql, "statuses", { card_json: cardJson }, "id = ?", id);
+  return true;
 }
 
 // Deletes a status or a boost and takes it out of every counter it moved. A status's boosts go with it (ON DELETE

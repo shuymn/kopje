@@ -19,10 +19,12 @@ import {
 } from "@fedify/vocab";
 import type { Context } from "hono";
 
+import { cardCrawl, linkCheck } from "../core/links";
 import type { InboundActivity, StoredAccount } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { sameOrigin } from "../platform/http-url";
 import { readBoundedBytes } from "../platform/safe-fetch";
+import { queueCrawls } from "./crawl";
 import { deliverFollow } from "./delivery";
 import { federateTally } from "./fanout";
 import { cachedKeys, instanceLoader } from "./loader";
@@ -208,6 +210,9 @@ export async function receiveActivity(c: Context<Federated>, { domain }: { domai
   }
   if (outcome !== null && outcome.tallied !== null) {
     await federateTally(c.env, outcome.tallied);
+  }
+  if (outcome !== null) {
+    await queueCrawls(c.env, linkCheck(outcome.stored.account), cardCrawl(outcome.stored.status, domain));
   }
   return c.body(null, 202);
 }

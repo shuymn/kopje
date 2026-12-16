@@ -1,8 +1,10 @@
 import type { Context, Hono } from "hono";
 
 import { type AccountState, namesTag } from "../core/account-state";
+import { linkCheck } from "../core/links";
 import type { AccountRow, StoredAccount } from "../core/model";
 import { coreStore } from "../db/core-store";
+import { queueCrawls } from "../federation/crawl";
 import { federateProfile } from "../federation/fanout";
 import { emojisIn } from "./emojis";
 import {
@@ -66,6 +68,7 @@ export async function saveProfile(
     replaced.map((kind) => account[`${kind}_key`]),
   );
   await federateProfile(env, saved);
+  await queueCrawls(env, linkCheck(saved));
   return saved;
 }
 

@@ -27,7 +27,7 @@ export function changesSince(sql: SqlStorage, floor: string, watched: readonly S
     const now = rowOf(sql, before.id);
     if (now === null) {
       changes.push({ kind: "delete", row: before });
-    } else if (now.edits_json !== before.edits_json) {
+    } else if (now.edits_json !== before.edits_json || now.card_json !== before.card_json) {
       changes.push({ kind: "status", id: now.id, edited: true });
     }
   }

@@ -4,6 +4,8 @@ const IPV4_LITERAL = /^\d{1,3}(\.\d{1,3}){3}$/;
 
 export const WEB_URL_LIMIT = 2048;
 
+export const STANDALONE_HTTP_URL = /^https?:\/\/\S+$/;
+
 export type PublicShapeViolation = "scheme" | "credentials" | "ip-literal" | "local-host";
 
 export type WebUrlRefusal = "invalid-url" | PublicShapeViolation | "port" | "trailing-dot" | "url-too-long";

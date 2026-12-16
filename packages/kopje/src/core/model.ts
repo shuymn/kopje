@@ -159,6 +159,7 @@ export type StatusRow = {
   emojis_json: string;
   edits_json: string;
   poll_json: string | null;
+  card_json: string | null;
   application_json: string | null;
   replies_count: number;
   reblogs_count: number;
@@ -357,8 +358,8 @@ export type InboundActivity = { id: string; actorUri: string } & (
 );
 
 // What an inbound activity's commit asks to send: the answers to the follows it changed, and the local poll a vote
-// was counted in, whose audience learns the new tally.
-export type InboundOutcome = { follows: FollowOutcome[]; tallied: StatusRecord | null };
+// was counted in, whose audience learns the new tally. `stored` is the remote account or note it wrote.
+export type InboundOutcome = { follows: FollowOutcome[]; tallied: StatusRecord | null; stored: CachedRemote };
 
 // A page of a list that orders by id, newest first: below max_id, or above since_id or min_id.
 export type PageBounds = { maxId: string | null; sinceId: string | null; minId: string | null; limit: number };

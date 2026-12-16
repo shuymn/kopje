@@ -1,3 +1,4 @@
+import { carriedVerification } from "../core/links";
 import type {
   CachedRemote,
   FollowOutcome,
@@ -7,6 +8,7 @@ import type {
   RemoteNote,
   RemoteObject,
   StatusRecord,
+  StatusRow,
   StoredAccount,
 } from "../core/model";
 import { type LifecycleState, reduceLifecycle } from "../core/reducers/lifecycle";
@@ -71,7 +73,8 @@ function upsertRemoteAccount(
   const { state, id } = lifecycleOf(sql, remote.uri);
   const event = { kind, targetUri: remote.uri, actorUri: remote.uri, at, updatedAt: remote.updated_at, data: null };
   const step = reduceLifecycle(state, event);
-  if (step.next.kind !== "live" || findAccount(sql, "uri", remote.uri)?.is_local === 1) {
+  const held = findAccount(sql, "uri", remote.uri);
+  if (step.next.kind !== "live" || held?.is_local === 1) {
     return null;
   }
   if (step.changed) {
@@ -90,7 +93,8 @@ function upsertRemoteAccount(
       insert(sql, "accounts", { ...remote, id: nextId(), is_local: 0, fetched_at: at });
     } else {
       const { created_at: _created, ...patch } = remote;
-      update(sql, "accounts", { ...patch, fetched_at: at }, "id = ? AND is_local = 0", id);
+      const fields_json = held === null ? remote.fields_json : carriedVerification(held, remote.fields_json);
+      update(sql, "accounts", { ...patch, fields_json, fetched_at: at }, "id = ? AND is_local = 0", id);
     }
   }
   return findAccount(sql, "uri", remote.uri);
@@ -108,6 +112,28 @@ function retally(sql: SqlStorage, author: StoredAccount, statusId: string | null
   if (held !== null && held.account_id === author.id && versionOf(held) === versionOf(status)) {
     update(sql, "statuses", { poll_json: retallied(held, status.poll_json) }, "id = ?", held.id);
   }
+}
+
+type NoteEdit = { mentions_json: string; updatedAt: number; at: number };
+
+function editRemoteNote(
+  sql: SqlStorage,
+  nextId: () => string,
+  previous: StatusRow,
+  note: RemoteNote,
+  { mentions_json, updatedAt, at }: NoteEdit,
+): void {
+  const { created_at: _created, visibility: _visibility, in_reply_to_uri: _parent, ...content } = note.status;
+  const poll_json = retallied(previous, note.status.poll_json);
+  const cardless = previous.content_html !== content.content_html || note.media.length > 0 || poll_json !== null;
+  const edited = { ...content, mentions_json, poll_json, edited_at: updatedAt, fetched_at: at };
+  update(sql, "statuses", { ...edited, ...(cardless ? { card_json: null } : {}) }, "id = ?", previous.id);
+  replaceRemoteMedia(sql, nextId, previous, note.media);
+  const append = "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?";
+  sql.exec(append, versionWithMedia(sql, note.version, previous.id), previous.id);
+  indexTags(sql, previous.id, note.tags);
+  notifyMentions(sql, nextId, { ...previous, mentions_json }, previous.mentions_json);
+  notifyEdit(sql, nextId, previous, updatedAt);
 }
 
 // How a note reached this server: `asked` when an account here looked it up or follows its author.
@@ -139,16 +165,7 @@ function storeRemoteNote(
   const mentions_json = JSON.stringify(mentioned.map(mentionOf));
   const previous = id === null ? null : rowOf(sql, id);
   if (previous !== null) {
-    const { created_at: _created, visibility: _visibility, in_reply_to_uri: _parent, ...content } = status;
-    const poll_json = retallied(previous, status.poll_json);
-    const edited = { ...content, mentions_json, poll_json, edited_at: updatedAt, fetched_at: at };
-    update(sql, "statuses", edited, "id = ?", previous.id);
-    replaceRemoteMedia(sql, nextId, previous, note.media);
-    const append = "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?";
-    sql.exec(append, versionWithMedia(sql, note.version, previous.id), previous.id);
-    indexTags(sql, previous.id, note.tags);
-    notifyMentions(sql, nextId, { ...previous, mentions_json }, previous.mentions_json);
-    notifyEdit(sql, nextId, previous, updatedAt);
+    editRemoteNote(sql, nextId, previous, note, { mentions_json, updatedAt, at });
     return previous.id;
   }
   const parent = status.in_reply_to_uri === null ? null : rowOf(sql, status.in_reply_to_uri, "uri");
@@ -216,22 +233,24 @@ type Inbound<Kind> = InboundActivity & { kind: Kind };
 // A note by the activity's own actor, which the edge gate checked the note names as its author. A new note that
 // answers a local poll with one of its choices is a vote and makes no status: the poll is answered when the vote was
 // counted, which takes an actor that may read the poll.
-function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"note">, at: number): StatusRecord | null {
+type NoteOutcome = { tallied: StatusRecord | null; stored: StatusRecord | null };
+
+function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"note">, at: number): NoteOutcome {
   const author = findAccount(sql, "uri", activity.actorUri);
   if (author === null || author.is_local === 1) {
-    return null;
+    return { tallied: null, stored: null };
   }
   const parentUri = activity.note.status.in_reply_to_uri;
   const parent = activity.change === "update" || parentUri === null ? null : rowOf(sql, parentUri, "uri");
   const ballot = ballotOf(parent, activity.choice);
   if (ballot === null) {
     const arrival = { kind: activity.change, asked: isFollowedHere(sql, author.id), at };
-    storeRemoteNote(sql, nextId, author, activity.note, arrival);
-    return null;
+    const id = storeRemoteNote(sql, nextId, author, activity.note, arrival);
+    return { tallied: null, stored: id === null ? null : readStatus(sql, id, author.id) };
   }
   const { status, choice } = ballot;
   const counted = canRead(sql, status, author.id) && votePoll(sql, author.id, status, [choice], at) === null;
-  return counted ? readStatus(sql, status.id, status.account_id) : null;
+  return { tallied: counted ? readStatus(sql, status.id, status.account_id) : null, stored: null };
 }
 
 const LOCAL_FOLLOWERS = `
@@ -307,8 +326,10 @@ export function commitInbound(sql: SqlStorage, nextId: () => string, activity: I
   const at = Date.now();
   const first = firstDelivery(sql, activity.id, at);
   if (activity.kind === "note") {
-    return { follows: [], tallied: first ? commitNote(sql, nextId, activity, at) : null };
+    const { tallied, stored } = first ? commitNote(sql, nextId, activity, at) : { tallied: null, stored: null };
+    return { follows: [], tallied, stored: { account: null, status: stored } };
   }
   const follows = first || activity.kind === "follow" ? commitOther(sql, nextId, activity, at) : [];
-  return { follows, tallied: null };
+  const updated = first && activity.kind === "update" ? findAccount(sql, "uri", activity.actorUri) : null;
+  return { follows, tallied: null, stored: { account: updated?.is_local === 0 ? updated : null, status: null } };
 }

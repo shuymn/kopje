@@ -10,6 +10,8 @@ import {
   registerFederationRoutes,
   retryDelaySeconds,
 } from "./federation";
+import { fetchCard, isCardCrawl } from "./mastodon/cards";
+import { isLinkCheck, verifyLinks } from "./mastodon/link-verification";
 import { deliverPush, isPushMessage } from "./mastodon/push-delivery";
 import { createMastodonRoutes } from "./mastodon/routes";
 import { publishScheduled } from "./mastodon/scheduled";
@@ -63,7 +65,11 @@ async function consume(env: Env, message: Message): Promise<"ack" | "retry"> {
   if (isPushMessage(body)) {
     return deliverPush(env, body);
   }
-  if ((body as { kind?: unknown } | null)?.kind === "setup-probe") {
+  if (isLinkCheck(body)) {
+    await verifyLinks(env, body);
+  } else if (isCardCrawl(body)) {
+    await fetchCard(env, body);
+  } else if ((body as { kind?: unknown } | null)?.kind === "setup-probe") {
     await coreStore(env).saveInstance({ last_queue_probe_at: Date.now() });
   } else {
     logError("kopje.queue.unknown", { id: message.id });
