@@ -1,0 +1,144 @@
+import type { Context, Hono } from "hono";
+
+import type { StatusRecord, StatusRefusal } from "../core/model";
+import { API_VISIBILITIES, type Visibility } from "../core/visibility";
+import { coreStore } from "../db/core-store";
+import { sha256Hex } from "../security/tokens";
+import { composed, draftOf } from "./compose";
+import { type Api, domainOf, formFields, hostOf, notFoundJson, userFor, viewerFor } from "./http";
+import { presentHistory, presentStatus } from "./presenters";
+import type { StatusApplication } from "./types";
+
+// The status endpoints: create, read, edit, delete, history, source and context. A status the viewer may not read
+// answers as a missing one.
+
+const STATUS = "/api/v1/statuses/:id{[0-9]+}";
+
+const invalid = (c: Context<Api>, error: string) => c.json({ error: `Validation failed: ${error}` }, 422);
+
+function refusal(c: Context<Api>, refused: StatusRefusal) {
+  return refused === "missing" ? notFoundJson(c) : c.json({ error: "This action is not allowed" }, 403);
+}
+
+// The status as the request's viewer may read it, with that viewer's id (null when anonymous).
+async function readable(c: Context<Api>): Promise<{ record: StatusRecord; viewerId: string | null } | Response> {
+  const viewer = await viewerFor(c, "read:statuses");
+  if (viewer instanceof Response) {
+    return viewer;
+  }
+  const viewerId = viewer?.id ?? null;
+  const record = await coreStore(c.env).status(c.req.param("id") ?? "", viewerId);
+  return record === null ? notFoundJson(c) : { record, viewerId };
+}
+
+export function registerStatusRoutes(api: Hono<Api>): void {
+  api.post("/api/v1/statuses", async (c) => {
+    const user = await userFor(c, "write:statuses");
+    if (user instanceof Response) {
+      return user;
+    }
+    const { account, app } = user;
+    const form = await formFields(c);
+    const visibility = form.visibility ?? account.default_privacy;
+    if (!API_VISIBILITIES.includes(visibility as Visibility)) {
+      return invalid(c, "Visibility is not included in the list");
+    }
+    const text = composed(form, {
+      spoilerText: "",
+      sensitive: account.default_sensitive === 1,
+      language: account.default_language || null,
+    });
+    if ("error" in text) {
+      return invalid(c, text.error);
+    }
+    const domain = domainOf(account);
+    const application: StatusApplication | null = app === null ? null : { name: app.name, website: app.website };
+    const key = c.req.header("idempotency-key");
+    const created = await coreStore(c.env).createStatus({
+      ...(await draftOf(c.env, text, domain)),
+      accountId: account.id,
+      visibility: visibility as Visibility,
+      inReplyToId: form.in_reply_to_id ?? null,
+      applicationJson: application === null ? null : JSON.stringify(application),
+      idempotencyHash: key === undefined ? null : await sha256Hex(key),
+    });
+    return created === null ? notFoundJson(c) : c.json(presentStatus(created, domain, account.id));
+  });
+
+  api.get(STATUS, async (c) => {
+    const read = await readable(c);
+    return read instanceof Response ? read : c.json(presentStatus(read.record, hostOf(c), read.viewerId));
+  });
+
+  api.put(STATUS, async (c) => {
+    const user = await userFor(c, "write:statuses");
+    if (user instanceof Response) {
+      return user;
+    }
+    const { account } = user;
+    const id = c.req.param("id");
+    const store = coreStore(c.env);
+    const current = await store.status(id, account.id);
+    if (current === null) {
+      return notFoundJson(c);
+    }
+    const form = await formFields(c);
+    // A request that sets the warning decides the sensitivity again, as Mastodon's UpdateStatusService does.
+    const text = composed(form, {
+      spoilerText: current.spoiler_text,
+      sensitive: form.spoiler_text === undefined && current.sensitive === 1,
+      language: current.language,
+    });
+    if ("error" in text) {
+      return invalid(c, text.error);
+    }
+    const domain = domainOf(account);
+    const edited = await store.editStatus(id, account.id, await draftOf(c.env, text, domain));
+    return typeof edited === "string" ? refusal(c, edited) : c.json(presentStatus(edited, domain, account.id));
+  });
+
+  api.delete(STATUS, async (c) => {
+    const user = await userFor(c, "write:statuses");
+    if (user instanceof Response) {
+      return user;
+    }
+    const { account } = user;
+    const deleted = await coreStore(c.env).deleteStatus(c.req.param("id"), account.id);
+    if (typeof deleted === "string") {
+      return refusal(c, deleted);
+    }
+    // The text in place of the content, so a client can redraft the status.
+    const { content: _content, ...status } = presentStatus(deleted, domainOf(account), account.id);
+    return c.json({ ...status, text: deleted.content_raw });
+  });
+
+  api.get(`${STATUS}/history`, async (c) => {
+    const read = await readable(c);
+    return read instanceof Response ? read : c.json(presentHistory(read.record, hostOf(c)));
+  });
+
+  api.get(`${STATUS}/source`, async (c) => {
+    const user = await userFor(c, "read:statuses");
+    if (user instanceof Response) {
+      return user;
+    }
+    const record = await coreStore(c.env).status(c.req.param("id"), user.account.id);
+    return record === null
+      ? notFoundJson(c)
+      : c.json({ id: record.id, text: record.content_raw, spoiler_text: record.spoiler_text });
+  });
+
+  api.get(`${STATUS}/context`, async (c) => {
+    const viewer = await viewerFor(c, "read:statuses");
+    if (viewer instanceof Response) {
+      return viewer;
+    }
+    const viewerId = viewer?.id ?? null;
+    const context = await coreStore(c.env).statusContext(c.req.param("id"), viewerId);
+    if (context === null) {
+      return notFoundJson(c);
+    }
+    const present = (records: StatusRecord[]) => records.map((record) => presentStatus(record, hostOf(c), viewerId));
+    return c.json({ ancestors: present(context.ancestors), descendants: present(context.descendants) });
+  });
+}

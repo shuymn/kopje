@@ -1,27 +1,36 @@
 import { DurableObject } from "cloudflare:workers";
 
-import initSql from "../../migrations/0001_init.sql";
 import type {
+  AccountHandle,
   AccountRow,
   InstanceRow,
   InstanceState,
   Invitation,
   NewKey,
   NewLocalAccount,
+  NewStatus,
   OAuthAppRow,
   OAuthCodeRow,
   OAuthTokenRow,
   Principal,
   Revocation,
+  StatusContext,
+  StatusDraft,
+  StatusRecord,
+  StatusRefusal,
   StoredAccount,
 } from "../core/model";
+import type { TimelinePage, TimelineQuery } from "../core/timeline";
 import { PACKAGE_VERSION } from "../platform/package-version";
+import { ACCOUNT_BY, accountsNamed, findAccount } from "./accounts";
+import { appliedMigrations, migrate } from "./migrate";
+import { all, insert, one, update } from "./sql";
+import { createStatus, deleteStatus, editStatus, readStatus, statusContext } from "./statuses";
+import { readTimeline } from "./timelines";
 
 // CoreStore: the single SQLite-backed Durable Object for relational persistence and synchronous transactions.
 // Responsibilities: schema initialization in blockConcurrencyWhile and fast normalized-row transactions.
 // Non-responsibilities: NO WebSockets, NO Mastodon JSON presentation, NO outbound HTTP fetch, NO job polling loops.
-
-const MIGRATIONS: readonly { readonly name: string; readonly sql: string }[] = [{ name: "0001_init", sql: initSql }];
 
 export type StoreHealth = {
   readonly ok: true;
@@ -33,19 +42,6 @@ export type StoreHealth = {
   readonly databaseSize: number;
 };
 
-type Row = Record<string, string | number | null>;
-
-const ACCOUNT =
-  "SELECT a.*, c.email, c.role FROM accounts a LEFT JOIN local_credentials c ON c.account_id = a.id WHERE";
-const ACCOUNT_BY = {
-  id: "a.id = ?",
-  username: "lower(a.username) = lower(?) AND a.domain IS NULL",
-  email: "c.email = ?",
-};
-
-// Column names come from typed rows only; anything else is dropped rather than written into a statement.
-const columns = (row: Row) => Object.keys(row).map((key) => key.replace(/[^a-z_]/g, ""));
-
 export class CoreStore extends DurableObject<Env> {
   readonly #sql: SqlStorage;
   #lastId = 0n;
@@ -54,42 +50,9 @@ export class CoreStore extends DurableObject<Env> {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
     void ctx.blockConcurrencyWhile(() => {
-      this.#migrate();
+      this.#lastId = migrate(ctx.storage);
       return Promise.resolve();
     });
-  }
-
-  #migrate(): void {
-    this.#sql.exec("PRAGMA foreign_keys = ON");
-    this.#sql.exec(`
-      CREATE TABLE IF NOT EXISTS _migrations (
-        name TEXT PRIMARY KEY,
-        applied_at INTEGER NOT NULL
-      ) STRICT
-    `);
-    const applied = new Set(
-      this.#sql
-        .exec<{ name: string }>("SELECT name FROM _migrations ORDER BY name")
-        .toArray()
-        .map((row) => row.name),
-    );
-    const now = Date.now();
-    for (const migration of MIGRATIONS) {
-      if (applied.has(migration.name)) {
-        continue;
-      }
-      this.ctx.storage.transactionSync(() => {
-        this.#sql.exec(migration.sql);
-        this.#sql.exec("INSERT INTO _migrations (name, applied_at) VALUES (?, ?)", migration.name, now);
-      });
-    }
-    const maxAccount = this.#one<{ id: string }>("SELECT id FROM accounts ORDER BY length(id) DESC, id DESC LIMIT 1");
-    if (maxAccount !== null && /^[0-9]+$/.test(maxAccount.id)) {
-      const restored = BigInt(maxAccount.id);
-      if (restored > this.#lastId) {
-        this.#lastId = restored;
-      }
-    }
   }
 
   protected tx<T>(fn: (sql: SqlStorage) => T): T {
@@ -97,14 +60,10 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   health(): StoreHealth {
-    const applied = this.#sql
-      .exec<{ name: string }>("SELECT name FROM _migrations ORDER BY name")
-      .toArray()
-      .map((row) => row.name);
     return {
       ok: true,
       version: PACKAGE_VERSION,
-      schema: { status: "current", applied },
+      schema: { status: "current", applied: appliedMigrations(this.#sql) },
       databaseSize: this.#sql.databaseSize,
     };
   }
@@ -120,26 +79,11 @@ export class CoreStore extends DurableObject<Env> {
     return this.#lastId.toString();
   }
 
-  #one<T extends Record<string, SqlStorageValue>>(query: string, ...args: (string | number | null)[]): T | null {
-    return this.#sql.exec<T>(query, ...args).toArray()[0] ?? null;
-  }
-
-  #insert(table: string, row: Row): void {
-    const keys = columns(row);
-    const marks = keys.map(() => "?").join(", ");
-    this.#sql.exec(`INSERT INTO ${table} (${keys.join(", ")}) VALUES (${marks})`, ...Object.values(row));
-  }
-
-  #update(table: string, patch: Row, where: string, ...args: string[]): void {
-    const sets = columns(patch).map((key) => `${key} = ?`);
-    this.#sql.exec(`UPDATE ${table} SET ${sets.join(", ")} WHERE ${where}`, ...Object.values(patch), ...args);
-  }
-
   #createLocal({ username, ...credentials }: NewLocalAccount, role: "owner" | "user", domain: string): string {
     const id = this.#nextId();
     const now = Date.now();
     const uri = `https://${domain}/ap/users/${username}`;
-    this.#insert("accounts", {
+    insert(this.#sql, "accounts", {
       id,
       is_local: 1,
       username,
@@ -150,19 +94,23 @@ export class CoreStore extends DurableObject<Env> {
       created_at: now,
       updated_at: now,
     });
-    this.#insert("local_credentials", { account_id: id, role, ...credentials });
+    insert(this.#sql, "local_credentials", { account_id: id, role, ...credentials });
     return id;
   }
 
   instance(): InstanceState {
-    const config = this.#one<InstanceRow>("SELECT * FROM instance_config WHERE id = 1")!;
+    const config = one<InstanceRow>(this.#sql, "SELECT * FROM instance_config WHERE id = 1")!;
     const admin = config.admin_account_id === null ? null : this.account("id", config.admin_account_id);
-    const members = this.#sql.exec<{ email: string }>("SELECT email FROM local_credentials ORDER BY account_id");
-    return { config, admin, members: members.toArray().map((row) => row.email) };
+    const members = all<{ email: string }>(this.#sql, "SELECT email FROM local_credentials ORDER BY account_id");
+    const posted = one<{ n: number }>(
+      this.#sql,
+      "SELECT COALESCE(sum(statuses_count), 0) AS n FROM accounts WHERE is_local = 1",
+    );
+    return { config, admin, members: members.map((row) => row.email), statuses: posted?.n ?? 0 };
   }
 
   saveInstance(patch: Partial<InstanceRow>): void {
-    this.#update("instance_config", { ...patch, updated_at: Date.now() }, "id = 1");
+    update(this.#sql, "instance_config", { ...patch, updated_at: Date.now() }, "id = 1");
   }
 
   // Fixes the domain and the owner for good; false once an owner exists.
@@ -178,11 +126,15 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   account(by: keyof typeof ACCOUNT_BY, value: string): StoredAccount | null {
-    return this.#one<StoredAccount>(`${ACCOUNT} ${ACCOUNT_BY[by]}`, value);
+    return findAccount(this.#sql, by, value);
+  }
+
+  accountsNamed(handles: AccountHandle[]): StoredAccount[] {
+    return accountsNamed(this.#sql, handles);
   }
 
   updateProfile(accountId: string, patch: Partial<AccountRow>): StoredAccount | null {
-    this.#update("accounts", { ...patch, updated_at: Date.now() }, "id = ? AND is_local = 1", accountId);
+    update(this.#sql, "accounts", { ...patch, updated_at: Date.now() }, "id = ? AND is_local = 1", accountId);
     return this.account("id", accountId);
   }
 
@@ -196,19 +148,20 @@ export class CoreStore extends DurableObject<Env> {
         if (domain === null || key === undefined) {
           return false;
         }
-        const invited = this.#one<Invitation>("DELETE FROM invitations WHERE email = ? RETURNING *", email);
+        const invited = one<Invitation>(this.#sql, "DELETE FROM invitations WHERE email = ? RETURNING *", email);
         if (invited === null) {
           return false;
         }
         accountId = this.#createLocal({ ...key, email, username: invited.username }, "user", domain);
       }
-      this.#insert("web_sessions", { ...session, account_id: accountId, created_at: Date.now() });
+      insert(this.#sql, "web_sessions", { ...session, account_id: accountId, created_at: Date.now() });
       return true;
     });
   }
 
   authenticate(kind: "session" | "token", hash: string): Principal | null {
-    const row = this.#one<{ account_id: string | null; scopes: string; client_id: string | null }>(
+    const row = one<{ account_id: string | null; scopes: string; client_id: string | null }>(
+      this.#sql,
       kind === "session"
         ? "SELECT account_id, '' AS scopes, NULL AS client_id FROM web_sessions WHERE token_hash = ? AND expires_at > ?"
         : "SELECT account_id, scopes, client_id FROM oauth_tokens WHERE token_hash = ? AND ? > 0",
@@ -225,19 +178,19 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   oauthApp(clientId: string): OAuthAppRow | null {
-    return this.#one<OAuthAppRow>("SELECT * FROM oauth_apps WHERE client_id = ?", clientId);
+    return one<OAuthAppRow>(this.#sql, "SELECT * FROM oauth_apps WHERE client_id = ?", clientId);
   }
 
   createApp(row: OAuthAppRow): void {
-    this.#insert("oauth_apps", row);
+    insert(this.#sql, "oauth_apps", row);
   }
 
   createCode(row: OAuthCodeRow): void {
-    this.#insert("oauth_codes", { ...row, code_challenge_method: row.code_challenge === null ? null : "S256" });
+    insert(this.#sql, "oauth_codes", { ...row, code_challenge_method: row.code_challenge === null ? null : "S256" });
   }
 
   createToken(row: OAuthTokenRow): void {
-    this.#insert("oauth_tokens", row);
+    insert(this.#sql, "oauth_tokens", row);
   }
 
   // A code is spent by its first use, whether or not that use is granted a token.
@@ -249,7 +202,11 @@ export class CoreStore extends DurableObject<Env> {
     tokenHash: string;
   }): OAuthTokenRow | null {
     return this.tx(() => {
-      const code = this.#one<OAuthCodeRow>("DELETE FROM oauth_codes WHERE code_hash = ? RETURNING *", input.codeHash);
+      const code = one<OAuthCodeRow>(
+        this.#sql,
+        "DELETE FROM oauth_codes WHERE code_hash = ? RETURNING *",
+        input.codeHash,
+      );
       if (
         code === null ||
         code.client_id !== input.clientId ||
@@ -280,21 +237,21 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   authorizations(accountId: string, sessionHash: string) {
-    const apps = this.#sql.exec<
-      Pick<OAuthAppRow, "client_id" | "name" | "website" | "scopes"> & { authorized_at: number }
-    >(
+    const apps = all<Pick<OAuthAppRow, "client_id" | "name" | "website" | "scopes"> & { authorized_at: number }>(
+      this.#sql,
       `SELECT a.client_id, a.name, a.website, group_concat(t.scopes, ' ') AS scopes, min(t.created_at) AS authorized_at
        FROM oauth_tokens t JOIN oauth_apps a USING (client_id)
        WHERE t.account_id = ? GROUP BY a.client_id ORDER BY authorized_at DESC`,
       accountId,
     );
-    const others = this.#one<{ n: number }>(
+    const others = one<{ n: number }>(
+      this.#sql,
       "SELECT count(*) AS n FROM web_sessions WHERE account_id = ? AND token_hash <> ? AND expires_at > ?",
       accountId,
       sessionHash,
       Date.now(),
     );
-    return { apps: apps.toArray(), otherSessions: others?.n ?? 0 };
+    return { apps, otherSessions: others?.n ?? 0 };
   }
 
   // Lists the invitations after an optional change; `ok` is false when the email or username is already taken.
@@ -308,14 +265,38 @@ export class CoreStore extends DurableObject<Env> {
         ok =
           this.account("email", email) === null &&
           this.account("username", username) === null &&
-          this.#one("SELECT email FROM invitations WHERE email = ? OR username = ?", email, username) === null;
+          one(this.#sql, "SELECT email FROM invitations WHERE email = ? OR username = ?", email, username) === null;
         if (ok) {
-          this.#insert("invitations", { email, username, created_at: Date.now() });
+          insert(this.#sql, "invitations", { email, username, created_at: Date.now() });
         }
       }
-      const invitations = this.#sql.exec<Invitation>("SELECT * FROM invitations ORDER BY created_at, email");
-      return { ok, invitations: invitations.toArray() };
+      const invitations = all<Invitation>(this.#sql, "SELECT * FROM invitations ORDER BY created_at, email");
+      return { ok, invitations };
     });
+  }
+
+  createStatus(input: NewStatus): StatusRecord | null {
+    return this.tx((sql) => createStatus(sql, () => this.#nextId(), input));
+  }
+
+  editStatus(id: string, accountId: string, draft: StatusDraft): StatusRecord | StatusRefusal {
+    return this.tx((sql) => editStatus(sql, id, accountId, draft));
+  }
+
+  deleteStatus(id: string, accountId: string): StatusRecord | StatusRefusal {
+    return this.tx((sql) => deleteStatus(sql, id, accountId));
+  }
+
+  status(id: string, viewerId: string | null): StatusRecord | null {
+    return readStatus(this.#sql, id, viewerId);
+  }
+
+  statusContext(id: string, viewerId: string | null): StatusContext | null {
+    return statusContext(this.#sql, id, viewerId);
+  }
+
+  timeline(query: TimelineQuery): TimelinePage {
+    return readTimeline(this.#sql, query);
   }
 }
 

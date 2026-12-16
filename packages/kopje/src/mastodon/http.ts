@@ -7,22 +7,30 @@ import { sha256Hex } from "../security/tokens";
 
 export type Api = { Bindings: Env };
 
+const FORBIDDEN_FORM_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_FORM_DEPTH = 4;
+
 // A request body as flat form fields whatever it was sent as: JSON nests where a form writes `a[b][0]`. Files and
 // nulls are left out.
 export async function formFields(c: Context<Api>): Promise<Record<string, string>> {
-  const flat: Record<string, string> = {};
-  const add = (key: string, value: unknown): void => {
+  const entries: [string, string][] = [];
+  const add = (key: string, value: unknown, depth: number): void => {
     if (typeof value === "object" && value !== null) {
-      for (const [inner, child] of Object.entries(value)) {
-        add(key === "" ? inner : `${key}[${inner}]`, child);
+      if (depth >= MAX_FORM_DEPTH) {
+        return;
       }
-    } else if (value !== null && value !== undefined) {
-      flat[key] = typeof value === "string" ? value : JSON.stringify(value);
+      for (const [inner, child] of Object.entries(value)) {
+        if (!FORBIDDEN_FORM_KEYS.has(inner)) {
+          add(key === "" ? inner : `${key}[${inner}]`, child, depth + 1);
+        }
+      }
+    } else if (key !== "" && !FORBIDDEN_FORM_KEYS.has(key) && value !== null && value !== undefined) {
+      entries.push([key, typeof value === "string" ? value : JSON.stringify(value)]);
     }
   };
   const json = c.req.header("content-type")?.includes("json") === true;
-  add("", await (json ? c.req.json<unknown>() : c.req.parseBody()).catch(() => ({})));
-  return flat;
+  add("", await (json ? c.req.json<unknown>() : c.req.parseBody()).catch(() => ({})), 0);
+  return Object.fromEntries(entries);
 }
 
 export async function principalOf(c: Context<Api>): Promise<Principal | null> {
@@ -30,14 +38,55 @@ export async function principalOf(c: Context<Api>): Promise<Principal | null> {
   return token === undefined ? null : coreStore(c.env).authenticate("token", await sha256Hex(token));
 }
 
-// The account a user token acts as, or the 401 / 403 Mastodon answers.
-export async function accountFor(c: Context<Api>, scope: RequiredScope): Promise<StoredAccount | Response> {
+export type UserPrincipal = Principal & { account: StoredAccount };
+
+const invalidToken = (c: Context<Api>) => c.json({ error: "The access token is invalid" }, 401);
+const outsideScopes = (c: Context<Api>) => c.json({ error: "This action is outside the authorized scopes" }, 403);
+
+// The user a token acts as, or the 401 / 403 Mastodon answers.
+export async function userFor(c: Context<Api>, scope: RequiredScope): Promise<UserPrincipal | Response> {
   const principal = await principalOf(c);
   if (principal === null) {
-    return c.json({ error: "The access token is invalid" }, 401);
+    return invalidToken(c);
   }
-  if (principal.account === null || !grantsAny(principal.scopes.split(" "), scope)) {
-    return c.json({ error: "This action is outside the authorized scopes" }, 403);
+  const { account } = principal;
+  if (account === null || !grantsAny(principal.scopes.split(" "), scope)) {
+    return outsideScopes(c);
   }
-  return principal.account;
+  return { ...principal, account };
+}
+
+export async function accountFor(c: Context<Api>, scope: RequiredScope): Promise<StoredAccount | Response> {
+  const user = await userFor(c, scope);
+  return user instanceof Response ? user : user.account;
+}
+
+// The viewer of an endpoint anyone may read: null without a token or with an app's own token. A token given must be
+// valid and hold the scope.
+export async function viewerFor(c: Context<Api>, scope: RequiredScope): Promise<StoredAccount | null | Response> {
+  if (c.req.header("authorization") === undefined) {
+    return null;
+  }
+  const principal = await principalOf(c);
+  if (principal === null) {
+    return invalidToken(c);
+  }
+  return grantsAny(principal.scopes.split(" "), scope) ? principal.account : outsideScopes(c);
+}
+
+export function flag(value: string | undefined): boolean {
+  return value !== undefined && ["true", "1", "on"].includes(value);
+}
+
+export function hostOf(c: Context<Api>): string {
+  return new URL(c.req.url).host;
+}
+
+// The domain a local account's URLs are under.
+export function domainOf(account: Pick<StoredAccount, "uri">): string {
+  return new URL(account.uri).host;
+}
+
+export function notFoundJson(c: Context<Api>) {
+  return c.json({ error: "Record not found" }, 404);
 }

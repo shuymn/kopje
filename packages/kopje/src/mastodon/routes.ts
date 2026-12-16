@@ -8,6 +8,9 @@ import { accountFor, type Api, formFields } from "./http";
 import { registerOAuthRoutes } from "./oauth";
 import { presentAccount, presentCredentialAccount } from "./presenters";
 import { profileChange } from "./profile";
+import { registerStatusRoutes } from "./statuses";
+import { MAX_STATUS_CHARACTERS, URL_CHARACTERS } from "./text";
+import { registerTimelineRoutes } from "./timelines";
 import { ACCOUNT_LIMITS, type InstanceRule } from "./types";
 
 // Baseline Mastodon API router for M0 skeleton; M1-M3 wire domain endpoints here.
@@ -26,7 +29,11 @@ export function emptyListJson() {
 
 const CONFIGURATION = {
   accounts: ACCOUNT_LIMITS,
-  statuses: { max_characters: 500, max_media_attachments: 4, characters_reserved_per_url: 23 },
+  statuses: {
+    max_characters: MAX_STATUS_CHARACTERS,
+    max_media_attachments: 4,
+    characters_reserved_per_url: URL_CHARACTERS,
+  },
   media_attachments: {
     supported_mime_types: ["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "audio/mpeg"],
     image_size_limit: 16 * 1024 * 1024,
@@ -36,12 +43,13 @@ const CONFIGURATION = {
 };
 
 // What both instance versions say, read once; an install not set up yet answers for the request's host.
-function instanceFacts({ config, admin, members }: InstanceState, requestUrl: string) {
+function instanceFacts({ config, admin, members, statuses }: InstanceState, requestUrl: string) {
   const host = config.domain ?? new URL(requestUrl).host;
   return {
     host,
     config,
     users: members.length,
+    statuses,
     contact: admin === null ? null : presentAccount(admin, host),
     rules: JSON.parse(config.rules_json) as InstanceRule[],
     thumbnail: `https://${host}${DEFAULT_THUMBNAIL}`,
@@ -53,7 +61,7 @@ export function createMastodonRoutes(): Hono<Api> {
 
   api.get("/api/v1/instance", async (c) => {
     const state = await coreStore(c.env).instance();
-    const { host, config, users, contact, rules, thumbnail } = instanceFacts(state, c.req.url);
+    const { host, config, users, statuses, contact, rules, thumbnail } = instanceFacts(state, c.req.url);
     return c.json({
       uri: host,
       title: config.title,
@@ -62,7 +70,7 @@ export function createMastodonRoutes(): Hono<Api> {
       email: config.contact_email,
       version: MASTODON_COMPAT_VERSION,
       urls: { streaming_api: `wss://${host}` },
-      stats: { user_count: users, status_count: 0, domain_count: 0 },
+      stats: { user_count: users, status_count: statuses, domain_count: 0 },
       thumbnail,
       languages: ["en"],
       registrations: false,
@@ -126,6 +134,9 @@ export function createMastodonRoutes(): Hono<Api> {
     const account = await coreStore(c.env).account("id", c.req.param("id"));
     return account === null ? notServedJson() : c.json(presentAccount(account, new URL(c.req.url).host));
   });
+
+  registerStatusRoutes(api);
+  registerTimelineRoutes(api);
 
   api.get("/api/v1/streaming/health", (c) => c.text("OK"));
 

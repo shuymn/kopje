@@ -72,11 +72,11 @@ describe("v0.11.0 architecture & simplicity budgets", () => {
       if (classMatch === null) {
         continue;
       }
+      // A member is declared at the class body's own indent; statements inside a method (`if (`, a call) sit deeper.
       for (const line of classMatch[0].split("\n")) {
-        const trimmed = line.trim();
         if (
-          /^(?:async\s+)?[a-zA-Z][a-zA-Z0-9_]*\s*(?:<[^>]+>)?\s*\(/.test(trimmed) &&
-          !trimmed.startsWith("constructor(")
+          /^ {2}(?:async\s+)?[a-zA-Z][a-zA-Z0-9_]*\s*(?:<[^>]+>)?\s*\(/.test(line) &&
+          !line.startsWith("  constructor(")
         ) {
           publicMethods++;
         }

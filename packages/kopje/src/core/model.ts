@@ -1,3 +1,5 @@
+import type { Visibility } from "./visibility";
+
 // Normalized CoreStore rows as the Worker reads them (migrations/0001_init.sql). Booleans are 0 | 1, times are epoch ms.
 
 export type AccountRow = {
@@ -31,8 +33,9 @@ export type AccountRow = {
   created_at: number;
 };
 
-// An account with its local credentials; both are null for a remote account.
-export type StoredAccount = AccountRow & { email: string | null; role: string | null };
+// An account with its local credentials (both null for a remote account) and the time of its latest public or
+// unlisted status.
+export type StoredAccount = AccountRow & { email: string | null; role: string | null; last_status_at: number | null };
 
 export type InstanceRow = {
   domain: string | null;
@@ -57,7 +60,8 @@ export type InstanceRow = {
   last_queue_probe_at: number | null;
 };
 
-export type InstanceState = { config: InstanceRow; admin: StoredAccount | null; members: string[] };
+// `statuses` counts the local accounts' statuses.
+export type InstanceState = { config: InstanceRow; admin: StoredAccount | null; members: string[]; statuses: number };
 
 // A local account's signing key as local_credentials keeps it: the private key wrapped under USER_KEK.
 export type NewKey = { wrapped_privkey: string; pubkey_pem: string };
@@ -102,3 +106,69 @@ export type Revocation =
   | { accountId: string; sessionHash: string; others: boolean };
 
 export type Invitation = { email: string; username: string; created_at: number };
+
+export type StatusRow = {
+  id: string;
+  uri: string;
+  url: string | null;
+  account_id: string;
+  is_local: number;
+  in_reply_to_id: string | null;
+  in_reply_to_account_id: string | null;
+  in_reply_to_uri: string | null;
+  replies_uri: string | null;
+  reblog_of_id: string | null;
+  quote_id: string | null;
+  quote_uri: string | null;
+  quote_state: string | null;
+  content_raw: string;
+  content_html: string;
+  spoiler_text: string;
+  visibility: Visibility;
+  sensitive: number;
+  language: string | null;
+  mentions_json: string;
+  tags_json: string;
+  emojis_json: string;
+  edits_json: string;
+  application_json: string | null;
+  replies_count: number;
+  reblogs_count: number;
+  favourites_count: number;
+  quotes_count: number;
+  created_at: number;
+  edited_at: number | null;
+  fetched_at: number | null;
+};
+
+// The status a reply answers, given only when the viewer may read it.
+export type ParentRef = { url: string | null; username: string; domain: string | null };
+
+export type StatusRecord = StatusRow & { account: StoredAccount; parent: ParentRef | null };
+
+export type StatusContext = { ancestors: StatusRecord[]; descendants: StatusRecord[] };
+
+// A local status's text as the Worker validated and rendered it. `tags` are the lowercase names status_tags indexes,
+// and `version` is this text's entry in edits_json, written at `at`.
+export type StatusDraft = {
+  content: Pick<
+    StatusRow,
+    "content_raw" | "content_html" | "spoiler_text" | "sensitive" | "language" | "mentions_json" | "tags_json"
+  >;
+  tags: string[];
+  version: string;
+  at: number;
+};
+
+export type NewStatus = StatusDraft & {
+  accountId: string;
+  visibility: Visibility;
+  inReplyToId: string | null;
+  applicationJson: string | null;
+  idempotencyHash: string | null;
+};
+
+// "missing" also when the account may not read the status; "forbidden" when it may but is not the author.
+export type StatusRefusal = "missing" | "forbidden";
+
+export type AccountHandle = { username: string; domain: string | null };

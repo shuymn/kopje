@@ -64,6 +64,24 @@ export function webUrl(input: string | URL): URL | WebUrlRefusal {
   return url.href.length > WEB_URL_LIMIT ? "url-too-long" : url;
 }
 
+const DNS_NAME_OCTETS = 253;
+const LDH_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+// A server a person names by its domain alone: a public DNS name in lowercase ASCII (IDNA applied), or null for an IP
+// literal, a local name, or anything the URL parser would read as more than a hostname (credentials, a port, a path).
+export function publicHostname(input: string): string | null {
+  const text = input.trim();
+  if (text === "" || /[\s/\\?#@:[\]%]/.test(text)) {
+    return null;
+  }
+  const url = webUrl(`https://${text}/`);
+  if (typeof url === "string" || url.pathname !== "/") {
+    return null;
+  }
+  const host = url.hostname;
+  return host.length <= DNS_NAME_OCTETS && host.split(".").every((label) => LDH_LABEL.test(label)) ? host : null;
+}
+
 export function clientIp(request: Request): string {
   return request.headers.get("cf-connecting-ip") ?? "unknown";
 }

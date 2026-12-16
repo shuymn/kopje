@@ -130,3 +130,61 @@ CREATE TABLE IF NOT EXISTS web_sessions (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 ) STRICT;
+
+-- A status, local or remote. in_reply_to_uri and replies_uri keep the thread seam even when a parent is unfetched;
+-- edits_json holds every version (EditVersion), oldest first.
+CREATE TABLE IF NOT EXISTS statuses (
+  id TEXT PRIMARY KEY,
+  uri TEXT NOT NULL UNIQUE,
+  url TEXT,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  is_local INTEGER NOT NULL,
+  in_reply_to_id TEXT REFERENCES statuses(id) ON DELETE SET NULL,
+  in_reply_to_account_id TEXT,
+  in_reply_to_uri TEXT,
+  replies_uri TEXT,
+  reblog_of_id TEXT REFERENCES statuses(id) ON DELETE CASCADE,
+  quote_id TEXT REFERENCES statuses(id) ON DELETE SET NULL,
+  quote_uri TEXT,
+  quote_state TEXT,
+  content_raw TEXT NOT NULL DEFAULT '',
+  content_html TEXT NOT NULL DEFAULT '',
+  spoiler_text TEXT NOT NULL DEFAULT '',
+  visibility TEXT NOT NULL,
+  sensitive INTEGER NOT NULL DEFAULT 0,
+  language TEXT,
+  mentions_json TEXT NOT NULL DEFAULT '[]',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  emojis_json TEXT NOT NULL DEFAULT '[]',
+  edits_json TEXT NOT NULL DEFAULT '[]',
+  application_json TEXT,
+  replies_count INTEGER NOT NULL DEFAULT 0,
+  reblogs_count INTEGER NOT NULL DEFAULT 0,
+  favourites_count INTEGER NOT NULL DEFAULT 0,
+  quotes_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  edited_at INTEGER,
+  fetched_at INTEGER
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS statuses_account ON statuses (account_id, id DESC);
+CREATE INDEX IF NOT EXISTS statuses_public ON statuses (visibility, is_local, id DESC);
+CREATE INDEX IF NOT EXISTS statuses_replies ON statuses (in_reply_to_id, id ASC);
+
+-- A status's hashtags, lowercase, for the hashtag timelines.
+CREATE TABLE IF NOT EXISTS status_tags (
+  tag TEXT NOT NULL,
+  status_id TEXT NOT NULL REFERENCES statuses(id) ON DELETE CASCADE,
+  PRIMARY KEY (tag, status_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS status_tags_status ON status_tags (status_id);
+
+-- POST /api/v1/statuses' Idempotency-Key, kept for an hour.
+CREATE TABLE IF NOT EXISTS status_idempotency (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  key_hash TEXT NOT NULL,
+  status_id TEXT NOT NULL REFERENCES statuses(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (account_id, key_hash)
+) STRICT;
