@@ -52,3 +52,22 @@ export function keyOfPath(
   }
   return { key: fileKey(token, variant), variant, extension };
 }
+
+type StoredPath = NonNullable<ReturnType<typeof keyOfPath>>;
+
+// A local upload is stored under the key /media/ serves it at: `<token>/<variant>.<ext>`. null for any other text.
+export function pathOfStoredKey(storedKey: string): StoredPath | null {
+  const [token = "", file = ""] = storedKey.split("/");
+  return keyOfPath(token, file);
+}
+
+export function mediaUrl(domain: string, storedKey: string | null): string | null {
+  return storedKey === null ? null : `https://${domain}/media/${storedKey}`;
+}
+
+// The type a stored key is served as.
+export function typeOfStoredKey(storedKey: string): string | null {
+  const path = pathOfStoredKey(storedKey);
+  const served = path === null ? [] : [...VARIANT_TYPES[path.variant]];
+  return served.find(([, extension]) => extension === path?.extension)?.[0] ?? null;
+}

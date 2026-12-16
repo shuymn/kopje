@@ -20,6 +20,7 @@ export type TimelineQuery = {
   origin: "local" | "remote" | null;
   excludeReplies: boolean;
   excludeReblogs: boolean;
+  onlyMedia: boolean;
   maxId: string | null;
   sinceId: string | null;
   minId: string | null;

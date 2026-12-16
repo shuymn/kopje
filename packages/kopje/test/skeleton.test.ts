@@ -56,7 +56,7 @@ describe("M0 skeleton & isolated Durable Objects", () => {
     const nonWs = await stream.fetch("https://kopje.test/api/v1/streaming");
     expect(nonWs.status).toBe(426);
 
-    const upgrade = await stream.fetch("https://kopje.test/api/v1/streaming?stream=user", {
+    const upgrade = await stream.fetch("https://kopje.test/api/v1/streaming?stream=user&statuses=1", {
       headers: { upgrade: "websocket" },
     });
     expect(upgrade.status).toBe(101);
@@ -67,7 +67,7 @@ describe("M0 skeleton & isolated Durable Objects", () => {
       received.push(String(event.data));
     });
 
-    const count = await stream.broadcast({ stream: ["user"], event: "notification", payload: "{}" }, "user");
+    const count = await stream.broadcast([{ channels: ["user", "public"], event: "update", payload: "{}" }]);
     expect(count).toBe(1);
     expect(safeCloseArgs(1005, "abrupt").code).toBe(1000);
     expect(safeCloseArgs(1006, "x".repeat(200)).reason.length).toBeLessThanOrEqual(123);

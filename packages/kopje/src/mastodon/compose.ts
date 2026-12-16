@@ -2,7 +2,7 @@ import type { AccountHandle, StatusDraft, StoredAccount } from "../core/model";
 import { statusVersion, type StoredMention } from "../core/stored";
 import { coreStore } from "../db/core-store";
 import { resolveRemote } from "../federation/remote";
-import { flag } from "./http";
+import { flag, listOf } from "./http";
 import { acctOf } from "./presenters";
 import { handleKey, MAX_STATUS_CHARACTERS, parseStatusText, statusHtml, statusLength } from "./text";
 import { MAX_RAW_LENGTH, type Tag } from "./types";
@@ -11,19 +11,32 @@ import { MAX_RAW_LENGTH, type Tag } from "./types";
 
 export type ComposeDefaults = { spoilerText: string; sensitive: boolean; language: string | null };
 
-export type Composed = { text: string; spoilerText: string; sensitive: boolean; language: string | null };
+export type Composed = {
+  text: string;
+  spoilerText: string;
+  sensitive: boolean;
+  language: string | null;
+  mediaIds: string[];
+};
 
 // An ISO 639 code of two or three letters, with an optional region or script (zh-TW, sr-Latn).
 const LANGUAGE = /^[a-z]{2,3}(?:-[a-z]{2,4})?$/i;
 
 const lines = (text: string) => text.replace(/\r\n?/g, "\n");
 
+export const MAX_STATUS_MEDIA = 4;
+
 // The fields as Mastodon's PostStatusService and UpdateStatusService read them: a field the request leaves out keeps
-// its default, a content warning marks the status sensitive, and a language that is no code falls back.
+// its default, a content warning marks the status sensitive, and a language that is no code falls back. A status
+// with media needs no text; one that names no media_ids has none, also after an edit.
 export function composed(form: Record<string, string>, defaults: ComposeDefaults): Composed | { error: string } {
   const text = lines(form.status ?? "");
   const spoilerText = lines(form.spoiler_text ?? defaults.spoilerText);
-  if (text.trim() === "") {
+  const mediaIds = listOf(form, "media_ids");
+  if (mediaIds.length > MAX_STATUS_MEDIA) {
+    return { error: `Cannot attach more than ${MAX_STATUS_MEDIA} files` };
+  }
+  if (text.trim() === "" && mediaIds.length === 0) {
     return { error: "Text can't be blank" };
   }
   const tooLong = text.length + spoilerText.length > MAX_RAW_LENGTH;
@@ -32,7 +45,7 @@ export function composed(form: Record<string, string>, defaults: ComposeDefaults
   }
   const sensitive = form.sensitive === undefined ? defaults.sensitive : flag(form.sensitive);
   const language = form.language !== undefined && LANGUAGE.test(form.language) ? form.language : defaults.language;
-  return { text, spoilerText, sensitive: sensitive || spoilerText !== "", language };
+  return { text, spoilerText, sensitive: sensitive || spoilerText !== "", language, mediaIds };
 }
 
 // A status asks other servers for this many of the accounts it mentions at most.
@@ -60,7 +73,8 @@ async function mentionedAccounts(env: Env, handles: AccountHandle[], domain: str
 
 // Renders the text for the instance at `domain`, linking each mention of an account CoreStore knows. A mention that
 // names this domain is a local account's.
-export async function draftOf(env: Env, { text, spoilerText, sensitive, language }: Composed, domain: string) {
+export async function draftOf(env: Env, composed: Composed, domain: string) {
+  const { text, spoilerText, sensitive, language, mediaIds } = composed;
   const parsed = parseStatusText(text);
   const local = (handle: AccountHandle) => (handle.domain === domain ? { ...handle, domain: null } : handle);
   const handles = parsed.mentions.map(local);
@@ -90,6 +104,7 @@ export async function draftOf(env: Env, { text, spoilerText, sensitive, language
       tags_json: JSON.stringify(tags),
     },
     tags: parsed.tags,
+    mediaIds,
     version: statusVersion({ html, spoilerText, sensitive }, at),
     at,
   };

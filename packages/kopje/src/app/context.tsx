@@ -8,7 +8,7 @@ import { sha256Hex } from "../security/tokens";
 import { onHost } from "../web/components/layout";
 import { PRIVATE_HEADERS } from "../web/headers";
 import { MessagePage } from "../web/pages/message";
-import { SESSION_COOKIE } from "../web/session";
+import { csrfMatches, sameOrigin, SESSION_COOKIE } from "../web/session";
 import type { Site } from "../web/types";
 import { useUi } from "../web/ui";
 
@@ -96,4 +96,15 @@ const Message: FC<{ kind: MessageKind }> = ({ kind }) => {
 
 export function message(c: Context, kind: MessageKind) {
   return page(c, <Message kind={kind} />, MESSAGE_STATUS[kind], PRIVATE_HEADERS);
+}
+
+// A signed-in account's form post from this origin with the session's CSRF token (WEB-1, WEB-4), or the refusal.
+export async function signedInPost(
+  c: Context<Web>,
+): Promise<{ session: WebSession; form: Record<string, string> } | Response> {
+  const [session, form] = await Promise.all([sessionOf(c), formOf(c)]);
+  if (session === null || !sameOrigin(c.req.raw) || !(await csrfMatches(session.token, form.csrf))) {
+    return message(c, "forbidden");
+  }
+  return { session, form };
 }

@@ -20,7 +20,6 @@ import {
   PAGE_SIZE,
   pageCursor,
   pagingOf,
-  type PublicFeed,
   publicFeed,
   siteFor,
 } from "./public-pages";
@@ -30,8 +29,6 @@ import { registerStatusPages } from "./public-status";
 
 const HANDLE = "/:handle{@[^/]+}";
 
-const EMPTY_FEED: PublicFeed = { statuses: [], parents: {}, paging: EMPTY_PAGING };
-
 async function profile(c: Context<Web>, handle: string, tab: ProfileTab) {
   const { site, account } = await ownerOf(c, handle);
   if (account === null || (tab.kind === "tagged" && !isHashtagName(tab.tag))) {
@@ -39,8 +36,8 @@ async function profile(c: Context<Web>, handle: string, tab: ProfileTab) {
   }
   const cursor = pageCursor(c);
   const scope = { kind: "account", accountId: account.id, tagged: tab.kind === "tagged" ? tab.tag : null } as const;
-  // No status has media until attachments exist (M3a).
-  const feed = tab.kind === "media" ? EMPTY_FEED : await publicFeed(c, site, scope, cursor, tab.kind === "posts");
+  const only = { excludeReplies: tab.kind === "posts", onlyMedia: tab.kind === "media" };
+  const feed = await publicFeed(c, site, scope, cursor, only);
   return l1Page(
     c,
     site,

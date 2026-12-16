@@ -98,14 +98,15 @@ export async function publicFeed(
   site: Site,
   scope: TimelineScope,
   cursor: PageCursor,
-  excludeReplies = false,
+  only: { excludeReplies?: boolean; onlyMedia?: boolean } = {},
 ): Promise<PublicFeed> {
   const { statuses: records, more } = await coreStore(c.env).timeline({
     scope,
     viewerId: null,
     origin: null,
-    excludeReplies,
+    excludeReplies: only.excludeReplies ?? false,
     excludeReblogs: false,
+    onlyMedia: only.onlyMedia ?? false,
     ...cursorBounds(cursor),
     sinceId: null,
     limit: PAGE_SIZE,

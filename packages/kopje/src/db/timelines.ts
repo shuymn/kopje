@@ -74,6 +74,9 @@ export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePag
   if (query.excludeReblogs) {
     add("s.reblog_of_id IS NULL");
   }
+  if (query.onlyMedia) {
+    add("EXISTS (SELECT 1 FROM media_attachments m WHERE m.status_id = s.id)");
+  }
   const oldestFirst = query.scope.kind === "replies";
   // min_id reads the page just above it and max_id the page just below it, whichever way the list runs.
   const ascending = oldestFirst ? query.maxId === null : query.minId !== null;
