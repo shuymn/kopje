@@ -72,6 +72,19 @@ export function pageCursor(c: Context<Web>): PageCursor {
   return minId === null ? null : { minId };
 }
 
+// The page's bounds as CoreStore's lists take them.
+export function cursorBounds(cursor: PageCursor): { maxId: string | null; minId: string | null } {
+  return {
+    maxId: cursor !== null && "maxId" in cursor ? cursorId(cursor.maxId) : null,
+    minId: cursor !== null && "minId" in cursor ? cursorId(cursor.minId) : null,
+  };
+}
+
+export function pagingOf(ids: readonly string[], more: boolean): Paging {
+  const sorted = ids.toSorted();
+  return { newest: sorted.at(-1) ?? null, oldest: sorted[0] ?? null, more };
+}
+
 export function parentLink(record: StatusRecord): ParentLink | null {
   const parent = record.parent;
   return parent === null || parent.url === null ? null : { url: parent.url, acct: acctOf(parent) };
@@ -93,9 +106,8 @@ export async function publicFeed(
     origin: null,
     excludeReplies,
     excludeReblogs: false,
-    maxId: cursor !== null && "maxId" in cursor ? cursorId(cursor.maxId) : null,
+    ...cursorBounds(cursor),
     sinceId: null,
-    minId: cursor !== null && "minId" in cursor ? cursorId(cursor.minId) : null,
     limit: PAGE_SIZE,
   });
   const parents: Record<string, ParentLink> = {};
@@ -105,10 +117,12 @@ export async function publicFeed(
       parents[record.in_reply_to_id] = link;
     }
   }
-  const ids = records.map((record) => record.id).toSorted();
   return {
     statuses: records.map((record) => presentStatus(record, site.domain, null)),
     parents,
-    paging: { newest: ids.at(-1) ?? null, oldest: ids[0] ?? null, more },
+    paging: pagingOf(
+      records.map((record) => record.id),
+      more,
+    ),
   };
 }

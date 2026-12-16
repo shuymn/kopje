@@ -24,6 +24,8 @@ export type SafeFetchOptions = {
   timeoutMs?: number | undefined;
   maxRedirects?: number | undefined;
   signal?: AbortSignal | null | undefined;
+  // Given each hop's request and answers what is sent in its place: an HTTP signature covers one hop's target.
+  prepare?: ((request: Request) => Promise<Request>) | undefined;
 };
 
 function isRedirect(status: number): boolean {
@@ -55,13 +57,16 @@ export async function safeFetch(input: string | URL | Request, options: SafeFetc
     if (!(validated instanceof URL)) {
       throw new SafeFetchError(validated);
     }
-    const response = await fetch(validated.href, {
+    const init = {
       method,
       ...(options.headers === undefined ? {} : { headers: options.headers }),
       body,
-      redirect: "manual",
-      signal,
-    });
+      redirect: "manual" as const,
+    };
+    const response =
+      options.prepare === undefined
+        ? await fetch(validated.href, { ...init, signal })
+        : await fetch(await options.prepare(new Request(validated.href, init)), { signal });
     if (!isRedirect(response.status)) {
       return response;
     }
@@ -82,7 +87,10 @@ export async function safeFetch(input: string | URL | Request, options: SafeFetc
   throw new SafeFetchError("too-many-redirects");
 }
 
-export async function readBoundedBytes(response: Response, maxBytes = DEFAULT_MAX_BODY_BYTES): Promise<Uint8Array> {
+export async function readBoundedBytes(
+  response: Pick<Response, "headers" | "body">,
+  maxBytes = DEFAULT_MAX_BODY_BYTES,
+): Promise<Uint8Array> {
   const declared = Number(response.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) {
     await response.body?.cancel();

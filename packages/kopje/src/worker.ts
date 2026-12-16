@@ -2,7 +2,13 @@ import { Hono } from "hono";
 
 import { registerAppRoutes } from "./app";
 import { CoreStore, coreStore } from "./db/core-store";
-import { acceptsActivityPub } from "./federation";
+import {
+  acceptsActivityPub,
+  deliver,
+  isDeliveryMessage,
+  registerFederationRoutes,
+  retryDelaySeconds,
+} from "./federation";
 import { createMastodonRoutes } from "./mastodon/routes";
 import { logError } from "./platform/log";
 import { UserStream } from "./stream/user-stream";
@@ -18,6 +24,7 @@ function createApp(): Hono<{ Bindings: Env }> {
   app.on("HEAD", MEDIA_ROUTE, serveMedia);
   app.get(MEDIA_PROXY_ROUTE, serveMediaProxy);
 
+  registerFederationRoutes(app);
   app.route("/", createMastodonRoutes());
   registerAppRoutes(app);
 
@@ -47,7 +54,13 @@ export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),
   queue: async (batch, env) => {
     for (const message of batch.messages) {
-      if ((message.body as { kind?: unknown } | null)?.kind === "setup-probe") {
+      const { body } = message;
+      if (isDeliveryMessage(body)) {
+        if ((await deliver(env, body)) === "retry") {
+          message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
+          continue;
+        }
+      } else if ((body as { kind?: unknown } | null)?.kind === "setup-probe") {
         await coreStore(env).saveInstance({ last_queue_probe_at: Date.now() });
       } else {
         logError("kopje.queue.unknown", { id: message.id });

@@ -1,5 +1,6 @@
 import type { Context, Hono } from "hono";
 
+import { coreStore } from "../db/core-store";
 import { presentAccount } from "../mastodon/presenters";
 import { isHashtagName, normalizeTag } from "../mastodon/text";
 import { PUBLIC_HEADERS } from "../web/headers";
@@ -10,12 +11,15 @@ import { TagPage } from "../web/pages/tag";
 import type { FollowDirection, ProfileTab } from "../web/types";
 import { page, type Web } from "./context";
 import {
+  cursorBounds,
   EMPTY_PAGING,
   l1Page,
   mastodonShell,
   missing,
   ownerOf,
+  PAGE_SIZE,
   pageCursor,
+  pagingOf,
   type PublicFeed,
   publicFeed,
   siteFor,
@@ -55,21 +59,35 @@ async function profile(c: Context<Web>, handle: string, tab: ProfileTab) {
   );
 }
 
-// Follows arrive with federation (M2); until then a list is empty, or hidden when the account hides its lists.
+// R13: an account that hides its lists shows neither, to anyone.
 async function follows(c: Context<Web>, handle: string, direction: FollowDirection) {
   const { site, account } = await ownerOf(c, handle);
   if (account === null) {
     return missing(c, site);
   }
+  const cursor = pageCursor(c);
+  const hidden = account.hide_collections === 1;
+  const { accounts, more } = hidden
+    ? { accounts: [], more: false }
+    : await coreStore(c.env).followList({
+        accountId: account.id,
+        list: direction,
+        ...cursorBounds(cursor),
+        sinceId: null,
+        limit: PAGE_SIZE,
+      });
   return page(
     c,
     <FollowsPage
       account={presentAccount(account, site.domain)}
       direction={direction}
-      hidden={account.hide_collections === 1}
-      accounts={[]}
-      cursor={pageCursor(c)}
-      paging={EMPTY_PAGING}
+      hidden={hidden}
+      accounts={accounts.map((member) => presentAccount(member, site.domain))}
+      cursor={cursor}
+      paging={pagingOf(
+        accounts.map((member) => member.id),
+        more,
+      )}
       site={site}
     />,
     200,

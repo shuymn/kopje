@@ -7,6 +7,7 @@ import { clientIp } from "../platform/http-url";
 import { logWarn } from "../platform/log";
 import { safeFetch } from "../platform/safe-fetch";
 import { verifyAccessJwt } from "../security/access-jwt";
+import { wrappedKey } from "../security/key-wrap";
 import { randomToken, sha256Hex } from "../security/tokens";
 import { PRIVATE_HEADERS } from "../web/headers";
 import { SettingsPage } from "../web/pages/settings";
@@ -23,7 +24,6 @@ import {
   siteOf,
   type Web,
   type WebSession,
-  wrappedKey,
 } from "./context";
 
 // Sign-in through Cloudflare Access, the web session, and the signed-in settings page (docs/web-pages.md).

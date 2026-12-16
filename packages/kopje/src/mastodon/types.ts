@@ -158,6 +158,24 @@ export type Mention = { id: string; username: string; url: string; acct: string 
 
 export type Tag = { name: string; url: string };
 
+export type Relationship = {
+  id: string;
+  following: boolean;
+  showing_reblogs: boolean;
+  notifying: boolean;
+  languages: string[] | null;
+  followed_by: boolean;
+  blocking: boolean;
+  blocked_by: boolean;
+  muting: boolean;
+  muting_notifications: boolean;
+  requested: boolean;
+  requested_by: boolean;
+  domain_blocking: boolean;
+  endorsed: boolean;
+  note: string;
+};
+
 export type Poll = {
   id: string;
   expires_at: string | null;

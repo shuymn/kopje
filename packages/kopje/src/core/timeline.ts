@@ -3,7 +3,7 @@ import type { StatusRecord } from "./model";
 // A page of statuses as CoreStore reads it. Ids are decimal strings of one width, so they order as text.
 
 export type TimelineScope =
-  // Every status of the account itself (and, from M2, of the accounts it follows).
+  // Every status of the account itself, and what the accounts it follows let their followers read.
   | { kind: "home"; accountId: string }
   | { kind: "public" }
   | { kind: "tag"; tag: string }

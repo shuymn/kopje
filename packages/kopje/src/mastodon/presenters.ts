@@ -1,8 +1,9 @@
 import { escapeUTF8 } from "entities/escape";
 
-import type { StatusRecord, StoredAccount } from "../core/model";
+import type { FollowLink, StatusRecord, StoredAccount } from "../core/model";
 import { isDistributable } from "../core/visibility";
 import { DEFAULT_AVATAR, DEFAULT_HEADER } from "../platform/brand-assets";
+import { profileFieldHtml } from "../security/html";
 import {
   type Account,
   type AccountField,
@@ -13,6 +14,7 @@ import {
   OWNER_ROLE,
   type QuoteApproval,
   type QuotePolicyName,
+  type Relationship,
   type Role,
   type Status,
   type StatusApplication,
@@ -31,13 +33,6 @@ const USER_ROLE: Role = { id: "-99", name: "", permissions: "0", color: "", high
 export function textHtml(text: string): string {
   const blocks = text.split(/\n{2,}/).filter((block) => block.trim() !== "");
   return blocks.map((block) => `<p>${escapeUTF8(block.trim()).replaceAll("\n", "<br>")}</p>`).join("");
-}
-
-function fieldHtml(value: string): string {
-  const text = escapeUTF8(value);
-  return /^https?:\/\/\S+$/.test(value)
-    ? `<a href="${text}" rel="me nofollow noopener" target="_blank">${text}</a>`
-    : text;
 }
 
 // An account's address as Mastodon writes it: the username alone for a local account.
@@ -78,7 +73,7 @@ export function presentAccount(row: StoredAccount, domain: string): Account {
     show_media_replies: true,
     show_featured: true,
     emojis: JSON.parse(row.emojis_json) as CustomEmoji[],
-    fields: row.domain === null ? fields.map((field) => ({ ...field, value: fieldHtml(field.value) })) : fields,
+    fields: row.domain === null ? fields.map((field) => ({ ...field, value: profileFieldHtml(field.value) })) : fields,
   };
 }
 
@@ -91,7 +86,7 @@ export function presentCredentialAccount(row: StoredAccount, domain: string): Cr
       language: row.default_language || null,
       note: row.bio_raw,
       fields: JSON.parse(row.fields_json) as AccountField[],
-      follow_requests_count: 0,
+      follow_requests_count: row.follow_requests_count,
       hide_collections: row.hide_collections === 1,
       discoverable: row.discoverable === 1,
       indexable: row.indexable === 1,
@@ -99,6 +94,27 @@ export function presentCredentialAccount(row: StoredAccount, domain: string): Cr
       quote_policy: row.quote_policy as QuotePolicyName,
     },
     role: row.role === "owner" ? OWNER_ROLE : USER_ROLE,
+  };
+}
+
+export function presentRelationship(link: FollowLink): Relationship {
+  const following = link.following === "accepted";
+  return {
+    id: link.id,
+    following,
+    showing_reblogs: following,
+    notifying: false,
+    languages: null,
+    followed_by: link.followedBy === "accepted",
+    blocking: false,
+    blocked_by: false,
+    muting: false,
+    muting_notifications: false,
+    requested: link.following === "pending",
+    requested_by: link.followedBy === "pending",
+    domain_blocking: false,
+    endorsed: false,
+    note: "",
   };
 }
 

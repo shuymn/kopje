@@ -8,6 +8,7 @@ import { accountFor, type Api, formFields } from "./http";
 import { registerOAuthRoutes } from "./oauth";
 import { presentAccount, presentCredentialAccount } from "./presenters";
 import { profileChange } from "./profile";
+import { registerSocialRoutes } from "./social";
 import { registerStatusRoutes } from "./statuses";
 import { MAX_STATUS_CHARACTERS, URL_CHARACTERS } from "./text";
 import { registerTimelineRoutes } from "./timelines";
@@ -126,8 +127,9 @@ export function createMastodonRoutes(): Hono<Api> {
   api.get("/api/v1/accounts/lookup", async (c) => {
     const host = new URL(c.req.url).host;
     const [username = "", domain = host] = (c.req.query("acct") ?? "").replace(/^@/, "").split("@");
-    const account = domain.toLowerCase() === host ? await coreStore(c.env).account("username", username) : null;
-    return account === null ? notServedJson() : c.json(presentAccount(account, host));
+    const handle = { username, domain: domain.toLowerCase() === host ? null : domain };
+    const [account] = await coreStore(c.env).accountsNamed([handle]);
+    return account === undefined ? notServedJson() : c.json(presentAccount(account, host));
   });
 
   api.get("/api/v1/accounts/:id{[0-9]+}", async (c) => {
@@ -137,6 +139,7 @@ export function createMastodonRoutes(): Hono<Api> {
 
   registerStatusRoutes(api);
   registerTimelineRoutes(api);
+  registerSocialRoutes(api);
 
   api.get("/api/v1/streaming/health", (c) => c.text("OK"));
 

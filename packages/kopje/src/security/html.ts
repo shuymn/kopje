@@ -1,3 +1,4 @@
+import { escapeUTF8 } from "entities/escape";
 import { Parser } from "htmlparser2";
 import sanitizeHtml from "sanitize-html";
 
@@ -361,4 +362,12 @@ export function oembedIframe(html: string): IframeAttributes | null {
   parser.write(html);
   parser.end();
   return seen.elements === 1 ? seen.iframe : null;
+}
+
+// A local profile field's value as HTML: a value that is one link becomes a rel="me" anchor.
+export function profileFieldHtml(value: string): string {
+  const text = escapeUTF8(value);
+  return /^https?:\/\/\S+$/.test(value)
+    ? `<a href="${text}" rel="me nofollow noopener" target="_blank">${text}</a>`
+    : text;
 }

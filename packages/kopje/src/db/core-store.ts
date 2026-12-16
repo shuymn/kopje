@@ -2,7 +2,14 @@ import { DurableObject } from "cloudflare:workers";
 
 import type {
   AccountHandle,
+  AccountPage,
   AccountRow,
+  CachedRemote,
+  FollowAction,
+  FollowLink,
+  FollowListQuery,
+  FollowOutcome,
+  InboundActivity,
   InstanceRow,
   InstanceState,
   Invitation,
@@ -13,7 +20,11 @@ import type {
   OAuthCodeRow,
   OAuthTokenRow,
   Principal,
+  RemoteObject,
   Revocation,
+  SearchHits,
+  SearchQuery,
+  SigningKey,
   StatusContext,
   StatusDraft,
   StatusRecord,
@@ -23,7 +34,10 @@ import type {
 import type { TimelinePage, TimelineQuery } from "../core/timeline";
 import { PACKAGE_VERSION } from "../platform/package-version";
 import { ACCOUNT_BY, accountsNamed, findAccount } from "./accounts";
+import { commitFollow, followList, relationships } from "./follows";
 import { appliedMigrations, migrate } from "./migrate";
+import { cacheRemote, commitInbound } from "./remote";
+import { search } from "./search";
 import { all, insert, one, update } from "./sql";
 import { createStatus, deleteStatus, editStatus, readStatus, statusContext } from "./statuses";
 import { readTimeline } from "./timelines";
@@ -297,6 +311,57 @@ export class CoreStore extends DurableObject<Env> {
 
   timeline(query: TimelineQuery): TimelinePage {
     return readTimeline(this.#sql, query);
+  }
+
+  search(query: SearchQuery): SearchHits {
+    return search(this.#sql, query, this.instance().config.domain ?? "");
+  }
+
+  // The key an account's activities are signed with; the instance actor's for null, which `fresh` becomes when none
+  // is stored yet, so concurrent first uses agree on one key.
+  signingKey(accountId: string | null, fresh: NewKey | null): SigningKey | null {
+    return this.tx(() => {
+      if (accountId !== null) {
+        const account = this.account("id", accountId);
+        const key = one<{ wrapped_privkey: string }>(
+          this.#sql,
+          "SELECT wrapped_privkey FROM local_credentials WHERE account_id = ?",
+          accountId,
+        );
+        return account === null || key === null
+          ? null
+          : { keyId: `${account.uri}#main-key`, wrappedPrivkey: key.wrapped_privkey };
+      }
+      const { config } = this.instance();
+      const stored = config.instance_wrapped_privkey ?? fresh?.wrapped_privkey ?? null;
+      if (config.domain === null || stored === null) {
+        return null;
+      }
+      if (config.instance_wrapped_privkey === null && fresh !== null) {
+        this.saveInstance({ instance_wrapped_privkey: fresh.wrapped_privkey, instance_pubkey_pem: fresh.pubkey_pem });
+      }
+      return { keyId: `https://${config.domain}/ap/actor#main-key`, wrappedPrivkey: stored };
+    });
+  }
+
+  cacheRemote(remote: RemoteObject, viewerId: string | null): CachedRemote {
+    return this.tx((sql) => cacheRemote(sql, () => this.#nextId(), remote, viewerId));
+  }
+
+  commitFollow(action: FollowAction): FollowOutcome | null {
+    return this.tx((sql) => commitFollow(sql, () => this.#nextId(), action));
+  }
+
+  commitActivity(activity: InboundActivity): FollowOutcome | null {
+    return this.tx((sql) => commitInbound(sql, () => this.#nextId(), activity));
+  }
+
+  relationships(viewerId: string, ids: string[]): FollowLink[] {
+    return relationships(this.#sql, viewerId, ids);
+  }
+
+  followList(query: FollowListQuery): AccountPage {
+    return followList(this.#sql, query);
   }
 }
 

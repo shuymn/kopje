@@ -90,3 +90,23 @@ export function domainOf(account: Pick<StoredAccount, "uri">): string {
 export function notFoundJson(c: Context<Api>) {
   return c.json({ error: "Record not found" }, 404);
 }
+
+const CURSORS = ["max_id", "since_id", "min_id"];
+
+export function limitOf(value: string | undefined, fallback: number, max: number): number {
+  const limit = Number.parseInt(value ?? "", 10);
+  return Number.isInteger(limit) && limit > 0 ? Math.min(limit, max) : fallback;
+}
+
+// RFC 8288: the request's own URL with its cursor replaced.
+export function linkHeader(c: Context<Api>, newest: string, oldest: string): string {
+  const link = (name: string, id: string, rel: string) => {
+    const url = new URL(c.req.url);
+    for (const cursor of CURSORS) {
+      url.searchParams.delete(cursor);
+    }
+    url.searchParams.set(name, id);
+    return `<${url.href}>; rel="${rel}"`;
+  };
+  return `${link("max_id", oldest, "next")}, ${link("min_id", newest, "prev")}`;
+}

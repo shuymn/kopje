@@ -10,6 +10,7 @@ import type {
 } from "../core/model";
 import { canView, countsAsPost, isDistributable } from "../core/visibility";
 import { findAccount } from "./accounts";
+import { isFollowing } from "./follows";
 import { all, insert, one, update } from "./sql";
 
 // Status rows and their counters. Each mutation runs inside one CoreStore transaction.
@@ -24,9 +25,13 @@ function rowOf(sql: SqlStorage, id: string): StatusRow | null {
   return one<StatusRow>(sql, "SELECT * FROM statuses WHERE id = ?", id);
 }
 
+export function canRead(sql: SqlStorage, row: StatusRow, viewerId: string | null): boolean {
+  return canView(row, viewerId, () => viewerId !== null && isFollowing(sql, viewerId, row.account_id));
+}
+
 function visibleRow(sql: SqlStorage, id: string, viewerId: string | null): StatusRow | null {
   const row = rowOf(sql, id);
-  return row !== null && canView(row, viewerId) ? row : null;
+  return row !== null && canRead(sql, row, viewerId) ? row : null;
 }
 
 // Rows with their authors and the parents the viewer may read; each account is read once.
@@ -214,7 +219,7 @@ export function statusContext(sql: SqlStorage, id: string, viewerId: string | nu
   const readable = (rows: StatusRow[]) =>
     recordsOf(
       sql,
-      rows.filter((row) => canView(row, viewerId)),
+      rows.filter((row) => canRead(sql, row, viewerId)),
       viewerId,
     );
   return { ancestors: readable(ancestors), descendants: readable(descendants) };

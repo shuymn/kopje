@@ -23,9 +23,13 @@ export function countsAsPost(visibility: Visibility): boolean {
 
 type Addressed = { visibility: Visibility; account_id: string; mentions_json: string };
 
-// Who may read a status: anyone a public or unlisted one, its author any of their own, and the accounts a direct one
-// mentions. A private one is its author's alone until follows exist (M2). `viewerId` is null for an anonymous viewer.
-export function canView(status: Addressed, viewerId: string | null): boolean {
+// Who may read a status: anyone a public or unlisted one, its author any of their own, an accepted follower a private
+// one, and the accounts a direct one mentions. `viewerId` is null for an anonymous viewer.
+export function canView(
+  status: Addressed,
+  viewerId: string | null,
+  followsAuthor: () => boolean = () => false,
+): boolean {
   if (isPubliclyReadable(status.visibility)) {
     return true;
   }
@@ -35,11 +39,18 @@ export function canView(status: Addressed, viewerId: string | null): boolean {
   if (viewerId === status.account_id) {
     return true;
   }
+  if (!requiresMention(status.visibility)) {
+    return followsAuthor();
+  }
   const mentioned = JSON.parse(status.mentions_json) as { id: string }[];
-  return requiresMention(status.visibility) && mentioned.some((mention) => mention.id === viewerId);
+  return mentioned.some((mention) => mention.id === viewerId);
 }
 
 // The visibilities of an account's statuses its profile lists for a viewer; a direct one is never listed there.
-export function profileVisibilities(accountId: string, viewerId: string | null): readonly Visibility[] {
-  return viewerId === accountId ? ["public", "unlisted", "private"] : ["public", "unlisted"];
+export function profileVisibilities(
+  accountId: string,
+  viewerId: string | null,
+  followsAccount = false,
+): readonly Visibility[] {
+  return viewerId === accountId || followsAccount ? ["public", "unlisted", "private"] : ["public", "unlisted"];
 }

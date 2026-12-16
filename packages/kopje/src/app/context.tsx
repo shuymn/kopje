@@ -2,9 +2,8 @@ import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Child, FC } from "hono/jsx";
 
-import type { InstanceRow, NewKey, StoredAccount } from "../core/model";
+import type { InstanceRow, StoredAccount } from "../core/model";
 import { coreStore } from "../db/core-store";
-import { bytesToBase64, generateWrappedKey } from "../security/key-wrap";
 import { sha256Hex } from "../security/tokens";
 import { onHost } from "../web/components/layout";
 import { PRIVATE_HEADERS } from "../web/headers";
@@ -68,12 +67,6 @@ export function page(
   headers: Record<string, string>,
 ) {
   return c.html(onHost(c.req.url, element), status, headers);
-}
-
-// A local account's signing key, wrapped under USER_KEK, as local_credentials keeps it: salt and ciphertext in base64.
-export async function wrappedKey(kek: string): Promise<NewKey> {
-  const { privkey, salt, pubkey } = await generateWrappedKey(kek);
-  return { wrapped_privkey: `${bytesToBase64(salt)}.${bytesToBase64(privkey)}`, pubkey_pem: pubkey };
 }
 
 const MESSAGE_STATUS = {
