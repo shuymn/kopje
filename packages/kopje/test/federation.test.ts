@@ -15,15 +15,12 @@ import {
   PUBLIC,
   REMOTE,
   type Remote,
-} from "./m2a-support";
+} from "./federation-support";
 import { call, csrfOf, type Jar, ORIGIN, OWNER_EMAIL } from "./support";
-
-// M2b end to end on the one CoreStore an install has: what a local account's statuses, favourites, boosts and profile
-// tell another server, what that server's notes, likes and boosts change here, and the notifications both leave.
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m2b-client";
+const CLIENT_ID = "federation-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 const NOTE_CONTEXT = [
   AS,
@@ -148,7 +145,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M2b Client",
+    name: "Federation Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -159,9 +156,9 @@ beforeAll(async () => {
   addActor(remote, "sam");
   addActor(remote, "solo", { endpoints: {} });
   addActor(remote, "nina", { endpoints: {} });
-  alice = await member("m2b_alice", { display_name: "Alice" });
-  ben = await member("m2b_ben");
-  lock = await member("m2b_lock", { locked: 1 });
+  alice = await member("alice", { display_name: "Alice" });
+  ben = await member("ben");
+  lock = await member("locked", { locked: 1 });
   for (const name of ["rita", "sam", "solo"]) {
     await remoteFollows(name, alice, 1);
   }
@@ -181,7 +178,7 @@ describe("what a local status tells other servers", () => {
 
   it("resolves a mention of an account nobody here has met, and delivers a Create once per server", async () => {
     const mark = remote.requests.length;
-    status = await publish(alice, "Hello @nina@remote.example and @ghost@remote.example #m2bout", "public");
+    status = await publish(alice, "Hello @nina@remote.example and @ghost@remote.example #outboxtag", "public");
     expect(status.mentions).toMatchObject([{ username: "nina", acct: "nina@remote.example", url: `${REMOTE}/@nina` }]);
     expect(status.content).toContain(`<a href="${REMOTE}/@nina" class="u-url mention">`);
     expect(status.content).toContain("@ghost@remote.example");
@@ -206,7 +203,7 @@ describe("what a local status tells other servers", () => {
             attributedTo: alice.uri,
             tag: [
               { type: "Mention", href: actorUri("nina"), name: "@nina@remote.example" },
-              { type: "Hashtag", href: `${ORIGIN}/tags/m2bout`, name: "#m2bout" },
+              { type: "Hashtag", href: `${ORIGIN}/tags/outboxtag`, name: "#outboxtag" },
             ],
           },
         },
@@ -228,7 +225,7 @@ describe("what a local status tells other servers", () => {
     expect(sent()).toEqual([]);
 
     const repeat = { json: { status: "Only once", visibility: "public" }, headers: { ...bearer(alice) } };
-    const keyed = { ...repeat, headers: { ...repeat.headers, "idempotency-key": "m2b-once" } };
+    const keyed = { ...repeat, headers: { ...repeat.headers, "idempotency-key": "post-once" } };
     const first = await (await call("/api/v1/statuses", keyed)).json<Status>();
     expect(sent()).toHaveLength(2);
     expect((await (await call("/api/v1/statuses", keyed)).json<Status>()).id).toBe(first.id);
@@ -314,14 +311,14 @@ describe("notes from another server", () => {
 
   it("stores a public note sanitized, with its mentions, hashtags, custom emoji and thread", async () => {
     const tagged = note("rita", 1, {
-      content: "<p>Hi <span>@m2b_alice</span> #M2bTag :blobcat:</p><script>alert(1)</script>",
+      content: "<p>Hi <span>@alice</span> #InboundTag :blobcat:</p><script>alert(1)</script>",
       summary: "A warning",
       sensitive: true,
       inReplyTo: anchor.uri,
       tag: [
-        { type: "Mention", href: alice.uri, name: "@m2b_alice@kopje.test" },
+        { type: "Mention", href: alice.uri, name: "@alice@kopje.test" },
         { type: "Mention", href: "https://elsewhere.example/users/stranger", name: "@stranger@elsewhere.example" },
-        { type: "Hashtag", href: `${REMOTE}/tags/M2bTag`, name: "#M2bTag" },
+        { type: "Hashtag", href: `${REMOTE}/tags/InboundTag`, name: "#InboundTag" },
         emoji(":blobcat:", `${REMOTE}/emoji/blobcat.png`),
         emoji(":bad code:", `${REMOTE}/emoji/bad.png`),
         emoji(":unsafe:", "javascript:alert(1)"),
@@ -334,7 +331,7 @@ describe("notes from another server", () => {
     expect(stored).toMatchObject({
       uri: tagged.id,
       url: `${REMOTE}/@rita/1`,
-      content: "<p>Hi <span>@m2b_alice</span> #M2bTag :blobcat:</p>",
+      content: "<p>Hi <span>@alice</span> #InboundTag :blobcat:</p>",
       spoiler_text: "A warning",
       sensitive: true,
       visibility: "public",
@@ -342,12 +339,12 @@ describe("notes from another server", () => {
       in_reply_to_id: anchor.id,
       in_reply_to_account_id: alice.id,
       account: { id: ritaId, acct: "rita@remote.example" },
-      mentions: [{ id: alice.id, username: "m2b_alice", acct: "m2b_alice", url: `${ORIGIN}/@m2b_alice` }],
-      tags: [{ name: "m2btag", url: `${ORIGIN}/tags/m2btag` }],
+      mentions: [{ id: alice.id, username: "alice", acct: "alice", url: `${ORIGIN}/@alice` }],
+      tags: [{ name: "inboundtag", url: `${ORIGIN}/tags/inboundtag` }],
       emojis: [{ shortcode: "blobcat", url: `${REMOTE}/emoji/blobcat.png`, visible_in_picker: false }],
     });
     const id = stored?.id ?? "";
-    expect(await idsOf("/api/v1/timelines/tag/m2btag")).toEqual([id]);
+    expect(await idsOf("/api/v1/timelines/tag/inboundtag")).toEqual([id]);
     expect(await idsOf("/api/v1/timelines/public?remote=true&limit=40")).toContain(id);
     expect(await idsOf("/api/v1/timelines/home?limit=40", ben)).toContain(id);
     expect((await statusOf(anchor.id)).replies_count).toBe(1);
@@ -377,7 +374,7 @@ describe("notes from another server", () => {
     const followers = `${actorUri("rita")}/followers`;
     await create("rita", note("rita", 2, { to: [followers], cc: [PUBLIC] }));
     await create("rita", note("rita", 3, { to: [followers], cc: [], inReplyTo: anchor.uri }));
-    const mention = { type: "Mention", href: alice.uri, name: "@m2b_alice@kopje.test" };
+    const mention = { type: "Mention", href: alice.uri, name: "@alice@kopje.test" };
     await create("rita", note("rita", 4, { to: [alice.uri], cc: [], tag: [mention] }));
     await create("rita", note("rita", 5, { to: [actorUri("sam")], cc: [] }));
 
@@ -411,7 +408,7 @@ describe("notes from another server", () => {
   it("keeps a note of an author nobody here follows only when it names or answers something here", async () => {
     await create("sam", note("sam", 11));
     await create("sam", note("sam", 12, { inReplyTo: anchor.uri }));
-    const mention = { type: "Mention", href: ben.uri, name: "@m2b_ben@kopje.test" };
+    const mention = { type: "Mention", href: ben.uri, name: "@ben@kopje.test" };
     await create("sam", note("sam", 13, { tag: [mention] }));
     expect(await byUri(noteUri("sam", 11), alice)).toBeUndefined();
     expect(await byUri(noteUri("sam", 12), alice)).toMatchObject({ in_reply_to_id: anchor.id });
@@ -494,9 +491,9 @@ describe("favourites", () => {
     expect(await statusOf(local.id)).not.toHaveProperty("favourited");
     expect(await idsOf("/api/v1/favourites", alice)).toContain(local.id);
     expect(await idsOf(`${path}/favourited_by`)).toEqual([alice.id]);
-    expect(await toldBy(ben, "m2b_alice")).toEqual(["favourite"]);
+    expect(await toldBy(ben, "alice")).toEqual(["favourite"]);
     expect(await send<Status>(`${path}/favourite`, ben)).toMatchObject({ favourited: true, favourites_count: 2 });
-    expect(await toldBy(ben, "m2b_ben")).toEqual([]);
+    expect(await toldBy(ben, "ben")).toEqual([]);
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       expect(await send<Status>(`${path}/unfavourite`, alice)).toMatchObject({
@@ -505,7 +502,7 @@ describe("favourites", () => {
       });
     }
     expect(await idsOf("/api/v1/favourites", alice)).not.toContain(local.id);
-    expect(await toldBy(ben, "m2b_alice")).toEqual([]);
+    expect(await toldBy(ben, "alice")).toEqual([]);
     expect(sent()).toEqual([]);
 
     const readOnly = { authorization: `Bearer ${await tokenFor(alice.id, "read")}` };
@@ -626,15 +623,14 @@ describe("boosts", () => {
     expect(await send<Status>(`/api/v1/statuses/${boost.id}/favourite`, ben)).toMatchObject({ id: far.id });
     sent();
 
-    const outbox = await call("/ap/users/m2b_alice/outbox?page=true", {
+    const outbox = await call("/ap/users/alice/outbox?page=true", {
       headers: { accept: "application/activity+json" },
     });
     const items = (await outbox.json<{ orderedItems: Doc[] }>()).orderedItems;
     expect(items[0]).toMatchObject({ id: boost.uri, type: "Announce", actor: alice.uri, object: far.uri });
     expect(items[1]).toMatchObject({ type: "Create", object: { id: mine.uri } });
     expect(
-      (await call(`/ap/users/m2b_alice/statuses/${boost.id}`, { headers: { accept: "application/activity+json" } }))
-        .status,
+      (await call(`/ap/users/alice/statuses/${boost.id}`, { headers: { accept: "application/activity+json" } })).status,
     ).toBe(404);
 
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -666,17 +662,17 @@ describe("boosts", () => {
     const local = await send<Status>(`/api/v1/statuses/${mine.id}/reblog`, ben);
     expect(local).toMatchObject({ reblog: { id: mine.id, reblogs_count: 1 }, account: { id: ben.id } });
     expect((await get<Account>(`/api/v1/accounts/${ben.id}`)).statuses_count).toBe(before + 1);
-    expect(await toldBy(alice, "m2b_ben")).toEqual(["reblog"]);
+    expect(await toldBy(alice, "ben")).toEqual(["reblog"]);
     expect(await send<Status>(`/api/v1/statuses/${mine.id}/unreblog`, ben)).toMatchObject({ reblogs_count: 0 });
     expect((await get<Account>(`/api/v1/accounts/${ben.id}`)).statuses_count).toBe(before);
-    expect(await toldBy(alice, "m2b_ben")).toEqual([]);
+    expect(await toldBy(alice, "ben")).toEqual([]);
     expect(sent()).toEqual([]);
   });
 
   it("refuses a boost of a direct status and of another account's followers-only one", async () => {
     await send<Relationship>(`/api/v1/accounts/${alice.id}/follow`, ben);
     const guarded = await publish(alice, "For my followers", "private");
-    const direct = await publish(alice, "@m2b_ben between us", "direct");
+    const direct = await publish(alice, "@ben between us", "direct");
     sent();
     expect(await codeOf(`/api/v1/statuses/${guarded.id}/reblog`, ben, "POST")).toBe(422);
     expect(await codeOf(`/api/v1/statuses/${direct.id}/reblog`, ben, "POST")).toBe(422);
@@ -756,25 +752,25 @@ describe("notifications", () => {
     sent();
 
     await send<Relationship>(`/api/v1/accounts/${lock.id}/follow`, ben);
-    expect(await toldBy(lock, "m2b_ben")).toEqual(["follow_request"]);
+    expect(await toldBy(lock, "ben")).toEqual(["follow_request"]);
     await send<Relationship>(`/api/v1/accounts/${lock.id}/unfollow`, ben);
-    expect(await toldBy(lock, "m2b_ben")).toEqual([]);
-    expect(await toldBy(alice, "m2b_ben")).toContain("follow");
+    expect(await toldBy(lock, "ben")).toEqual([]);
+    expect(await toldBy(alice, "ben")).toContain("follow");
     const follows = await notificationsOf(alice, "&types[]=follow");
     expect(follows.map((entry) => entry.account.acct).toSorted()).toEqual(
-      ["m2b_ben", "rita@remote.example", "sam@remote.example", "solo@remote.example"].toSorted(),
+      ["ben", "rita@remote.example", "sam@remote.example", "solo@remote.example"].toSorted(),
     );
   });
 
   it("tells a mentioned local account once, and of the edit of a status that mentioned it", async () => {
-    const hello = await publish(ben, "@m2b_alice hello there", "public");
+    const hello = await publish(ben, "@alice hello there", "public");
     expect(await notificationsOf(alice, `&types[]=mention&account_id=${ben.id}`)).toMatchObject([
       { type: "mention", account: { id: ben.id }, status: { id: hello.id, mentions: [{ id: alice.id }] } },
     ]);
-    await send<Status>(`/api/v1/statuses/${hello.id}`, ben, { status: "@m2b_alice hello again @m2b_lock" }, "PUT");
-    expect(await toldBy(alice, "m2b_ben")).toEqual(["update", "mention", "follow"]);
-    expect(await toldBy(lock, "m2b_ben")).toEqual(["mention"]);
-    expect(await toldBy(ben, "m2b_ben")).toEqual([]);
+    await send<Status>(`/api/v1/statuses/${hello.id}`, ben, { status: "@alice hello again @locked" }, "PUT");
+    expect(await toldBy(alice, "ben")).toEqual(["update", "mention", "follow"]);
+    expect(await toldBy(lock, "ben")).toEqual(["mention"]);
+    expect(await toldBy(ben, "ben")).toEqual([]);
     sent();
   });
 
@@ -848,28 +844,28 @@ describe("the web pages", () => {
     const boost = await send<Status>(`/api/v1/statuses/${far.id}/reblog`, alice);
     sent();
 
-    const page = `/@m2b_alice/${shown.id}`;
+    const page = `/@alice/${shown.id}`;
     const favourites = await (await call(`${page}/favourites`)).text();
     expect(favourites).toContain("@rita@remote.example");
-    expect(favourites).toContain("@m2b_ben@kopje.test");
+    expect(favourites).toContain("@ben@kopje.test");
     expect(favourites).not.toContain("@sam@remote.example");
     expect(favourites).not.toContain("No favourites yet.");
     const older = await (await call(`${page}/favourites?max_id=${ritaId}`)).text();
-    expect(older).toContain("@m2b_ben@kopje.test");
+    expect(older).toContain("@ben@kopje.test");
     expect(older).not.toContain("@rita@remote.example");
     const newer = await (await call(`${page}/favourites?min_id=${ben.id}`)).text();
     expect(newer).toContain("@rita@remote.example");
-    expect(newer).not.toContain("@m2b_ben@kopje.test");
+    expect(newer).not.toContain("@ben@kopje.test");
 
     const reblogs = await (await call(`${page}/reblogs`)).text();
     expect(reblogs).toContain("@sam@remote.example");
     expect(reblogs).not.toContain("@rita@remote.example");
-    expect((await call(`/@m2b_ben/${shown.id}/reblogs`)).status).toBe(404);
+    expect((await call(`/@ben/${shown.id}/reblogs`)).status).toBe(404);
 
-    const profile = await (await call("/@m2b_alice")).text();
+    const profile = await (await call("/@alice")).text();
     expect(profile).toContain("Worth passing on");
     expect(profile).toContain(" boosted");
     expect(profile).toContain("@rita@remote.example");
-    expect((await call(`/@m2b_alice/${boost.id}`)).status).toBe(404);
+    expect((await call(`/@alice/${boost.id}`)).status).toBe(404);
   });
 });

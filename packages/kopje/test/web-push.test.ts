@@ -10,12 +10,12 @@ import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
 import { MAX_PUSH_PLAINTEXT, type PushEncoding, vapidKeys } from "../src/security/web-push";
 import worker from "../src/worker";
-import { actorUri, addActor, installRemote, PUBLIC, REMOTE, type Remote } from "./m2a-support";
+import { actorUri, addActor, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
 import { ORIGIN, OWNER_EMAIL } from "./support";
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m3b2b-client";
+const CLIENT_ID = "push-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 const AP_JSON = { "content-type": "application/activity+json" };
 const PUSH_ORIGIN = "https://push.example";
@@ -94,7 +94,7 @@ async function tokenFor(accountId: string | null, scopes: string, clientId = CLI
 }
 
 async function member(name: string): Promise<Member> {
-  const username = `m3b2b_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -244,7 +244,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M3b-2b Client",
+    name: "Push Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow push",
@@ -330,7 +330,7 @@ describe("the VAPID key", () => {
     expect(instance.configuration).toMatchObject({ urls: { streaming: "wss://kopje.test" }, statuses: {} });
     expect(await ok<Doc>("/api/v1/apps", { json: register })).toMatchObject({ vapid_key: VAPID_PUBLIC_KEY });
     expect(await ok<Doc>("/api/v1/apps/verify_credentials", { token: appToken })).toMatchObject({
-      name: "M3b-2b Client",
+      name: "Push Client",
       vapid_key: VAPID_PUBLIC_KEY,
     });
 

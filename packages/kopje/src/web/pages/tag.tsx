@@ -21,7 +21,7 @@ export function tagPath(tag: string): string {
   return `/tags/${encodeURIComponent(tag)}`;
 }
 
-// A spelling serves its normalized name's page when tag-page-name.ts admits it; there is no redirect.
+// A spelling serves its normalized name's page when isHashtagName (src/mastodon/text.ts) admits it; there is no redirect.
 export const TagPage: FC<TagView> = ({ tag, statuses, parents, cursor, paging, site }) => {
   const { m } = useUi();
   const { domain } = site;

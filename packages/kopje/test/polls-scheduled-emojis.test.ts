@@ -15,15 +15,12 @@ import type {
 } from "../src/mastodon/types";
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
-import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./m2a-support";
+import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
 import { call, installOutbound, ORIGIN, type Outbound, OWNER_EMAIL, SERVICE_TOKEN, TEAM } from "./support";
-
-// M3b-2a end to end on the one CoreStore an install has: polls and the votes in them, here and on other servers,
-// scheduled statuses and the Cron that publishes them, and the instance's custom emojis.
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m3b2a-client";
+const CLIENT_ID = "polls-client";
 const ADMIN_AUD = "a".repeat(64);
 const AS = "https://www.w3.org/ns/activitystreams";
 const TOOT = "http://joinmastodon.org/ns#";
@@ -77,7 +74,7 @@ async function tokenFor(accountId: string, scopes: string): Promise<string> {
 }
 
 async function member(name: string): Promise<Member> {
-  const username = `m3b2a_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -260,7 +257,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M3b-2a Client",
+    name: "Polls Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -907,11 +904,11 @@ describe("scheduled statuses", () => {
     expect(await listOf(alice)).toEqual([]);
 
     // A repeated Idempotency-Key answers with the scheduled status its first use made.
-    const key = { "idempotency-key": "m3b2a-scheduled" };
+    const key = { "idempotency-key": "scheduled-once" };
     const first = await (await schedule(alice, "Once", inMinutes(6), {}, key)).json<Scheduled>();
     const second = await (await schedule(alice, "Once", inMinutes(6), {}, key)).json<Scheduled>();
     expect(second).toEqual(first);
-    expect(first.params.idempotency).toBe("m3b2a-scheduled");
+    expect(first.params.idempotency).toBe("scheduled-once");
     expect(await listOf(alice)).toEqual([first]);
     await send(`/api/v1/scheduled_statuses/${first.id}`, alice, {}, "DELETE");
   });

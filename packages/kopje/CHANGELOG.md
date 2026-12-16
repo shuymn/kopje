@@ -37,8 +37,7 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - Daily Cron TTL garbage collection pruning expired sessions, OAuth codes, idempotency keys, tombstones, old activity
   dedup entries, abandoned uploads (with their orphaned R2 objects), and unreferenced remote statuses and accounts older
   than 30 days.
-- Step-by-step `0.10.x` to `0.11.0` operator and coding-agent migration runbook
-  ([docs/migration-guide.md](docs/migration-guide.md)).
+- Step-by-step `0.10.x` to `0.11.0` migration guide ([docs/migration-guide.md](docs/migration-guide.md)).
 - CORS for browser-hosted Mastodon clients such as Elk and Phanpy: `/api/*`, `/oauth/token` and `/oauth/revoke` answer
   any origin and expose `Link`; `/.well-known/*`, `/nodeinfo/*` and actor documents answer cross-origin reads. The
   sign-in, consent, settings, setup and admin pages stay same-origin.

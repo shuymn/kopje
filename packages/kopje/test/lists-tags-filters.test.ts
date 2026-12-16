@@ -4,15 +4,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Account, FeaturedTag, FilterResult, Notification, Relationship, Status } from "../src/mastodon/types";
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
-import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./m2a-support";
+import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
 import { call, ORIGIN, OWNER_EMAIL } from "./support";
-
-// M3b-1 end to end on the one CoreStore an install has: a local account's lists, the hashtags it follows and
-// features, its filters, markers and preferences, and what each of them does to its timelines and streams.
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m3b1-client";
+const CLIENT_ID = "filters-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 
 type Doc = Record<string, unknown>;
@@ -51,7 +48,7 @@ async function tokenFor(accountId: string, scopes: string): Promise<string> {
 }
 
 async function member(name: string): Promise<Member> {
-  const username = `m3b1_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -142,7 +139,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M3b-1 Client",
+    name: "Filters Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -365,32 +362,32 @@ describe("lists", () => {
 describe("followed hashtags", () => {
   it("follows a hashtag, and lists its public statuses on the home timeline and its stream", async () => {
     const reader = await member("tagreader");
-    const path = "/api/v1/tags/M3b1Followed";
-    expect(await get<Tag>(path)).toEqual({ name: "m3b1followed", url: `${ORIGIN}/tags/m3b1followed`, history: [] });
+    const path = "/api/v1/tags/FollowedTag";
+    expect(await get<Tag>(path)).toEqual({ name: "followedtag", url: `${ORIGIN}/tags/followedtag`, history: [] });
     expect((await get<Tag>(path, reader)).following).toBe(false);
     expect((await call("/api/v1/tags/not%20a%20tag")).status).toBe(404);
     expect(await codeOf("/api/v1/tags/not%20a%20tag/follow", reader)).toBe(422);
     expect(await codeOf("/api/v1/tags/123/follow", reader)).toBe(422);
 
-    const earlier = await publish(dan, "Written before the follow #m3b1followed");
+    const earlier = await publish(dan, "Written before the follow #followedtag");
     expect(await homeOf(reader)).toEqual([]);
-    expect(await send<Tag>(`${path}/follow`, reader)).toMatchObject({ name: "m3b1followed", following: true });
+    expect(await send<Tag>(`${path}/follow`, reader)).toMatchObject({ name: "followedtag", following: true });
     // Following it again changes nothing.
     await send<Tag>(`${path}/follow`, reader);
     expect((await get<Tag>(path, reader)).following).toBe(true);
     expect((await get<Tag>(path, alice)).following).toBe(false);
     expect((await get<Tag[]>("/api/v1/followed_tags", reader)).map((tag) => [tag.name, tag.following])).toEqual([
-      ["m3b1followed", true],
+      ["followedtag", true],
     ]);
 
     const user = await listen(reader, "user");
-    const open = await publish(dan, "A public one #M3b1Followed");
+    const open = await publish(dan, "A public one #FollowedTag");
     expect(shown(await user.take(1))).toEqual([["user", "update"]]);
     // Only a public status that is no boost comes with the hashtag.
-    await publish(dan, "An unlisted one #m3b1followed", "unlisted");
+    await publish(dan, "An unlisted one #followedtag", "unlisted");
     await send(`/api/v1/statuses/${open.id}/reblog`, cara);
-    await publish(dan, "Another hashtag #m3b1other");
-    const last = await publish(dan, "The last one #m3b1followed");
+    await publish(dan, "Another hashtag #othertag");
+    const last = await publish(dan, "The last one #followedtag");
     expect(shown(await user.take(1))).toEqual([["user", "update"]]);
     expect((await homeOf(reader)).map((status) => status.id)).toEqual([last.id, open.id, earlier.id]);
 
@@ -408,76 +405,76 @@ describe("followed hashtags", () => {
   it("pages the followed hashtags, latest first, and asks for the follow scopes", async () => {
     const reader = await member("tagpager");
     for (const name of ["first", "second", "third"]) {
-      await send(`/api/v1/tags/m3b1${name}/follow`, reader);
+      await send(`/api/v1/tags/tag${name}/follow`, reader);
     }
     const page = await call("/api/v1/followed_tags?limit=2", { headers: bearer(reader.token) });
-    expect((await page.json<Tag[]>()).map((tag) => tag.name)).toEqual(["m3b1third", "m3b1second"]);
-    expect((await get<Tag[]>(nextPage(page), reader)).map((tag) => tag.name)).toEqual(["m3b1first"]);
+    expect((await page.json<Tag[]>()).map((tag) => tag.name)).toEqual(["tagthird", "tagsecond"]);
+    expect((await get<Tag[]>(nextPage(page), reader)).map((tag) => tag.name)).toEqual(["tagfirst"]);
 
     const statuses = bearer(await tokenFor(reader.id, "read:statuses"));
     expect((await call("/api/v1/followed_tags")).status).toBe(401);
     expect((await call("/api/v1/followed_tags", { headers: statuses })).status).toBe(403);
-    expect((await call("/api/v1/tags/m3b1first", { headers: statuses })).status).toBe(200);
-    expect((await call("/api/v1/tags/m3b1first/follow", { method: "POST", headers: statuses })).status).toBe(403);
+    expect((await call("/api/v1/tags/tagfirst", { headers: statuses })).status).toBe(200);
+    expect((await call("/api/v1/tags/tagfirst/follow", { method: "POST", headers: statuses })).status).toBe(403);
   });
 });
 
 describe("featured hashtags", () => {
   it("features hashtags on a profile with the statuses that carry them, ten at most", async () => {
     const owner = await member("featurer");
-    await publish(owner, "First #M3b1Feat post");
-    await publish(owner, "Second #m3b1feat post, unlisted", "unlisted");
-    await publish(owner, "Followers only #m3b1feat", "private");
-    await publish(owner, "Another #m3b1spare one");
-    await publish(ben, "Somebody else's #m3b1feat");
+    await publish(owner, "First #FeaturedNote post");
+    await publish(owner, "Second #featurednote post, unlisted", "unlisted");
+    await publish(owner, "Followers only #featurednote", "private");
+    await publish(owner, "Another #sparenote one");
+    await publish(ben, "Somebody else's #featurednote");
 
     const suggested = await get<Tag[]>("/api/v1/featured_tags/suggestions", owner);
-    expect(suggested.map((tag) => tag.name)).toEqual(["m3b1spare", "m3b1feat"]);
-    expect(suggested[0]).toEqual({ name: "m3b1spare", url: `${ORIGIN}/tags/m3b1spare`, history: [] });
+    expect(suggested.map((tag) => tag.name)).toEqual(["sparenote", "featurednote"]);
+    expect(suggested[0]).toEqual({ name: "sparenote", url: `${ORIGIN}/tags/sparenote`, history: [] });
 
-    const featured = await send<FeaturedTag>("/api/v1/featured_tags", owner, { name: "#M3b1Feat" });
+    const featured = await send<FeaturedTag>("/api/v1/featured_tags", owner, { name: "#FeaturedNote" });
     expect(featured).toEqual({
       id: featured.id,
-      name: "M3b1Feat",
-      url: `${ORIGIN}/@${owner.username}/tagged/m3b1feat`,
+      name: "FeaturedNote",
+      url: `${ORIGIN}/@${owner.username}/tagged/featurednote`,
       statuses_count: "2",
       last_status_at: new Date().toISOString().slice(0, 10),
     });
     // Featuring it again answers with the same one.
-    expect((await send<FeaturedTag>("/api/v1/featured_tags", owner, { name: "m3b1feat" })).id).toBe(featured.id);
+    expect((await send<FeaturedTag>("/api/v1/featured_tags", owner, { name: "featurednote" })).id).toBe(featured.id);
     expect(await get<FeaturedTag[]>("/api/v1/featured_tags", owner)).toEqual([featured]);
     expect(await get<FeaturedTag[]>(`/api/v1/accounts/${owner.id}/featured_tags`)).toEqual([featured]);
     expect(await get<FeaturedTag[]>(`/api/v1/accounts/${owner.id}/featured_tags`, ben)).toEqual([featured]);
     expect(await get<FeaturedTag[]>(`/api/v1/accounts/${ben.id}/featured_tags`)).toEqual([]);
     expect((await call("/api/v1/accounts/1/featured_tags")).status).toBe(404);
     const suggestions = await get<Tag[]>("/api/v1/featured_tags/suggestions", owner);
-    expect(suggestions.map((tag) => tag.name)).toEqual(["m3b1spare"]);
+    expect(suggestions.map((tag) => tag.name)).toEqual(["sparenote"]);
     expect(await codeOf("/api/v1/featured_tags", owner, { name: "not a tag" })).toBe(422);
 
     const html = await (await call(`/@${owner.username}/featured`)).text();
-    expect(html).toContain("#M3b1Feat");
-    expect(html).toContain(`href="/@${owner.username}/tagged/m3b1feat"`);
+    expect(html).toContain("#FeaturedNote");
+    expect(html).toContain(`href="/@${owner.username}/tagged/featurednote"`);
     expect(html).not.toContain("No hashtags yet.");
     expect(await (await call(`/@${ben.username}/featured`)).text()).toContain("No hashtags yet.");
 
     for (let n = 2; n <= 10; n++) {
-      expect((await send<FeaturedTag>("/api/v1/featured_tags", owner, { name: `m3b1cap${n}` })).statuses_count).toBe(
+      expect((await send<FeaturedTag>("/api/v1/featured_tags", owner, { name: `tagcap${n}` })).statuses_count).toBe(
         "0",
       );
     }
-    const refusal = await call("/api/v1/featured_tags", { json: { name: "m3b1cap11" }, headers: bearer(owner.token) });
+    const refusal = await call("/api/v1/featured_tags", { json: { name: "tagcap11" }, headers: bearer(owner.token) });
     expect(refusal.status).toBe(422);
     expect((await refusal.json<{ error: string }>()).error).toContain("maximum number");
 
     expect(await send<Doc>(`/api/v1/featured_tags/${featured.id}`, owner, {}, "DELETE")).toEqual({});
     expect(await codeOf(`/api/v1/featured_tags/${featured.id}`, owner, undefined, "DELETE")).toBe(404);
     expect((await get<FeaturedTag[]>("/api/v1/featured_tags", owner)).length).toBe(9);
-    expect(await (await call(`/@${owner.username}/featured`)).text()).not.toContain("#M3b1Feat");
+    expect(await (await call(`/@${owner.username}/featured`)).text()).not.toContain("#FeaturedNote");
 
     const statuses = bearer(await tokenFor(owner.id, "read:statuses write:statuses"));
     expect((await call("/api/v1/featured_tags")).status).toBe(401);
     expect((await call("/api/v1/featured_tags", { headers: statuses })).status).toBe(403);
-    expect((await call("/api/v1/featured_tags", { headers: statuses, json: { name: "m3b1no" } })).status).toBe(403);
+    expect((await call("/api/v1/featured_tags", { headers: statuses, json: { name: "deniedtag" } })).status).toBe(403);
   });
 });
 
@@ -923,7 +920,7 @@ function note(name: string, n: number, more: Doc = {}): Doc & { id: string } {
   };
 }
 
-const image = (name: string) => ({ type: "Document", mediaType: "image/jpeg", url: `${REMOTE}/files/m3b1.jpg`, name });
+const image = (name: string) => ({ type: "Document", mediaType: "image/jpeg", url: `${REMOTE}/files/photo.jpg`, name });
 
 async function inbox(name: string, activity: Doc): Promise<void> {
   const response = await deliverSigned(remote, name, { "@context": AS, ...activity });

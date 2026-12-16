@@ -2,9 +2,6 @@ import { exports } from "cloudflare:workers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { vi } from "vitest";
 
-// Shared by the M1a suites: a browser's cookie jar over the Worker, and the two outbound services the Worker calls,
-// Cloudflare Access' key set and the Cloudflare API, answered in-process through the global fetch safeFetch wraps.
-
 export const ORIGIN = "https://kopje.test";
 export const TEAM = "team.cloudflareaccess.com";
 export const ACCOUNT_ID = "0123456789abcdef0123456789abcdef";

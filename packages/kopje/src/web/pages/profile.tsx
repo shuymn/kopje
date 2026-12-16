@@ -87,7 +87,6 @@ export const ProfilePage: FC<ProfileView> = ({
   const pager = newestFirstPager(base, cursor, paging);
   const tabs = profileTabs(account.username, tab.kind === "tagged" ? null : tab.kind, m);
   const card = (status: Status, label?: { icon: "pin" | "boost"; text: string }) => {
-    // VIS-6: the read admits a boost only with its original.
     const shown = status.reblog ?? status;
     const booster =
       status.reblog === null ? null : emojiField(status.account.emojis, allowance).text(displayName(status.account));

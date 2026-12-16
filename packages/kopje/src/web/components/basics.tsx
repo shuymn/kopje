@@ -5,10 +5,10 @@ import type { SafeHtml } from "../safe-html";
 import { useUi } from "../ui";
 import type { Link } from "../view/link";
 import { Icon } from "./icon";
-import { L1Context } from "./layout";
+import { ScriptContext } from "./layout";
 
-// Stored HTML, sanitized at its sink (SafeHtml, HTML-1), with the content's language when known: the one element that
-// writes HTML unescaped (test-node/raw-html.test.ts). `as`: a profile field's value is its list's dd.
+// Stored HTML, sanitized at its sink (SafeHtml), with the content's language when known: the one element that
+// writes HTML unescaped. `as`: a profile field's value is its list's dd.
 export const Rich: FC<{ html: SafeHtml; as?: "div" | "dd"; class?: string; lang?: string }> = ({
   html,
   as = "div",
@@ -16,16 +16,16 @@ export const Rich: FC<{ html: SafeHtml; as?: "div" | "dd"; class?: string; lang?
   lang,
 }) => jsx(as, { class: className, lang, dangerouslySetInnerHTML: { __html: html.html } });
 
-// data-local only on a page that loads the L1 bundle (L1Context), since nothing else rewrites it; a calendar date never
-// carries it.
+// data-local only on a page that loads the client script (ScriptContext), since nothing else rewrites it; a calendar
+// date never carries it.
 export const DateTime: FC<{ iso: string; text: string; local: boolean | "full" | "deadline" }> = ({
   iso,
   text,
   local,
 }) => {
-  const l1 = useContext(L1Context);
+  const scripted = useContext(ScriptContext);
   return (
-    <time datetime={iso} data-local={!l1 || local === false ? undefined : local === true ? "" : local}>
+    <time datetime={iso} data-local={!scripted || local === false ? undefined : local === true ? "" : local}>
       {text}
     </time>
   );
@@ -147,7 +147,7 @@ export const PagedList: FC<{
   </>
 );
 
-// A form's anti-forgery token (WEB-4); nothing when the viewer has no session to tie it to.
+// A form's anti-forgery token; nothing when the viewer has no session to tie it to.
 export const Csrf: FC<{ token: string | null }> = ({ token }) =>
   token === null ? null : <input type="hidden" name="csrf" value={token} />;
 
@@ -168,7 +168,7 @@ export const Tabs: FC<{ label: string; items: TabItem[] }> = ({ label, items }) 
 export type AlertStatus = "ok" | "warn" | "fail";
 
 const ALERT_ICONS: Record<AlertStatus, IconName> = { ok: "check", warn: "cw", fail: "alert" };
-// Each status's classes, written out, as every class the stylesheet styles is (test-node/stylesheet.test.ts).
+// Each status's classes, written out, as every class the stylesheet styles is (browser/pages.spec.ts).
 const ALERT_CLASS: Record<AlertStatus, string> = { ok: "alert ok", warn: "alert warn", fail: "alert fail" };
 
 // The same box for every status; a field's own error is not an alert but FieldError, under the field.

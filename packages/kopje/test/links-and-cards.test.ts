@@ -8,12 +8,12 @@ import { PACKAGE_VERSION } from "../src/platform/package-version";
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
 import worker from "../src/worker";
-import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./m2a-support";
+import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
 import { ORIGIN, OWNER_EMAIL } from "./support";
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m3b2b-links-client";
+const CLIENT_ID = "cards-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 const SCHEMA = { schema: "http://schema.org#", PropertyValue: "schema:PropertyValue", value: "schema:value" };
 const MINUTE = 60_000;
@@ -60,7 +60,7 @@ async function ok<T>(path: string, init: Init = {}): Promise<T> {
 }
 
 async function member(name: string): Promise<Member> {
-  const username = `m3links_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -174,7 +174,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M3b-2b Links Client",
+    name: "Cards Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -545,7 +545,7 @@ describe("link preview cards", () => {
       account_id: alice.id,
       type: "image",
       mime_type: "image/png",
-      storage_key: "m3links/full.png",
+      storage_key: "cards/full.png",
       preview_key: null,
       description: "",
       blurhash: null,

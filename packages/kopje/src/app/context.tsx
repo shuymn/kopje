@@ -98,7 +98,7 @@ export function message(c: Context, kind: MessageKind) {
   return page(c, <Message kind={kind} />, MESSAGE_STATUS[kind], PRIVATE_HEADERS);
 }
 
-// A signed-in account's form post from this origin with the session's CSRF token (WEB-1, WEB-4), or the refusal.
+// A signed-in account's form post from this origin with the session's CSRF token, or the refusal.
 export async function signedInPost(
   c: Context<Web>,
 ): Promise<{ session: WebSession; form: Record<string, string> } | Response> {

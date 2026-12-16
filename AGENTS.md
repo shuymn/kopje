@@ -15,7 +15,7 @@ The server package is in `packages/kopje`, and `deploy/` is the instance templat
 - **`src/federation/`**: Fedify integration, actor/inbox/outbox handlers, WebFinger, and outbound Queue delivery.
 - **`src/mastodon/`**: Mastodon client REST API routes, OAuth token/app endpoints, and JSON presenters (hydrated in Worker from normalized `CoreStore` rows).
 - **`src/app/`**: Worker HTTP controllers for browser/CLI flows (`/setup` wizard, Cloudflare Access `/login` & `/logout`, `/settings`, `/oauth/authorize` consent, `/about` & legal pages, `/admin/*` service-token endpoints, and `/media/*` R2 file serving).
-- **`src/web/` & `src/client/`**: Pure stateless server-rendered Hono JSX view components (`docs/web-pages.md`) and the minimal progressive-enhancement L1 client script (`public/assets/`). **Forbidden in `src/web/`**: Hono route registration, Durable Object access, or outbound `fetch`.
+- **`src/web/` & `src/client/`**: Pure stateless server-rendered Hono JSX view components (`docs/web-pages.md`) and the minimal progressive-enhancement client script (`public/assets/`). **Forbidden in `src/web/`**: Hono route registration, Durable Object access, or outbound `fetch`.
 - **`src/platform/` & `src/security/`**: Shared primitives and single choke-points:
   - `src/platform/safe-fetch.ts`: the ONLY allowed outbound `fetch` caller (enforces HTTPS, SSRF IP/host refusal, manual redirect validation with `response.body?.cancel()`, timeouts, and streaming byte caps).
   - `src/platform/log.ts`: the ONLY allowed server-side `console.*` caller (emits structured JSON logs).

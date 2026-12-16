@@ -12,12 +12,12 @@ import type {
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
 import worker from "../src/worker";
-import { actorUri, addActor, deliverSigned, installRemote, type Remote } from "./m2a-support";
+import { actorUri, addActor, deliverSigned, installRemote, type Remote } from "./federation-support";
 import { call, ORIGIN, OWNER_EMAIL } from "./support";
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m5-client";
+const CLIENT_ID = "compat-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 const ELK = { origin: "https://elk.zone" };
 const QUEUE_BATCH_LIMIT_BYTES = 256 * 1024;
@@ -38,7 +38,7 @@ const PNG = Uint8Array.from(
 );
 
 async function member(name: string): Promise<Member> {
-  const username = `m5_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -100,7 +100,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M5 Client",
+    name: "Compat Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -182,7 +182,7 @@ describe("a client served from another origin", () => {
       expect(response.headers.get("access-control-expose-headers"), response.url).toBeNull();
     }
     const closed = [
-      "/oauth/authorize?client_id=m5-client&response_type=code&redirect_uri=urn:ietf:wg:oauth:2.0:oob",
+      "/oauth/authorize?client_id=compat-client&response_type=code&redirect_uri=urn:ietf:wg:oauth:2.0:oob",
       "/settings",
       "/login",
       "/setup",

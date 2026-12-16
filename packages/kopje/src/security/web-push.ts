@@ -122,7 +122,7 @@ export async function vapidToken(jwk: JsonWebKey, audience: string, subject: str
     .sign(key);
 }
 
-// AUTH-7: the subscription's access token is kept only sealed, under a key derived from VAPID_JWK's private scalar
+// The subscription's access token is kept only sealed, under a key derived from VAPID_JWK's private scalar
 // (never in the Store), bound to the token's digest so a sealed value moved to another row does not open.
 async function tokenKey(jwk: JsonWebKey): Promise<CryptoKey> {
   const scalar = base64url.decode(jwk.d ?? "");

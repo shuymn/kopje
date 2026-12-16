@@ -14,7 +14,6 @@ import { newestFirstPager } from "../view/pager";
 export type FollowsView = {
   account: Account;
   direction: FollowDirection;
-  // R13.
   hidden: boolean;
   accounts: Account[];
   cursor: PageCursor;

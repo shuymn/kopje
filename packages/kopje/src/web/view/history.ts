@@ -3,7 +3,7 @@ import type { PageHistory } from "../types";
 import { type EmojiAllowance, emojiFields, type Inline } from "./emoji";
 import { type MediaView, mediaView } from "./media";
 
-// Pure: the read decided which versions fit (domain/web-pages/status.ts).
+// Pure: the route decided which versions fit (src/app/public-status.tsx).
 
 type VersionLabel = "current" | "edited" | "original";
 
@@ -20,7 +20,7 @@ export type VersionView = {
 
 export type HistoryView = { versions: VersionView[]; leftOut: number };
 
-// Charged to the page's allowance in document order; content is sanitized at the sink (HTML-1).
+// Charged to the page's allowance in document order; content is sanitized at the sink.
 export function historyView(history: PageHistory, domain: string, allowance: EmojiAllowance): HistoryView {
   const last = history.versions.length - 1;
   return {

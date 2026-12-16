@@ -15,7 +15,6 @@ import { accountPreview, accountTarget, statusPreview, statusTarget } from "../w
 import { page, type Web } from "./context";
 import {
   cursorBounds,
-  l1Page,
   mastodonShell,
   missing,
   ownerOf,
@@ -24,10 +23,11 @@ import {
   pagingOf,
   parentLink,
   publicFeed,
+  scriptedPage,
 } from "./public-pages";
 
 // A local status's public pages: the status with its thread, its embed, the handoff to another server, and oEmbed.
-// Each serves a public or unlisted status only, under its author's handle (VIS-4).
+// Each serves a public or unlisted status only, under its author's handle.
 
 const STATUS = "/:handle{@[^/]+}/:id{[0-9]{1,19}}";
 
@@ -113,7 +113,7 @@ async function statusPage(c: Context<Web>, handle: string, id: string, kind: Sta
   const cursor = pageCursor(c);
   const status = presentStatus(record, site.domain, null);
   const thread = await threadOf(c, site, id, kind, cursor);
-  return l1Page(
+  return scriptedPage(
     c,
     site,
     <StatusPage

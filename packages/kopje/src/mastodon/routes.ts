@@ -22,7 +22,6 @@ import { registerStatusRoutes } from "./statuses";
 import { registerStreamingRoutes } from "./streaming";
 import { registerTimelineRoutes } from "./timelines";
 
-// Baseline Mastodon API router for M0 skeleton; M1-M3 wire domain endpoints here.
 // Negative-space endpoints share notServedJson / emptyListJson stubs and never grow full implementations.
 
 export function notServedJson() {

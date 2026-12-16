@@ -13,7 +13,7 @@ export type CountKind = "replies" | "boosts" | "favourites" | "quotes";
 
 export type CountView = { kind: CountKind; n: number; href?: string };
 
-// R35 (docs/visibility.md): the quoted post only when the presenter embedded it, else only its state, as text.
+// The quoted post only when the presenter embedded it, else only its state, as text.
 export type QuoteView = { state: "accepted"; post: PostView } | { state: "pending" | "revoked" | "unavailable" };
 
 export type PostView = {
@@ -72,7 +72,6 @@ export function postView(
   const field = emojiFields(status.emojis, allowance);
   const author = authorView(status.account, domain, allowance);
   const cw = status.spoiler_text === "" ? [] : field().text(status.spoiler_text);
-  // HTML-1.
   const html = sanitizedWithEmoji(status.content ?? "", field());
   const poll = status.poll === null ? null : pollView(status.poll, field);
   return {

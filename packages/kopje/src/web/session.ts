@@ -2,7 +2,7 @@ import { base64url } from "jose";
 
 import { constantTimeEqual } from "../security/tokens";
 
-// The web UI's session cookies and the checks every state change applies (WEB-1, WEB-4; the session AUTH-8). Both
+// The web UI's session cookies and the checks every state change applies. Both
 // cookies are __Host-, HttpOnly and SameSite=Lax, minted by the server only, so a session cannot be fixed from outside.
 
 export const SESSION_COOKIE = "kopje_session";
@@ -11,7 +11,6 @@ export const LOGIN_COOKIE = "kopje_login";
 // The code itself expires after 10 minutes.
 export const LOGIN_LIFETIME_S = 10 * 60;
 
-// WEB-1.
 export function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   return origin !== null && origin === new URL(request.url).origin;
@@ -19,7 +18,7 @@ export function sameOrigin(request: Request): boolean {
 
 const CSRF_CONTEXT = "kopje-web-csrf\u0000";
 
-// WEB-4: not the stored digest of the token, so a leaked database gives no form tokens. /setup's forms use the same
+// Not the stored digest of the token, so a leaked database gives no form tokens. /setup's forms use the same
 // construction over the setup session's secret, under a context of their own.
 export async function csrfToken(sessionToken: string, context = CSRF_CONTEXT): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(context + sessionToken));
@@ -56,7 +55,7 @@ function isLocalPath(value: string): boolean {
   );
 }
 
-// WEB-4: only a path on this origin, which no normalization can make "//host"; anything else is the settings page.
+// Only a path on this origin, which no normalization can make "//host"; anything else is the settings page.
 export function returnPath(value: string | undefined | null): string {
   if (value === undefined || value === null || !isLocalPath(value)) {
     return DEFAULT_RETURN_PATH;

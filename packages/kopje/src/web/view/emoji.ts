@@ -1,7 +1,7 @@
 import { type CustomEmoji, EMOJI_SHORTCODE, isEmojiUrl } from "../../mastodon/types";
 import { httpUrl } from "../../platform/http-url";
 
-// Custom emoji on the pages (HTML-3): a reference to one of a field's own emojis becomes an image while the page's
+// Custom emoji on the pages: a reference to one of a field's own emojis becomes an image while the page's
 // allowance lasts (EMOJI_FIELD_IMAGES, EMOJI_PAGE_IMAGES, EMOJI_PAGE_BYTES), in the order the page builds its fields,
 // and stays escaped text past it.
 
@@ -22,18 +22,17 @@ export function emojiAllowance(): EmojiAllowance {
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" };
 
-// Exactly as the Emoji component writes it (test/web-emoji.test.ts compares the two), so the allowance charges the
+// Exactly as the Emoji component writes it, so the allowance charges the
 // bytes the page holds.
 export function emojiHtml(ref: EmojiRef): string {
   const escape = (value: string) => value.replace(/[&<>'"]/g, (c) => ESCAPES[c] ?? c);
   return `<img class="emoji" src="${escape(ref.url)}" alt=":${escape(ref.shortcode)}:" width="20" height="20" loading="lazy" decoding="async"/>`;
 }
 
-// `html` is a run the sanitizer has escaped (HTML-1), so a reference written with a character reference (`&#58;a&#58;`)
+// `html` is a run the sanitizer has escaped, so a reference written with a character reference (`&#58;a&#58;`)
 // stays text.
 export type EmojiField = { text(text: string): Inline[]; html(escaped: string): string };
 
-// Each judged again at the sink (HTML-3).
 function usable(emojis: readonly CustomEmoji[]): Map<string, EmojiRef> {
   const refs = new Map<string, EmojiRef>();
   for (const emoji of emojis) {

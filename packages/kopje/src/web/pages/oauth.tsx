@@ -8,7 +8,7 @@ import { CopyField } from "../components/remote";
 import { useUi } from "../ui";
 import { scopeGroups } from "../view/scopes";
 
-// The pages of /oauth/authorize: script-free (WEB-2), and without the site's chrome.
+// The pages of /oauth/authorize: script-free, and without the site's chrome.
 
 // Each validated again by /oauth/authorize.
 export type ConsentFields = {

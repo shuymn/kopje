@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-// Structural architecture checks for Kopje v0.11.0: boundaries a reviewer cannot see in one diff. None of them is a
+// Structural architecture checks: boundaries a reviewer cannot see in one diff. None of them is a
 // size cap on source, tables or RPC methods. Every assertion carries a "Desirable state" diagnostic so a structural
 // issue is resolved properly rather than worked around.
 
@@ -28,7 +28,7 @@ function countCodeLines(file: string): number {
     .filter((line) => line !== "" && !line.startsWith("//") && !line.startsWith("/*") && !line.startsWith("*")).length;
 }
 
-describe("v0.11.0 architecture boundaries", () => {
+describe("architecture boundaries", () => {
   it("keeps src/web/ free of Hono route registration", () => {
     const webFiles = listFiles(join(PKG_ROOT, "src", "web"), (file) => /\.(ts|tsx)$/.test(file));
     for (const file of webFiles) {

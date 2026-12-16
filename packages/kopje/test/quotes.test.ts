@@ -17,12 +17,12 @@ import {
   PUBLIC,
   REMOTE,
   type Remote,
-} from "./m2a-support";
+} from "./federation-support";
 import { ORIGIN, OWNER_EMAIL } from "./support";
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m3b3-quotes-client";
+const CLIENT_ID = "quotes-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 const QUOTE_REQUEST_CONTEXT = [AS, { QuoteRequest: "https://w3id.org/fep/044f#QuoteRequest" }];
 const MINUTE = 60_000;
@@ -61,7 +61,7 @@ async function ok<T>(path: string, init: Init = {}): Promise<T> {
 const codeOf = async (path: string, init: Init = {}) => (await api(path, init)).status;
 
 async function member(name: string): Promise<Member> {
-  const username = `m3q_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -215,7 +215,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M3b-3 Quotes Client",
+    name: "Quotes Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -822,20 +822,20 @@ describe("a quote another server tells of", () => {
   });
 
   it("keeps unstamped third-party remote quotes pending, and rules Misskey quotes of a local status by its policy", async () => {
-    const open = await delivering("rita", "m1", canQuote(PUBLIC));
-    const unstampedOpen = noteBy("rob", "m2", { _misskey_quote: open.uri, quoteUrl: open.uri });
+    const open = await delivering("rita", "mk-1", canQuote(PUBLIC));
+    const unstampedOpen = noteBy("rob", "mk-2", { _misskey_quote: open.uri, quoteUrl: open.uri });
     await create("rob", unstampedOpen);
     await drain(remote);
     expect((await cached(unstampedOpen.id)).quote).toEqual({ state: "pending", quoted_status: null });
 
-    const closed = await delivering("rita", "m3", canQuote(`${actorUri("rita")}/followers`));
-    const unstamped = noteBy("rob", "m4", { quoteUri: closed.uri });
+    const closed = await delivering("rita", "mk-3", canQuote(`${actorUri("rita")}/followers`));
+    const unstamped = noteBy("rob", "mk-4", { quoteUri: closed.uri });
     await create("rob", unstamped);
     await drain(remote);
     expect((await cached(unstamped.id)).quote).toEqual({ state: "pending", quoted_status: null });
 
     const target = await publish(alice, "Quoted from Misskey");
-    const local = noteBy("rob", "m5", { quoteUrl: target.uri });
+    const local = noteBy("rob", "mk-5", { quoteUrl: target.uri });
     await create("rob", local);
     await drain(remote);
     const quoting = await cached(local.id);

@@ -43,8 +43,8 @@ export const Dialog: FC<{
   );
 };
 
-// A group of buttons, not an ARIA menu. Its items are hidden once their dialog opens, so the L1 bundle returns focus to
-// the trigger when the dialog closes (src/client/dialogs.ts).
+// A group of buttons, not an ARIA menu. Its items are hidden once their dialog opens, so the client script returns
+// focus to the trigger when the dialog closes (src/client/dialogs.ts).
 export const ActionsMenu: FC<{ id: string; children?: Child }> = ({ id, children }) => {
   const { m } = useUi();
   return (

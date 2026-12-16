@@ -22,7 +22,7 @@ import { address } from "../view/account";
 import { linkTo } from "../view/link";
 import { scopeGroups } from "../view/scopes";
 
-// The settings page of the signed-in account; every form posts with the session's anti-forgery token (WEB-4).
+// The settings page of the signed-in account; every form posts with the session's anti-forgery token.
 
 export type SettingsView = {
   chrome: Chrome;

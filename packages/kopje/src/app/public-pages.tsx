@@ -6,13 +6,13 @@ import { cursorId, type TimelineScope } from "../core/timeline";
 import { coreStore } from "../db/core-store";
 import { acctOf, presentStatus } from "../mastodon/presenters";
 import type { Status } from "../mastodon/types";
-import { L1Context } from "../web/components/layout";
-import { l1Headers, PUBLIC_HEADERS } from "../web/headers";
+import { ScriptContext } from "../web/components/layout";
+import { PUBLIC_HEADERS, scriptedHeaders } from "../web/headers";
 import { ErrorView } from "../web/pages/message";
 import type { PageCursor, Paging, ParentLink, Site } from "../web/types";
 import { page, siteOf, type Web } from "./context";
 
-// What every public page shares (docs/web-pages.md). VIS-4: each reads as an anonymous viewer, so no helper here takes
+// What every public page shares (docs/web-pages.md): each reads as an anonymous viewer, so no helper here takes
 // a session or a viewer.
 
 export const PAGE_SIZE = 20;
@@ -36,9 +36,14 @@ export function mastodonShell(url: string): boolean {
   return /^\/@[^/]/.test(path) && !MASTODON_ACCOUNT_ROUTES.some((route) => route.test(path));
 }
 
-// Only a page that loads the L1 bundle links it and names it in its CSP.
-export function l1Page(c: Context<Web>, site: Site, element: Child) {
-  return page(c, <L1Context.Provider value={true}>{element}</L1Context.Provider>, 200, l1Headers(site.domain));
+// Only a page that loads the client script links it and names it in its CSP.
+export function scriptedPage(c: Context<Web>, site: Site, element: Child) {
+  return page(
+    c,
+    <ScriptContext.Provider value={true}>{element}</ScriptContext.Provider>,
+    200,
+    scriptedHeaders(site.domain),
+  );
 }
 
 // The same answer for a missing page and for one an anonymous viewer may not read.

@@ -1,7 +1,7 @@
 ---
 paths:
   - "packages/kopje/src/web/**"
-  - "packages/kopje/src/app/web.tsx"
+  - "packages/kopje/src/app/**"
   - "packages/kopje/public/assets/*.js"
 ---
 

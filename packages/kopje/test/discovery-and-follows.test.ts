@@ -20,15 +20,12 @@ import {
   PUBLIC,
   REMOTE,
   type Remote,
-} from "./m2a-support";
+} from "./federation-support";
 import { call, csrfOf, type Jar, ORIGIN, OWNER_EMAIL } from "./support";
-
-// M2a end to end on the one CoreStore an install has: the discovery and ActivityPub documents, remote lookup, and the
-// follow relation in both directions with another server that signs what it sends and verifies what it receives.
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m2a-client";
+const CLIENT_ID = "discovery-client";
 
 type Doc = Record<string, unknown>;
 type Member = { id: string; username: string; uri: string; token: string; jar: Jar };
@@ -112,7 +109,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M2a Client",
+    name: "Discovery Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -122,10 +119,10 @@ beforeAll(async () => {
   addActor(remote, "bob");
   addActor(remote, "carol", { manuallyApprovesFollowers: true });
   const site = JSON.stringify([{ name: "Site", value: "https://alice.example/", verified_at: null }]);
-  alice = await member("m2a_alice", { display_name: "Alice", fields_json: site });
-  lock = await member("m2a_lock", { locked: 1, hide_collections: 1 });
-  dana = await member("m2a_dana");
-  erin = await member("m2a_erin");
+  alice = await member("alice", { display_name: "Alice", fields_json: site });
+  lock = await member("locked", { locked: 1, hide_collections: 1 });
+  dana = await member("dana");
+  erin = await member("erin");
 });
 
 afterAll(() => {
@@ -136,22 +133,17 @@ afterAll(() => {
 describe("discovery", () => {
   it("answers WebFinger for a local account's address and URLs", async () => {
     const links = [
-      { rel: "http://webfinger.net/rel/profile-page", type: "text/html", href: `${ORIGIN}/@m2a_alice` },
+      { rel: "http://webfinger.net/rel/profile-page", type: "text/html", href: `${ORIGIN}/@alice` },
       { rel: "self", type: "application/activity+json", href: alice.uri },
     ];
-    for (const resource of [
-      "acct:m2a_alice@kopje.test",
-      "acct:M2A_Alice@KOPJE.test",
-      alice.uri,
-      `${ORIGIN}/@m2a_alice`,
-    ]) {
+    for (const resource of ["acct:alice@kopje.test", "acct:ALICE@KOPJE.test", alice.uri, `${ORIGIN}/@alice`]) {
       const response = await call(`/.well-known/webfinger?resource=${encodeURIComponent(resource)}`);
       expect(response.headers.get("content-type")).toContain("application/jrd+json");
       const jrd = await response.json<{ subject: string; links: unknown[] }>();
-      expect(jrd.subject).toBe("acct:m2a_alice@kopje.test");
+      expect(jrd.subject).toBe("acct:alice@kopje.test");
       expect(jrd.links).toEqual(expect.arrayContaining(links));
     }
-    for (const resource of ["acct:nobody@kopje.test", "acct:m2a_alice@other.example", `${REMOTE}/@m2a_alice`, ""]) {
+    for (const resource of ["acct:nobody@kopje.test", "acct:alice@other.example", `${REMOTE}/@alice`, ""]) {
       expect(await statusOf(`/.well-known/webfinger?resource=${encodeURIComponent(resource)}`)).toBe(404);
     }
     const instance = await call(`/.well-known/webfinger?resource=${encodeURIComponent("acct:kopje.test@kopje.test")}`);
@@ -204,9 +196,9 @@ describe("ActivityPub documents", () => {
     const person = {
       id: alice.uri,
       type: "Person",
-      preferredUsername: "m2a_alice",
+      preferredUsername: "alice",
       name: "Alice",
-      url: `${ORIGIN}/@m2a_alice`,
+      url: `${ORIGIN}/@alice`,
       inbox: `${alice.uri}/inbox`,
       outbox: `${alice.uri}/outbox`,
       followers: `${alice.uri}/followers`,
@@ -225,15 +217,15 @@ describe("ActivityPub documents", () => {
         },
       ],
     };
-    expect(await ap("/ap/users/m2a_alice")).toMatchObject(person);
-    expect(await ap("/@m2a_alice")).toMatchObject(person);
-    expect(await ap("/ap/users/m2a_lock")).toMatchObject({ manuallyApprovesFollowers: true });
-    expect((await call("/@m2a_alice")).headers.get("content-type")).toContain("text/html");
+    expect(await ap("/ap/users/alice")).toMatchObject(person);
+    expect(await ap("/@alice")).toMatchObject(person);
+    expect(await ap("/ap/users/locked")).toMatchObject({ manuallyApprovesFollowers: true });
+    expect((await call("/@alice")).headers.get("content-type")).toContain("text/html");
     expect(await statusOf("/ap/users/nobody")).toBe(404);
   });
 
   it("serves public and unlisted notes, the outbox and the replies, and hides a private note", async () => {
-    listed = await publish(alice, "Hello fediverse #m2atag", "public");
+    listed = await publish(alice, "Hello fediverse #fediverse", "public");
     unlisted = await publish(alice, "Quietly", "unlisted");
     hidden = await publish(alice, "Followers only", "private");
     const reply = await publish(dana, "A reply", "public", { in_reply_to_id: listed.id });
@@ -246,25 +238,25 @@ describe("ActivityPub documents", () => {
       url: listed.url,
       to: [PUBLIC],
       cc: [`${alice.uri}/followers`],
-      tag: [{ type: "Hashtag", href: `${ORIGIN}/tags/m2atag`, name: "#m2atag" }],
+      tag: [{ type: "Hashtag", href: `${ORIGIN}/tags/fediverse`, name: "#fediverse" }],
       replies: `${listed.uri}/replies`,
     };
-    expect(await ap(`/ap/users/m2a_alice/statuses/${listed.id}`)).toMatchObject(note);
-    expect(await ap(`/@m2a_alice/${listed.id}`)).toMatchObject(note);
-    expect(await ap(`/ap/users/m2a_alice/statuses/${unlisted.id}`)).toMatchObject({
+    expect(await ap(`/ap/users/alice/statuses/${listed.id}`)).toMatchObject(note);
+    expect(await ap(`/@alice/${listed.id}`)).toMatchObject(note);
+    expect(await ap(`/ap/users/alice/statuses/${unlisted.id}`)).toMatchObject({
       to: [`${alice.uri}/followers`],
       cc: [PUBLIC],
     });
-    expect((await call(`/ap/users/m2a_alice/statuses/${hidden.id}`, { headers: AP })).status).toBe(404);
-    expect((await call(`/ap/users/m2a_dana/statuses/${listed.id}`, { headers: AP })).status).toBe(404);
+    expect((await call(`/ap/users/alice/statuses/${hidden.id}`, { headers: AP })).status).toBe(404);
+    expect((await call(`/ap/users/dana/statuses/${listed.id}`, { headers: AP })).status).toBe(404);
 
-    expect(await ap("/ap/users/m2a_alice/outbox")).toMatchObject({
+    expect(await ap("/ap/users/alice/outbox")).toMatchObject({
       id: `${alice.uri}/outbox`,
       type: "OrderedCollection",
       totalItems: 3,
       first: `${alice.uri}/outbox?page=true`,
     });
-    const page = await ap("/ap/users/m2a_alice/outbox?page=true");
+    const page = await ap("/ap/users/alice/outbox?page=true");
     expect(page).toMatchObject({ type: "OrderedCollectionPage", partOf: `${alice.uri}/outbox` });
     const items = page.orderedItems as { type: string; object: { id: string } }[];
     expect(items.map((item) => [item.type, item.object.id])).toEqual([
@@ -272,7 +264,7 @@ describe("ActivityPub documents", () => {
       ["Create", listed.uri],
     ]);
 
-    expect(await ap(`/ap/users/m2a_alice/statuses/${listed.id}/replies`)).toMatchObject({
+    expect(await ap(`/ap/users/alice/statuses/${listed.id}/replies`)).toMatchObject({
       id: `${listed.uri}/replies`,
       type: "Collection",
       first: { items: [reply.uri] },
@@ -280,16 +272,16 @@ describe("ActivityPub documents", () => {
   });
 
   it("counts followers and following, and lists them unless the account hides its lists", async () => {
-    expect(await ap("/ap/users/m2a_alice/followers")).toMatchObject({
+    expect(await ap("/ap/users/alice/followers")).toMatchObject({
       type: "OrderedCollection",
       totalItems: 0,
       first: `${alice.uri}/followers?page=true`,
     });
-    expect(await ap("/ap/users/m2a_alice/following?page=true")).toMatchObject({
+    expect(await ap("/ap/users/alice/following?page=true")).toMatchObject({
       type: "OrderedCollectionPage",
       orderedItems: [],
     });
-    const hiding = await ap("/ap/users/m2a_lock/followers?page=true");
+    const hiding = await ap("/ap/users/locked/followers?page=true");
     expect(hiding).toMatchObject({ type: "OrderedCollection", totalItems: 0 });
     expect(hiding).not.toHaveProperty("first");
     expect(hiding).not.toHaveProperty("orderedItems");
@@ -374,7 +366,7 @@ describe("remote lookup", () => {
       "https://user:secret@remote.example/users/bob",
       "@a@localhost",
       "@a@127.0.0.1",
-      "@m2a_alice@kopje.test",
+      "@alice@kopje.test",
       `${ORIGIN}/ap/users/nobody`,
     ]) {
       const found = await resolve(query, alice);
@@ -448,7 +440,7 @@ describe("following a remote account", () => {
     }
     const following = await get<Account[]>(`/api/v1/accounts/${alice.id}/following`);
     expect(following.map((account) => account.id)).toEqual([bobId]);
-    expect(await ap("/ap/users/m2a_alice/following?page=true")).toMatchObject({ orderedItems: [actorUri("bob")] });
+    expect(await ap("/ap/users/alice/following?page=true")).toMatchObject({ orderedItems: [actorUri("bob")] });
     expect(await post<Relationship>(`/api/v1/accounts/${bobId}/follow`, alice)).toMatchObject({ following: true });
     expect(remote.queued).toEqual([]);
   });
@@ -549,8 +541,8 @@ describe("being followed from another server", () => {
     }
     expect(await relationship(alice, bobId)).toMatchObject({ followed_by: true, following: false });
     const followers = await get<Account[]>(`/api/v1/accounts/${alice.id}/followers`);
-    expect(followers.map((account) => account.acct).toSorted()).toEqual(["bob@remote.example", "m2a_dana"]);
-    const page = await ap("/ap/users/m2a_alice/followers?page=true");
+    expect(followers.map((account) => account.acct).toSorted()).toEqual(["bob@remote.example", "dana"]);
+    const page = await ap("/ap/users/alice/followers?page=true");
     expect((page.orderedItems as string[]).toSorted()).toEqual([dana.uri, actorUri("bob")].toSorted());
   });
 
@@ -591,7 +583,7 @@ describe("being followed from another server", () => {
         activity: { type: "Create", to: [`${lock.uri}/followers`], object: { id: guarded.uri } },
       },
     ]);
-    const path = `/ap/users/m2a_lock/statuses/${guarded.id}`;
+    const path = `/ap/users/locked/statuses/${guarded.id}`;
     expect((await call(path, { headers: AP })).status).toBe(404);
     expect((await getSigned(remote, "carol", path)).status).toBe(404);
     expect((await getSigned(remote, "bob", path, await addStrayKey(remote, "bob"))).status).toBe(404);
@@ -603,7 +595,7 @@ describe("being followed from another server", () => {
       to: [`${lock.uri}/followers`],
       cc: [],
     });
-    expect((await getSigned(remote, "bob", `/@m2a_lock/${guarded.id}`)).status).toBe(200);
+    expect((await getSigned(remote, "bob", `/@locked/${guarded.id}`)).status).toBe(200);
   });
 
   it("ends a follow on its follower's Undo only", async () => {
@@ -722,16 +714,16 @@ describe("being followed from another server", () => {
 
 describe("the web pages", () => {
   it("lists followers and following, and neither for an account that hides its lists", async () => {
-    const followers = await call("/@m2a_alice/followers");
+    const followers = await call("/@alice/followers");
     expect(followers.headers.get("cache-control")).toBe("public, max-age=60");
     const list = await followers.text();
-    expect(list).toContain("@m2a_dana@kopje.test");
+    expect(list).toContain("@dana@kopje.test");
     expect(list).not.toContain("No followers yet.");
-    expect(await (await call(`/@m2a_alice/followers?max_id=${dana.id}`)).text()).not.toContain("@m2a_dana@kopje.test");
-    const following = await (await call("/@m2a_dana/following")).text();
-    expect(following).toContain("@m2a_alice@kopje.test");
-    expect(following).toContain("@m2a_lock@kopje.test");
-    expect(await (await call("/@m2a_lock/followers")).text()).not.toContain("@m2a_dana@kopje.test");
+    expect(await (await call(`/@alice/followers?max_id=${dana.id}`)).text()).not.toContain("@dana@kopje.test");
+    const following = await (await call("/@dana/following")).text();
+    expect(following).toContain("@alice@kopje.test");
+    expect(following).toContain("@locked@kopje.test");
+    expect(await (await call("/@locked/followers")).text()).not.toContain("@dana@kopje.test");
   });
 
   it("sends an anonymous browser to sign in and back, and guards its forms with the CSRF token", async () => {

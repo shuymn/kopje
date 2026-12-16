@@ -13,7 +13,7 @@ import {
   type Status,
 } from "../../src/mastodon/types";
 import { SCOPES } from "../../src/security/scopes";
-import { HostContext, L1Context } from "../../src/web/components/layout";
+import { HostContext, ScriptContext } from "../../src/web/components/layout";
 import { ErrorPage } from "../../src/web/error-pages";
 import { AboutPage } from "../../src/web/pages/about";
 import { DocumentPage } from "../../src/web/pages/document";
@@ -58,7 +58,7 @@ const LONGEST_WEBSITE = `https://client.example/${"p".repeat(APP_WEBSITE_LIMIT -
 // which the browser job serves from browser/fixtures/ (it is no product asset).
 const LEAF = customEmoji("leaf", `${ORIGIN}/fixtures/leaf.svg`);
 
-// The shared builders (test/web-fixtures.ts), with this job's own values: alice's name, bio, counts, emoji and field.
+// The shared builders (./builders.ts), with this job's own values: alice's name, bio, counts, emoji and field.
 const alice: Account = account({
   display_name: "Alice :leaf:",
   note: '<p>Writes about <a href="https://kopje.test/tags/walks">#walks</a> and trains.</p>',
@@ -220,7 +220,7 @@ const aliceTarget = accountTarget(alice, DOMAIN, emojiAllowance());
 // The status page's post as the handoff pages name it.
 const replyTarget = statusTarget({ uri: reply.uri, url: reply.url ?? "", path: "/@alice/102" });
 
-// The site facts every page read loads (domain/web-pages/site.ts): both documents exist, so every footer links them.
+// The site facts every page read loads (src/app/context.tsx): both documents exist, so every footer links them.
 const site: Site = { domain: DOMAIN, documents: { privacyPolicy: true, termsOfService: true } };
 
 const dana: Account = {
@@ -608,9 +608,9 @@ const ELEMENTS: Record<PageName, Child> = {
   "error-503": <ErrorPage status={503} />,
 };
 
-// The bytes the Worker sends for each page: c.html writes the rendered element as it is, inside L1Context on the
-// pages that load the L1 bundle (l1Page in src/app/public-pages.tsx), and in HostContext with the request's host, which
-// the routes of the pages without the site's chrome set (onHost) and no other page reads.
+// The bytes the Worker sends for each page: c.html writes the rendered element as it is, inside ScriptContext on the
+// pages that load the client script (scriptedPage in src/app/public-pages.tsx), and in HostContext with the request's
+// host, which the routes of the pages without the site's chrome set (onHost) and no other page reads.
 // The settings page as the fixture's, with these of the account's values, for a check that needs others.
 export async function renderSettings(changes: Partial<CredentialAccount>): Promise<string> {
   const page = <HostContext.Provider value={DOMAIN}>{settingsOf({ ...credential, ...changes })}</HostContext.Provider>;
@@ -621,9 +621,13 @@ export async function renderSettings(changes: Partial<CredentialAccount>): Promi
 export async function renderPages(): Promise<Record<PageName, string>> {
   const html = {} as Record<PageName, string>;
   for (const [name, element] of Object.entries(ELEMENTS) as [PageName, Child][]) {
-    const l1 =
-      pageNamed(name).kind === "l1" ? <L1Context.Provider value={true}>{element}</L1Context.Provider> : element;
-    const page = <HostContext.Provider value={DOMAIN}>{l1}</HostContext.Provider>;
+    const scripted =
+      pageNamed(name).kind === "scripted" ? (
+        <ScriptContext.Provider value={true}>{element}</ScriptContext.Provider>
+      ) : (
+        element
+      );
+    const page = <HostContext.Provider value={DOMAIN}>{scripted}</HostContext.Provider>;
     // hono's async render returns a String object (raw()) typed as string; String() makes it the primitive the tests
     // compare and search.
     // oxlint-disable-next-line typescript/no-unnecessary-type-conversion

@@ -1,4 +1,4 @@
-import { L1_SCRIPT, STYLESHEET } from "./asset-versions";
+import { CLIENT_SCRIPT, STYLESHEET } from "./asset-versions";
 import { EMBED_SCRIPT } from "./pages/embed";
 
 // HTTP security & caching headers for Web SSR pages (docs/web-pages.md).
@@ -30,11 +30,11 @@ export const PUBLIC_HEADERS = {
   link: PRELOAD,
 };
 
-export function l1Headers(domain: string) {
+export function scriptedHeaders(domain: string) {
   return {
     ...PUBLIC_HEADERS,
     "content-security-policy": csp(
-      `https://${domain}${L1_SCRIPT}`,
+      `https://${domain}${CLIENT_SCRIPT}`,
       true,
       NO_FRAMING,
       "require-trusted-types-for 'script'",

@@ -16,12 +16,12 @@ import {
   PUBLIC,
   REMOTE,
   type Remote,
-} from "./m2a-support";
+} from "./federation-support";
 import { call, installOutbound, ORIGIN, type Outbound, OWNER_EMAIL, SERVICE_TOKEN, TEAM } from "./support";
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m4-client";
+const CLIENT_ID = "backup-client";
 const ADMIN_AUD = "a".repeat(64);
 const ACCESS = { access_team_domain: TEAM, access_admin_aud: ADMIN_AUD, service_token_client_id: SERVICE_TOKEN };
 const AS = "https://www.w3.org/ns/activitystreams";
@@ -67,7 +67,7 @@ async function tokenFor(accountId: string): Promise<string> {
 }
 
 async function member(name: string): Promise<Member> {
-  const username = `m4_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -239,7 +239,7 @@ beforeAll(async () => {
   }
   await store().saveInstance({
     ...ACCESS,
-    title: "Kopje M4",
+    title: "Kopje Archive",
     short_description: "A backed up instance",
     rules_json: JSON.stringify([{ id: "1", text: "Be kind", hint: "" }]),
     custom_emojis_json: JSON.stringify([EMOJI]),
@@ -247,7 +247,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M4 Client",
+    name: "Backup Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -409,7 +409,11 @@ describe("the logical backup", () => {
     const restored = await importing(dump.text);
     expect(restored).toEqual({ status: 200, body: { ok: true, counts: dump.lines.at(-1)?.counts } });
     expect((await exported()).lines.slice(1)).toEqual(dump.lines.slice(1));
-    expect((await store().instance()).config).toMatchObject({ ...ACCESS, domain: "kopje.test", title: "Kopje M4" });
+    expect((await store().instance()).config).toMatchObject({
+      ...ACCESS,
+      domain: "kopje.test",
+      title: "Kopje Archive",
+    });
 
     alice.token = await tokenFor(alice.id);
     ben.token = await tokenFor(ben.id);
