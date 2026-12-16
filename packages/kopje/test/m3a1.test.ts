@@ -850,11 +850,15 @@ describe("streaming", () => {
     expect(statusIn(followed[2]).edited_at).not.toBeNull();
     await author.take(3);
 
-    // A direct status is on its author's home timeline and on the direct stream of whom it mentions.
+    // A direct status is on its author's home timeline and on the direct stream of whom it mentions, followed by the
+    // conversation it moved on direct.
     const direct = await publish(alice, `@${cara.username} between us`, "direct");
     expect(shown(await author.take(1))).toEqual([["user", "update"]]);
-    const whispered = await stranger.take(1);
-    expect(shown(whispered)).toEqual([["direct", "update"]]);
+    const whispered = await stranger.take(2);
+    expect(shown(whispered)).toEqual([
+      ["direct", "update"],
+      ["direct", "conversation"],
+    ]);
     expect(statusIn(whispered[0]).id).toBe(direct.id);
 
     await send(`/api/v1/statuses/${posted.id}`, alice, {}, "DELETE");

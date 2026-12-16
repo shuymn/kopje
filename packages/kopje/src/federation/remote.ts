@@ -31,6 +31,7 @@ const MAX_DISPLAY_NAME = 256;
 const MAX_FIELDS = 4;
 const MAX_FIELD_NAME = 255;
 const MAX_WEBFINGER_BYTES = 64 * 1024;
+const MAX_ALIASES = 20;
 
 // The actor's key, which is its own only when it lives on the actor's origin. When `preferredKeyId` is given, picks
 // that key among a multi-key actor's listed keys.
@@ -103,6 +104,8 @@ export async function remoteAccountOf(
     bot: flagOf(actor instanceof Service || actor instanceof Application),
     discoverable: flagOf(actor.discoverable),
     indexable: flagOf(actor.indexable),
+    moved_to_uri: hrefOf(actor.successorId),
+    also_known_as_json: JSON.stringify(actor.aliasIds.slice(0, MAX_ALIASES).map((alias) => alias.href)),
     created_at: actor.published?.epochMilliseconds ?? at,
     updated_at: actor.updated?.epochMilliseconds ?? at,
   };
@@ -145,6 +148,23 @@ async function actorAt(
 ): Promise<RemoteAccount | null> {
   const { object: actor } = await objectAt(uri, loader);
   return isActor(actor) && hrefOf(actor.id) === uri ? remoteAccountOf(actor, loader, at, preferredKeyId) : null;
+}
+
+// The actor a URI names as its own server describes it now, whatever CoreStore caches of it. null when the URI names
+// this server, cannot be fetched, or is not an actor's.
+export async function fetchActor(
+  uri: string,
+  loader: DocumentLoader,
+  localDomain: string,
+): Promise<RemoteAccount | null> {
+  if (httpUrl(uri)?.host === localDomain) {
+    return null;
+  }
+  try {
+    return await actorAt(uri, loader, Date.now());
+  } catch {
+    return null;
+  }
 }
 
 export type KeyOwner = { uri: string; account: StoredAccount | null };

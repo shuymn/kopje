@@ -2,7 +2,7 @@ import type { AccountHandle, AccountPage, AccountRow, Audience, PageBounds, Stor
 import { all, one, type SqlValue, update } from "./sql";
 
 const ACCOUNT = `
-  SELECT a.*, c.email, c.role,
+  SELECT a.*, c.email, c.role, c.domain_blocks_json,
     (SELECT s.created_at FROM statuses s
      WHERE s.account_id = a.id AND s.visibility IN ('public', 'unlisted')
      ORDER BY s.id DESC LIMIT 1) AS last_status_at,
@@ -17,8 +17,18 @@ export const ACCOUNT_BY = {
   key: "a.public_key_id = ?",
 };
 
+type Found = Omit<StoredAccount, "moved">;
+
+function withMoved(sql: SqlStorage, found: Found | null): StoredAccount | null {
+  if (found === null) {
+    return null;
+  }
+  const target = found.moved_to_uri === null ? null : one<Found>(sql, `${ACCOUNT} a.uri = ?`, found.moved_to_uri);
+  return { ...found, moved: target === null ? null : { ...target, moved: null } };
+}
+
 export function findAccount(sql: SqlStorage, by: keyof typeof ACCOUNT_BY, value: string): StoredAccount | null {
-  return one<StoredAccount>(sql, `${ACCOUNT} ${ACCOUNT_BY[by]}`, value);
+  return withMoved(sql, one<Found>(sql, `${ACCOUNT} ${ACCOUNT_BY[by]}`, value));
 }
 
 export function updateLocalProfile(
@@ -33,7 +43,9 @@ export function updateLocalProfile(
 // The known accounts among the handles a text mentions; a handle without a domain is a local account's.
 export function accountsNamed(sql: SqlStorage, handles: readonly AccountHandle[]): StoredAccount[] {
   const named = `${ACCOUNT} lower(a.username) = lower(?) AND COALESCE(lower(a.domain), '') = lower(?)`;
-  return handles.flatMap(({ username, domain }) => one<StoredAccount>(sql, named, username, domain ?? "") ?? []);
+  return handles.flatMap(
+    ({ username, domain }) => withMoved(sql, one<Found>(sql, named, username, domain ?? "")) ?? [],
+  );
 }
 
 // The rows of `from` that `where` keeps, each naming an account in its `member` column.

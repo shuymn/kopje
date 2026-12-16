@@ -3,6 +3,17 @@ import { all, one } from "./sql";
 
 const MIGRATIONS: readonly { readonly name: string; readonly sql: string }[] = [{ name: "0001_init", sql: initSql }];
 
+// The tables whose ids CoreStore mints.
+const ID_TABLES = [
+  "accounts",
+  "statuses",
+  "favourites",
+  "notifications",
+  "media_attachments",
+  "status_flags",
+  "conversations",
+];
+
 export function appliedMigrations(sql: SqlStorage): string[] {
   return all<{ name: string }>(sql, "SELECT name FROM _migrations ORDER BY name").map((row) => row.name);
 }
@@ -28,13 +39,12 @@ export function migrate(storage: DurableObjectStorage): bigint {
       sql.exec("INSERT INTO _migrations (name, applied_at) VALUES (?, ?)", migration.name, now);
     });
   }
-  const highest = one<{ id: string }>(
-    sql,
-    `SELECT id FROM (
-       SELECT id FROM accounts UNION ALL SELECT id FROM statuses
-       UNION ALL SELECT id FROM favourites UNION ALL SELECT id FROM notifications
-       UNION ALL SELECT id FROM media_attachments
-     ) WHERE id NOT GLOB '*[^0-9]*' ORDER BY length(id) DESC, id DESC LIMIT 1`,
-  );
-  return highest === null ? 0n : BigInt(highest.id);
+  // One query per table: Durable Object SQLite takes no more than five terms in a compound SELECT.
+  let highest = 0n;
+  for (const table of ID_TABLES) {
+    const numeric = `SELECT id FROM ${table} WHERE id NOT GLOB '*[^0-9]*' ORDER BY length(id) DESC, id DESC LIMIT 1`;
+    const id = BigInt(one<{ id: string }>(sql, numeric)?.id ?? "0");
+    highest = id > highest ? id : highest;
+  }
+  return highest;
 }

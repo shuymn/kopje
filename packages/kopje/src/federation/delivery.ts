@@ -1,7 +1,8 @@
 import type { FollowOutcome } from "../core/model";
+import type { RelationOutcome } from "../core/relations";
 import { logInfo, logWarn } from "../platform/log";
 import { SafeFetchError, safeFetch } from "../platform/safe-fetch";
-import { followDelivery, type Json } from "./documents";
+import { blockActivity, followDelivery, type Json } from "./documents";
 import { signedBy, signerFor } from "./loader";
 
 // Outbound delivery: one Queue message per activity and inbox, signed with the sender's key when it is consumed.
@@ -37,6 +38,21 @@ export async function deliverFollow(env: Env, outcome: FollowOutcome | null): Pr
       const message: DeliveryMessage = { kind: "ap-deliver", senderAccountId: sender.id, inboxUrl, activity };
       await env.QUEUE.send(message);
     }
+  }
+}
+
+// Queues what a relation change asks to send: the answers to the follows it ended, then the Block or its Undo for an
+// account on another server.
+export async function deliverRelation(env: Env, outcome: RelationOutcome): Promise<void> {
+  for (const follow of outcome.follows) {
+    await deliverFollow(env, follow);
+  }
+  const { account, target, block } = outcome;
+  const inboxUrl = target?.inbox_uri ?? null;
+  if (block !== null && target !== null && target.is_local === 0 && inboxUrl !== null) {
+    const activity = blockActivity(account, target, block);
+    const message: DeliveryMessage = { kind: "ap-deliver", senderAccountId: account.id, inboxUrl, activity };
+    await env.QUEUE.send(message);
   }
 }
 

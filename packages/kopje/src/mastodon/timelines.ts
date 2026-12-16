@@ -6,7 +6,7 @@ import { accountFor, type Api, flag, hostOf, linkHeader, notFoundJson, pageBound
 import { presentStatus } from "./presenters";
 import { normalizeTag } from "./text";
 
-// The timelines and the favourites list: newest first, paged by max_id, since_id and min_id, with the next and
+// The timelines and the lists of favourites, bookmarks and pins: newest first, paged by max_id, since_id and min_id, with the next and
 // previous pages in Link.
 
 const DEFAULT_LIMIT = 20;
@@ -56,6 +56,13 @@ export function registerTimelineRoutes(api: Hono<Api>): void {
       : timeline(c, { kind: "favourites", accountId: account.id }, account.id, {});
   });
 
+  api.get("/api/v1/bookmarks", async (c) => {
+    const account = await accountFor(c, "read:bookmarks");
+    return account instanceof Response
+      ? account
+      : timeline(c, { kind: "bookmarks", accountId: account.id }, account.id, {});
+  });
+
   api.get("/api/v1/timelines/public", async (c) => {
     const viewer = await viewerFor(c, "read:statuses");
     return viewer instanceof Response
@@ -78,9 +85,8 @@ export function registerTimelineRoutes(api: Hono<Api>): void {
     if (account === null) {
       return notFoundJson(c);
     }
-    // Pinned statuses arrive in M3a.
     if (flag(c.req.query("pinned"))) {
-      return c.json([]);
+      return timeline(c, { kind: "pinned", accountId: account.id }, viewer?.id ?? null, {});
     }
     const tagged = c.req.query("tagged");
     return timeline(

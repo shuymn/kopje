@@ -14,7 +14,8 @@ export type FollowEvent =
   | { kind: "inbound"; followUri: string; at: number; targetLocked: boolean }
   | { kind: "accept" | "reject" | "undo"; followUri: string; at: number }
   | { kind: "authorize" | "refuse"; at: number }
-  | { kind: "unfollow"; at: number };
+  // "unfollow" is the follower's own end of the relation; "sever" the target's, whatever state it is in.
+  | { kind: "unfollow" | "sever"; at: number };
 
 type Step = ReducerStep<FollowSnapshot | null, FollowEffect>;
 
@@ -79,5 +80,7 @@ export function reduceFollow(current: FollowSnapshot | null, event: FollowEvent)
       return current?.state === "pending" ? ended(current, [send("Reject", current.followUri)]) : unchanged(current);
     case "unfollow":
       return current === null ? unchanged(current) : ended(current, [send("Undo", current.followUri)]);
+    case "sever":
+      return current === null ? unchanged(current) : ended(current, [send("Reject", current.followUri)]);
   }
 }

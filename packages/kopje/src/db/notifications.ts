@@ -1,9 +1,17 @@
-import type { NotificationPage, NotificationQuery, NotificationRecord, NotificationType } from "../core/model";
+import type {
+  ConversationRecord,
+  NotificationPage,
+  NotificationQuery,
+  NotificationRecord,
+  NotificationType,
+} from "../core/model";
+import type { ConversationAction, ConversationPage, ConversationQuery } from "../core/relations";
 import { findAccount } from "./accounts";
 import { all, type SqlValue } from "./sql";
 import { readStatus } from "./statuses";
 
-// The notifications a local account reads and dismisses (db/notify.ts writes them): newest first, paged by their ids.
+// What a local account was told and now reads (db/notify.ts writes both): its notifications, newest first and paged
+// by their ids, and its conversations, latest first and paged by the id of each one's latest status.
 
 type NotificationRow = {
   id: string;
@@ -78,4 +86,80 @@ export function dismissNotifications(sql: SqlStorage, accountId: string, id: str
     id,
   );
   return gone.length;
+}
+
+type ConversationRow = {
+  id: string;
+  account_id: string;
+  participant_ids_json: string;
+  last_status_id: string | null;
+  unread: number;
+  cursor: string;
+};
+
+// A conversation whose latest status was deleted keeps the place its own id gives it.
+const CURSOR = "COALESCE(last_status_id, id)";
+
+function conversationOf(sql: SqlStorage, row: ConversationRow): ConversationRecord {
+  const others = JSON.parse(row.participant_ids_json) as string[];
+  const shown = others.length === 0 ? [row.account_id] : others;
+  return {
+    id: row.id,
+    unread: row.unread === 1,
+    accounts: shown.flatMap((id) => findAccount(sql, "id", id) ?? []),
+    lastStatus: row.last_status_id === null ? null : readStatus(sql, row.last_status_id, row.account_id),
+    cursor: row.cursor,
+  };
+}
+
+export function readConversations(sql: SqlStorage, query: ConversationQuery): ConversationPage {
+  const where = ["account_id = ?"];
+  const args: SqlValue[] = [query.accountId];
+  const add = (condition: string, value: SqlValue) => {
+    where.push(condition);
+    args.push(value);
+  };
+  if (query.id !== null) {
+    add("id = ?", query.id);
+  }
+  if (query.maxId !== null) {
+    add(`${CURSOR} < ?`, query.maxId);
+  }
+  const above = query.minId ?? query.sinceId;
+  if (above !== null) {
+    add(`${CURSOR} > ?`, above);
+  }
+  const ascending = query.minId !== null;
+  const rows = all<ConversationRow>(
+    sql,
+    `SELECT id, account_id, participant_ids_json, last_status_id, unread, ${CURSOR} AS cursor FROM conversations
+     WHERE ${where.join(" AND ")} ORDER BY cursor ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+    ...args,
+    query.limit,
+  );
+  if (ascending) {
+    rows.reverse();
+  }
+  return {
+    conversations: rows.map((row) => conversationOf(sql, row)),
+    newest: rows[0]?.cursor ?? null,
+    oldest: rows.at(-1)?.cursor ?? null,
+  };
+}
+
+// The conversation as it stands after being marked read, or as it was before it was removed. null when the account
+// has none of that id.
+export function updateConversation(sql: SqlStorage, action: ConversationAction): ConversationRecord | null {
+  const { accountId, id } = action;
+  const change =
+    action.kind === "read"
+      ? "UPDATE conversations SET unread = 0 WHERE account_id = ? AND id = ?"
+      : "DELETE FROM conversations WHERE account_id = ? AND id = ?";
+  const bounds = { maxId: null, sinceId: null, minId: null, limit: 1 };
+  const [found] = readConversations(sql, { accountId, id, ...bounds }).conversations;
+  if (found === undefined) {
+    return null;
+  }
+  sql.exec(change, accountId, id);
+  return action.kind === "read" ? { ...found, unread: false } : found;
 }

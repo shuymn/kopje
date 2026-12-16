@@ -14,7 +14,7 @@ const PKG_ROOT = fileURLToPath(new URL("..", import.meta.url));
 // and standalone src/client/ browser bundle):
 // M0: 1,500 | M1: 4,800 | M2a: 6,500 | M2: 8,000 | M3a-1: 9,300 | M3a: 10,500 | M3b: 13,000 |
 // M4-M5 (v0.11.0 GA): 14,500.
-const MILESTONE_BACKEND_LOC_BUDGET = 9300;
+const MILESTONE_BACKEND_LOC_BUDGET = 10500;
 const MAX_BACKEND_FILES = 90;
 const MAX_TABLES = 22;
 const MAX_STORE_RPC_METHODS = 48;

@@ -10,11 +10,12 @@ import type {
 import { type LifecycleState, reduceLifecycle } from "../core/reducers/lifecycle";
 import type { StoredMention } from "../core/stored";
 import { findAccount } from "./accounts";
-import { commitInboundFollow, isFollowedHere, removeRemoteAccount } from "./follows";
+import { commitFollow, commitInboundFollow, isFollowedHere, removeRemoteAccount } from "./follows";
 import { commitRemoteInteraction, undoRemoteInteraction } from "./interactions";
 import { replaceRemoteMedia, versionWithMedia } from "./media";
-import { notifyEdit, notifyMentions } from "./notify";
-import { insert, one, update } from "./sql";
+import { notifyEdit, notifyMentions, tellOfStatus } from "./notify";
+import { commitRemoteBlock, undoRemoteBlock } from "./relations";
+import { all, insert, one, update } from "./sql";
 import { countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
 
 // Cached remote accounts and statuses, and the tombstones their owners' deletions leave. A local row is never
@@ -153,7 +154,7 @@ function storeRemoteNote(
   update(sql, "statuses", { edits_json: `[${versionWithMedia(sql, note.version, created)}]` }, "id = ?", created);
   indexTags(sql, created, note.tags);
   countReply(sql, { in_reply_to_id: parent?.id ?? null, visibility: status.visibility }, 1);
-  notifyMentions(sql, nextId, { id: created, account_id: author.id, mentions_json });
+  tellOfStatus(sql, nextId, { id: created, account_id: author.id, visibility: status.visibility, mentions_json });
   return created;
 }
 
@@ -204,41 +205,75 @@ function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"no
   }
 }
 
-// The inbox pipeline's atomic commit. A redelivered activity changes nothing; a redelivered Follow still answers,
-// because its sender may never have received the Accept.
-export function commitInbound(sql: SqlStorage, nextId: () => string, activity: InboundActivity): FollowOutcome | null {
+const LOCAL_FOLLOWERS = `
+  SELECT f.follower_id AS id FROM follows f JOIN accounts a ON a.id = f.follower_id
+  WHERE f.target_id = ? AND f.state = 'accepted' AND a.is_local = 1`;
+
+// An account's move to the one that names it among its aliases: the old account points at the new one, and each
+// local follower of the old follows the new instead, unless a block rules that follow out.
+function commitMove(sql: SqlStorage, nextId: () => string, activity: Inbound<"move">, at: number): FollowOutcome[] {
+  const old = findAccount(sql, "uri", activity.actorUri);
+  const aliases = JSON.parse(activity.target.also_known_as_json) as string[];
+  if (old === null || old.is_local === 1 || activity.target.uri === old.uri || !aliases.includes(old.uri)) {
+    return [];
+  }
+  const target = upsertRemoteAccount(sql, nextId, activity.target, "create", at);
+  if (target === null) {
+    return [];
+  }
+  update(sql, "accounts", { moved_to_uri: target.uri }, "id = ? AND is_local = 0", old.id);
+  return all<{ id: string }>(sql, LOCAL_FOLLOWERS, old.id).flatMap(({ id: followerId }) => {
+    const followed = commitFollow(sql, nextId, { kind: "request", followerId, targetId: target.id });
+    if (followed === null || followed === "forbidden") {
+      return [];
+    }
+    const left = commitFollow(sql, nextId, { kind: "unfollow", followerId, targetId: old.id });
+    return left === null || left === "forbidden" ? [followed] : [followed, left];
+  });
+}
+
+const sent = (outcome: FollowOutcome | null) => (outcome === null ? [] : [outcome]);
+
+// The inbox pipeline's atomic commit, answering the follows it changed. A redelivered activity changes nothing; a
+// redelivered Follow still answers, because its sender may never have received the Accept.
+export function commitInbound(sql: SqlStorage, nextId: () => string, activity: InboundActivity): FollowOutcome[] {
   const at = Date.now();
   const first = firstDelivery(sql, activity.id, at);
   if (activity.kind === "follow") {
-    return commitInboundFollow(sql, nextId, activity);
+    return sent(commitInboundFollow(sql, nextId, activity));
   }
   if (!first) {
-    return null;
+    return [];
   }
   switch (activity.kind) {
     case "update":
       if (activity.account.uri === activity.actorUri) {
         upsertRemoteAccount(sql, nextId, activity.account, "update", at);
       }
-      return null;
+      return [];
     case "delete":
       deleteRemote(sql, activity.targetUri, activity.actorUri, at);
-      return null;
+      return [];
     case "note":
       commitNote(sql, nextId, activity, at);
-      return null;
+      return [];
     case "like":
     case "announce":
       commitRemoteInteraction(sql, nextId, activity);
-      return null;
+      return [];
+    case "block":
+      return commitRemoteBlock(sql, nextId, activity);
+    case "move":
+      return commitMove(sql, nextId, activity, at);
     case "undo": {
       const unfollowed = commitInboundFollow(sql, nextId, activity);
       if (unfollowed === null) {
         undoRemoteInteraction(sql, activity);
+        undoRemoteBlock(sql, activity);
       }
-      return unfollowed;
+      return sent(unfollowed);
     }
     default:
-      return commitInboundFollow(sql, nextId, activity);
+      return sent(commitInboundFollow(sql, nextId, activity));
   }
 }

@@ -1,9 +1,9 @@
 import type {
   AccountPage,
   FollowAction,
-  FollowLink,
   FollowListQuery,
   FollowOutcome,
+  FollowRefusal,
   InboundActivity,
   StoredAccount,
 } from "../core/model";
@@ -11,6 +11,7 @@ import { type FollowEvent, type FollowState, reduceFollow } from "../core/reduce
 import { accountPage, findAccount } from "./accounts";
 import { notifyFollow } from "./notify";
 import { one } from "./sql";
+import { hiddenIds, relationListing } from "./viewer";
 
 // The follows table and the two counters it moves. Each mutation runs inside one CoreStore transaction.
 
@@ -26,12 +27,12 @@ export const ACCEPTED_TARGETS = "SELECT target_id FROM follows WHERE follower_id
 
 const PAIR = "SELECT * FROM follows WHERE follower_id = ? AND target_id = ?";
 
-function stateOf(sql: SqlStorage, followerId: string, targetId: string): FollowState | null {
+export function followState(sql: SqlStorage, followerId: string, targetId: string): FollowState | null {
   return one<FollowRow>(sql, PAIR, followerId, targetId)?.state ?? null;
 }
 
 export function isFollowing(sql: SqlStorage, followerId: string, targetId: string): boolean {
-  return stateOf(sql, followerId, targetId) === "accepted";
+  return followState(sql, followerId, targetId) === "accepted";
 }
 
 // Whether a local account follows the account: what another server's account posts is kept here only then, or
@@ -61,6 +62,9 @@ function apply(
   const step = reduceFollow(current, eventOf(at));
   if (step.changed && step.next === null) {
     sql.exec("DELETE FROM follows WHERE follower_id = ? AND target_id = ?", follower.id, target.id);
+    // An endorsement lasts only as long as the follow it needs.
+    const unendorse = "UPDATE account_relations SET endorsed = 0 WHERE account_id = ? AND target_id = ?";
+    sql.exec(unendorse, follower.id, target.id);
   } else if (step.changed && step.next !== null) {
     sql.exec(
       `INSERT INTO follows (follower_id, target_id, follow_uri, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -90,8 +94,25 @@ function apply(
   return { follower, target, state: step.next?.state ?? null, changed: step.changed, sends };
 }
 
+// Ends both follows between two accounts as `actor` cutting `other` off: its own follow as an unfollow, the other's
+// as one it no longer accepts.
+export function severFollows(
+  sql: SqlStorage,
+  nextId: () => string,
+  actor: StoredAccount,
+  other: StoredAccount,
+): FollowOutcome[] {
+  const left = apply(sql, nextId, actor, other, (at) => ({ kind: "unfollow", at }));
+  const removed = apply(sql, nextId, other, actor, (at) => ({ kind: "sever", at }));
+  return [left, removed].filter((outcome) => outcome.changed);
+}
+
 // null when either account is missing, when both are one account, or when the acting side is not a local account.
-export function commitFollow(sql: SqlStorage, nextId: () => string, action: FollowAction): FollowOutcome | null {
+export function commitFollow(
+  sql: SqlStorage,
+  nextId: () => string,
+  action: FollowAction,
+): FollowOutcome | FollowRefusal | null {
   const follower = findAccount(sql, "id", action.followerId);
   const target = findAccount(sql, "id", action.targetId);
   const answering = action.kind === "authorize" || action.kind === "refuse";
@@ -102,6 +123,9 @@ export function commitFollow(sql: SqlStorage, nextId: () => string, action: Foll
   if (action.kind !== "request") {
     const { kind } = action;
     return apply(sql, nextId, follower, target, (at) => ({ kind, at }));
+  }
+  if (hiddenIds(sql, follower.id, false).has(target.id)) {
+    return "forbidden";
   }
   const followUri = `${follower.uri}#follows/${nextId()}`;
   const openness = target.locked === 1 ? "local-locked" : "local-open";
@@ -128,8 +152,12 @@ function commitRemoteFollow(sql: SqlStorage, nextId: () => string, activity: Inb
   if (taken !== null && (taken.follower_id !== follower.id || taken.target_id !== target.id)) {
     return null;
   }
-  const targetLocked = target.locked === 1;
   const followUri = activity.id;
+  // A follow the target's blocks rule out is answered with a Reject and never stored.
+  if (hiddenIds(sql, target.id, false).has(follower.id)) {
+    return { follower, target, state: null, changed: false, sends: [{ activity: "Reject", followUri }] };
+  }
+  const targetLocked = target.locked === 1;
   return apply(sql, nextId, follower, target, (at) => ({ kind: "inbound", followUri, at, targetLocked }));
 }
 
@@ -153,18 +181,14 @@ export function commitInboundFollow(
   return actor.is_local === 1 ? null : apply(sql, nextId, follower, target, (at) => ({ kind, followUri, at }));
 }
 
-export function relationships(sql: SqlStorage, viewerId: string, ids: readonly string[]): FollowLink[] {
-  return ids.flatMap((id) =>
-    findAccount(sql, "id", id) === null
-      ? []
-      : [{ id, following: stateOf(sql, viewerId, id), followedBy: stateOf(sql, id, viewerId) }],
-  );
-}
-
 export function followList(sql: SqlStorage, query: FollowListQuery): AccountPage {
-  const [member, owner] = query.list === "following" ? ["target_id", "follower_id"] : ["follower_id", "target_id"];
-  const state = query.list === "requests" ? "pending" : "accepted";
-  const listing = { member, from: "follows", where: [`${owner} = ?`, "state = ?"], args: [query.accountId, state] };
+  const { list, accountId } = query;
+  if (list === "blocks" || list === "mutes" || list === "endorsements") {
+    return accountPage(sql, relationListing(accountId, list), query);
+  }
+  const [member, owner] = list === "following" ? ["target_id", "follower_id"] : ["follower_id", "target_id"];
+  const state = list === "requests" ? "pending" : "accepted";
+  const listing = { member, from: "follows", where: [`${owner} = ?`, "state = ?"], args: [accountId, state] };
   return accountPage(sql, listing, query);
 }
 

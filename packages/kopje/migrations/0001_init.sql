@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   default_language TEXT,
   quote_policy TEXT NOT NULL DEFAULT 'public',
   moved_to_uri TEXT,
+  also_known_as_json TEXT NOT NULL DEFAULT '[]',
   followers_count INTEGER NOT NULL DEFAULT 0,
   following_count INTEGER NOT NULL DEFAULT 0,
   statuses_count INTEGER NOT NULL DEFAULT 0,
@@ -85,7 +86,8 @@ CREATE TABLE IF NOT EXISTS local_credentials (
   wrapped_privkey TEXT NOT NULL,
   pubkey_pem TEXT NOT NULL,
   preferences_json TEXT NOT NULL DEFAULT '{}',
-  markers_json TEXT NOT NULL DEFAULT '{}'
+  markers_json TEXT NOT NULL DEFAULT '{}',
+  domain_blocks_json TEXT NOT NULL DEFAULT '[]'
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS invitations (
@@ -279,3 +281,51 @@ CREATE TABLE IF NOT EXISTS media_attachments (
 
 CREATE INDEX IF NOT EXISTS media_attachments_status ON media_attachments (status_id, position ASC);
 CREATE INDEX IF NOT EXISTS media_attachments_account ON media_attachments (account_id, created_at DESC);
+
+-- What a local account marked a status with: a bookmark, a pin on its own profile, or a mute of the thread the status
+-- starts (status_id is then the thread's first status).
+CREATE TABLE IF NOT EXISTS status_flags (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  status_id TEXT NOT NULL REFERENCES statuses(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('bookmark', 'pin', 'mute')),
+  created_at INTEGER NOT NULL,
+  UNIQUE (account_id, kind, status_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS status_flags_list ON status_flags (account_id, kind, id DESC);
+CREATE INDEX IF NOT EXISTS status_flags_status ON status_flags (status_id, kind);
+
+-- What account_id set against target_id: a block (block_uri is the id of the Block activity that says so; a remote
+-- account's block of a local one is a row too), a mute until mute_expires_at (NULL: until it is lifted), an
+-- endorsement on its profile, and a private note.
+CREATE TABLE IF NOT EXISTS account_relations (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  target_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  blocking INTEGER NOT NULL DEFAULT 0,
+  block_uri TEXT,
+  muting INTEGER NOT NULL DEFAULT 0,
+  mute_notifications INTEGER NOT NULL DEFAULT 0,
+  mute_expires_at INTEGER,
+  endorsed INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (account_id, target_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS account_relations_target ON account_relations (target_id, account_id);
+
+-- A local account's (account_id) view of the direct statuses it exchanges with one set of other accounts:
+-- participant_ids_json lists them sorted, scope_key is that list as text, and last_status_id the latest status.
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  scope_key TEXT NOT NULL,
+  participant_ids_json TEXT NOT NULL,
+  last_status_id TEXT REFERENCES statuses(id) ON DELETE SET NULL,
+  unread INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (account_id, scope_key)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS conversations_account ON conversations (account_id, last_status_id DESC);

@@ -4,19 +4,39 @@ import type { InteractionAction } from "../core/model";
 import { API_VISIBILITIES, type Visibility } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import { federateInteraction } from "../federation/fanout";
+import type { Scope } from "../security/scopes";
 import { accountFor, type Api, domainOf, formFields, notFoundJson, pageBounds, viewerFor } from "./http";
 import { presentStatus } from "./presenters";
 import { ACCOUNT_LIMITS, accountsJson } from "./social";
 
-// Favourites and boosts of a status, and the accounts behind its two counters. A boost's id stands for its original
-// everywhere here, as in Mastodon.
+// Favourites and boosts of a status, the token's account's bookmark, pin and thread mute of it, and the accounts
+// behind its two counters. A boost's id stands for its original everywhere here, as in Mastodon.
 
 const STATUS = "/api/v1/statuses/:id{[0-9]+}";
+
+const SCOPE_OF: Record<InteractionAction["kind"], Scope> = {
+  favourite: "write:favourites",
+  unfavourite: "write:favourites",
+  reblog: "write:statuses",
+  unreblog: "write:statuses",
+  bookmark: "write:bookmarks",
+  unbookmark: "write:bookmarks",
+  pin: "write:accounts",
+  unpin: "write:accounts",
+  mute: "write:mutes",
+  unmute: "write:mutes",
+};
+
+const REFUSALS = {
+  forbidden: "This status cannot be boosted",
+  unpinnable: "Only your own public or unlisted post can be pinned",
+  "pin-limit": "You have already pinned the maximum number of posts",
+};
 
 // One step of the token's account on a status, told to the status's server (and, for a boost, to the account's
 // followers) when it changed something, and answered with the status as it then stands.
 async function interact(c: Context<Api>, kind: InteractionAction["kind"]) {
-  const account = await accountFor(c, kind.endsWith("favourite") ? "write:favourites" : "write:statuses");
+  const account = await accountFor(c, SCOPE_OF[kind]);
   if (account instanceof Response) {
     return account;
   }
@@ -31,8 +51,8 @@ async function interact(c: Context<Api>, kind: InteractionAction["kind"]) {
   if (outcome === "missing") {
     return notFoundJson(c);
   }
-  if (outcome === "forbidden") {
-    return c.json({ error: "Validation failed: This status cannot be boosted" }, 422);
+  if (typeof outcome === "string") {
+    return c.json({ error: `Validation failed: ${REFUSALS[outcome]}` }, 422);
   }
   await federateInteraction(c.env, account, outcome, kind.startsWith("un"));
   return c.json(presentStatus(outcome.status, domainOf(account), account.id));
@@ -53,7 +73,7 @@ async function interactors(c: Context<Api>, list: "reblogs" | "favourites") {
 }
 
 export function registerInteractionRoutes(api: Hono<Api>): void {
-  for (const kind of ["favourite", "unfavourite", "reblog", "unreblog"] as const) {
+  for (const kind of Object.keys(SCOPE_OF) as InteractionAction["kind"][]) {
     api.post(`${STATUS}/${kind}`, (c) => interact(c, kind));
   }
   api.get(`${STATUS}/favourited_by`, (c) => interactors(c, "favourites"));

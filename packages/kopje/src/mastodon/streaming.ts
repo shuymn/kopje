@@ -8,7 +8,7 @@ import { grants } from "../security/scopes";
 import { sha256Hex } from "../security/tokens";
 import type { StreamFrame } from "../stream/user-stream";
 import { type Api, hostOf } from "./http";
-import { presentNotification, presentStatus } from "./presenters";
+import { presentConversation, presentNotification, presentStatus } from "./presenters";
 import type { Tag } from "./types";
 
 // Mastodon's streaming API over WebSocket. The Worker authenticates a connection and forwards the upgrade to the
@@ -41,6 +41,10 @@ function frameOf(event: LiveEvent, domain: string): StreamFrame {
   if (event.event === "notification") {
     const payload = JSON.stringify(presentNotification(event.notification, domain, event.accountId));
     return { channels: ["user", "user:notification"], event: event.event, payload };
+  }
+  if (event.event === "conversation") {
+    const payload = JSON.stringify(presentConversation(event.conversation, domain, event.accountId));
+    return { channels: ["direct"], event: event.event, payload };
   }
   if (event.event === "delete") {
     const channels = statusChannels(event.status, event.home, null);
