@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 
-import type { Status } from "../../domain/status-presenter";
+import type { Status } from "../../mastodon/types";
 import { STYLESHEET } from "../asset-versions";
 import { Html } from "../components/html";
 import { PostCard } from "../components/post";

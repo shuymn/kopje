@@ -1,17 +1,13 @@
 import type { FC } from "hono/jsx";
 
-import type { Account } from "../../domain/accounts";
-import type { FeaturedTag } from "../../domain/featured-tags";
-import { taggedPath } from "../../domain/tagged-path";
-import type { FeaturedTagLink } from "../../domain/web-pages/featured";
-import type { PageCursor, Paging } from "../../domain/web-pages/paging";
-import type { Site } from "../../domain/web-pages/site";
+import type { Account, FeaturedTag } from "../../mastodon/types";
 import { AccountFeed } from "../components/accounts";
 import { Tabs } from "../components/basics";
 import { FeaturedTags } from "../components/featured";
 import { Layout, Robots } from "../components/layout";
 import { ProfileHead } from "../components/profile";
 import { plainText } from "../safe-html";
+import { type FeaturedTagLink, type PageCursor, type Paging, type Site, taggedPath } from "../types";
 import { useUi } from "../ui";
 import { accountView, authorView, displayName } from "../view/account";
 import { emojiAllowance } from "../view/emoji";

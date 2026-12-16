@@ -1,15 +1,22 @@
 import type { FC } from "hono/jsx";
 
-import { type CredentialAccount, MAX_DISPLAY_NAME, type Visibility } from "../../domain/accounts";
-import { MAX_RAW_LENGTH } from "../../domain/status-text";
-import type { Authorizations } from "../../domain/web-session";
+import {
+  type CredentialAccount,
+  MAX_DISPLAY_NAME,
+  MAX_FIELD_NAME,
+  MAX_FIELD_VALUE,
+  MAX_FIELDS,
+  MAX_RAW_LENGTH,
+  PROFILE_DESCRIPTION_LIMIT,
+  type Visibility,
+} from "../../mastodon/types";
 import { httpUrl } from "../../platform/http-url";
-import { MAX_FIELD_NAME, MAX_FIELD_VALUE, MAX_FIELDS, PROFILE_DESCRIPTION_LIMIT } from "../../platform/stored-bounds";
 import { Alert, Csrf, DateTime, TextArea } from "../components/basics";
 import { Icon } from "../components/icon";
 import { type Chrome, Layout } from "../components/layout";
 import { utcDate } from "../format";
 import type { Notice } from "../strings";
+import type { Authorizations } from "../types";
 import { useUi } from "../ui";
 import { address } from "../view/account";
 import { linkTo } from "../view/link";

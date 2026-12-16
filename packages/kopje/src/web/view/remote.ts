@@ -1,5 +1,4 @@
-import type { Account } from "../../domain/accounts";
-import type { Status } from "../../domain/status-presenter";
+import type { Account, Status } from "../../mastodon/types";
 import { httpUrl } from "../../platform/http-url";
 import { statusSummary } from "../safe-html";
 import { address, type AuthorView, authorView, displayName } from "./account";

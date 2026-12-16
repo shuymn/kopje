@@ -1,12 +1,11 @@
 import type { FC } from "hono/jsx";
 
-import type { InteractionTarget } from "../../domain/interaction";
-import type { Site } from "../../domain/web-pages/site";
 import { BackLink, Card, Csrf } from "../components/basics";
 import { Icon } from "../components/icon";
 import { Layout } from "../components/layout";
 import { PostCard } from "../components/post";
 import { ProfileCard } from "../components/profile";
+import type { InteractionTarget, Site } from "../types";
 import { useUi } from "../ui";
 import { accountView, address, displayName } from "../view/account";
 import { emojiAllowance } from "../view/emoji";

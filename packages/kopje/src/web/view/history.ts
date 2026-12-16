@@ -1,5 +1,5 @@
-import type { PageHistory } from "../../domain/web-pages/status";
 import { type SafeHtml, sanitizedWithEmoji } from "../safe-html";
+import type { PageHistory } from "../types";
 import { type EmojiAllowance, emojiFields, type Inline } from "./emoji";
 import { type MediaView, mediaView } from "./media";
 

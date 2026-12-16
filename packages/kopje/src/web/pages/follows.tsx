@@ -1,13 +1,11 @@
 import type { FC } from "hono/jsx";
 
-import type { Account } from "../../domain/accounts";
-import type { FollowDirection } from "../../domain/web-pages/follows";
-import type { PageCursor, Paging } from "../../domain/web-pages/paging";
-import type { Site } from "../../domain/web-pages/site";
+import type { Account } from "../../mastodon/types";
 import { AccountFeed } from "../components/accounts";
 import { Tabs } from "../components/basics";
 import { Layout } from "../components/layout";
 import { InlineText, Who } from "../components/post";
+import type { FollowDirection, PageCursor, Paging, Site } from "../types";
 import { useUi } from "../ui";
 import { authorView, displayName, followsPath } from "../view/account";
 import { emojiAllowance } from "../view/emoji";

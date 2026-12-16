@@ -83,12 +83,6 @@ export const STRINGS: Messages = {
     noHashtags: "No hashtags yet.",
     noAccounts: "No accounts yet.",
   },
-  collection: {
-    title: (name) => name,
-    accounts: "Accounts",
-    noAccounts: "No accounts yet.",
-    sensitive: "Sensitive content",
-  },
   post: {
     inReplyTo: "In reply to",
     sensitiveMedia: "Sensitive media",
@@ -96,8 +90,6 @@ export const STRINGS: Messages = {
     hide: "Hide",
     edited: "Edited",
     viewOn: (domain) => `View on ${domain}`,
-    tooLarge: "Too large to show here.",
-    open: "Open post",
     noReplies: "No replies yet.",
     remoteReplies: "Replies from other servers aren't shown here.",
     noBoosts: "No boosts yet.",

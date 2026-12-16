@@ -1,6 +1,6 @@
 import type { Child, FC } from "hono/jsx";
 
-import type { Account } from "../../domain/accounts";
+import type { Account } from "../../mastodon/types";
 import { useUi } from "../ui";
 import { type AccountView, type FieldView, followsPath } from "../view/account";
 import type { RemoteTarget } from "../view/remote";

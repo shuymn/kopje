@@ -8,8 +8,8 @@ import type { Link } from "../view/link";
 import type { MediaView } from "../view/media";
 import type { PagerLinks } from "../view/pager";
 import type { PollOptionView, PollView } from "../view/poll";
-import type { CountKind, CountView, PostView, QuoteView, StubView } from "../view/post";
-import { DateTime, LinkTo, PagedList, type PagerTexts, Rich, VisuallyHidden } from "./basics";
+import type { CountKind, CountView, PostView, QuoteView } from "../view/post";
+import { LinkTo, PagedList, type PagerTexts, Rich, VisuallyHidden, DateTime } from "./basics";
 import { DialogOpener } from "./dialog";
 import { usePageId } from "./html";
 import { Icon } from "./icon";
@@ -471,43 +471,6 @@ export const PostCard: FC<{
       ) : (
         <Counts items={post.counts} actions={actions} />
       )}
-    </article>
-  );
-};
-
-export const PostStub: FC<{ stub: StubView }> = ({ stub }) => {
-  const { m, f } = useUi();
-  const date =
-    stub.createdAt === null ? null : <DateTime iso={stub.createdAt} text={f.instant(stub.createdAt)} local />;
-  const parts: Child[] = [
-    <span>{m.post.tooLarge}</span>,
-    ...(stub.address === null ? [] : [<span class="handle">{stub.address}</span>]),
-    ...(date === null
-      ? []
-      : [
-          <span>
-            {stub.link === null ? (
-              date
-            ) : (
-              <LinkTo class="quiet-link" link={stub.link}>
-                {date}
-              </LinkTo>
-            )}
-          </span>,
-        ]),
-    ...(stub.link === null
-      ? []
-      : [
-          <span>
-            <LinkTo class="quiet-link" link={stub.link}>
-              {m.post.open}
-            </LinkTo>
-          </span>,
-        ]),
-  ];
-  return (
-    <article class="stub">
-      <p class="meta">{parts}</p>
     </article>
   );
 };

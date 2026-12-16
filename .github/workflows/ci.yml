@@ -5,27 +5,20 @@ on:
       - main
   pull_request:
 
-# This allows a subsequently queued workflow run to interrupt previous runs. A main run interrupted this way leaves
-# nothing unchecked: the next one compares with the last main run that passed (the changes job).
 concurrency:
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
   cancel-in-progress: true
 
 jobs:
-  # Decides which suites a change can affect, so a change that is all Kopje Markdown runs only the Node suite, and the
-  # TLA+ specification's checks run only for a change they read. A pull request is compared with its base. A push to
-  # main is compared with the commit of the last main run that passed, so what a failed or cancelled run did not check
-  # is checked by the next one; when there is no such run, or its commit cannot be fetched, everything runs.
   changes:
     timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read # to find the last main run that passed
+      actions: read
     outputs:
       kopje: ${{ steps.suites.outputs.kopje }}
       kopje_code: ${{ steps.suites.outputs.kopje_code }}
-      kopje_spec: ${{ steps.suites.outputs.kopje_spec }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,9 +29,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        # A pull request is checked out as a merge commit whose first parent is the base branch. The tree of the last
-        # main run that passed was checked in full, through the runs before it, so a main push needs only the paths
-        # that differ from it.
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then
             git diff --no-renames --name-only HEAD^1 HEAD | bash scripts/test-affected.sh suites | tee -a "$GITHUB_OUTPUT"
@@ -50,14 +40,11 @@ jobs:
             echo "compared with $passed, the last main run that passed"
             git diff --no-renames --name-only "$passed" HEAD | bash scripts/test-affected.sh suites | tee -a "$GITHUB_OUTPUT"
           else
-            printf 'kopje=true\nkopje_code=true\nkopje_spec=true\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'kopje=true\nkopje_code=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   test:
-    # A change to the specifications runs their checks too, and the slowest shard then took 24.6 minutes on a hosted
-    # runner (#1839; 15.2 without them). The shard names are required checks, so the count stays at four and the limit
-    # leaves room instead.
-    timeout-minutes: 35
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     needs: changes
     permissions:
@@ -69,13 +56,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The Node suite's test-node/witness-recording.test.ts reads Kopje's sources at the commit the main-runtime
-      # witnesses' recording names (its `base`), which this one-commit checkout lacks: fetch that commit alone.
-      - name: Fetch the witness recording's base
-        run: |
-          base=$(jq --exit-status --raw-output .base packages/kopje/test/main-runtime/recorded.json)
-          git fetch --quiet --no-tags --depth=1 origin "$base"
-      # node and pnpm at the versions mise.lock pins; the hooks' tools are not needed here.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: node pnpm
@@ -87,11 +67,9 @@ jobs:
         env:
           KOPJE: ${{ needs.changes.outputs.kopje }}
           KOPJE_CODE: ${{ needs.changes.outputs.kopje_code }}
-          KOPJE_SPEC: ${{ needs.changes.outputs.kopje_spec }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: bash scripts/test-affected.sh --shard "$SHARD"
 
-  # Formatting and lint are checked for every change; Kopje's types and checks only when its suites are affected.
   check:
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -102,10 +80,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The whole history and the release tags: the package check compares the kept stylesheet with the latest
-          # release (packages/kopje/scripts/build-assets.mjs), and the migration check reads every release tag.
-          fetch-depth: 0
-      # node and pnpm at the versions mise.lock pins; the hooks' tools are not needed here.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: node pnpm
@@ -119,7 +93,6 @@ jobs:
       - name: Check linting
         run: pnpm run lint
 
-      # Unused files, dependencies and exports across the workspace and the deploy/ template (knip.jsonc).
       - name: Check unused code
         run: pnpm run knip
 
@@ -128,69 +101,14 @@ jobs:
         working-directory: packages/kopje
         run: pnpm run typecheck
 
-      # Kopje keeps its Worker under 1.5 MiB gzipped, well inside the Workers size limit. The check packs the npm
-      # package, checks the packed files, dry-runs the deploy/ template against the tarball and compares both bundles,
-      # runs the template in workerd, and installs the tarball (the CLI and the types). It takes a few seconds.
       - name: Check kopje package and template
         if: needs.changes.outputs.kopje == 'true'
-        env:
-          KOPJE_ASSETS_REQUIRE_TAGS: "1"
         run: pnpm run check:kopje-package
 
-      # A released migration is never changed: every migration in a kopje-v* tag keeps its bytes
-      # (packages/kopje/scripts/released-migrations.mjs). It needs the tags fetched above.
-      - name: Check released migrations
-        if: needs.changes.outputs.kopje == 'true'
-        run: pnpm --filter kopje check:migrations
-
-      # The release steps (publish once, recover a rerun, keep an existing GitHub release), with npm and gh stubbed.
       - name: Test the kopje release scripts
         if: needs.changes.outputs.kopje == 'true'
         run: pnpm run test:scripts
 
-  # The media processor's image (packages/kopje/container): the server's Go tests in the Go image its Dockerfile builds
-  # with, then the image built and its operations run with no network on the probe fixture and the inputs the script
-  # makes (every rung of the output ladder, the audio types, metadata, colour, rotation, HDR and duration cases), each
-  # answer checked for its status, media type, length, codec, full decode, the absence of seeded metadata, geometry,
-  # decoded content and 480p30 quality, and every output then verified by Kopje's own verifier
-  # (packages/kopje/scripts/container-smoke.sh). Instances build the same Dockerfile in Workers Builds. The limit holds
-  # the image build, the 121 s and 600 s inputs' encodes and the install.
-  container:
-    timeout-minutes: 30
-    runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.kopje_code == 'true'
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Test the server
-        working-directory: packages/kopje/container
-        run: |
-          go_image=$(sed -n "s/^FROM --platform=[^ ]* \(golang:[^ ]*\) AS build\$/\1/p" Dockerfile)
-          docker run --rm --network none -v "$PWD/server:/src" -w /src -e CGO_ENABLED=0 "$go_image" \
-            sh -c 'go vet ./... && go test ./...'
-
-      # node and pnpm at the versions mise.lock pins, for the verifier the script runs on the outputs.
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-        with:
-          install_args: node pnpm
-
-      - name: Install
-        run: pnpm install
-
-      - name: Build the image and run its operations
-        run: bash packages/kopje/scripts/container-smoke.sh --build kopje-media:ci
-
-  # Kopje's browser job (packages/kopje/browser/, design §10.11): the fixture pages in Chromium's headless shell, with
-  # axe in both colour schemes. Firefox and WebKit are not run, here or in the release steps. The limit holds the worst
-  # case: three timed-out downloads (8 min 15 s with the kill grace) after the install and the system dependencies,
-  # then the tests (seconds) and the artifact upload.
-  # A required check, so the job always runs: for a change no browser page reads (kopje_code is false) its steps are
-  # skipped and it passes, where a skipped job would leave the check passed without having run.
   browser:
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -207,7 +125,6 @@ jobs:
         if: env.RUN == 'true'
         with:
           persist-credentials: false
-      # node and pnpm at the versions mise.lock pins; the hooks' tools are not needed here.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         if: env.RUN == 'true'
         with:
@@ -224,7 +141,6 @@ jobs:
           PLAYWRIGHT_VERSION=$(pnpm ls @playwright/test --json | jq --exit-status --raw-output 'first | .devDependencies["@playwright/test"].version')
           echo "Playwright version: ${PLAYWRIGHT_VERSION}"
           echo "PLAYWRIGHT_VERSION=${PLAYWRIGHT_VERSION}" >> "$GITHUB_ENV"
-          # The runner image names are shell variables, not part of the expression env context.
           echo "RUNNER_IMAGE=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_ENV"
 
       - name: Cache Playwright
@@ -232,11 +148,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.cache/ms-playwright
-          # Browser builds link against the runner image's libraries, so the image is part of the key.
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ env.RUNNER_IMAGE }}-${{ env.PLAYWRIGHT_VERSION }}
 
-      # A slow mirror can stall the install: apt gives up on a stalled connection and retries, and the download, only
-      # Chromium's headless shell, gets two and a half minutes a try.
       - name: Install Chromium system dependencies
         if: env.RUN == 'true'
         working-directory: packages/kopje

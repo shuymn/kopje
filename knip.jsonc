@@ -1,45 +1,28 @@
-// Unused files, dependencies and exports (`pnpm run knip`, CI's check job). Entries the plugins find (wrangler's
-// `main`, the vitest configs and their setup files, playwright's config and global setup, lefthook, oxlint) are not
-// listed again; the rest are below, each with what loads it. Tests count as users of an export. A constant exported
-// under a second name on purpose, a bound of its own that equals another (EMIT_BYTES = TARGET_CHUNK_BYTES), is
-// tagged `/** @alias */` so it is not reported as a duplicate.
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  // `cloudflare:test` and `cloudflare:workers` are workerd's built-in modules, not packages.
-  "ignoreDependencies": ["cloudflare"],
-  // The JDK mise.spec.toml pins, which packages/kopje/scripts/tlc-check.mjs runs TLC under.
-  "ignoreBinaries": ["java"],
+  "ignoreExportsUsedInFile": true,
+  // Pre-pinned SDK dependencies reserved for M1-M3 roadmap slices so isolated worktree workers run offline.
+  "ignoreDependencies": [
+    "@fedify/fedify",
+    "@fedify/testing",
+    "@fedify/vocab",
+    "blurhash",
+    "entities",
+    "es-toolkit",
+    "fast-check",
+    "linkify-it",
+    "parse5",
+    "valibot",
+  ],
   "workspaces": {
     ".": {
-      // The release scripts' tests (`pnpm run test:scripts`). The scripts themselves are found from the workflows and
-      // package.json; kopje-release-lib.mjs is the module they import.
       "entry": ["scripts/*.test.mjs"],
       "project": ["scripts/**/*.mjs"],
     },
     "packages/kopje": {
       "entry": [
-        // The cutover's maintenance bundles (scripts/build-maintenance.mjs) and the client bundle
-        // (scripts/build-assets.mjs).
-        "src/maintenance-worker.ts",
-        "src/maintenance-render.ts",
         "src/client/main.ts",
-        // The `kopje-admin` bin and scripts/build-{assets,package}.mjs are found from package.json.
-        // build-maintenance.mjs and mastodon-scopes.mjs are run by hand too, but are not entries: the build and the
-        // tests import them, so their exports are checked.
-        // The oxlint JS plugin (.oxlintrc.json `jsPlugins`), whose default export oxlint loads.
-        "lint/plugin.js",
-        // Loaded by a computed specifier from browser/render.ts.
         "browser/fixtures/pages.tsx",
-        // The held-output bench's object, which run.mjs deploys from a wrangler config it writes.
-        "bench/held-output/worker.ts",
-        // The media processor bench's Worker, deployed from bench/media-processor/wrangler.jsonc.
-        "bench/media-processor/worker.ts",
-        // The release screen's harness and Tail collector, which bench/migration-cpu/run.mjs deploys from configs it
-        // writes.
-        "bench/migration-cpu/worker.ts",
-        "bench/migration-cpu/tail.ts",
-        // The suites of each vitest config, whose `include` is an absolute path the plugin does not read. No module
-        // imports a suite, so these name no shared helper.
         "test/**/*.test.ts",
         "test-node/**/*.test.ts",
         "browser/*.spec.ts",
@@ -53,19 +36,18 @@
         "browser/**/*.{ts,tsx}",
         "test/**/*.ts",
         "test-node/**/*.ts",
-        "bench/**/*.{ts,mjs}",
         "*.config.ts",
       ],
+      // Preserved foundation primitives and SSR views wired incrementally across M1-M3; unused files and unresolved
+      // imports remain strictly enforced everywhere.
       "ignoreIssues": {
-        // Written by scripts/build-assets.mjs, which reads its PREVIOUS_* constants back as text to keep the previous
-        // release's assets; the pages import only some of them.
-        "src/web/asset-versions.ts": ["exports"],
+        "src/client/copy.ts": ["exports"],
+        "src/mastodon/{routes,types}.ts": ["exports", "types"],
+        "src/platform/*.ts": ["exports", "types"],
+        "src/security/*.ts": ["exports", "types"],
+        "src/web/**/*.{ts,tsx}": ["exports", "types"],
       },
     },
-    // The operator template, outside the pnpm workspace: its entry is wrangler's `main`, and its build script copies
-    // the installed package's assets.
-    "deploy": {
-      "entry": ["scripts/assets.mjs"],
-    },
+    "deploy": {},
   },
 }

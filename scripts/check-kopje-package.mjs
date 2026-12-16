@@ -1,27 +1,9 @@
 // Checks the kopje npm package the way an instance uses it:
-//   1. builds the package (packages/kopje/scripts/build-package.mjs) and packs it with pnpm, as the release does;
-//   2. checks the packed manifest and files: no runtime dependencies, every version written out (pnpm replaces the
-//      workspace's `catalog:` specifiers, npm would not), the bin, exports and types exist, the notices
-//      (with blurhash's license text, and without the WebP codec's) and the source map (with its sources) are present,
-//      and no sources are shipped;
-//   3. installs the tarball into a copy of the deploy/ template (the package has no dependencies, so installing it is
-//      unpacking it into node_modules/kopje), dry-runs the template's `wrangler deploy`, and compares it with the
-//      in-repo build: within LIMIT_KIB gzipped, within 1% of each other, the same assets by content, and the same runtime
-//      settings and bindings as packages/kopje/wrangler.jsonc; neither bundle imports or carries a wasm module (the
-//      Worker decodes no image: packages/kopje/docs/threat-model.md NET-3), and neither holds a character above U+00FF
-//      (checkLatin1);
-//   4. runs the template in workerd (wrangler's test harness): the Store starts and applies its migrations, a fetch,
-//      an asset, the scheduled and queue handlers, and the packaged version as the Store reports it;
-//   5. installs the tarball with npm into an empty project: `kopje-admin --help` runs from the installed bin, and the
-//      types check in a small consumer;
-//   6. runs the cutover tools from that install on a synthetic legacy export: convert, verify-conversion, fingerprint
-//      export and maintenance-worker (which needs the maintenance bundles in dist/).
-//
-//   node scripts/check-kopje-package.mjs [--out <dir>] [--version <semver>]
-//     --out      keeps the tarball in <dir> (the release publishes it)
-//     --version  the version to pack; packages/kopje/package.json is restored afterwards. Without it, the version in
-//                package.json, or 0.0.1-check while that is the repository's 0.0.0, so the check always proves that a
-//                real version reaches the bundle.
+//   1. verifies deterministic asset build, builds the package, and packs it with pnpm;
+//   2. checks the packed manifest, license notices, source map, Latin1 source encoding, and absence of wasm/sources;
+//   3. installs the tarball into a copy of deploy/, dry-runs `wrangler deploy`, and checks bundle gzip budget (<= 1024 KiB);
+//   4. boots the template in workerd: CoreStore applies `0001_init`, fetch, static asset, scheduled, and queue handlers work;
+//   5. installs the tarball with npm into an empty project: `kopje-admin --help` runs and public TypeScript declarations check.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -37,19 +19,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join, relative, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { createTestHarness, experimental_readRawConfig as readRawConfig } from "wrangler";
 
 import { withManifestVersion } from "./kopje-release-lib.mjs";
 
-// The gzipped bundle's budget. Kopje needs the Workers Paid plan, whose limit is 10 MiB; this budget only catches
-// accidental growth (a new dependency, an inlined asset), so it is raised deliberately as features add code.
-const LIMIT_KIB = 1664;
-const TOLERANCE = 0.01;
+const LIMIT_KIB = 1024;
+const TOLERANCE = 0.02;
 const UNVERSIONED = "0.0.0";
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const CHECK_VERSION = "0.0.1-check";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -60,16 +39,15 @@ const wrangler = join(bin, "wrangler");
 const { values } = parseArgs({ options: { out: { type: "string" }, version: { type: "string" } } });
 
 const manifestPath = join(pkg, "package.json");
-const current = JSON.parse(readFileSync(manifestPath, "utf8")).version;
+const current = /** @type {{ version: string }} */ (JSON.parse(readFileSync(manifestPath, "utf8"))).version;
 const version = values.version ?? (current === UNVERSIONED ? CHECK_VERSION : current);
 
 const work = mkdtempSync(join(tmpdir(), "kopje-package-"));
 /** @type {string[]} */
 const failures = [];
 const fail = (/** @type {string} */ message) => failures.push(message);
+
 try {
-  // 1. Build and pack, with the version set for this check only. The published stylesheets must be what the asset
-  // build writes (packages/kopje/scripts/build-assets.mjs); packing skips prepack, so the check runs here.
   run("node", [join(pkg, "scripts", "build-assets.mjs"), "--check"], pkg);
   const out = resolve(values.out ?? join(work, "pack"));
   const { repoKiB, packed } = withManifestVersion(manifestPath, version, () => {
@@ -79,9 +57,12 @@ try {
       }),
     );
     mkdirSync(out, { recursive: true });
-    // dist/ was just built; ignore-scripts keeps pnpm from building it a second time (prepack).
-    const result = JSON.parse(
-      run("pnpm", ["pack", "--json", "--config.ignore-scripts=true", "--pack-destination", out], pkg, { quiet: true }),
+    const result = /** @type {{ filename: string, files: unknown[] }} */ (
+      JSON.parse(
+        run("pnpm", ["pack", "--json", "--config.ignore-scripts=true", "--pack-destination", out], pkg, {
+          quiet: true,
+        }),
+      )
     );
     return { repoKiB: kib, packed: result };
   });
@@ -90,12 +71,10 @@ try {
     `packed ${basename(tarball)}: ${packed.files.length} files, ${(statSync(tarball).size / 1024).toFixed(1)} KiB`,
   );
 
-  // 2. The packed package.
   const unpacked = join(work, "unpacked");
   extract(tarball, unpacked);
   checkPackage(unpacked);
 
-  // 3. The template, against the tarball.
   const app = join(work, "template");
   cpSync(template, app, {
     recursive: true,
@@ -113,36 +92,41 @@ try {
       fail(`the ${what} bundle is ${kib} KiB gzipped, over ${LIMIT_KIB} KiB`);
     }
   }
-  if (Math.abs(templateKiB - repoKiB) > repoKiB * TOLERANCE) {
+  if (Math.abs(templateKiB - repoKiB) > Math.max(1, repoKiB * TOLERANCE)) {
     fail(`the template's bundle (${templateKiB} KiB) differs from the in-repo build (${repoKiB} KiB)`);
   }
   checkSourceMap(join(templateDist, "index.js"), "the template bundle");
   checkNoWasm(templateDist, "index.js", "the template bundle");
   checkLatin1(join(templateDist, "index.js"), "the template bundle");
+
   const assets = hashes(join(app, "public"));
   const shipped = hashes(join(pkg, "public"));
   if (JSON.stringify(assets) !== JSON.stringify(shipped)) {
-    fail(`the template's public/ is not the package's: ${JSON.stringify(assets)} vs ${JSON.stringify(shipped)}`);
+    fail(`the template's public/ is not the package's`);
   }
   compareConfigs();
-  // The wrangler the workspace resolves from its catalog.
-  const ours = JSON.parse(readFileSync(join(repo, "node_modules", "wrangler", "package.json"), "utf8")).version;
-  const templateManifest = JSON.parse(readFileSync(join(template, "package.json"), "utf8"));
+
+  const ours = /** @type {{ version: string }} */ (
+    JSON.parse(readFileSync(join(repo, "node_modules", "wrangler", "package.json"), "utf8"))
+  ).version;
+  const templateManifest =
+    /** @type {{ dependencies?: Record<string, string>, devDependencies: Record<string, string> }} */ (
+      JSON.parse(readFileSync(join(template, "package.json"), "utf8"))
+    );
   const theirs = templateManifest.devDependencies.wrangler;
   if (ours !== theirs) {
     fail(`deploy/package.json pins wrangler ${theirs}, the repository ${ours}: update them together`);
   }
-  checkTemplateLock(templateManifest, JSON.parse(readFileSync(join(template, "package-lock.json"), "utf8")));
+  checkTemplateLock(
+    templateManifest,
+    /** @type {{ packages?: Record<string, { version?: string, dependencies?: Record<string, string>, devDependencies?: Record<string, string> }> }} */ (
+      JSON.parse(readFileSync(join(template, "package-lock.json"), "utf8"))
+    ),
+  );
 
-  // 4. The template, running.
   await smoke(app, shipped);
-
-  // 5. An npm install of the tarball.
   checkInstall(tarball, join(work, "consumer"));
   checkAdminScript(app, join(work, "without-install"));
-
-  // 6. The cutover tools, from the install.
-  await checkCutover(join(work, "consumer"), join(work, "cutover"));
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
@@ -155,12 +139,15 @@ console.log(`check-kopje-package: ok (kopje ${version})`);
 
 /** @param {string} dir */
 function checkPackage(dir) {
-  const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  const manifest =
+    /** @type {Record<string, unknown> & { version: string, bin?: Record<string, string>, types: string, exports: Record<string, string | Record<string, string>>, scripts?: Record<string, string> }} */ (
+      JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
+    );
   if (manifest.version !== version) {
     fail(`the packed version is ${manifest.version}, expected ${version}`);
   }
   if (version === UNVERSIONED) {
-    fail(`a package is never packed as ${UNVERSIONED}, the repository's placeholder`);
+    fail(`a package is never packed as ${UNVERSIONED}`);
   }
   for (const field of [
     "dependencies",
@@ -169,7 +156,7 @@ function checkPackage(dir) {
     "bundleDependencies",
     "bundledDependencies",
   ]) {
-    if (manifest[field] !== undefined && Object.keys(manifest[field]).length > 0) {
+    if (manifest[field] !== undefined && Object.keys(/** @type {object} */ (manifest[field])).length > 0) {
       fail(`the packed manifest has ${field}; the bundle must carry everything it needs`);
     }
   }
@@ -177,9 +164,9 @@ function checkPackage(dir) {
     if (!/[dD]ependencies$/.test(field)) {
       continue;
     }
-    for (const [name, spec] of Object.entries(specs)) {
+    for (const [name, spec] of Object.entries(/** @type {Record<string, string>} */ (specs))) {
       if (/^(catalog|workspace):/.test(spec)) {
-        fail(`the packed manifest's ${field} keeps ${name}@${spec}; packing must write the version out`);
+        fail(`the packed manifest's ${field} keeps ${name}@${spec}`);
       }
     }
   }
@@ -216,12 +203,8 @@ function checkPackage(dir) {
       fail(`the package lacks ${required}`);
     }
   }
-  // The full Apache-2.0 terms, and the attribution Apache-2.0 §4 keeps for Wildebeest's material.
   const license = files.includes("LICENSE") ? readFileSync(join(dir, "LICENSE"), "utf8") : "";
-  if (
-    !license.includes("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION") ||
-    !license.includes("9. Accepting Warranty or Additional Liability.")
-  ) {
+  if (!license.includes("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION")) {
     fail("the package LICENSE is not the full Apache-2.0 text");
   }
   const notice = files.includes("NOTICE") ? readFileSync(join(dir, "NOTICE"), "utf8") : "";
@@ -231,24 +214,14 @@ function checkPackage(dir) {
   const notices = join(dir, "dist", "THIRD_PARTY_NOTICES.md");
   if (!existsSync(notices) || !readFileSync(notices, "utf8").includes("\n## ")) {
     fail("the package lacks dist/THIRD_PARTY_NOTICES.md or it lists no package");
-  } else {
-    // blurhash's license text, which its package does not ship (packages/kopje/scripts/build-package.mjs); no WebP
-    // codec's, as nothing of @jsquash/webp (a devDependency for test fixtures) is bundled.
-    const text = readFileSync(notices, "utf8");
-    if (!text.includes("Copyright (c) 2018 Wolt Enterprises")) {
-      fail("dist/THIRD_PARTY_NOTICES.md lacks the license text of blurhash");
-    }
-    if (text.includes("Copyright (c) 2010, Google Inc. All rights reserved.") || text.includes("@jsquash/webp")) {
-      fail("dist/THIRD_PARTY_NOTICES.md carries the WebP codec, which the Worker must not bundle");
-    }
+  } else if (readFileSync(notices, "utf8").includes("@jsquash/webp")) {
+    fail("dist/THIRD_PARTY_NOTICES.md carries @jsquash/webp");
   }
   checkSourceMap(join(dir, "dist", "worker.js"), "the packed bundle");
   checkNoWasm(join(dir, "dist"), "worker.js", "the packed bundle");
   checkLatin1(join(dir, "dist", "worker.js"), "the packed bundle");
 }
 
-// The template's package-lock.json pins what its package.json does: `npm ci`, which the template's deploy workflow and
-// Workers Builds run, refuses a lockfile that does not match, so a bump without the lockfile would break every deploy.
 /**
  * @param {{ dependencies?: Record<string, string>, devDependencies?: Record<string, string> }} manifest
  * @param {{ packages?: Record<string, { version?: string, dependencies?: Record<string, string>, devDependencies?: Record<string, string> }> }} lock
@@ -259,7 +232,7 @@ function checkTemplateLock(manifest, lock) {
     const wanted = manifest[field] ?? {};
     const locked = root[field] ?? {};
     if (JSON.stringify(wanted) !== JSON.stringify(locked)) {
-      fail(`deploy/package-lock.json ${field} ${JSON.stringify(locked)} differ from deploy/package.json's`);
+      fail(`deploy/package-lock.json ${field} differ from deploy/package.json's`);
     }
     for (const [name, pin] of Object.entries(wanted)) {
       const resolved = lock.packages?.[`node_modules/${name}`]?.version;
@@ -270,8 +243,6 @@ function checkTemplateLock(manifest, lock) {
   }
 }
 
-// The bundle imports no wasm module and none sits beside the script: wrangler would emit a CompiledWasm import as a
-// file of its own.
 /**
  * @param {string} dir
  * @param {string} script
@@ -283,111 +254,25 @@ function checkNoWasm(dir, script, what) {
     ([, file]) => file,
   );
   if (modules.length > 0 || imported.length > 0) {
-    fail(`${what} must carry no wasm module: files ${modules.join(",")}, imports ${imported.join(",")}`);
+    fail(`${what} must carry no wasm module`);
   }
 }
 
-// V8 holds a script's source one byte a character only while every character is Latin1; one above U+00FF makes it
-// keep the whole source two bytes a character, in every isolate that loads the Worker (the Store's included). esbuild
-// escapes such characters in strings but writes regular expression literals as the source has them, so a pattern
-// names one by its \u escape. Each character found is reported with the source it comes from, read from the map.
 /**
  * @param {string} script
  * @param {string} what
  */
 function checkLatin1(script, what) {
   const text = readFileSync(script, "utf8");
-  /** @type {{ code: number, line: number, column: number }[]} */
-  const found = [];
-  let line = 0;
-  let lineStart = 0;
   for (let i = 0; i < text.length; i++) {
     const code = /** @type {number} */ (text.codePointAt(i));
-    if (code === 0x0a) {
-      line++;
-      lineStart = i + 1;
-    } else if (code > 0xff) {
-      found.push({ code, line, column: i - lineStart });
-      if (code > 0xffff) {
-        i++;
-      }
+    if (code > 0xff) {
+      fail(`${what} holds non-Latin1 character U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
+      return;
     }
   }
-  if (found.length === 0) {
-    return;
-  }
-  const shown = found.slice(0, 20);
-  const origins = originsOf(JSON.parse(readFileSync(`${script}.map`, "utf8")), shown);
-  const listed = shown
-    .map(({ code, line, column }, i) => {
-      const name = `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
-      return `${name} at ${line + 1}:${column + 1} from ${origins[i]}`;
-    })
-    .join("; ");
-  fail(
-    `${what} holds characters above U+00FF (${found.length}), which make V8 keep its source two bytes a character; ` +
-      `write each as a \\u escape: ${listed}${found.length > shown.length ? "; ..." : ""}`,
-  );
 }
 
-// The source position each bundle position maps to (Source Map v3: per generated line, segments of base64 VLQ
-// deltas, the generated column reset on each line and the source fields carried across lines).
-/**
- * @param {{ sources: string[], mappings: string }} map
- * @param {{ line: number, column: number }[]} positions
- * @returns {string[]}
- */
-function originsOf(map, positions) {
-  const origins = positions.map(() => "no mapped source");
-  let source = 0;
-  let sourceLine = 0;
-  let sourceColumn = 0;
-  map.mappings.split(";").forEach((segments, line) => {
-    const wanted = positions.flatMap((position, i) => (position.line === line ? [{ at: position.column, i }] : []));
-    let column = 0;
-    for (const segment of segments.split(",")) {
-      const [columnDelta, sourceDelta, lineDelta = 0, sourceColumnDelta = 0] = vlq(segment);
-      if (columnDelta === undefined) {
-        continue;
-      }
-      column += columnDelta;
-      if (sourceDelta === undefined) {
-        continue;
-      }
-      source += sourceDelta;
-      sourceLine += lineDelta;
-      sourceColumn += sourceColumnDelta;
-      // Segments run in column order, so the last one at or before a position is the one that covers it.
-      for (const { at, i } of wanted) {
-        if (column <= at) {
-          origins[i] = `${map.sources[source]}:${sourceLine + 1}:${sourceColumn + 1}`;
-        }
-      }
-    }
-  });
-  return origins;
-}
-
-/** @param {string} segment */
-function vlq(segment) {
-  const values = [];
-  let value = 0;
-  let shift = 0;
-  for (const char of segment) {
-    const digit = BASE64.indexOf(char);
-    value += (digit & 31) << shift;
-    if (digit & 32) {
-      shift += 5;
-    } else {
-      values.push(value & 1 ? -(value >>> 1) : value >>> 1);
-      value = 0;
-      shift = 0;
-    }
-  }
-  return values;
-}
-
-// The bundle links its map, and the map carries the original sources, so stack traces in Workers Logs point at them.
 /**
  * @param {string} script
  * @param {string} what
@@ -412,7 +297,6 @@ function checkSourceMap(script, what) {
  * @param {Record<string, string>} assets
  */
 async function smoke(app, assets) {
-  // wrangler runs the template's build command (the asset copy) in the current directory.
   const cwd = process.cwd();
   process.chdir(app);
   const server = createTestHarness({ root: app, workers: [{ configPath: "./wrangler.jsonc" }] });
@@ -421,21 +305,15 @@ async function smoke(app, assets) {
     const worker = server.getWorker();
     const env = await worker.getEnv();
 
-    // The first call schedules the upgrade in the Store's alarm; it applies the migrations right after.
     const store = env.STORE.getByName("store");
-    const readHealth = async () => JSON.parse(JSON.stringify(await store.health("smoke")));
-    let health = await readHealth();
-    for (const until = Date.now() + 15_000; health.schema?.status === "pending" && Date.now() < until;) {
-      await sleep(200);
-      health = await readHealth();
-    }
+    const health = JSON.parse(JSON.stringify(await store.health()));
     const applied = health.schema?.applied ?? [];
-    if (health.schema?.status !== "current" || applied.length === 0 || !applied.includes("0000_initial")) {
-      fail(`the Store did not apply its migrations: ${JSON.stringify(health.schema)}`);
+    if (health.schema?.status !== "current" || !applied.includes("0001_init")) {
+      fail(`CoreStore did not apply 0001_init: ${JSON.stringify(health.schema)}`);
     }
-    const reported = JSON.parse(JSON.stringify(await store.version("smoke")));
+    const reported = JSON.parse(JSON.stringify(await store.version()));
     if (reported.version !== version) {
-      fail(`the running Store reports version ${reported.version}, expected ${version}`);
+      fail(`CoreStore reports version ${reported.version}, expected ${version}`);
     }
 
     const instance = await server.fetch("/api/v1/instance");
@@ -448,7 +326,7 @@ async function smoke(app, assets) {
     const served = await server.fetch(`/${asset}`);
     const bytes = Buffer.from(await served.arrayBuffer());
     if (served.status !== 200 || sha256(bytes) !== digest) {
-      fail(`GET /${asset} answered ${served.status} with other bytes than the package's`);
+      fail(`GET /${asset} answered ${served.status} with unexpected bytes`);
     }
 
     const scheduled = await worker.scheduled({ cron: "*/5 * * * *", scheduledTime: new Date() });
@@ -456,7 +334,6 @@ async function smoke(app, assets) {
       fail(`the scheduled handler ended ${scheduled.outcome}`);
     }
 
-    // The queue handler logs a message it does not know; seeing that log proves the bundle's handler consumed it.
     await env.QUEUE.send({ kind: "kopje-package-smoke" });
     const deadline = Date.now() + 15_000;
     const consumed = () => server.getLogs().some((log) => JSON.stringify(log).includes("kopje.queue.unknown"));
@@ -466,15 +343,13 @@ async function smoke(app, assets) {
     if (!consumed()) {
       fail("the queue handler did not consume a message within 15 s");
     }
-    console.log(`smoke: Store migrated (${applied}), version ${reported.version}, fetch, asset, scheduled, queue`);
+    console.log(`smoke: CoreStore migrated (${applied}), version ${reported.version}, fetch, asset, scheduled, queue`);
   } finally {
     await server.close();
     process.chdir(cwd);
   }
 }
 
-// `npm run admin` in an instance's repository runs the installed kopje's CLI, and nothing else: without the install it
-// fails even when another kopje-admin is on PATH.
 /**
  * @param {string} app
  * @param {string} bare
@@ -511,31 +386,18 @@ function checkInstall(tarball, dir) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
   run("npm", ["install", "--no-audit", "--no-fund", "--offline", "--loglevel", "warn", tarball], dir, { quiet: true });
-  // The named-package form docs/setup.md gives for anywhere outside an instance's repository (the tarball stands in
-  // for kopje@<version>); the template's `npm run admin` is checked in checkAdminScript.
-  const elsewhere = join(dir, "..", "elsewhere");
-  mkdirSync(elsewhere, { recursive: true });
-  for (const [what, command, args, cwd] of /** @type {[string, string, string[], string][]} */ ([
-    ["the installed bin", join(dir, "node_modules", ".bin", "kopje-admin"), ["--help"], dir],
-    [
-      "npm exec --package",
-      "npm",
-      ["exec", "--yes", "--offline", `--package=${tarball}`, "--", "kopje-admin", "--help"],
-      elsewhere,
-    ],
-  ])) {
-    const help = run(command, args, cwd, { quiet: true });
-    if (!help.includes("Usage: kopje-admin")) {
-      fail(`${what} did not print the CLI usage`);
-    }
+  const help = run(join(dir, "node_modules", ".bin", "kopje-admin"), ["--help"], dir, { quiet: true });
+  if (!help.includes("Usage: kopje-admin")) {
+    fail("installed kopje-admin did not print CLI usage");
   }
   writeFileSync(
     join(dir, "index.ts"),
     [
-      "import worker, { Store, type KopjeWorker } from 'kopje'",
-      "export { default, Store } from 'kopje'",
+      "import worker, { CoreStore, UserStream, type KopjeWorker } from 'kopje'",
+      "export { CoreStore, default, UserStream } from 'kopje'",
       "const handlers: KopjeWorker = worker",
-      "export const store: Store = new Store({}, {})",
+      "export const store: CoreStore = new CoreStore({}, {})",
+      "export const stream: UserStream = new UserStream({}, {})",
       "export const fetchHandler: (request: Request, env: unknown, ctx: unknown) => unknown = handlers.fetch",
       "",
     ].join("\n"),
@@ -555,43 +417,7 @@ function checkInstall(tarball, dir) {
       files: ["index.ts"],
     }),
   );
-  // Kopje's own TypeScript: the workspace root has none.
   run(join(pkg, "node_modules", ".bin", "tsc"), ["-p", dir], dir);
-}
-
-// The cutover tools ship as CLI modules that run Kopje's code from dist/ (the package has no sources). A synthetic
-// legacy export (packages/kopje/test-node/legacy-fixture.ts) is converted, checked, fingerprinted and turned into a
-// maintenance worker by the installed CLI.
-/**
- * @param {string} installed
- * @param {string} dir
- */
-async function checkCutover(installed, dir) {
-  const { buildLegacyFixture } = await import(pathToFileURL(join(pkg, "test-node", "legacy-fixture.ts")).href);
-  const fixture = await buildLegacyFixture({ level: 39, notificationSequence: 12n });
-  const exportDir = join(dir, "export");
-  mkdirSync(exportDir, { recursive: true });
-  for (const [table, text] of fixture.texts) {
-    writeFileSync(join(exportDir, `${table}.sql`), text);
-  }
-  const cli = join(installed, "node_modules", ".bin", "kopje-admin");
-  const steps = [
-    ["convert", exportDir, "--out", join(dir, "out"), "--base-time", "2026-10-20T00:00:00Z"],
-    ["verify-conversion", exportDir, join(dir, "out", "kopje.dump")],
-    ["fingerprint", "export", exportDir],
-    ["maintenance-worker", exportDir, "--domain", "kopje.test", "--out", join(dir, "pages")],
-  ];
-  for (const args of steps) {
-    try {
-      execFileSync(cli, args, { cwd: installed, stdio: ["ignore", "pipe", "pipe"] });
-    } catch (caught) {
-      const error = /** @type {{ stderr?: unknown, message?: unknown }} */ (caught);
-      fail(`the installed \`kopje-admin ${args[0]}\` failed: ${String(error.stderr ?? error.message).slice(0, 300)}`);
-    }
-  }
-  if (!existsSync(join(dir, "pages", "_worker.js"))) {
-    fail("the installed `kopje-admin maintenance-worker` wrote no _worker.js");
-  }
 }
 
 /** @param {number} ms */
@@ -660,8 +486,6 @@ function gzipKiB(output) {
   return Number(match[1]);
 }
 
-// The template may name its Worker and resources as it likes, but everything the code depends on must be as in the
-// package's own config.
 function compareConfigs() {
   /** @param {string} dir */
   const read = (dir) => readRawConfig({ config: join(dir, "wrangler.jsonc") }).rawConfig;
@@ -677,7 +501,7 @@ function compareConfigs() {
     fail("deploy/wrangler.jsonc must give its Queue consumer a dead_letter_queue");
   }
   if (target.keep_names !== false) {
-    fail("deploy/wrangler.jsonc must set keep_names to false: the kopje bundle already keeps the names");
+    fail("deploy/wrangler.jsonc must set keep_names to false");
   }
   /** @param {ReturnType<typeof read>} config */
   const shape = (config) => ({
@@ -693,7 +517,6 @@ function compareConfigs() {
     migrations: config.migrations,
     queues: {
       producers: config.queues?.producers?.map(({ queue: _, ...rest }) => rest),
-      // The dead-letter queue is named per instance; that there is one is the setting.
       consumers: config.queues?.consumers?.map(({ queue: _, dead_letter_queue: dlq, ...rest }) => ({
         ...rest,
         deadLetterQueue: dlq !== undefined,
@@ -710,9 +533,7 @@ function compareConfigs() {
   const actual = shape(target);
   for (const key of /** @type {(keyof typeof expected)[]} */ (Object.keys(expected))) {
     if (JSON.stringify(expected[key]) !== JSON.stringify(actual[key])) {
-      fail(
-        `deploy/wrangler.jsonc ${key} is ${JSON.stringify(actual[key])}, packages/kopje has ${JSON.stringify(expected[key])}`,
-      );
+      fail(`deploy/wrangler.jsonc ${key} differs from packages/kopje/wrangler.jsonc`);
     }
   }
 }

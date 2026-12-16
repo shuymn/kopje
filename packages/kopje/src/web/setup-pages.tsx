@@ -1,10 +1,10 @@
 import type { FC } from "hono/jsx";
 
-import type { SetupView } from "../domain/setup";
 import { Alert, type AlertStatus, BackLink, Card, Csrf } from "./components/basics";
 import { Layout } from "./components/layout";
+import type { AccessDraft, SetupView } from "./types";
 
-// The /setup wizard's pages: server-rendered, no script. The Cloudflare API token field is never filled in (SETUP-4).
+// The /setup wizard's pages: server-rendered, no script. The Cloudflare API token field is never filled in.
 
 type CheckStatus = "pass" | "warn" | "fail";
 
@@ -63,7 +63,6 @@ export const SetupLoginPage: FC<{ problem: string | null }> = ({ problem }) => (
   </Layout>
 );
 
-// SETUP-2.
 export const SetupDonePage: FC = () => (
   <Layout title="Setup complete" chrome={null}>
     <h1>Setup complete</h1>
@@ -112,294 +111,403 @@ const PERMISSIONS = (
   </ul>
 );
 
-export const SetupPage: FC<SetupPageProps> = ({
-  mode,
-  host,
-  hostProblem,
-  csrf,
-  view,
-  results,
-  queue,
-  cron,
-  images,
-  accessState,
-}) => {
-  const admin = mode === "admin";
-  const domain = admin ? (view.config?.domain ?? null) : (view.draft?.domain ?? null);
-  const confirmed = domain !== null && domain === host;
-  const access = view.draft?.access ?? null;
-  const teamDomain = admin ? (view.config?.teamDomain ?? null) : (access?.teamDomain ?? null);
-  const adminEmail = admin ? (view.config?.adminEmail ?? "") : (access?.adminEmail ?? "");
-  const domainResult =
-    results.domain ??
-    (hostProblem !== null
-      ? { status: "fail" as const, text: hostProblem }
-      : admin || confirmed
-        ? { status: "pass" as const, text: "" }
-        : undefined);
-  const queueResult = worst(results.queue ?? queue, cron);
-  const steps: { step: SetupStep; title: string; result: CheckResult | undefined }[] = [
+type StepCtx = {
+  admin: boolean;
+  confirmed: boolean;
+  csrf: string;
+  fields: ReturnType<typeof resolveAdminFields>;
+  access: AccessDraft | null;
+};
+
+const DomainSection: FC<{
+  ctx: StepCtx;
+  host: string;
+  hostProblem: string | null;
+  domainResult: CheckResult | undefined;
+  primaryClass: string | undefined;
+}> = ({ ctx: { admin, confirmed, csrf, fields }, host, hostProblem, domainResult, primaryClass }) => {
+  const alertResult =
+    domainResult?.status === "pass"
+      ? undefined
+      : (domainResult ?? (hostProblem === null ? undefined : { status: "fail", text: hostProblem }));
+  return (
+    <li class="stack" id="step-domain">
+      <h2>Domain</h2>
+      <div class="card pad">
+        {admin ? (
+          <p>
+            The instance domain is <strong>{fields.domain ?? ""}</strong>. It cannot be changed.
+          </p>
+        ) : (
+          <>
+            <p>
+              Kopje serves this server at <strong>{host}</strong>. Actor ids are made from it, so it cannot be changed
+              after setup.
+            </p>
+            {confirmed ? (
+              <dl class="fields">
+                <div>
+                  <dt>Confirmed</dt>
+                  <dd>{host}</dd>
+                </div>
+              </dl>
+            ) : (
+              <p class="hint">Not confirmed yet.</p>
+            )}
+            <Result result={alertResult} />
+            {hostProblem === null ? (
+              <form method="post" action="/setup/domain">
+                <Csrf token={csrf} />
+                <input type="hidden" name="domain" value={host} />
+                <button type="submit" class={primaryClass}>
+                  Use {host}
+                </button>
+              </form>
+            ) : null}
+          </>
+        )}
+      </div>
+    </li>
+  );
+};
+
+const AccessForm: FC<{ ctx: StepCtx; primaryClass: string | undefined }> = ({
+  ctx: { admin, csrf, fields, access },
+  primaryClass,
+}) => (
+  <form method="post" action="/setup/access">
+    <Csrf token={csrf} />
+    <label>
+      <span>
+        Zero Trust team name (the <em>team</em> of team.cloudflareaccess.com)
+      </span>
+      <input type="text" name="team" value={fields.teamDomain ?? ""} required maxlength={100} />
+    </label>
+    <label>
+      Account ID (optional)
+      <input type="text" name="account_id" value={access?.accountId ?? ""} maxlength={32} />
+    </label>
+    {admin ? (
+      <dl class="fields">
+        <div>
+          <dt>Admin email</dt>
+          <dd>
+            {fields.adminEmail}
+            <input type="hidden" name="admin_email" value={fields.adminEmail} />
+          </dd>
+        </div>
+      </dl>
+    ) : (
+      <label>
+        The admin's email, as Access will assert it
+        <input type="email" name="admin_email" value={fields.adminEmail} required maxlength={254} />
+      </label>
+    )}
+    <label>
+      Client ID of the admin CLI's service token (optional)
+      <input type="text" name="service_token_client_id" value={fields.serviceTokenId} maxlength={100} />
+    </label>
+    <div class="field">
+      <label>
+        Cloudflare API token
+        <input
+          type="password"
+          name="api_token"
+          autocomplete="off"
+          required
+          maxlength={200}
+          aria-describedby="api-token-hint"
+        />
+      </label>
+      <p class="hint" id="api-token-hint">
+        Create a token with these permissions, and a short expiry:
+      </p>
+      {PERMISSIONS}
+    </div>
+    <fieldset>
+      <legend>Existing objects</legend>
+      <label class="check">
+        <input type="radio" name="mode" value="reconcile" checked />
+        <span>Update the objects Kopje made (normal)</span>
+      </label>
+      <label class="check">
+        <input type="radio" name="mode" value="adopt" />
+        <span>Recovery: take over the objects with Kopje's names, whatever they are now</span>
+      </label>
+      <label class="check">
+        <input type="radio" name="mode" value="recreate" />
+        <span>Recovery: create new objects (delete the old ones in the dashboard afterwards)</span>
+      </label>
+    </fieldset>
+    <button type="submit" class={primaryClass}>
+      {fields.teamDomain === null ? "Create" : "Update"} the Access applications
+    </button>
+  </form>
+);
+
+const AccessSection: FC<{ ctx: StepCtx; result: CheckResult | undefined; primaryClass: string | undefined }> = ({
+  ctx,
+  result,
+  primaryClass,
+}) => (
+  <li class="stack" id="step-access">
+    <h2>Zero Trust and Access</h2>
+    <div class="card pad">
+      <p>
+        Access protects sign-in (<code>/oauth/authorize</code>) and <code>/admin</code> with two applications. Kopje
+        checks your Zero Trust team, then creates or updates both applications and their policies with a short-lived API
+        token. The token is used for this one request only and is not kept.
+      </p>
+      {ctx.fields.teamDomain === null ? (
+        <p class="hint">Not configured yet.</p>
+      ) : (
+        <dl class="fields">
+          <div>
+            <dt>Team</dt>
+            <dd>{ctx.fields.teamDomain}</dd>
+          </div>
+          {ctx.admin || ctx.access === null ? null : (
+            <div>
+              <dt>Account</dt>
+              <dd>{ctx.access.accountId}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      <Result result={result} />
+      {ctx.admin || ctx.confirmed ? (
+        <AccessForm ctx={ctx} primaryClass={primaryClass} />
+      ) : (
+        <p class="hint">Confirm the domain first.</p>
+      )}
+    </div>
+  </li>
+);
+
+const AdminSection: FC<{
+  ready: boolean;
+  adminEmail: string;
+  result: CheckResult | undefined;
+  csrf: string;
+  primaryClass: string | undefined;
+}> = ({ ready, adminEmail, result, csrf, primaryClass }) => (
+  <li class="stack" id="step-admin">
+    <h2>The admin</h2>
+    <div class="card pad">
+      <p>
+        The first account, and the only one that may use <code>/admin</code>. Access must admit its email (step 2). This
+        fixes the domain and the admin for good.
+      </p>
+      <Result result={result} />
+      {ready ? (
+        <form method="post" action="/setup/admin">
+          <Csrf token={csrf} />
+          <label>
+            Username
+            <input type="text" name="username" required maxlength={30} pattern="[A-Za-z0-9_]+" />
+          </label>
+          <label>
+            Email
+            <input type="email" name="email" value={adminEmail} required maxlength={254} />
+          </label>
+          <button type="submit" class={primaryClass}>
+            Create the admin and finish
+          </button>
+        </form>
+      ) : (
+        <p class="hint">Set up the Access applications first.</p>
+      )}
+    </div>
+  </li>
+);
+
+const RuntimeCheckSections: FC<{
+  csrf: string;
+  imagesResult: CheckResult | undefined;
+  queueResult: CheckResult;
+  cronResult: CheckResult;
+  botResult: CheckResult | undefined;
+}> = ({ csrf, imagesResult, queueResult, cronResult, botResult }) => (
+  <>
+    <li class="stack" id="step-images">
+      <h2>Images</h2>
+      <div class="card pad">
+        <p>
+          Uploads are re-encoded through the Images binding. This transforms a tiny image (one transformation of the
+          monthly allowance; the free plan includes 5,000).
+        </p>
+        <Result result={imagesResult} />
+        <form method="post" action="/setup/check/images">
+          <Csrf token={csrf} />
+          <button type="submit">Check Images</button>
+        </form>
+      </div>
+    </li>
+    <li class="stack" id="step-queue">
+      <h2>Queue and cron</h2>
+      <div class="card pad">
+        <Result result={queueResult} />
+        <Result result={cronResult} />
+        <form method="post" action="/setup/check/queue">
+          <Csrf token={csrf} />
+          <button type="submit">Send a probe message</button>
+        </form>
+        <p class="hint">
+          <a href="/setup">Reload</a> after a few seconds to see whether the consumer received it.
+        </p>
+      </div>
+    </li>
+    <li class="stack" id="step-bot">
+      <h2>Bot Fight Mode</h2>
+      <div class="card pad">
+        <p>
+          Bot Fight Mode challenges requests that look automated. Other servers deliver activities and fetch actors
+          without a browser, so it blocks federation: turn it off for this zone (Security, Bots). It cannot be skipped
+          for some paths.
+        </p>
+        <Result result={botResult} />
+        <form method="post" action="/setup/check/bot-fight">
+          <Csrf token={csrf} />
+          <label>
+            Cloudflare API token with Zone Read and Bot Management Read (optional)
+            <input type="password" name="api_token" autocomplete="off" maxlength={200} />
+          </label>
+          <button type="submit">Check Bot Fight Mode</button>
+        </form>
+      </div>
+    </li>
+  </>
+);
+
+function resolveAdminFields(view: SetupView) {
+  const config = view.config;
+  return {
+    domain: config?.domain ?? null,
+    teamDomain: config?.teamDomain ?? null,
+    adminEmail: config?.adminEmail ?? "",
+    serviceTokenId: config?.serviceTokenClientId ?? "",
+    adminUsername: config?.adminUsername ?? "",
+  };
+}
+
+function resolveDraftFields(view: SetupView) {
+  const draft = view.draft;
+  const access = draft?.access ?? null;
+  return {
+    domain: draft?.domain ?? null,
+    teamDomain: access?.teamDomain ?? null,
+    adminEmail: access?.adminEmail ?? "",
+    serviceTokenId: access?.serviceTokenClientId ?? "",
+    adminUsername: "",
+  };
+}
+
+function resolveDomainResult(
+  explicit: CheckResult | undefined,
+  hostProblem: string | null,
+  confirmedOrAdmin: boolean,
+): CheckResult | undefined {
+  if (explicit !== undefined) {
+    return explicit;
+  }
+  if (hostProblem !== null) {
+    return { status: "fail", text: hostProblem };
+  }
+  return confirmedOrAdmin ? { status: "pass", text: "" } : undefined;
+}
+
+const SetupIntro: FC<{ admin: boolean; adminUsername: string; domain: string | null }> = ({
+  admin,
+  adminUsername,
+  domain,
+}) => (
+  <div class="intro">
+    <h1>{admin ? "Instance status" : "Set up Kopje"}</h1>
+    {admin ? (
+      <p>
+        Signed in as the admin, <strong>{`@${adminUsername}@${domain ?? ""}`}</strong>. The domain and the admin are
+        fixed; the checks and the Access applications can be run again.
+      </p>
+    ) : (
+      <p>Go through the steps in order. Each one can be run again.</p>
+    )}
+    <Checklist />
+  </div>
+);
+
+const StepsNav: FC<{ steps: readonly { step: SetupStep; title: string; result: CheckResult | undefined }[] }> = ({
+  steps,
+}) => (
+  <nav aria-label="Steps">
+    <ol class="toc">
+      {steps.map(({ step, title, result }) => (
+        <li>
+          <a href={`#step-${step}`}>{title}</a>
+          <Chip status={result?.status ?? null} />
+        </li>
+      ))}
+    </ol>
+  </nav>
+);
+
+function buildSetupSteps(
+  props: SetupPageProps,
+  admin: boolean,
+  confirmed: boolean,
+): { step: SetupStep; title: string; result: CheckResult | undefined }[] {
+  const { results, hostProblem, accessState, images, queue, cron } = props;
+  const domainResult = resolveDomainResult(results.domain, hostProblem, admin || confirmed);
+  const base: { step: SetupStep; title: string; result: CheckResult | undefined }[] = [
     { step: "domain", title: "Domain", result: domainResult },
     { step: "access", title: "Zero Trust and Access", result: results.access ?? accessState },
     { step: "images", title: "Images", result: results.images ?? images },
-    { step: "queue", title: "Queue and cron", result: queueResult },
+    { step: "queue", title: "Queue and cron", result: worst(results.queue ?? queue, cron) },
     { step: "bot", title: "Bot Fight Mode", result: results.bot },
-    ...(admin ? [] : [{ step: "admin" as const, title: "The admin", result: results.admin }]),
   ];
-  // One primary action on the page: the first setup step that has not passed.
+  return admin ? base : [...base, { step: "admin", title: "The admin", result: results.admin }];
+}
+
+export const SetupPage: FC<SetupPageProps> = (props) => {
+  const { csrf, host, hostProblem, view, results, queue, cron, images, accessState } = props;
+  const admin = props.mode === "admin";
+  const fields = admin ? resolveAdminFields(view) : resolveDraftFields(view);
+  const confirmed = fields.domain !== null && fields.domain === host;
+  const access = view.draft?.access ?? null;
+  const steps = buildSetupSteps(props, admin, confirmed);
   const next = steps.find(
     ({ step, result }) => ["domain", "access", "admin"].includes(step) && result?.status !== "pass",
   )?.step;
   const primary = (step: SetupStep) => (step === next ? "primary" : undefined);
+  const adminReady = access !== null && confirmed && view.draft?.accessReady === true;
+  const ctx: StepCtx = { admin, confirmed, csrf, fields, access };
   return (
     <Layout title={admin ? "Instance status" : "Set up Kopje"} chrome={null}>
-      <div class="intro">
-        <h1>{admin ? "Instance status" : "Set up Kopje"}</h1>
-        {admin ? (
-          <p>
-            Signed in as the admin, <strong>{`@${view.config?.adminUsername ?? ""}@${domain ?? ""}`}</strong>. The
-            domain and the admin are fixed; the checks and the Access applications can be run again.
-          </p>
-        ) : (
-          <p>Go through the steps in order. Each one can be run again.</p>
-        )}
-        <Checklist />
-      </div>
-      <nav aria-label="Steps">
-        <ol class="toc">
-          {steps.map(({ step, title, result }) => (
-            <li>
-              <a href={`#step-${step}`}>{title}</a>
-              <Chip status={result?.status ?? null} />
-            </li>
-          ))}
-        </ol>
-      </nav>
+      <SetupIntro admin={admin} adminUsername={fields.adminUsername} domain={fields.domain} />
+      <StepsNav steps={steps} />
       <ol class="steps sections">
-        <li class="stack" id="step-domain">
-          <h2>Domain</h2>
-          <div class="card pad">
-            {admin ? (
-              <p>
-                The instance domain is <strong>{domain ?? ""}</strong>. It cannot be changed.
-              </p>
-            ) : (
-              <>
-                <p>
-                  Kopje serves this server at <strong>{host}</strong>. Actor ids are made from it, so it cannot be
-                  changed after setup.
-                </p>
-                {confirmed ? (
-                  <dl class="fields">
-                    <div>
-                      <dt>Confirmed</dt>
-                      <dd>{host}</dd>
-                    </div>
-                  </dl>
-                ) : (
-                  <p class="hint">Not confirmed yet.</p>
-                )}
-                {/* A pass would name the confirmed domain again: the line above and the list's chip say it. */}
-                <Result
-                  result={
-                    results.domain?.status === "pass"
-                      ? undefined
-                      : (results.domain ?? (hostProblem === null ? undefined : { status: "fail", text: hostProblem }))
-                  }
-                />
-                {hostProblem === null ? (
-                  <form method="post" action="/setup/domain">
-                    <Csrf token={csrf} />
-                    <input type="hidden" name="domain" value={host} />
-                    <button type="submit" class={primary("domain")}>
-                      Use {host}
-                    </button>
-                  </form>
-                ) : null}
-              </>
-            )}
-          </div>
-        </li>
-        <li class="stack" id="step-access">
-          <h2>Zero Trust and Access</h2>
-          <div class="card pad">
-            <p>
-              Access protects sign-in (<code>/oauth/authorize</code>) and <code>/admin</code> with two applications.
-              Kopje checks your Zero Trust team, then creates or updates both applications and their policies with a
-              short-lived API token. The token is used for this one request only and is not kept.
-            </p>
-            {teamDomain === null ? (
-              <p class="hint">Not configured yet.</p>
-            ) : (
-              <dl class="fields">
-                <div>
-                  <dt>Team</dt>
-                  <dd>{teamDomain}</dd>
-                </div>
-                {admin || access === null ? null : (
-                  <div>
-                    <dt>Account</dt>
-                    <dd>{access.accountId}</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-            <Result result={results.access ?? accessState} />
-            {admin || confirmed ? (
-              <form method="post" action="/setup/access">
-                <Csrf token={csrf} />
-                <label>
-                  <span>
-                    Zero Trust team name (the <em>team</em> of team.cloudflareaccess.com)
-                  </span>
-                  <input type="text" name="team" value={teamDomain ?? ""} required maxlength={100} />
-                </label>
-                <label>
-                  Account ID (optional)
-                  <input type="text" name="account_id" value={access?.accountId ?? ""} maxlength={32} />
-                </label>
-                {admin ? (
-                  <dl class="fields">
-                    <div>
-                      <dt>Admin email</dt>
-                      <dd>
-                        {adminEmail}
-                        <input type="hidden" name="admin_email" value={adminEmail} />
-                      </dd>
-                    </div>
-                  </dl>
-                ) : (
-                  <label>
-                    The admin's email, as Access will assert it
-                    <input type="email" name="admin_email" value={adminEmail} required maxlength={254} />
-                  </label>
-                )}
-                <label>
-                  Client ID of the admin CLI's service token (optional)
-                  <input
-                    type="text"
-                    name="service_token_client_id"
-                    value={(admin ? view.config?.serviceTokenClientId : access?.serviceTokenClientId) ?? ""}
-                    maxlength={100}
-                  />
-                </label>
-                <div class="field">
-                  <label>
-                    Cloudflare API token
-                    <input
-                      type="password"
-                      name="api_token"
-                      autocomplete="off"
-                      required
-                      maxlength={200}
-                      aria-describedby="api-token-hint"
-                    />
-                  </label>
-                  <p class="hint" id="api-token-hint">
-                    Create a token with these permissions, and a short expiry:
-                  </p>
-                  {PERMISSIONS}
-                </div>
-                <fieldset>
-                  <legend>Existing objects</legend>
-                  <label class="check">
-                    <input type="radio" name="mode" value="reconcile" checked />
-                    <span>Update the objects Kopje made (normal)</span>
-                  </label>
-                  <label class="check">
-                    <input type="radio" name="mode" value="adopt" />
-                    <span>Recovery: take over the objects with Kopje's names, whatever they are now</span>
-                  </label>
-                  <label class="check">
-                    <input type="radio" name="mode" value="recreate" />
-                    <span>Recovery: create new objects (delete the old ones in the dashboard afterwards)</span>
-                  </label>
-                </fieldset>
-                <button type="submit" class={primary("access")}>
-                  {teamDomain === null ? "Create" : "Update"} the Access applications
-                </button>
-              </form>
-            ) : (
-              <p class="hint">Confirm the domain first.</p>
-            )}
-          </div>
-        </li>
-        <li class="stack" id="step-images">
-          <h2>Images</h2>
-          <div class="card pad">
-            <p>
-              Uploads are re-encoded through the Images binding. This transforms a tiny image (one transformation of the
-              monthly allowance; the free plan includes 5,000).
-            </p>
-            <Result result={results.images ?? images} />
-            <form method="post" action="/setup/check/images">
-              <Csrf token={csrf} />
-              <button type="submit">Check Images</button>
-            </form>
-          </div>
-        </li>
-        <li class="stack" id="step-queue">
-          <h2>Queue and cron</h2>
-          <div class="card pad">
-            <Result result={results.queue ?? queue} />
-            <Result result={cron} />
-            <form method="post" action="/setup/check/queue">
-              <Csrf token={csrf} />
-              <button type="submit">Send a probe message</button>
-            </form>
-            <p class="hint">
-              <a href="/setup">Reload</a> after a few seconds to see whether the consumer received it.
-            </p>
-          </div>
-        </li>
-        <li class="stack" id="step-bot">
-          <h2>Bot Fight Mode</h2>
-          <div class="card pad">
-            <p>
-              Bot Fight Mode challenges requests that look automated. Other servers deliver activities and fetch actors
-              without a browser, so it blocks federation: turn it off for this zone (Security, Bots). It cannot be
-              skipped for some paths.
-            </p>
-            <Result result={results.bot} />
-            <form method="post" action="/setup/check/bot-fight">
-              <Csrf token={csrf} />
-              <label>
-                Cloudflare API token with Zone Read and Bot Management Read (optional)
-                <input type="password" name="api_token" autocomplete="off" maxlength={200} />
-              </label>
-              <button type="submit">Check Bot Fight Mode</button>
-            </form>
-          </div>
-        </li>
+        <DomainSection
+          ctx={ctx}
+          host={host}
+          hostProblem={hostProblem}
+          domainResult={results.domain}
+          primaryClass={primary("domain")}
+        />
+        <AccessSection ctx={ctx} result={results.access ?? accessState} primaryClass={primary("access")} />
+        <RuntimeCheckSections
+          csrf={csrf}
+          imagesResult={results.images ?? images}
+          queueResult={results.queue ?? queue}
+          cronResult={cron}
+          botResult={results.bot}
+        />
         {admin ? null : (
-          <li class="stack" id="step-admin">
-            <h2>The admin</h2>
-            <div class="card pad">
-              <p>
-                The first account, and the only one that may use <code>/admin</code>. Access must admit its email (step
-                2). This fixes the domain and the admin for good.
-              </p>
-              <Result result={results.admin} />
-              {access === null || !confirmed || view.draft?.accessReady !== true ? (
-                <p class="hint">Set up the Access applications first.</p>
-              ) : (
-                <form method="post" action="/setup/admin">
-                  <Csrf token={csrf} />
-                  <label>
-                    Username
-                    <input type="text" name="username" required maxlength={30} pattern="[A-Za-z0-9_]+" />
-                  </label>
-                  <label>
-                    Email
-                    <input type="email" name="email" value={access.adminEmail} required maxlength={254} />
-                  </label>
-                  <button type="submit" class={primary("admin")}>
-                    Create the admin and finish
-                  </button>
-                </form>
-              )}
-            </div>
-          </li>
+          <AdminSection
+            ready={adminReady}
+            adminEmail={fields.adminEmail}
+            result={results.admin}
+            csrf={csrf}
+            primaryClass={primary("admin")}
+          />
         )}
       </ol>
       {admin ? null : (

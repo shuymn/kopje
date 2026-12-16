@@ -1,3 +1,2 @@
-// The whole instance is the kopje package: its Worker handlers, its Store Durable Object, and the media processor's
-// Durable Object, which runs only when wrangler.jsonc's optional block binds it.
-export { default, MediaProcessor, Store } from "kopje";
+// Re-exports the Kopje Worker entrypoint and its two isolated Durable Objects (CoreStore and UserStream).
+export { CoreStore, default, UserStream } from "kopje";

@@ -1,10 +1,10 @@
 import type { FC } from "hono/jsx";
 
-import type { Site } from "../../domain/web-pages/site";
 import { BackLink } from "../components/basics";
 import { Layout, Robots } from "../components/layout";
 import { InlineText, Who } from "../components/post";
 import { Panel, RemoteChoice, remoteTitle, SearchField } from "../components/remote";
+import type { Site } from "../types";
 import { useUi } from "../ui";
 import { authorizeInteraction, type RemoteTarget, type TargetPreview } from "../view/remote";
 

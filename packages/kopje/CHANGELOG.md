@@ -8,113 +8,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
-### Added
-
-- `/api/v1/preferences` reports `displaying:own:boosts` and `displaying:own:posts`, both true: home shows the user's
-  own posts and boosts ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Home and lists").
-- Mastodon 5.0's new fields: `configuration.collections` in `/api/v2/instance` (the limits a local collection is held
-  to), `state` on the `CredentialAccount` of `verify_credentials` and `update_credentials` (always functional, for
-  an account that passes the credential checks), and `reactions_allowed: true` on announcements, in REST and on the
-  `user` stream. `verify_credentials` reads `allow_nonfunctional` and a follow reads `ref`; a well-formed value of
-  either changes nothing.
-- `GET /api/v1/timelines/home` reads `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and `exclude_replies`, as
-  Mastodon 5.0 does. They narrow the window an unfiltered page reads, so a filtered page may be short or empty and its
-  `Link` moves on past the window when the window was cut; `exclude_replies` leaves out every reply, and the values
-  are Rails booleans ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Paged status lists with request
-  conditions").
-
 ### Changed
 
-- Breaking: importing a dump refuses one whose `push_deliveries` holds more than 1,000 (`MAX_PUSH_BACKLOG`) rows
-  (`push-backlog-invalid` when every table was scanned), so in a Store whose import passed this check one statement
-  deletes at most that many pushes. A Store that an earlier version imported with more keeps them, and a dump or
-  backup taken while it holds more is now refused ([docs/backup.md](docs/backup.md), "Restore"). No migration;
-  `wrangler.jsonc`: unchanged.
-- A user's domain block reads an account's actor host as an instance domain block does, cut at the bytes of its
-  delimiters, where it cut by characters. The two agree on every actor id stored as valid UTF-8 TEXT, as every writer
-  stores one, and differ only on an id that is not, which reaches a Store only through a restore of a dump made by hand,
-  or of a later dump of such a Store. For such an account, `domain_blocking` in a relationship, whether the user's
-  timelines and account lists leave it out, the follows a domain block ends and the counts of its preview may now
-  differ, in either direction. A domain block's pending cleanup also compares the block's stored domain byte for byte
-  when it checks the follows it has yet to walk.
-- An LD-signed activity is read as Mastodon 4.7.7 reads it, its `full_context` defining `featuredCollections`. An
-  `Update(Person)` from Mastodon before 4.6.12 and 4.7.6, whose context leaves that term undefined, no longer gives the
-  account's collections URL; Kopje keeps the one it has (the actor document the same request fetched, else the stored
-  one), where Mastodon 4.7.7 clears it, so the owner's `Add` and `Remove` of a collection keep applying
-  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Reading inbound activities").
-- A relayed LD-signed `Delete` whose embedded object has the `Delete`'s own id is not proven, as in Mastodon 4.7.7, and
-  is not applied. The author's own `Delete` of that shape still applies and is forwarded.
-- A profile's `Update(Person)` defines `featuredCollections` in its context, as Mastodon's from 4.6.12 and 4.7.6 does.
-- Kopje follows the client API as Mastodon v5.0.0 serves it, the reference release
-  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md)); it followed v4.7.5.
-- A forwarded LD-signed `Delete` whose `@context` leaves one of its keys undefined is not proven, as in Mastodon 4.7.7.
-- `/api/v2/instance` advertises `api_versions.mastodon` 12, as Mastodon 5.0 does, with `version` still 4.6.1. The
-  official iOS app then shows its home filter menu; a filtered home may take one more pull for each empty page
-  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Paged status lists with request conditions").
-- `/api/v2/instance` gives `registrations.oauth` false and the OAuth authorization server metadata
-  `prompt_values_supported` empty, the fields Mastodon 5.0 adds: Kopje has no sign-up and cannot ask for a new sign-in.
-  `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
-  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "OAuth").
-
-- Breaking for the cutover tools: `kopje-admin maintenance-worker` stops with `accounts:local-username-not-route`,
-  `convert` with `conversion-refused` (the count under `accounts:local-username-not-route` in `conversion.problems`),
-  and `verify-conversion` fails, on a legacy local account whose username is not a route username: empty, longer than
-  255 characters, `.` or `..`, or holding a character outside `A-Z a-z 0-9 . _ ~ -`. An export that fails earlier stops
-  with that failure's report. `maintenance-worker` stops before it writes anything, while legacy still serves: rename
-  the account in legacy, which changes its actor id, and export again. A Store converted earlier keeps such an account
-  as it is; [docs/cutover.md](docs/cutover.md), "Local usernames", gives a read-only query that lists them (#1888).
-
-- The cutover carries a remote attachment's BlurHash and focus into the converted status, and into its edit history
-  where the history's bounds can show they fit; an attachment whose `focalPoint` is absent or unreadable keeps the focus
-  of the previous version's attachment of the same URL (#1778). A Store converted earlier keeps none: an accepted remote
-  Update refreshes the BlurHash and an explicit focus, and the history stays as converted.
-
-### Removed
-
-- The collection routes under `/api/v1_alpha` (`/api/v1_alpha/collections` and its items, and an account's
-  `collections` and `in_collections`) answer 404, as Mastodon 5.0 removed them; the same routes under `/api/v1` are
-  unchanged. `/api/v1_alpha/async_refreshes/:id` stays.
-
-### Fixed
-
-- The restore guide ([docs/backup.md](docs/backup.md), "Restore") uses a placeholder for the restore target's `MEDIA`
-  bucket in step 5, where it named the fixed bucket `kopje-media` (#2048). It documents resetting an import refused
-  with `push-backlog-invalid` and checking a candidate backup's `dump.createdAt` before continuing the restore ("After
-  a `push-backlog-invalid` refusal").
-- Restore steps 2 and 3 in [docs/backup.md](docs/backup.md) let `backup-verify` exit 3, which it does only for
-  originals the index marks `pending` or `absent`, without ending the `set -euo pipefail` session; status 1 still
-  stops it. Step 6 keeps the stop on `media-rebuild`'s 3 and says which report allows going on to publication without
-  those originals, in a new shell (#2048).
-- `verify-conversion` compares a shown attachment's position, owner, type, URL, preview URL, description, meta, BlurHash
-  and focus, and the attachments and poll of every version in the edit history (an attachment's id by the row it names
-  and not by its digits), and requires `--accept-deletions` when the conversion dropped attachments (#1786). Run it with
-  the release that converted the dump.
-- A local account converted with a username holding `.`, `-` or `~` (such as `a.b`, `-a` or `a~b`) has its collections,
-  collection items, feature authorizations and quote authorizations served under its actor id, its followers-only pins
-  given as ids Mastodon reads, its profile URL forwarding an ActivityPub client to its actor, and its collections tagged
-  and found by URL; the rollback drain takes it among the accounts. Those document routes, the pins' ids and the drain
-  took only `[A-Za-z0-9_]` usernames of at most 64 characters, and the forward only a username of Mastodon's remote
-  syntax, 1 to 255 characters (ASCII letters, digits, `_`, `.` and `-`, neither `.` nor `-` first or last). The `.json`
-  form of such an owner's collection URL is now read as the collection wherever a collection URL is read: tagging,
-  search and a report naming it (#1811).
-- Every `/@` link of a local account whose username is a route username holding `~` names it whole; one longer than
-  42 characters was cut, so its links could open another account. A username longer than 255 characters, which an
-  earlier cutover could convert, is still cut (#1888).
-- A status `Delete` that Fedify signs with both an FEP-8b32 proof and an LD signature, its `Tombstone` embedded, is
-  proven by its proof, as Mastodon 5.0 proves it: sent by its author, or relayed with or without its `signature` (as a
-  Mastodon 5.0 forwards it). A relayed one is applied and forwarded without its `signature`, which the proof does not
-  cover; the author's own is forwarded as received. A relayed one was dropped, and the author's own was applied but not
-  forwarded ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Forwarded deletes").
-- A remote account's profile field whose actor gives `attachment` as a single `PropertyValue` object, not an array, is
-  checked for a verified link, as Mastodon 4.7.7 does (mastodon#41659).
-- `GET /api/v1/accounts/:id/collections` answers 404 `Record not found` for an account
-  that is suspended or covered by a suspend domain block, as Mastodon 4.7.7 does for a suspended account
-  (mastodon#41869). It answered 200 with an empty list (#1968).
-- A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) answers 404 to a request
-  whose signature names the stored key of an account the collection's owner blocks or whose domain it blocks. The
-  owner check follows Mastodon 4.7.7 for account blocks and blocks of the account's stored domain; a block of its actor
-  host alone is a departure ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Collections"). Only the
-  member's blocks were read (#1968).
+- Breaking (`0.11.0` zero-base redesign): `Store` and `MediaProcessor` are replaced by two focused Durable Object
+  classes — `CoreStore` (synchronous SQLite `STRICT` persistence via `0001_init.sql`) and `UserStream` (per-account
+  stateless WebSocket Hibernation streaming) — with all JSON/HTML presentation, Fedify HTTP/LD verification, R2/Images
+  media handling, and Queue/Cron orchestration running in the stateless Worker.
 
 ## [0.10.3] - 2026-12-05
 

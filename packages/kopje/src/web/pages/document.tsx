@@ -1,10 +1,10 @@
 import type { FC } from "hono/jsx";
 
-import type { Site } from "../../domain/web-pages/site";
 import { Card, DateTime, Rich } from "../components/basics";
 import { Layout } from "../components/layout";
 import { utcDate } from "../format";
 import { sanitizedDocument } from "../safe-html";
+import type { Site } from "../types";
 import { useUi } from "../ui";
 
 export type DocumentView = {

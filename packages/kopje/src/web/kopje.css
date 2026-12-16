@@ -370,8 +370,7 @@ fieldset,
   border: 1px solid var(--line);
 }
 
-.gone,
-.stub {
+.gone {
   border: 1px dashed var(--line);
   border-radius: var(--r-inset);
 }
@@ -1086,11 +1085,6 @@ button.alt {
   .pager .short {
     display: inline;
   }
-}
-
-/* A post too large to show on its page: a slim muted row, not a card. */
-.stub {
-  padding: var(--s2) var(--s3);
 }
 
 .lead {

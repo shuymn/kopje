@@ -1,19 +1,21 @@
 import type { Child, JSXNode } from "hono/jsx";
 
-import { ErrorPage } from "../../src/app/error-pages";
-import type { Account, CredentialAccount } from "../../src/domain/accounts";
-import { OWNER_ROLE } from "../../src/domain/auth";
-import type { Collection } from "../../src/domain/collection-presenter";
-import type { Poll } from "../../src/domain/poll-presenter";
-import type { MediaAttachment, Status } from "../../src/domain/status-presenter";
-import type { Site } from "../../src/domain/web-pages/site";
-import type { PageHistory } from "../../src/domain/web-pages/status";
 import { embedHtml } from "../../src/mastodon/oembed";
-import { APP_NAME_LIMIT, APP_WEBSITE_LIMIT, LOCAL_USERNAME_BYTES } from "../../src/platform/stored-bounds";
+import {
+  type Account,
+  APP_NAME_LIMIT,
+  APP_WEBSITE_LIMIT,
+  type CredentialAccount,
+  LOCAL_USERNAME_BYTES,
+  type MediaAttachment,
+  OWNER_ROLE,
+  type Poll,
+  type Status,
+} from "../../src/mastodon/types";
 import { SCOPES } from "../../src/security/scopes";
 import { HostContext, L1Context } from "../../src/web/components/layout";
+import { ErrorPage } from "../../src/web/error-pages";
 import { AboutPage } from "../../src/web/pages/about";
-import { CollectionPage } from "../../src/web/pages/collection";
 import { DocumentPage } from "../../src/web/pages/document";
 import { EmbedPage } from "../../src/web/pages/embed";
 import { FeaturedPage } from "../../src/web/pages/featured";
@@ -28,10 +30,11 @@ import { StatusPage } from "../../src/web/pages/status";
 import { TagPage } from "../../src/web/pages/tag";
 import { ChecklistPage, SetupDonePage, SetupLoginPage, SetupPage } from "../../src/web/setup-pages";
 import { STRINGS } from "../../src/web/strings";
+import type { PageHistory, Site } from "../../src/web/types";
 import { emojiAllowance } from "../../src/web/view/emoji";
 import { accountPreview, accountTarget, statusPreview, statusTarget } from "../../src/web/view/remote";
-import { account, CREATED, customEmoji, media, status as post } from "../../test/web-fixtures";
 import { DOMAIN, ORIGIN, pageNamed, type PageName } from "../pages";
+import { account, CREATED, customEmoji, media, status as post } from "./builders";
 
 // Each fixture page of ../pages.ts rendered by the real components from view data, as the Worker renders it
 // (src/app/public-pages.tsx). Every image is on the instance origin, so the pages load nothing the job does not serve. This
@@ -220,7 +223,6 @@ const replyTarget = statusTarget({ uri: reply.uri, url: reply.url ?? "", path: "
 // The site facts every page read loads (domain/web-pages/site.ts): both documents exist, so every footer links them.
 const site: Site = { domain: DOMAIN, documents: { privacyPolicy: true, termsOfService: true } };
 
-// A local collection's members: bob (another server's) and dana; and alice's collection of them, tagged #walks.
 const dana: Account = {
   ...alice,
   id: "3",
@@ -228,26 +230,6 @@ const dana: Account = {
   acct: "dana",
   display_name: "Dana",
   url: `${ORIGIN}/@dana`,
-};
-const collection: Collection = {
-  id: "500000000000000001",
-  uri: `${ORIGIN}/ap/users/alice/collections/500000000000000001`,
-  name: "Walking companions",
-  description: "People to walk with on a long afternoon, and what they write about the paths they take.",
-  language: "en",
-  account_id: alice.id,
-  local: true,
-  sensitive: false,
-  discoverable: true,
-  url: `${ORIGIN}/collections/500000000000000001`,
-  item_count: 2,
-  created_at: CREATED,
-  updated_at: CREATED,
-  tag: { name: "walks", url: `${ORIGIN}/tags/walks` },
-  items: [
-    { id: "1", state: "accepted", created_at: CREATED, account_id: bob.id },
-    { id: "2", state: "accepted", created_at: CREATED, account_id: dana.id },
-  ],
 };
 
 // The signed-in account as the settings page reads it: alice with her profile's source, an avatar description and no
@@ -268,7 +250,6 @@ const credential: CredentialAccount = {
     attribution_domains: [],
     quote_policy: "public",
   },
-  state: { functional: true, confirmed: true, approved: true, error_code: null, error: null },
   role: OWNER_ROLE,
 };
 
@@ -311,8 +292,6 @@ const ELEMENTS: Record<PageName, Child> = {
       tab={{ kind: "posts" }}
       pins={[pinned]}
       statuses={[boost, warned, sensitiveMedia, reply, plain]}
-      // A post too large to show beside the rest: its row, which the checks cover with the cards.
-      stub={{ id: "105", url: `${ORIGIN}/@alice/105`, acct: "alice", created_at: CREATED }}
       parents={{ "101": { url: `${ORIGIN}/@alice/101`, acct: "alice" } }}
       cursor={null}
       paging={{ newest: "107", oldest: "100", more: true }}
@@ -325,7 +304,6 @@ const ELEMENTS: Record<PageName, Child> = {
     <TagPage
       tag="walks"
       statuses={[warned, unwarned, sensitiveMedia, reply, plain]}
-      stub={{ id: "105", url: `${ORIGIN}/@alice/105`, acct: "alice", created_at: CREATED }}
       parents={{ "101": { url: `${ORIGIN}/@alice/101`, acct: "alice" } }}
       cursor={{ maxId: "106" }}
       paging={{ newest: "105", oldest: "101", more: true }}
@@ -343,7 +321,7 @@ const ELEMENTS: Record<PageName, Child> = {
       embed={embedHtml(reply, DOMAIN)}
       thread={{
         ancestors: [plain],
-        list: { kind: "replies", statuses: [], stub: null },
+        list: { kind: "replies", statuses: [] },
         paging: { newest: null, oldest: null, more: false },
         cursor: null,
       }}
@@ -364,7 +342,6 @@ const ELEMENTS: Record<PageName, Child> = {
         list: {
           kind: "replies",
           statuses: [sensitiveMedia, pinned],
-          stub: { id: "109", url: "https://remote.example/@bob/109", acct: "bob@remote.example", created_at: CREATED },
         },
         paging: { newest: "110", oldest: "109", more: true },
         cursor: { minId: "108" },
@@ -384,10 +361,7 @@ const ELEMENTS: Record<PageName, Child> = {
         ancestors: [],
         list: {
           kind: "reblogs",
-          accounts: [
-            bob,
-            { ...alice, id: "3", username: "dana", acct: "dana", display_name: "Dana", url: `${ORIGIN}/@dana` },
-          ],
+          accounts: [bob, dana],
         },
         paging: { newest: "30", oldest: "20", more: true },
         cursor: { maxId: "40" },
@@ -421,7 +395,6 @@ const ELEMENTS: Record<PageName, Child> = {
               quote: { state: "accepted", quoted_status: { ...plain, quote: null } },
             }),
           ],
-          stub: { id: "112", url: `${ORIGIN}/@alice/112`, acct: "alice", created_at: CREATED },
           parents: { "101": { url: `${ORIGIN}/@alice/101`, acct: "alice" } },
         },
         paging: { newest: "112", oldest: "110", more: true },
@@ -505,23 +478,6 @@ const ELEMENTS: Record<PageName, Child> = {
       ]}
       cursor={null}
       paging={{ newest: "3", oldest: "2", more: true }}
-      site={site}
-    />
-  ),
-  // A local collection of alice's: its hashtag linked, two members (one on another server).
-  collection: <CollectionPage collection={collection} owner={alice} tag="walks" accounts={[bob, dana]} site={site} />,
-  // The same, sensitive: its description and members behind a disclosure.
-  "collection-sensitive": (
-    <CollectionPage
-      collection={{
-        ...collection,
-        id: "500000000000000002",
-        url: `${ORIGIN}/collections/500000000000000002`,
-        sensitive: true,
-      }}
-      owner={alice}
-      tag="walks"
-      accounts={[bob, dana]}
       site={site}
     />
   ),
