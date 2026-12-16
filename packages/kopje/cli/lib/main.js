@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const PACKAGE_JSON = new URL("../../package.json", import.meta.url);
 
@@ -11,8 +11,8 @@ const USAGE = [
   "  invitation add <email> <username>  Invite an email; its first sign-in creates the account",
   "  invitation remove <email>          Withdraw an invitation",
   "  version                            Print CLI and instance version",
-  "  export                             Export logical NDJSON backup (M4)",
-  "  import                             Import logical NDJSON backup (M4)",
+  "  export [--out <path>]              Write the logical NDJSON backup to <path>, or to stdout",
+  "  import <path>                      Load a logical NDJSON backup into a freshly set up instance",
   "",
   "Environment:",
   "  KOPJE_ORIGIN             Instance origin (e.g. https://social.example.com)",
@@ -46,41 +46,95 @@ function accessHeaders(env) {
 }
 
 /**
- * Calls an /admin endpoint and prints its answer.
- * @param {Required<Pick<RunOptions, "env" | "stdout" | "stderr" | "fetchImpl">>} io
+ * @typedef {Required<Pick<RunOptions, "env" | "stdout" | "stderr" | "fetchImpl">>} Io
+ */
+
+/**
+ * @param {Io} io
  * @param {string} method
  * @param {string} path
- * @param {Record<string, string>} [body]
- * @returns {Promise<number>}
+ * @param {{ body?: string, headers?: Record<string, string> }} [request]
+ * @returns {Promise<string | null>}
  */
-async function admin({ env, stdout, stderr, fetchImpl }, method, path, body) {
+async function request({ env, stderr, fetchImpl }, method, path, { body, headers } = {}) {
   const origin = env.KOPJE_ORIGIN;
   if (!origin) {
     stderr.write("kopje-admin: KOPJE_ORIGIN is required\n");
-    return 1;
-  }
-  const headers = accessHeaders(env);
-  if (body !== undefined) {
-    headers["content-type"] = "application/json";
+    return null;
   }
   const response = await fetchImpl(new URL(path, origin), {
     method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: { ...accessHeaders(env), ...headers },
+    ...(body === undefined ? {} : { body }),
   });
   const text = await response.text();
   if (!response.ok) {
     stderr.write(`kopje-admin: ${response.status} ${text}\n`);
+    return null;
+  }
+  return text;
+}
+
+/**
+ * Calls an /admin endpoint and prints its answer.
+ * @param {Io} io
+ * @param {string} method
+ * @param {string} path
+ * @param {{ body?: string, headers?: Record<string, string> }} [sent]
+ * @returns {Promise<number>}
+ */
+async function admin(io, method, path, sent) {
+  const text = await request(io, method, path, sent);
+  if (text === null) {
     return 1;
   }
   if (text !== "") {
-    stdout.write(`${text}\n`);
+    io.stdout.write(`${text}\n`);
+  }
+  return 0;
+}
+
+const JSON_BODY = { "content-type": "application/json" };
+const NDJSON = "application/x-ndjson";
+
+/**
+ * @param {Io} io
+ * @param {string[]} args
+ * @returns {Promise<number>}
+ */
+async function exportBackup(io, [flag, path, ...rest]) {
+  if ((flag !== undefined && flag !== "--out") || (flag === "--out" && path === undefined) || rest.length > 0) {
+    io.stderr.write(`kopje-admin: export takes --out <path> or nothing\n\n${USAGE}`);
+    return 1;
+  }
+  const dump = await request(io, "GET", "/admin/export", { headers: { accept: NDJSON } });
+  if (dump === null) {
+    return 1;
+  }
+  if (path === undefined) {
+    io.stdout.write(dump);
+  } else {
+    writeFileSync(path, dump);
   }
   return 0;
 }
 
 /**
- * @param {Required<Pick<RunOptions, "env" | "stdout" | "stderr" | "fetchImpl">>} io
+ * @param {Io} io
+ * @param {string[]} args
+ * @returns {Promise<number>}
+ */
+function importBackup(io, [path, ...rest]) {
+  if (path === undefined || rest.length > 0) {
+    io.stderr.write(`kopje-admin: import takes the path of a dump\n\n${USAGE}`);
+    return Promise.resolve(1);
+  }
+  const body = readFileSync(path, "utf8");
+  return admin(io, "POST", "/admin/import", { body, headers: { "content-type": NDJSON } });
+}
+
+/**
+ * @param {Io} io
  * @param {string[]} args
  * @returns {Promise<number>}
  */
@@ -89,7 +143,7 @@ function invitation(io, [action, email, username]) {
     return admin(io, "GET", "/admin/invitations");
   }
   if (action === "add" && email !== undefined && username !== undefined) {
-    return admin(io, "POST", "/admin/invitations", { email, username });
+    return admin(io, "POST", "/admin/invitations", { body: JSON.stringify({ email, username }), headers: JSON_BODY });
   }
   if (action === "remove" && email !== undefined && username === undefined) {
     return admin(io, "DELETE", `/admin/invitations/${encodeURIComponent(email)}`);
@@ -119,6 +173,12 @@ export async function run({ argv, env, stdout, stderr, fetchImpl = fetch }) {
   }
   if (command === "invitation") {
     return invitation(io, args);
+  }
+  if (command === "export") {
+    return exportBackup(io, args);
+  }
+  if (command === "import") {
+    return importBackup(io, args);
   }
   stderr.write(`kopje-admin: unknown command "${command}"\n\n${USAGE}`);
   return 1;

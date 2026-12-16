@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS instance_config (
   setup_draft_json TEXT,
   last_cron_at INTEGER,
   last_queue_probe_at INTEGER,
+  last_gc_at INTEGER,
   instance_wrapped_privkey TEXT,
   instance_pubkey_pem TEXT,
   created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),

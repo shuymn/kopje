@@ -84,6 +84,7 @@ export type InstanceRow = {
   setup_draft_json: string | null;
   last_cron_at: number | null;
   last_queue_probe_at: number | null;
+  last_gc_at: number | null;
   instance_wrapped_privkey: string | null;
   instance_pubkey_pem: string | null;
 };

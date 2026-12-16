@@ -9,6 +9,12 @@ request (or bumping `kopje` manually and running `npm run deploy`) deploys the n
 items) and applies any new `migrations/NNNN_*.sql` files synchronously inside `ctx.blockConcurrencyWhile` using
 `ctx.storage.transactionSync` when the Durable Object wakes after deployment.
 
+## Upgrading from 0.10.x to 0.11.0
+
+0.11.0 replaces the 0.10.x `Store` Durable Object with `CoreStore` and does not migrate it in place. Follow
+[migration-guide.md](migration-guide.md): dump the 0.10.x instance, convert the dump, and import it into a freshly
+set up 0.11.0 instance.
+
 ## Before upgrading across a minor version (`0.x.0`)
 
 Before `1.0.0`, minor versions may include breaking changes to `wrangler.jsonc` bindings or storage formats. Always read

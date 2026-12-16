@@ -1,3 +1,7 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { run } from "../cli/lib/main.js";
@@ -65,5 +69,45 @@ describe("kopje-admin", () => {
 
     const refused = await cli(["invitation", "list"], ENV, new Response('{"error":"Forbidden"}', { status: 403 }));
     expect(refused).toMatchObject({ code: 1, err: 'kopje-admin: 403 {"error":"Forbidden"}\n' });
+  });
+
+  it("exports the backup to stdout or a file and imports one from a file", async () => {
+    const dump = '{"kind":"header","domain":"kopje.test"}\n{"kind":"trailer","counts":{"instance":1}}\n';
+    const dir = mkdtempSync(join(tmpdir(), "kopje-admin-"));
+    const path = join(dir, "backup.ndjson");
+    try {
+      const printed = await cli(["export"], ENV, new Response(dump));
+      expect(printed).toMatchObject({ code: 0, out: dump, err: "" });
+      expect(printed.calls[0]).toMatchObject({
+        url: "https://kopje.test/admin/export",
+        method: "GET",
+        headers: { accept: "application/x-ndjson", "cf-access-client-id": "cli.access" },
+      });
+
+      const refused = await cli(["export", "--out", path], ENV, new Response("Forbidden", { status: 403 }));
+      expect(refused).toMatchObject({ code: 1, out: "", err: "kopje-admin: 403 Forbidden\n" });
+      expect(existsSync(path)).toBe(false);
+      const written = await cli(["export", "--out", path], ENV, new Response(dump));
+      expect(written).toMatchObject({ code: 0, out: "" });
+      expect(readFileSync(path, "utf8")).toBe(dump);
+
+      const answer = '{"ok":true,"counts":{"instance":1}}';
+      const imported = await cli(["import", path], ENV, new Response(answer));
+      expect(imported).toMatchObject({ code: 0, out: `${answer}\n` });
+      expect(imported.calls[0]).toMatchObject({
+        url: "https://kopje.test/admin/import",
+        method: "POST",
+        body: dump,
+        headers: { "content-type": "application/x-ndjson", "cf-access-client-secret": "secret" },
+      });
+      const occupied = await cli(["import", path], ENV, new Response('{"error":"occupied"}', { status: 409 }));
+      expect(occupied).toMatchObject({ code: 1, err: 'kopje-admin: 409 {"error":"occupied"}\n' });
+
+      for (const argv of [["export", "--out"], ["export", path], ["import"], ["import", path, "again"]]) {
+        expect(await cli(argv, ENV), argv.join(" ")).toMatchObject({ code: 1, calls: [] });
+      }
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 });
