@@ -1,7 +1,7 @@
 import { remoteHtmlText, sanitizeDocumentHtml, sanitizeStoredHtml, sanitizeStoredHtmlFiltered } from "../security/html";
 import type { EmojiField } from "./view/emoji";
 
-// HTML-1 at the sink: the only HTML the web pages emit unescaped is a SafeHtml, made only by passing stored HTML
+// The only HTML the web pages emit unescaped is a SafeHtml, made only by passing stored HTML
 // through the sanitizer again here (security/html.ts). Everything else in a page is text that hono/jsx escapes.
 
 declare const SAFE: unique symbol;

@@ -20,17 +20,29 @@ import { quoteRequestActivity } from "./quote-documents";
 // What a local account's own actions tell other servers: one Queue message per activity and inbox (delivery.ts),
 // to the inboxes CoreStore names for the activity's audience.
 
-// Well under Cloudflare Queues' limits for one sendBatch call (100 messages, 256 KB in all).
-const BATCH_SIZE = 25;
+// Cloudflare Queues takes at most 100 messages and 256 KB in one sendBatch call; a batch stays well under both.
+const MAX_BATCH_MESSAGES = 25;
+const MAX_BATCH_BYTES = 200_000;
+
+const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
 async function fanOut(env: Env, senderAccountId: string, activity: Json, audience: Audience): Promise<void> {
   const inboxes = await coreStore(env).deliveryInboxes(audience);
-  for (let start = 0; start < inboxes.length; start += BATCH_SIZE) {
-    const messages = inboxes.slice(start, start + BATCH_SIZE).map((inboxUrl) => {
-      const body: DeliveryMessage = { kind: "ap-deliver", senderAccountId, inboxUrl, activity };
-      return { body };
-    });
-    await env.QUEUE.sendBatch(messages);
+  const activityBytes = jsonBytes(activity);
+  let batch: { body: DeliveryMessage }[] = [];
+  let batchBytes = 0;
+  for (const inboxUrl of inboxes) {
+    const bytes = activityBytes + jsonBytes({ kind: "ap-deliver", senderAccountId, inboxUrl });
+    if (batch.length === MAX_BATCH_MESSAGES || (batch.length > 0 && batchBytes + bytes > MAX_BATCH_BYTES)) {
+      await env.QUEUE.sendBatch(batch);
+      batch = [];
+      batchBytes = 0;
+    }
+    batch.push({ body: { kind: "ap-deliver", senderAccountId, inboxUrl, activity } });
+    batchBytes += bytes;
+  }
+  if (batch.length > 0) {
+    await env.QUEUE.sendBatch(batch);
   }
 }
 

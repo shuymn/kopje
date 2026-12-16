@@ -11,7 +11,6 @@ export type DocumentView = {
   title: string;
   site: Site;
   path: string;
-  // HTML-1.
   html: string;
   updatedAt: string | null;
   effectiveDate: string | null;

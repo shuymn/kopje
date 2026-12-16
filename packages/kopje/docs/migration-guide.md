@@ -2,8 +2,8 @@
 
 Kopje 0.11.0 replaces the `Store` Durable Object and its SQL dump with `CoreStore` and the logical `kopje-ndjson`
 backup ([backup.md](backup.md)). No migration runs in place: you take a 0.10.x dump, convert it to a `kopje-ndjson`
-version 1 file on your machine, and import that file into a freshly set up 0.11.0 instance. This guide is written to
-be followed step by step by an operator or a coding agent.
+version 1 file on your machine, and import that file into a freshly set up 0.11.0 instance during a maintenance
+window. This guide is written to be followed step by step by an operator or a coding agent.
 
 What stays the same, so followers and other servers notice nothing:
 
@@ -17,15 +17,18 @@ What stays the same, so followers and other servers notice nothing:
 
 1. **Keep `USER_KEK` exactly as it is.** The import unwraps every local signing key with the target Worker's
    `USER_KEK` and refuses the dump (`422`) when one does not unwrap or is not the private half of its public key.
-2. **Take the 0.10.x dump** with the 0.10.x CLI: `kopje-admin dump kopje-0.10.dump`. The file is a SQLite script:
-   a `-- kopje-dump-header {...}` line, `INSERT INTO ...` and `UPDATE ...` statements, then
+2. **Know the 0.10.x dump.** The 0.10.x CLI writes it: `kopje-admin dump kopje-0.10.dump`. The file is a SQLite
+   script: a `-- kopje-dump-header {...}` line, `INSERT INTO ...` and `UPDATE ...` statements, then
    `-- kopje-dump-trailer {...}` and `-- kopje-dump-end`. A file without the end line is truncated; take it again.
-3. **Copy the `MEDIA` R2 bucket** with an S3-compatible tool (for example `rclone sync`). The migration does not
-   write to the bucket, and the copy is your way back.
-4. **Stop writing to the 0.10.x instance** once the dump is taken: what is posted or received afterwards is not
-   migrated.
-5. Resolve anything 0.11.0 has no place for before the dump (see [What is not carried over](#4-what-is-not-carried-over)),
-   in particular a suspended local account, which the import would bring back active.
+   A dump taken while the instance is live is good for writing and rehearsing the conversion. The dump you import
+   is taken inside the maintenance window ([Cut over](#3-cut-over)): what is posted or received after a dump is not
+   in it.
+3. **Copy the `MEDIA` R2 bucket** with an S3-compatible tool (for example `rclone sync`). The import does not write
+   to the bucket, but the daily collection of 0.11.0 deletes the files of uploads no status took, and the copy is
+   your way back.
+4. Resolve anything 0.11.0 has no place for before the final dump (see
+   [What is not carried over](#4-what-is-not-carried-over)), in particular a suspended local account, which the
+   import would bring back active.
 
 ## 2. Convert the dump
 
@@ -114,17 +117,17 @@ Access settings are not in a dump: the target keeps what its own `/setup` wrote.
 
 `local` is `null` for a remote account. For a local one:
 
-| 0.11.0 field                               | 0.10.x source                                                                                                                             |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `email`                                    | `local_accounts.email`                                                                                                                    |
-| `role`                                     | `owner` for the account `admin_email` names, `user` for every other                                                                       |
-| `wrapped_privkey`                          | `<base64(privkey_salt)>.<base64(privkey)>`: standard base64 of the two BLOBs, joined by a dot                                             |
-| `pubkey_pem`                               | `local_accounts.pubkey`                                                                                                                   |
-| `preferences_json`                         | `{}`                                                                                                                                      |
-| `markers_json`                             | `markers`: `{"home":{"last_read_id","version","updated_at"},"notifications":{...}}`                                                       |
-| `domain_blocks_json`                       | `domain_blocks.domain` of the account, as an array of text                                                                                |
-| `followed_tags_json`, `featured_tags_json` | `[{"id","name"}]`: `tag_follows` with a new id and its `name`; `featured_tags` with its `id` and `display_name`                           |
-| `filters_json`                             | `filters` with their `filter_keywords` and `filter_statuses`, as `StoredFilter` (`src/core/filters.ts`); the action `blur` becomes `warn` |
+| 0.11.0 field                               | 0.10.x source                                                                                                   |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `email`                                    | `local_accounts.email`                                                                                          |
+| `role`                                     | `owner` for the account `admin_email` names, `user` for every other                                             |
+| `wrapped_privkey`                          | `<base64(privkey_salt)>.<base64(privkey)>`: standard base64 of the two BLOBs, joined by a dot                   |
+| `pubkey_pem`                               | `local_accounts.pubkey`                                                                                         |
+| `preferences_json`                         | `{}`                                                                                                            |
+| `markers_json`                             | `markers`: `{"home":{"last_read_id","version","updated_at"},"notifications":{...}}`                             |
+| `domain_blocks_json`                       | `domain_blocks.domain` of the account, as an array of text                                                      |
+| `followed_tags_json`, `featured_tags_json` | `[{"id","name"}]`: `tag_follows` with a new id and its `name`; `featured_tags` with its `id` and `display_name` |
+| `filters_json`                             | `filters` with their `filter_keywords` and `filter_statuses`, as `StoredFilter` (`src/core/filters.ts`)         |
 
 The private keys are not unwrapped during the conversion, so it needs no `USER_KEK`: 0.10.x and 0.11.0 wrap a key the
 same way (PBKDF2-SHA-256 with 10,000 iterations of the KEK and the 16-byte salt, then AES-256-GCM with the salt as
@@ -140,12 +143,12 @@ is what keeps `https://<domain>/ap/o/<uuid>` alive.
 | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `is_local`                                                                        | `1` when the author's `domain IS NULL`                                                                                                                                                                          |
 | `content_html`, `content_raw`                                                     | `content`, `source_text` (`''` when `NULL`)                                                                                                                                                                     |
-| `visibility`                                                                      | `visibility`, with `limited` as `private`                                                                                                                                                                       |
+| `visibility`                                                                      | `visibility`; `limited` becomes `direct` or is left out, see below                                                                                                                                              |
 | `created_at`, `fetched_at`                                                        | `published_at`; `created_at` (the time the row was received) for a remote status, `null` for a local one                                                                                                        |
 | `replies_uri`                                                                     | `null` for a local status; the id of `replies` in `raw` for a remote one, else `null`                                                                                                                           |
 | `quote_id`, `quote_uri`, `quote_state`, `quote_approval_uri`, `quote_request_uri` | `quotes`: `quoted_status_id`, `quoted_uri`, `state`, `approval_uri` (or `<quoted author uri>/quote_authorizations/<authorization_id>` when `authorization_id` is set), `activity_uri`; all `null` without a row |
 | `quote_policy`                                                                    | `statuses.quote_policy >> 16`: bit 2 `public`, bit 4 `followers`, bit 8 `following`, none `nobody`                                                                                                              |
-| `mentions_json`                                                                   | `status_mentions` with `silent = 0`, as `{"id","username","url","acct","uri"}` of each mentioned account                                                                                                        |
+| `mentions_json`                                                                   | `status_mentions` with `silent = 0` (every row for a `limited` status, see below), as `{"id","username","url","acct","uri"}` of each mentioned account                                                          |
 | `tags_json`                                                                       | `status_tags`, as `{"name","url":"https://<domain>/tags/<name>"}`; the import rebuilds `status_tags` from it                                                                                                    |
 | `emojis_json`                                                                     | `emojis` as `{"shortcode","url","static_url","visible_in_picker"}`, else `[]`                                                                                                                                   |
 | `poll_json`                                                                       | `polls` and `poll_votes`, as `StoredPoll` (`src/core/poll.ts`), else `null`                                                                                                                                     |
@@ -159,10 +162,30 @@ poll's current `generation`, `emojis: []`, and `told: true` for a poll that has 
 entry in `edits_json`; write one from the status's own content when `status_edits` has none. A version's
 `media_attachments` are 0.11.0 `media` rows.
 
+**A `limited` status is never given a wider audience.** 0.11.0 has four visibilities, and `private` opens a status to
+every accepted follower of its author, so `limited` must not become `private`:
+
+- a **local** `limited` status becomes `direct`, with every `status_mentions` row of it in `mentions_json`,
+  including the rows with `silent = 1` (the recipients it was addressed to without naming them). A `direct` status
+  is read by its author and the accounts in `mentions_json`, and by nobody else; the recipients that were silent
+  now show among its mentions.
+- a **remote** `limited` status is a cached copy: leave it out unless a row you keep refers to it (a favourite, a
+  bookmark, a notification, a conversation, or a kept status that replies to, boosts or quotes it), and leave out
+  the rows that would dangle. One you keep becomes `direct` the same way.
+
 ### `media` (from `media_attachments`)
 
 `id`, `account_id`, `status_id`, `position`, `type`, `description`, `blurhash` and `created_at` carry over. Leave
-out a row with `processed = 0`, and one that only a custom emoji names.
+out:
+
+- a row with `processed = 0`;
+- a row that only a custom emoji names;
+- a row whose `<file_token>/full.<ext>` is an account's `avatar_key` or `header_key`. 0.10.x kept avatars and
+  headers as `media_attachments` rows with no status; 0.11.0 reads them from the account's own columns.
+
+The daily collection of 0.11.0 deletes an upload no status took after a day, with its files. It never deletes a
+row or a file whose key an account's `avatar_key` or `header_key` or a custom emoji still names, so a profile
+image survives a row left in by mistake.
 
 | 0.11.0 field                       | 0.10.x source                                                                                                          |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -201,35 +224,69 @@ owner and participants keep the one with the highest `last_status_id`, unread wh
 
 ## 3. Cut over
 
-### Option 1 (recommended): blue/green
+Two facts shape the cutover:
 
-The 0.10.x Worker keeps serving until the last step, and stays untouched as the way back.
+- **`/setup` runs on the instance's real domain.** The wizard takes the domain from the address it is opened at,
+  `https://<domain>/setup`, and refuses a `workers.dev` address; `POST /admin/import` refuses a dump whose header
+  names another domain than the instance's. A 0.11.0 Worker can therefore be set up and imported into only once the
+  Custom Domain points at it, which is why the cutover needs a maintenance window.
+- **Two Workers must not run their Cron against the same live `MEDIA` bucket.** Each Worker's Cron deletes the files
+  its own store holds no use for. A 0.11.0 Worker whose store is still empty deletes nothing; from the import on,
+  only one of the two Workers may keep its Cron Triggers.
 
-1. Deploy a second Worker from the 0.11.0 `deploy/` template, bound to **the same `MEDIA` R2 bucket**, with **the
-   same `USER_KEK`** and a new `SETUP_TOKEN`. Leave the Custom Domain on the 0.10.x Worker.
-2. Run `/setup` on the new Worker with the instance's real domain ([setup.md](setup.md)). It creates a placeholder
-   owner, which the import replaces.
-3. Import: `kopje-admin import kopje-0.11.ndjson`, with `KOPJE_ORIGIN` and the Access service token of the new
-   Worker. The answer is `{"ok":true,"counts":{...}}`; compare `counts` with what you converted. An import is one
-   transaction: a refusal (`422` for the dump, `409` for a target that is no longer fresh) leaves the target as it was.
-4. Verify on the new Worker, before any traffic reaches it:
-   - `GET /ap/users/<username>` (`Accept: application/activity+json`) answers the same `publicKey.publicKeyPem` as the
-     0.10.x instance, for every local account, and `GET /ap/actor` the same instance key;
-   - a `/media/<file_token>/full.<ext>` URL of an old attachment answers the file;
+### Option 1 (recommended): blue/green in a maintenance window
+
+The 0.10.x Worker is not modified and stays deployed as the way back.
+
+**Before the window**
+
+1. Check that you hold the `USER_KEK` of the 0.10.x Worker.
+2. Back up the `MEDIA` R2 bucket (`rclone sync`).
+3. Deploy a second Worker from the 0.11.0 `deploy/` template under a name of its own, with its own Queue, bound to
+   **the same `MEDIA` R2 bucket**, with **the same `USER_KEK`** and a new `SETUP_TOKEN`. Do **not** attach the Custom
+   Domain yet.
+4. Optional, and worth it: rehearse on a scratch domain. Deploy another 0.11.0 Worker on a spare domain with a
+   **copy** of the bucket, write the header's `domain` as the spare domain, and run conversion, `/setup`, import
+   and a collection there. It shows that the file imports and what a collection deletes; the URIs in it still name
+   the real domain. Never point a rehearsal at the live bucket.
+
+**The window**
+
+1. Stop posting on 0.10.x and take the final dump: `kopje-admin dump kopje-0.10.dump`.
+2. Convert it to `kopje-0.11.ndjson` ([Convert the dump](#2-convert-the-dump)).
+3. Move the Custom Domain from the 0.10.x Worker to the 0.11.0 Worker, and remove the 0.10.x Worker's Cron
+   Triggers. From here to the end of the import the instance answers as a fresh one.
+4. Open `https://<domain>/setup`, configure Access and create the owner ([setup.md](setup.md)). The owner is a
+   placeholder, which the import replaces.
+5. Import at once: `kopje-admin import kopje-0.11.ndjson`, with `KOPJE_ORIGIN` and the Access service token. The
+   answer is `{"ok":true,"counts":{...}}`; compare `counts` with what you converted. An import is one transaction:
+   a refusal (`422` for the dump, `409` for a target that is no longer fresh) leaves the target as it was.
+6. Delete `SETUP_TOKEN` (`npx wrangler secret delete SETUP_TOKEN`).
+7. Verify:
+   - `GET /ap/users/<username>` (`Accept: application/activity+json`) answers the same `publicKey.publicKeyPem` as
+     the 0.10.x instance did, for every local account, and `GET /ap/actor` the same instance key;
    - `GET /ap/o/<uuid>` of an old public status answers its `Note` with the same `id`;
-   - the home timeline, a poll, a quote, the lists and the filters read as before in a client.
-5. Move the Custom Domain to the new Worker. Local accounts sign in again and authorize their apps again: sessions
-   and OAuth tokens are not in a dump. `/admin/*` admits the service token and the imported admin's email, so the
-   admin Access application's policy must admit that email.
-6. Once you are sure, delete the 0.10.x Worker; its `Store` Durable Object goes with it.
+   - a `/media/<file_token>/full.<ext>` URL of an old attachment, and each account's avatar and header, answer the
+     file;
+   - a client signs in, and the home timeline, a poll, a quote, the lists and the filters read as before. Local
+     accounts sign in again and authorize their apps again: sessions and OAuth tokens are not in a dump. `/admin/*`
+     admits the service token and the imported admin's email, so the admin Access application's policy must admit
+     that email.
 
-### Option 2: in place
+**The way back**
 
-The same Worker moves to 0.11.0, with downtime from the deploy to the end of the import, and no way back but the
-dump: `deleted_classes` deletes the `Store` Durable Object and everything in it.
+During the window or after it, move the Custom Domain back to the untouched 0.10.x Worker and restore its Cron
+Triggers; restore the bucket from its backup if a file is missing. What was posted on 0.11.0 in between is not on
+0.10.x. Delete the 0.10.x Worker, and with it its `Store` Durable Object, only once you are satisfied.
 
-1. Take the dump and convert it first. Do not deploy before the converted file passes an import into a scratch
-   0.11.0 Worker (Option 1, steps 1 to 4).
+### Option 2: in-place Worker upgrade
+
+The same Worker moves to 0.11.0 in a maintenance window that lasts from the deploy to the end of the import, and
+there is no way back but the dump and the bucket backup: `deleted_classes` deletes the `Store` Durable Object and
+everything in it.
+
+1. Take the final dump and convert it first. Do not deploy before the converted file passes an import into a
+   scratch 0.11.0 Worker (Option 1, the rehearsal).
 2. Update `deploy/` to 0.11.0 and write its Durable Object migrations as the history of this Worker:
 
    ```jsonc
@@ -245,7 +302,8 @@ dump: `deleted_classes` deletes the `Store` Durable Object and everything in it.
    ],
    ```
 
-3. Deploy, run `/setup`, import and verify as in Option 1, steps 2 to 4, then sign in again.
+3. Deploy with a new `SETUP_TOKEN`, then run `/setup`, import, delete `SETUP_TOKEN` and verify as in Option 1,
+   the window's steps 4 to 7.
 
 ## 4. What is not carried over
 

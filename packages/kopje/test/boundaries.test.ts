@@ -37,12 +37,12 @@ import {
 import { encryptPush, openPushToken, pushHeaders, sealPushToken, vapidToken } from "../src/security/web-push";
 import { safeCloseArgs } from "../src/stream/user-stream";
 import { buildOf } from "../src/version";
-import { CONSENT_HEADERS, embedHeaders, HANDOFF_HEADERS, l1Headers } from "../src/web/headers";
+import { CONSENT_HEADERS, embedHeaders, HANDOFF_HEADERS, scriptedHeaders } from "../src/web/headers";
 import { csrfMatches, csrfToken } from "../src/web/session";
 
-describe("M0 skeleton & isolated Durable Objects", () => {
+describe("Worker boundaries and isolated Durable Objects", () => {
   it("initializes CoreStore synchronously in blockConcurrencyWhile and reports health", async () => {
-    const store = env.STORE.getByName("m0-health");
+    const store = env.STORE.getByName("store-health");
     const health = await store.health();
     expect(health.ok).toBe(true);
     expect(health.schema.status).toBe("current");
@@ -152,7 +152,7 @@ describe("M0 skeleton & isolated Durable Objects", () => {
     expect(unchanged(1).changed).toBe(false);
     expect(transitioned(2, ["notify"]).effects).toEqual(["notify"]);
 
-    expect(l1Headers("kopje.test")["content-security-policy"]).toContain("script-src");
+    expect(scriptedHeaders("kopje.test")["content-security-policy"]).toContain("script-src");
     expect(embedHeaders("kopje.test")["cache-control"]).toContain("180");
     expect(HANDOFF_HEADERS["cache-control"]).toBe("private, no-cache");
     expect(CONSENT_HEADERS["content-security-policy"]).not.toContain("form-action");

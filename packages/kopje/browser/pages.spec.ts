@@ -8,7 +8,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { LOCAL_TIME, rewriteLocalTimes } from "../src/client/local-time";
 import { MAX_RAW_LENGTH } from "../src/mastodon/types";
 import { APPLE_TOUCH_ICON, DEFAULT_AVATAR, DEFAULT_HEADER, FAVICON, FAVICON_192 } from "../src/platform/brand-assets";
-import { L1_SCRIPT, STYLESHEET } from "../src/web/asset-versions";
+import { CLIENT_SCRIPT, STYLESHEET } from "../src/web/asset-versions";
 import { textareaText } from "../src/web/textarea";
 import { contrast } from "./contrast";
 import {
@@ -19,10 +19,10 @@ import {
   ERROR_PAGE_HEADERS,
   FINGERPRINTED_HEADERS,
   HANDOFF_PAGE_HEADERS,
-  L1_PAGE_HEADERS,
   PRIVATE_PAGE_HEADERS,
   PUBLIC_PAGE_HEADERS,
-  remoteMediaHeaders,
+  SCRIPTED_PAGE_HEADERS,
+  servedMediaHeaders,
   UNAVAILABLE_PAGE_HEADERS,
 } from "./headers";
 import { FakeTime, fakePage } from "./local-time-dom";
@@ -48,7 +48,7 @@ function token(name: string): { light: string; dark: string } {
 
 const PAGE_HEADERS = {
   public: PUBLIC_PAGE_HEADERS,
-  l1: L1_PAGE_HEADERS,
+  scripted: SCRIPTED_PAGE_HEADERS,
   private: PRIVATE_PAGE_HEADERS,
   embed: EMBED_PAGE_HEADERS,
   handoff: HANDOFF_PAGE_HEADERS,
@@ -89,7 +89,7 @@ async function serve(page: Page): Promise<void> {
       return route.fulfill({
         status: 200,
         headers: {
-          ...(url.pathname === STYLESHEET || url.pathname === L1_SCRIPT ? FINGERPRINTED_HEADERS : ASSET_HEADERS),
+          ...(url.pathname === STYLESHEET || url.pathname === CLIENT_SCRIPT ? FINGERPRINTED_HEADERS : ASSET_HEADERS),
           "content-type": ASSET_TYPES[extension]!,
         },
         body: readFileSync(new URL(`.${url.pathname}`, PUBLIC)),
@@ -506,8 +506,8 @@ for (const fixture of PAGES.filter((p) => HOLDS.some(([name]) => name === p.name
 // with focus on `focus`; Esc, its close button and an outside click (closedby="any", every dialog's) close it, while a
 // click inside it (its padding, its field) does not; focus returns to the opener each time it closes.
 // `menu`: the dialog's opener is in the focal post's actions menu, opened first by its "Share"; the menu closes as the
-// dialog opens, so the opener is hidden when it closes. With script (the L1 bundle) focus returns to "Share"; without
-// it, the browser's own behaviour, it only leaves the dialog.
+// dialog opens, so the opener is hidden when it closes. With script (the client script) focus returns to "Share";
+// without it, the browser's own behaviour, it only leaves the dialog.
 async function checkDialog(
   page: Page,
   {
@@ -715,9 +715,9 @@ test("status: video and audio load nothing before play, and gifv shows controls 
   await expect.poll(() => media).toEqual([`${ORIGIN}/media/51/full.bin`]);
 });
 
-// A local video or audio upload as the status page plays it (#1828 PR4-4, design 4.17): its file served from the
-// instance origin with the headers the media route sends a video or audio file (headers.ts remoteMediaHeaders, the same
-// serveObject answer), under the public page's CSP, whose media-src 'self' lets it load. The audio file is decoded (its
+// A local video or audio upload as the status page plays it: its file served from the
+// instance origin with the headers the media route sends a video or audio file (headers.ts servedMediaHeaders),
+// under the public page's CSP, whose media-src 'self' lets it load. The audio file is decoded (its
 // duration read); the video's request is made and no CSP violation is reported for either (this Chromium may lack the
 // H.264 decoder, so the video's decoding is not asserted).
 test("status: a local video and audio file load under the page's media-src", async ({ page }) => {
@@ -742,7 +742,7 @@ test("status: a local video and audio file load under the page's media-src", asy
     }
     return route.fulfill({
       status: 200,
-      headers: { ...remoteMediaHeaders(file.type), "content-length": String(file.bytes.length) },
+      headers: { ...servedMediaHeaders(file.type), "content-length": String(file.bytes.length) },
       body: file.bytes,
     });
   });
@@ -811,10 +811,10 @@ const restOfPage = (page: Page) =>
 
 // A page that does not load the bundle marks no instant for it: nothing would rewrite one, so each keeps the server's
 // full UTC text or is a calendar date (DateTime in src/web/components/basics.tsx).
-for (const fixture of PAGES.filter((p) => p.kind !== "l1")) {
+for (const fixture of PAGES.filter((p) => p.kind !== "scripted")) {
   test(`${fixture.name}: without the bundle, no instant is marked data-local`, async ({ page }) => {
     await open(page, fixture);
-    expect(await page.locator(`script[src="${L1_SCRIPT}"]`).count()).toBe(0);
+    expect(await page.locator(`script[src="${CLIENT_SCRIPT}"]`).count()).toBe(0);
     expect(await page.locator("time[data-local]").count()).toBe(0);
   });
 }
@@ -841,7 +841,7 @@ for (const timezoneId of ["America/Los_Angeles", "Asia/Tokyo"] as const) {
     test.use({ timezoneId });
     const full = new Intl.DateTimeFormat("en", { ...LOCAL_TIME, timeZone: timezoneId });
 
-    for (const fixture of PAGES.filter((p) => p.kind === "l1")) {
+    for (const fixture of PAGES.filter((p) => p.kind === "scripted")) {
       test(`${fixture.name}: the bundle shows each instant in the viewer's zone and changes nothing else`, async ({
         page,
         browser,
@@ -923,12 +923,12 @@ for (const timezoneId of ["America/Los_Angeles", "Asia/Tokyo"] as const) {
       ];
       const path = "/time-contract";
       await page.clock.setFixedTime(CLOCK);
-      await open(page, { name: "time-contract", path, status: 200, kind: "l1" }, (page) =>
+      await open(page, { name: "time-contract", path, status: 200, kind: "scripted" }, (page) =>
         page.route(`${ORIGIN}${path}`, (route) =>
           route.fulfill({
             status: 200,
-            headers: { ...L1_PAGE_HEADERS },
-            body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><script defer src="${L1_SCRIPT}"></script></head><body><main>${markup.join("")}</main></body></html>`,
+            headers: { ...SCRIPTED_PAGE_HEADERS },
+            body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><script defer src="${CLIENT_SCRIPT}"></script></head><body><main>${markup.join("")}</main></body></html>`,
           }),
         ),
       );
@@ -1512,9 +1512,9 @@ for (const javaScriptEnabled of [true, false]) {
       test(`${name}: the copy buttons are shown only by the bundle`, async ({ page }) => {
         await open(page, pageNamed(name));
         const buttons = page.locator(".copyfield button[data-copy]");
-        const l1 = pageNamed(name).kind === "l1";
-        expect((await buttons.count()) > 0).toBe(l1);
-        const shown = javaScriptEnabled && l1;
+        const scripted = pageNamed(name).kind === "scripted";
+        expect((await buttons.count()) > 0).toBe(scripted);
+        const shown = javaScriptEnabled && scripted;
         for (const button of await buttons.all()) {
           await expect(button).toHaveJSProperty("hidden", !shown);
         }
@@ -2459,7 +2459,7 @@ for (const width of [1280, 375]) {
 
 // A description that starts with a newline, as the Worker renders it: its textarea holds it whole (the parser drops
 // the newline the form writes before it), and saving its card posts it as a browser submits a textarea, line breaks as
-// CRLF, which the server reads back as the textarea's value (textareaText; test/web-session.test.ts stores it).
+// CRLF, which the server reads back as the textarea's value (textareaText).
 test("settings: a description that starts with a newline survives a save through its form", async ({ page }) => {
   const values = { avatar_description: "\nA cat", header_description: "\n\nA field\n" };
   const { renderSettings } = (await import(FIXTURES)) as {
@@ -2515,7 +2515,7 @@ for (const width of [1280, 375]) {
       expect(await enter(control, "😀".repeat(points), "type"), selector).toBe("😀".repeat(points));
       // One more, pasted: cut at twice the limit in code units, between two characters.
       expect(await enter(control, "😀".repeat(points + 1), "paste"), selector).toBe("😀".repeat(points));
-      // One more in the BMP: kept, for the server to refuse with its message or cut (test/web-session.test.ts).
+      // One more in the BMP: kept, for the server to refuse with its message or cut.
       expect(await enter(control, "x".repeat(points + 1), "type"), selector).toBe("x".repeat(points + 1));
     }
     const note = page.locator('textarea[name="note"]');
@@ -2584,8 +2584,7 @@ test("body links underlined, status chips coloured, settings boxes named plainly
 });
 
 // The fixtures hold what a real page would render: no custom emoji shortcode shows as text where its post's or
-// account's emojis would render it (a status's emojis hold its poll's, as Mastodon's Status#emojis does). No fixture
-// exhausts the emoji allowance; that is test/web-page-maxima.test.ts's.
+// account's emojis would render it (a status's emojis hold its poll's, as Mastodon's Status#emojis does).
 for (const fixture of PAGES) {
   test(`${fixture.name}: no custom emoji shortcode shows as text`, async ({ page }) => {
     await open(page, fixture);
@@ -2965,7 +2964,7 @@ for (const name of ["consent-long", "code"] as const) {
   });
 }
 
-// The consent form (WEB-1): each decision submits by keyboard, posting the hidden fields with it to /oauth/authorize.
+// The consent form: each decision submits by keyboard, posting the hidden fields with it to /oauth/authorize.
 for (const [decision, key] of [
   ["approve", "Enter"],
   ["deny", "Space"],
@@ -3028,7 +3027,7 @@ async function loopback(answer: (path: string) => { status: number; headers: Rec
 }
 
 // The decision's answer is a 302 to the app's redirect URI, whose server may redirect on, to another origin or to a
-// native app's scheme, and Chromium checks form-action on every hop of a form submission (WEB-2). The consent page is
+// native app's scheme, and Chromium checks form-action on every hop of a form submission. The consent page is
 // opened with `headers`, and its decision answered with a 302 to an app on a loopback origin, which redirects to a
 // page on another loopback origin or to a custom scheme. The hops are the URLs each redirect led to, as CDP sees them
 // (Playwright routes no request a redirect makes).

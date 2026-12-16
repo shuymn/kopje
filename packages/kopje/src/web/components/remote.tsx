@@ -6,7 +6,7 @@ import { interactPath, type RemoteTarget } from "../view/remote";
 import { Card, FieldError } from "./basics";
 import { ActionsMenu, Dialog, DialogOpener } from "./dialog";
 import { Icon } from "./icon";
-import { L1Context } from "./layout";
+import { ScriptContext } from "./layout";
 import { InlineText } from "./post";
 
 // Following and interacting from another server: the profile's and the status's dialogs and the handoff pages share one
@@ -16,8 +16,8 @@ export const FOLLOW_DIALOG = "follow";
 export const INTERACT_DIALOG = "interact";
 export const EMBED_DIALOG = "embed";
 
-// Its copy button only on a page that loads the L1 bundle (L1Context), rendered hidden with its slot reserved so
-// nothing moves when the bundle shows it; elsewhere the value is copied by hand, with no space kept for it.
+// Its copy button only on a page that loads the client script (ScriptContext), rendered hidden with its slot reserved
+// so nothing moves when the script shows it; elsewhere the value is copied by hand, with no space kept for it.
 export const CopyField: FC<{ value: string; label: string; hint: string; copyLabel: string; oneLine?: boolean }> = ({
   value,
   label,
@@ -27,7 +27,7 @@ export const CopyField: FC<{ value: string; label: string; hint: string; copyLab
 }) => {
   const { m } = useUi();
   const shown = <span class={oneLine ? "mono oneline" : "mono"}>{value}</span>;
-  if (!useContext(L1Context)) {
+  if (!useContext(ScriptContext)) {
     return (
       <div class="copyfield">
         <p class="flabel">{label}</p>

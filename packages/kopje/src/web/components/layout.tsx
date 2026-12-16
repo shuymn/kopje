@@ -1,7 +1,7 @@
 import { type Child, createContext, type FC, useContext } from "hono/jsx";
 
 import { APPLE_TOUCH_ICON, FAVICON, FAVICON_48, FAVICON_192 } from "../../platform/brand-assets";
-import { L1_SCRIPT, STYLESHEET } from "../asset-versions";
+import { CLIENT_SCRIPT, STYLESHEET } from "../asset-versions";
 import type { Site } from "../types";
 import { useUi } from "../ui";
 import { Html } from "./html";
@@ -10,7 +10,7 @@ import { Html } from "./html";
 // /setup).
 
 // Set by the route together with the CSP that names the bundle, so a page has both or neither.
-export const L1Context = createContext(false);
+export const ScriptContext = createContext(false);
 
 // The host a page without the chrome is served on, set from the request without a Store read.
 export const HostContext = createContext<string | null>(null);
@@ -81,7 +81,7 @@ export const Layout: FC<{
   children?: Child;
 }> = ({ title, head, chrome, current, children }) => {
   const { lang, m } = useUi();
-  const script = useContext(L1Context);
+  const script = useContext(ScriptContext);
   return (
     <Html lang={lang}>
       <head>
@@ -93,7 +93,7 @@ export const Layout: FC<{
         <link rel="icon" href={FAVICON_192} type="image/png" sizes="192x192" />
         <link rel="apple-touch-icon" href={APPLE_TOUCH_ICON} />
         <link rel="stylesheet" href={STYLESHEET} />
-        {script ? <script defer src={L1_SCRIPT} /> : null}
+        {script ? <script defer src={CLIENT_SCRIPT} /> : null}
         {head}
       </head>
       <body>

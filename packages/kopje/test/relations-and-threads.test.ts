@@ -5,16 +5,12 @@ import type { DeliveryMessage } from "../src/federation/delivery";
 import type { Account, Conversation, MutedAccount, Notification, Relationship, Status } from "../src/mastodon/types";
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
-import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./m2a-support";
+import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
 import { call, ORIGIN, OWNER_EMAIL } from "./support";
-
-// M3a-2 end to end on the one CoreStore an install has: a local account's marks on statuses, its conversations, what
-// it sets against other accounts and domains, and what all of that keeps out of its lists, notifications and streams;
-// with the Block and Move activities exchanged with other servers.
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m3a2-client";
+const CLIENT_ID = "relations-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 // The terms Mastodon's documents declare beside the ActivityStreams context.
 const MASTODON_CONTEXT = [
@@ -44,7 +40,7 @@ async function tokenFor(accountId: string, scopes: string): Promise<string> {
 }
 
 async function member(name: string): Promise<Member> {
-  const username = `m3a2_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -173,7 +169,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M3a-2 Client",
+    name: "Relations Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -483,7 +479,7 @@ describe("blocks", () => {
     await onAccount(ada, "follow", bea);
     await onAccount(ada, "follow", onlooker);
     await onAccount(bea, "pin", ada);
-    const mine = await publish(ada, "Ada writes #m3a2blocks", "public");
+    const mine = await publish(ada, "Ada writes #blocktag", "public");
     await onStatus(mine, "favourite", bea);
     const fromOnlooker = `follow:${onlooker.username}:`;
     expect(await notificationsOf(ada)).toEqual([
@@ -514,13 +510,13 @@ describe("blocks", () => {
     expect(await codeOf(`/api/v1/accounts/${bea.id}/follow`, ada)).toBe(403);
 
     // Neither reads the other on a timeline, in a search or on a stream, and the blocked one not at all.
-    const theirs = await publish(bea, `Bea writes #m3a2blocks to @${ada.username}`, "public");
-    const neutral = await publish(onlooker, "An onlooker writes #m3a2blocks", "public");
+    const theirs = await publish(bea, `Bea writes #blocktag to @${ada.username}`, "public");
+    const neutral = await publish(onlooker, "An onlooker writes #blocktag", "public");
     const seen = await watching.take(1);
     expect(shown(seen)).toEqual([["public:local", "update"]]);
     expect(payloadOf<Status>(seen[0]).id).toBe(neutral.id);
     watching.ws.close();
-    const tagged = "/api/v1/timelines/tag/m3a2blocks";
+    const tagged = "/api/v1/timelines/tag/blocktag";
     expect(await idsOf(tagged, ada)).toEqual([neutral.id, mine.id]);
     expect(await idsOf(tagged, bea)).toEqual([neutral.id, theirs.id]);
     expect(await idsOf(tagged, onlooker)).toEqual([neutral.id, theirs.id, mine.id]);
@@ -528,7 +524,7 @@ describe("blocks", () => {
     expect((await call(`/api/v1/statuses/${mine.id}`, { headers: bearer(bea.token) })).status).toBe(404);
     expect(await codeOf(`/api/v1/statuses/${mine.id}/favourite`, bea)).toBe(404);
     expect(await notificationsOf(ada)).toEqual([fromOnlooker]);
-    const found = await get<{ accounts: Account[]; statuses: Status[] }>("/api/v2/search?q=m3a2blocks", ada);
+    const found = await get<{ accounts: Account[]; statuses: Status[] }>("/api/v2/search?q=blocktag", ada);
     expect(found.statuses.map((status) => status.id)).toEqual([neutral.id, mine.id]);
     const people = await get<{ accounts: Account[] }>(`/api/v2/search?q=${bea.username}`, ada);
     expect(people.accounts).toEqual([]);
@@ -630,7 +626,7 @@ describe("timed mutes", () => {
   it("hides a muted account's statuses and notifications until the mute is lifted", async () => {
     const [mia, noa, poster] = [await member("mia"), await member("noa"), await member("poster")];
     await onAccount(noa, "follow", mia);
-    const original = await publish(poster, "Boosted by the muted #m3a2mutes", "public");
+    const original = await publish(poster, "Boosted by the muted #mutetag", "public");
     expect(await codeOf(`/api/v1/accounts/${mia.id}/mute`, mia)).toBe(422);
 
     expect(await onAccount(noa, "mute", mia)).toMatchObject({
@@ -643,12 +639,12 @@ describe("timed mutes", () => {
     expect(await idsOf("/api/v1/mutes", noa)).toEqual([]);
 
     const watching = await listen(mia, "public:local");
-    const loud = await publish(noa, `Noa writes #m3a2mutes to @${mia.username}`, "public");
+    const loud = await publish(noa, `Noa writes #mutetag to @${mia.username}`, "public");
     const boost = await onStatus(original, "reblog", noa);
-    const marker = await publish(poster, "After the muted #m3a2mutes", "public");
+    const marker = await publish(poster, "After the muted #mutetag", "public");
     expect(payloadOf<Status>((await watching.take(1))[0]).id).toBe(marker.id);
     watching.ws.close();
-    const tagged = "/api/v1/timelines/tag/m3a2mutes";
+    const tagged = "/api/v1/timelines/tag/mutetag";
     expect(await idsOf(tagged, mia)).toEqual([marker.id, original.id]);
     expect(await idsOf(tagged, noa)).toEqual([marker.id, loud.id, original.id]);
     const publicIds = await idsOf("/api/v1/timelines/public?local=true&limit=40", mia);
@@ -711,8 +707,8 @@ describe("domain blocks", () => {
     await followRemote(quin, "sol", sol);
     await followRemote(rae, "sol", sol);
     await act("sol", "Follow", "follow-sol-quin", quin.uri);
-    await create("sol", note("sol", 1, { tag: [{ type: "Hashtag", name: "#m3a2domains" }] }));
-    const tagged = "/api/v1/timelines/tag/m3a2domains";
+    await create("sol", note("sol", 1, { tag: [{ type: "Hashtag", name: "#domaintag" }] }));
+    const tagged = "/api/v1/timelines/tag/domaintag";
     expect(await get<Status[]>(tagged, quin)).toHaveLength(1);
     expect(await notificationsOf(quin)).toEqual(["follow:sol:"]);
     sent();
@@ -739,7 +735,7 @@ describe("domain blocks", () => {
     expect(await relationOf(rae, sol)).toMatchObject({ domain_blocking: false, following: true });
     expect((await relationOf(quin, rae))?.domain_blocking).toBe(false);
 
-    const tags = [{ type: "Hashtag", name: "#m3a2domains" }, ...mentioning(quin).tag];
+    const tags = [{ type: "Hashtag", name: "#domaintag" }, ...mentioning(quin).tag];
     await create("sol", note("sol", 2, { tag: tags }));
     expect(await get<Status[]>(tagged, quin)).toEqual([]);
     expect(await get<Status[]>(tagged, rae)).toHaveLength(2);

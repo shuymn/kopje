@@ -5,19 +5,19 @@
 export const DOMAIN = "kopje.test";
 export const ORIGIN = `https://${DOMAIN}`;
 
-// 'l1': a public page that loads the L1 bundle; 'handoff': a handoff page; 'consent': a consent page (no
-// form-action); 'error' and 'unavailable': the 500 and 503 pages of app.ts.
-type PageKind = "public" | "l1" | "private" | "embed" | "handoff" | "consent" | "error" | "unavailable";
+// 'scripted': a public page that loads the client script; 'handoff': a handoff page; 'consent': a consent page (no
+// form-action); 'error' and 'unavailable': the 500 and 503 pages.
+type PageKind = "public" | "scripted" | "private" | "embed" | "handoff" | "consent" | "error" | "unavailable";
 
 export type FixturePage = { name: string; path: string; status: 200 | 400 | 404 | 500 | 503; kind: PageKind };
 
 export const PAGES = [
-  { name: "profile", path: "/@alice", status: 200, kind: "l1" },
-  { name: "status", path: "/@alice/102", status: 200, kind: "l1" },
-  { name: "thread", path: "/@alice/108", status: 200, kind: "l1" },
-  { name: "boosts", path: "/@alice/101/reblogs", status: 200, kind: "l1" },
-  { name: "quotes", path: "/@alice/101/quotes", status: 200, kind: "l1" },
-  { name: "tag", path: "/tags/walks", status: 200, kind: "l1" },
+  { name: "profile", path: "/@alice", status: 200, kind: "scripted" },
+  { name: "status", path: "/@alice/102", status: 200, kind: "scripted" },
+  { name: "thread", path: "/@alice/108", status: 200, kind: "scripted" },
+  { name: "boosts", path: "/@alice/101/reblogs", status: 200, kind: "scripted" },
+  { name: "quotes", path: "/@alice/101/quotes", status: 200, kind: "scripted" },
+  { name: "tag", path: "/tags/walks", status: 200, kind: "scripted" },
   { name: "about", path: "/about", status: 200, kind: "public" },
   { name: "document", path: "/privacy-policy", status: 200, kind: "public" },
   { name: "followers", path: "/@alice/followers", status: 200, kind: "public" },
@@ -49,7 +49,7 @@ export const PAGES = [
   { name: "consent-long", path: "/oauth/authorize/long", status: 200, kind: "consent" },
   { name: "consent-first-party", path: "/oauth/authorize/first-party", status: 200, kind: "consent" },
   { name: "code", path: "/oauth/authorize/code", status: 200, kind: "private" },
-  // The error pages of a browser's page request (app.ts).
+  // The error pages of a browser's page request.
   { name: "error-404", path: "/nope", status: 404, kind: "public" },
   { name: "error-500", path: "/error/500", status: 500, kind: "error" },
   { name: "error-503", path: "/error/503", status: 503, kind: "unavailable" },

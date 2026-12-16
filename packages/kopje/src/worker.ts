@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 
 import { registerAppRoutes } from "./app";
 import { MEDIA_PROXY_ROUTE, MEDIA_ROUTE, serveMedia, serveMediaProxy } from "./app/media";
@@ -24,8 +25,26 @@ import { errorPage } from "./web/error-pages";
 
 export { CoreStore, UserStream };
 
+// Mastodon clients served from another origin (Elk, Phanpy) call the API and the token endpoints from the browser
+// and page by the Link header. The pages a signed-in browser acts on stay same-origin.
+const API_CORS = cors({
+  origin: "*",
+  allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowHeaders: ["Authorization", "Content-Type", "Idempotency-Key"],
+  exposeHeaders: ["Link"],
+  maxAge: 86400,
+});
+const DOCUMENT_CORS = cors({ origin: "*", allowMethods: ["GET", "HEAD", "OPTIONS"], maxAge: 86400 });
+
 function createApp(): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+
+  for (const path of ["/api/*", "/oauth/token", "/oauth/revoke"]) {
+    app.use(path, API_CORS);
+  }
+  for (const path of ["/.well-known/*", "/nodeinfo/*", "/ap/users/:username"]) {
+    app.use(path, DOCUMENT_CORS);
+  }
 
   app.use(tellStreams);
 

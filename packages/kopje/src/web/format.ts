@@ -44,7 +44,7 @@ export function instant(iso: string): string {
 
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-// For a page without the L1 bundle, where an instant whose time of day does not matter is shown as a date.
+// For a page without the client script, where an instant whose time of day does not matter is shown as a date.
 export function utcDate(iso: string): string {
   const time = Date.parse(iso);
   return Number.isNaN(time) ? iso : new Date(time).toISOString().slice(0, 10);

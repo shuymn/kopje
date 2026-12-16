@@ -1,7 +1,7 @@
 import type { Poll } from "../../mastodon/types";
 import type { EmojiField, Inline } from "./emoji";
 
-// A poll as the pages show it (POLL-2): shares only when the presenter showed each choice's count. No page votes.
+// A poll as the pages show it: shares only when the presenter showed each choice's count. No page votes.
 
 export type PollOptionView = {
   title: Inline[];

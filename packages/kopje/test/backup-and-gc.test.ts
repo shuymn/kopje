@@ -16,12 +16,12 @@ import {
   PUBLIC,
   REMOTE,
   type Remote,
-} from "./m2a-support";
+} from "./federation-support";
 import { call, installOutbound, ORIGIN, type Outbound, OWNER_EMAIL, SERVICE_TOKEN, TEAM } from "./support";
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m4-client";
+const CLIENT_ID = "backup-client";
 const ADMIN_AUD = "a".repeat(64);
 const ACCESS = { access_team_domain: TEAM, access_admin_aud: ADMIN_AUD, service_token_client_id: SERVICE_TOKEN };
 const AS = "https://www.w3.org/ns/activitystreams";
@@ -67,7 +67,7 @@ async function tokenFor(accountId: string): Promise<string> {
 }
 
 async function member(name: string): Promise<Member> {
-  const username = `m4_${name}`;
+  const username = `local_${name}`;
   const email = `${username}@kopje.test`;
   await store().invitations({ add: { email, username } });
   const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
@@ -239,7 +239,7 @@ beforeAll(async () => {
   }
   await store().saveInstance({
     ...ACCESS,
-    title: "Kopje M4",
+    title: "Kopje Archive",
     short_description: "A backed up instance",
     rules_json: JSON.stringify([{ id: "1", text: "Be kind", hint: "" }]),
     custom_emojis_json: JSON.stringify([EMOJI]),
@@ -247,7 +247,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M4 Client",
+    name: "Backup Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -409,7 +409,11 @@ describe("the logical backup", () => {
     const restored = await importing(dump.text);
     expect(restored).toEqual({ status: 200, body: { ok: true, counts: dump.lines.at(-1)?.counts } });
     expect((await exported()).lines.slice(1)).toEqual(dump.lines.slice(1));
-    expect((await store().instance()).config).toMatchObject({ ...ACCESS, domain: "kopje.test", title: "Kopje M4" });
+    expect((await store().instance()).config).toMatchObject({
+      ...ACCESS,
+      domain: "kopje.test",
+      title: "Kopje Archive",
+    });
 
     alice.token = await tokenFor(alice.id);
     ben.token = await tokenFor(ben.id);
@@ -520,5 +524,152 @@ describe("the daily garbage collection", () => {
     expect(await count("SELECT count(*) AS n FROM web_sessions WHERE expires_at <= ?", now)).toBe(0);
     expect(await count("SELECT count(*) AS n FROM tombstones")).toBe(0);
     expect(await count("SELECT count(*) AS n FROM activity_dedup WHERE received_at <= ?", now - 7 * DAY)).toBe(0);
+  });
+});
+
+describe("a dump converted from Kopje 0.10", () => {
+  const AVATAR_KEY = `${"B".repeat(24)}/full.png`;
+  const AVATAR_PREVIEW_KEY = `${"B".repeat(24)}/small.png`;
+  const ORPHAN_KEY = `${"C".repeat(24)}/full.png`;
+  const LIMITED_ID = "109000000000000002";
+  const LIMITED_URI = `${ORIGIN}/ap/o/7c9e6679-7425-40de-944b-e07fc1f90ae7`;
+  const PUBLIC_ID = "109000000000000003";
+  const PUBLIC_URI = `${ORIGIN}/ap/o/3d6f0a2e-5b1c-4f7a-9e8d-2c4b6a8e0f13`;
+  const STAMP_HEX = "fedcba9876543210fedcba9876543210";
+  const WRITTEN_AT = 1_700_000_000_000;
+  const r2 = (storedKey: string) => env.MEDIA.head(`files/${storedKey.replace(/\.png$/, "")}`);
+  const statusCode = async (path: string, who?: Member) =>
+    (await call(path, who === undefined ? {} : { headers: bearer(who) })).status;
+
+  it("keeps its avatar through a collection, its limited post between its recipients, and its URIs", async () => {
+    const cara = await member("cara");
+    await send<Relationship>(`/api/v1/accounts/${alice.id}/follow`, cara);
+    const quoted = await publish(alice, "Quoted in Kopje 0.10");
+    const { lines } = await exported();
+    for (const storedKey of [AVATAR_KEY, AVATAR_PREVIEW_KEY, ORPHAN_KEY, EMOJI.storage_key]) {
+      await env.MEDIA.put(`files/${storedKey.replace(/\.png$/, "")}`, PNG, {
+        httpMetadata: { contentType: "image/png" },
+      });
+    }
+
+    const template = lines.find((line) => line.kind === "status" && line.data.id === quoted.id);
+    const statusLine = (id: string, uri: string, html: string, more: Doc): Line => ({
+      kind: "status",
+      data: {
+        ...template?.data,
+        id,
+        uri,
+        url: `${ORIGIN}/@${alice.username}/${id}`,
+        content_raw: "",
+        content_html: html,
+        edits_json: JSON.stringify([
+          {
+            content: html,
+            spoiler_text: "",
+            sensitive: false,
+            created_at: new Date(WRITTEN_AT).toISOString(),
+            poll: null,
+            media_attachments: [],
+            emojis: [],
+          },
+        ]),
+        created_at: WRITTEN_AT,
+        ...more,
+      },
+    });
+    const mediaLine = (id: string, storageKey: string, previewKey: string | null): Line => ({
+      kind: "media",
+      data: {
+        id,
+        account_id: alice.id,
+        status_id: null,
+        position: 0,
+        type: "image",
+        mime_type: "image/png",
+        storage_key: storageKey,
+        preview_key: previewKey,
+        remote_url: null,
+        preview_remote_url: null,
+        state: "ready",
+        description: "",
+        blurhash: null,
+        meta_json: "{}",
+        created_at: WRITTEN_AT,
+      },
+    });
+    const benMention = {
+      id: ben.id,
+      username: ben.username,
+      url: `${ORIGIN}/@${ben.username}`,
+      acct: ben.username,
+      uri: ben.uri,
+    };
+    const added = [
+      mediaLine("109000000000000011", AVATAR_KEY, AVATAR_PREVIEW_KEY),
+      mediaLine("109000000000000012", ORPHAN_KEY, null),
+      mediaLine("109000000000000013", EMOJI.storage_key, null),
+      statusLine(LIMITED_ID, LIMITED_URI, "<p>For Ben alone</p>", {
+        visibility: "direct",
+        mentions_json: JSON.stringify([benMention]),
+      }),
+      statusLine(PUBLIC_ID, PUBLIC_URI, "<p>A quote from Kopje 0.10</p>", {
+        quote_id: quoted.id,
+        quote_uri: quoted.uri,
+        quote_state: "accepted",
+        quote_approval_uri: `${alice.uri}/quote_authorizations/${STAMP_HEX}`,
+      }),
+    ];
+    const converted = lines.slice(0, -1).map((line) => {
+      const isAlice = line.kind === "account" && line.data.id === alice.id;
+      return isAlice ? { ...line, data: { ...line.data, avatar_key: AVATAR_KEY } } : line;
+    });
+    const counts = { ...lines.at(-1)?.counts };
+    counts.media = (counts.media ?? 0) + 3;
+    counts.status = (counts.status ?? 0) + 2;
+
+    await setUpAfresh();
+    const imported = await importing(dumpOf([...converted, ...added, { kind: "trailer", counts } as Line]));
+    expect(imported).toEqual({ status: 200, body: { ok: true, counts } });
+    for (const who of [alice, ben, cara]) {
+      who.token = await tokenFor(who.id);
+    }
+
+    const avatarUrl = `${ORIGIN}/media/${AVATAR_KEY}`;
+    expect((await get<Account>("/api/v1/accounts/verify_credentials", alice)).avatar).toBe(avatarUrl);
+    expect(await statusCode(`/media/${AVATAR_KEY}`)).toBe(200);
+
+    const limited = await get<Status>(`/api/v1/statuses/${LIMITED_ID}`, ben);
+    expect(limited).toMatchObject({ uri: LIMITED_URI, visibility: "direct", mentions: [{ id: ben.id }] });
+    expect(await statusCode(`/api/v1/statuses/${LIMITED_ID}`, alice)).toBe(200);
+    expect(await statusCode(`/api/v1/statuses/${LIMITED_ID}`, cara)).toBe(404);
+    expect(await statusCode(`/api/v1/statuses/${LIMITED_ID}`)).toBe(404);
+    expect((await call(new URL(LIMITED_URI).pathname, { headers: AP_JSON })).status).toBe(404);
+    const listed = [
+      ...(await get<Status[]>("/api/v1/timelines/home?limit=40", cara)),
+      ...(await get<Status[]>(`/api/v1/accounts/${alice.id}/statuses?limit=40`, cara)),
+    ];
+    expect(listed.map((status) => status.id)).toContain(PUBLIC_ID);
+    expect(listed.map((status) => status.id)).not.toContain(LIMITED_ID);
+
+    const note = await call(new URL(PUBLIC_URI).pathname, { headers: AP_JSON });
+    expect(note.status).toBe(200);
+    expect(await note.json()).toMatchObject({ id: PUBLIC_URI, type: "Note", attributedTo: alice.uri, to: [PUBLIC] });
+    const stamp = await call(`/ap/users/${alice.username}/quote_authorizations/${STAMP_HEX}`, { headers: AP_JSON });
+    expect(stamp.status).toBe(200);
+    expect(await stamp.json()).toMatchObject({ type: "QuoteAuthorization", interactingObject: PUBLIC_URI });
+
+    const lastCollection = (await store().instance()).config.last_gc_at ?? Date.now();
+    travel(lastCollection - Date.now() + 31 * DAY);
+    const now = Date.now();
+    await runCron();
+    expect((await store().instance()).config.last_gc_at).toBe(now);
+    expect(await r2(ORPHAN_KEY)).toBeNull();
+    expect(await count("SELECT count(*) AS n FROM media_attachments WHERE storage_key = ?", ORPHAN_KEY)).toBe(0);
+    expect(await r2(AVATAR_KEY)).not.toBeNull();
+    expect(await r2(AVATAR_PREVIEW_KEY)).not.toBeNull();
+    expect(await r2(EMOJI.storage_key)).not.toBeNull();
+    expect(await count("SELECT count(*) AS n FROM media_attachments WHERE storage_key = ?", AVATAR_KEY)).toBe(1);
+    expect(await statusCode(`/media/${AVATAR_KEY}`)).toBe(200);
+    expect((await get<Account>("/api/v1/accounts/verify_credentials", alice)).avatar).toBe(avatarUrl);
   });
 });

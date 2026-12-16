@@ -3,8 +3,8 @@
 The pages Kopje serves to people who are not using a client: profiles, posts, tags and the pages around them. This page
 states the rules every page follows.
 
-Every public page (profiles, posts, tags) reads as an anonymous viewer whatever session the browser holds (VIS-4), so
-private, direct and limited posts, which no anonymous viewer may see (VIS-1), stay in Mastodon clients. Only sign-in
+Every public page (profiles, posts, tags) reads as an anonymous viewer whatever session the browser holds, so
+private and direct posts, which no anonymous viewer may see, stay in Mastodon clients. Only sign-in
 and settings use a signed-in session. Home, notifications, compose and lists are not pages, nor is the federated
 timeline or browsing remote accounts or posts, and remote items link to their origin: Mastodon clients serve these, and
 they are not built until an operator wants them on the web.
@@ -14,7 +14,7 @@ they are not built until an operator wants them on the web.
 - **Pages work without script.** Script is used only for what HTML and CSS cannot do, such as copying an account's
   address, and its control appears only once the script runs. Each script is one standalone file under `/assets`,
   named exactly by the page's CSP, and is agreed per component before it is added. The public pages' components share
-  one such file, the L1 bundle, built from `src/client/` by `scripts/build-assets.mjs` and published under a
+  one such file, the client script, built from `src/client/` by `scripts/build-assets.mjs` and published under a
   fingerprinted name (`/assets/kopje.<hash>.js`) beside the stylesheet's, and is named explicitly in the page's
   `Content-Security-Policy` (`src/web/headers.ts`).
 - **One stylesheet, served minified.** All pages share `src/web/kopje.css`, plain CSS with native nesting and
@@ -37,18 +37,18 @@ they are not built until an operator wants them on the web.
   the UI language, and user-written content carries its own `lang`: a post's language where it has one, and `lang=""`
   (unknown) where it has none, so the text does not take the UI language's glyphs and hyphenation. An account records no
   language, so its name, bio and fields, and an edit history's versions, are always `lang=""`. Remote HTML inside them
-  keeps the `lang` its elements declare (HTML-1).
+  keeps the `lang` its elements declare.
 - **No text that describes the page.** Pages do not explain what they show or leave out (for example "showing only
   …"). Headings, labels and navigation names are allowed; other UI text states an action, a result or a condition for
-  acting. The edit history's notice that older versions are left out is the one exception (VIS-4).
+  acting. The edit history's notice that older versions are left out is the one exception.
 - **The system colour scheme.** Pages follow `prefers-color-scheme` and declare `color-scheme`. There is no theme
-  switch, since one needs script and a stored choice, and the pages work without script and read no cookie (VIS-4).
+  switch, since one needs script and a stored choice, and the pages work without script and read no cookie.
 - **Robots as Mastodon answers the same URL.** See [Robots](#robots).
 
 ## Robots
 
 A page, and its 404 or 410, carries the robots meta that Mastodon 4.7.5's answer at the same URL carries, the path
-matched as Mastodon's router matches it (`config/routes.rb:160-179`); `test/m1b.test.ts` holds the rows below,
+matched as Mastodon's router matches it (`config/routes.rb:160-179`); `test/statuses-and-pages.test.ts` holds the rows below,
 error answers included.
 
 - **`noindex` where Mastodon serves its web app's shell** (`home#index`, which marks every path but `/`): any `/@…`
@@ -138,7 +138,7 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   the first child of `main`, outside any card, small and a 44px target. The header's name carries Kopje's mark
   (`favicon-48.png` at 20 px, decorative), centred on the name's lowercase letters from ascender to baseline and
   `--s2` from the name, since the disc's ink reaches its box's edge where a line icon's stroke sits inside (browser
-  job). Without the site's chrome (app.ts's error pages, OAuth and /setup, which read nothing of the site), the
+  job). Without the site's chrome (the Worker's error pages, OAuth and `/setup`, which read nothing of the site), the
   header's name is the request's host, so the consent page names the server it authorizes, and it leads to `/`. A
   quiet link that stands alone as a page's action (settings' View profile) is underlined too (`.underlined`), so it
   reads as a link (browser job).
@@ -163,7 +163,7 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
 - A post's counts are icons and numbers, each linking to its tab where the post has a page here: a local account's, by
   the author's identity, never by the host of the URL the post supplies (a remote post's are text). The focal post's
   further actions sit behind one "Share" button at the counts row's end: `ActionsMenu`, a popover of rows (no ARIA menu,
-  no script) that open their dialogs, "Open on your server" and "Embed". When such a dialog closes, the L1 bundle
+  no script) that open their dialogs, "Open on your server" and "Embed". When such a dialog closes, the client script
   returns focus to "Share" (its opener is hidden by then); without script it leaves the dialog (browser job).
 - The handoff page starts its card with the target: the account's row, or the post's author's row and the start of
   its text, plain, two lines at most (its warning instead where it has one), from the page's own anonymous read;
@@ -234,7 +234,7 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   in a hint under it. Its button shows its result in place: a check for a moment after a success, an alert after a
   failure and the failure's note in the hint's place (the space of the longer kept), the result text in a visually
   hidden status element; the field never changes height (browser job). A result that settles after the dialog closed,
-  or after a newer click, changes nothing (`browser/pages.spec.ts`). A page without the L1 bundle (the handoff
+  or after a newer click, changes nothing (`browser/pages.spec.ts`). A page without the client script (the handoff
   pages, the code page) shows the value alone, with no button, status element or kept space, since nothing would run
   them (browser job).
 - Settings shows one profile-field row for each field an account may store (`MAX_FIELDS`), so a save from settings

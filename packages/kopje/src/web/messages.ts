@@ -247,7 +247,7 @@ export type Messages = {
     copied: string;
     failed: string;
   };
-  // /oauth/authorize (app/authorize.tsx): the consent form of a third-party app, the out-of-band code, and the
+  // /oauth/authorize (app/oauth.tsx): the consent form of a third-party app, the out-of-band code, and the
   // refusals shown on the page. The first-party form is signIn's.
   oauth: {
     title: (app: string) => string;
@@ -298,7 +298,7 @@ export type Messages = {
   settings: {
     title: string;
     viewProfile: string;
-    // The account's address, read-only (an account does not move, docs/mastodon-deviations.md).
+    // The account's address, read-only.
     address: string;
     backToSettings: string;
     profile: string;

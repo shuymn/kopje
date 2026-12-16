@@ -72,7 +72,7 @@ function isBoostedBy(sql: SqlStorage, statusId: string, accountId: string): bool
 }
 
 // Rows with their authors, the parents the viewer may read, the viewer's own favourite and boost of each and its
-// marks (db/viewer.ts); each account is read once. VIS-6: a boost is read only with its original, so one whose original the viewer may not read
+// marks (db/viewer.ts); each account is read once. A boost is read only with its original, so one whose original the viewer may not read
 // is left out.
 export function recordsOf(sql: SqlStorage, rows: readonly StatusRow[], viewerId: string | null): StatusRecord[] {
   const accounts = new Map<string, StoredAccount | null>();

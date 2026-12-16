@@ -1,7 +1,7 @@
 import type { PageCursor, Paging } from "../types";
 
 // The pager of a newest-first list, from the request's cursor and the read's paging facts only. `more` means a row may
-// lie past the read's far end, never only that the page is full (docs/visibility.md, "Read bounds").
+// lie past the read's far end, never only that the page is full.
 //
 // | Request  | Older (?max_id=)                       | Newer (?min_id=)                                          |
 // | none     | oldest when more                       | none                                                      |

@@ -67,8 +67,8 @@ export const Who: FC<{
       <InlineText text={account.name} />
     </span>
   );
-  // A post's time of day matters: on a page without the L1 bundle (the embed, the interaction page) it stays the full
-  // UTC instant (DateTime), as do the focal date and a poll's end, rather than a calendar date.
+  // A post's time of day matters: on a page without the client script (the embed, the interaction page) it stays the
+  // full UTC instant (DateTime), as do the focal date and a poll's end, rather than a calendar date.
   const date = when === undefined ? null : <DateTime iso={when.iso} text={when.text} local />;
   return (
     <div class="who">
@@ -281,7 +281,6 @@ export const PollOptions: FC<{ options: PollOptionView[]; lang: string }> = ({ o
   );
 };
 
-// POLL-2.
 const Poll: FC<{ poll: PollView; lang: string }> = ({ poll, lang }) => {
   const { m, f } = useUi();
   return (
@@ -307,7 +306,7 @@ const Poll: FC<{ poll: PollView; lang: string }> = ({ poll, lang }) => {
   );
 };
 
-// R35: the presenter embeds only a post the viewer may see by itself.
+// The presenter embeds only a post the viewer may see by itself.
 const Quote: FC<{ quote: QuoteView; playback: boolean; ofPage?: boolean }> = ({ quote, playback, ofPage = false }) => {
   const { m, f } = useUi();
   if (ofPage && quote.state === "accepted") {

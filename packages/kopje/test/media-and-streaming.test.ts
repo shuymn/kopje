@@ -14,15 +14,12 @@ import type {
 import { stripImageMetadata } from "../src/platform/image-strip";
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
-import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./m2a-support";
+import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
 import { call, csrfOf, type Jar, ORIGIN, OWNER_EMAIL } from "./support";
-
-// M3a-1 end to end on the one CoreStore an install has: uploads into R2 and the statuses and profiles that show them,
-// what both tell other servers and read from them, and the streams that tell connected clients of each change.
 
 const store = () => env.STORE.getByName("store");
 const KEK = "test-user-kek";
-const CLIENT_ID = "m3a1-client";
+const CLIENT_ID = "media-client";
 const AS = "https://www.w3.org/ns/activitystreams";
 const NOTE_CONTEXT = [
   AS,
@@ -204,7 +201,7 @@ beforeAll(async () => {
   await store().createApp({
     client_id: CLIENT_ID,
     client_secret_hash: "unused",
-    name: "M3a-1 Client",
+    name: "Media Client",
     website: null,
     redirect_uris_json: "[]",
     scopes: "read write follow",
@@ -212,9 +209,9 @@ beforeAll(async () => {
   });
   remote = await installRemote();
   addActor(remote, "rita");
-  alice = await member("m3a1_alice");
-  ben = await member("m3a1_ben");
-  cara = await member("m3a1_cara");
+  alice = await member("alice");
+  ben = await member("ben");
+  cara = await member("cara");
   // Rita follows Alice, Ben follows Alice and Rita, and Cara follows nobody.
   await act("rita", "Follow", "follow-rita-alice", alice.uri);
   expect(await send<Relationship>(`/api/v1/accounts/${alice.id}/follow`, ben)).toMatchObject({ following: true });
@@ -424,7 +421,7 @@ describe("statuses with media", () => {
     first = await pngOf(alice, { description: "The first", focus: "0.5,0.5" });
     second = await upload(alice, { file: fileOf(GIF, "b.gif", "image/gif") });
     spare = await upload(alice, { file: fileOf(MP3, "c.mp3", "audio/mpeg") });
-    plain = await publish(alice, "Words alone #m3a1media", "public");
+    plain = await publish(alice, "Words alone #snapshots", "public");
     sent();
   });
 
@@ -465,7 +462,7 @@ describe("statuses with media", () => {
   it("takes media_ids as a form sends them, and refuses what the author may not attach", async () => {
     const extra = await pngOf(alice);
     const body = new URLSearchParams([
-      ["status", "From a form #m3a1media"],
+      ["status", "From a form #snapshots"],
       ["media_ids[]", spare.id],
       ["media_ids[]", extra.id],
     ]);
@@ -499,10 +496,10 @@ describe("statuses with media", () => {
   });
 
   it("lists only the statuses with media where a timeline is asked for them", async () => {
-    const tagged = await publish(alice, "Pictured #m3a1media", "public", { media_ids: [(await pngOf(alice)).id] });
+    const tagged = await publish(alice, "Pictured #snapshots", "public", { media_ids: [(await pngOf(alice)).id] });
     for (const path of [
       "/api/v1/timelines/public",
-      "/api/v1/timelines/tag/m3a1media",
+      "/api/v1/timelines/tag/snapshots",
       `/api/v1/accounts/${alice.id}/statuses`,
     ]) {
       const all = await idsOf(`${path}?limit=40`, ben);
@@ -1040,14 +1037,14 @@ describe("streaming", () => {
     await ask(
       stranger,
       { type: "subscribe", stream: "public:local" },
-      { type: "subscribe", stream: "hashtag", tag: "#M3a1Live" },
+      { type: "subscribe", stream: "hashtag", tag: "#LiveTag" },
       { type: "subscribe", stream: "public:remote" },
       { type: "subscribe", stream: "direct" },
       { type: "subscribe", stream: "list", list: "12" },
       { type: "subscribe", stream: "public:local" },
     );
 
-    const posted = await publish(alice, "Live #m3a1live", "public");
+    const posted = await publish(alice, "Live #livetag", "public");
     for (const socket of [author, follower]) {
       const frames = await socket.take(1);
       expect(shown(frames)).toEqual([["user", "update"]]);
@@ -1056,18 +1053,18 @@ describe("streaming", () => {
     const first = await stranger.take(2);
     expect(shown(first)).toEqual([
       ["public:local", "update"],
-      ["hashtag m3a1live", "update"],
+      ["hashtag livetag", "update"],
     ]);
     expect(first.map((frame) => statusIn(frame).id)).toEqual([posted.id, posted.id]);
 
     // A followers-only status reaches the author's followers alone, and an unlisted one no public stream.
     const hidden = await publish(alice, "For followers", "private");
-    await publish(alice, "Unlisted #m3a1live", "unlisted");
-    await ask(stranger, { type: "unsubscribe", stream: "hashtag", tag: "m3a1live" });
+    await publish(alice, "Unlisted #livetag", "unlisted");
+    await ask(stranger, { type: "unsubscribe", stream: "hashtag", tag: "livetag" });
     const edited = await send<Status>(
       `/api/v1/statuses/${posted.id}`,
       alice,
-      { status: "Live, edited #m3a1live" },
+      { status: "Live, edited #livetag" },
       "PUT",
     );
     expect(shown(await stranger.take(1))).toEqual([["public:local", "status.update"]]);

@@ -4,13 +4,13 @@ import sanitizeHtml from "sanitize-html";
 
 import { STANDALONE_HTTP_URL } from "../platform/http-url";
 
-// Remote HTML as Kopje stores and serves it (HTML-1, HTML-3): sanitize-html with Mastodon's
+// Remote HTML as Kopje stores and serves it: sanitize-html with Mastodon's
 // Sanitize::Config::MASTODON_STRICT as the reference, except that a@href keeps http(s) only (MASTODON_STRICT also
 // allows dat, ipfs, gemini and the like). sanitize-html reads with htmlparser2, a tokenizer rather than an
 // HTML5 tree builder; its output is safe because it only emits allowlisted tags with double-quoted, escaped attribute
 // values and escapes all other text.
 
-// RES-1: raw cap before sanitizing. Stored HTML sanitized again is cut at STORED_HTML_LIMIT instead.
+// Raw cap before sanitizing. Stored HTML sanitized again is cut at STORED_HTML_LIMIT instead.
 export const REMOTE_HTML_RAW_LIMIT = 50_000;
 
 const DROPPED_WITH_CONTENT = [
@@ -159,7 +159,7 @@ export function sanitizeDocumentHtml(html: string): string {
   return sanitizedWith(html, DOCUMENT_OPTIONS, REMOTE_HTML_RAW_LIMIT);
 }
 
-// RES-2: stops before a split surrogate pair, so well-formed text stays well-formed.
+// Stops before a split surrogate pair, so well-formed text stays well-formed.
 export function cutCodeUnits(text: string, limit: number): string {
   if (text.length <= limit) {
     return text;
@@ -209,23 +209,21 @@ function sanitizedWith(html: string, options: Options, limit: number): string {
   );
 }
 
-// RES-2: as UTF-8 bytes of a JSON string. Realistic bios in Japanese render to at most about 28 KB.
+// Counted as UTF-8 bytes of a JSON string. Realistic bios in Japanese render to at most about 28 KB.
 export const REMOTE_BIO_BYTES = 64 * 1024;
 
 const ENCODER = new TextEncoder();
 
-// Not dump-format's utf8Length: the cutover loads this module from the sources on Node, which resolves no
-// extensionless import (cli/lib/cutover/kopje-runtime.js).
 export function jsonStringBytes(text: string): number {
   return ENCODER.encode(JSON.stringify(text)).length;
 }
 
-// RES-2: as UTF-8 bytes of a JSON string; a content warning is held to SPOILER_BYTES. Realistic posts in Japanese take
+// Counted as UTF-8 bytes of a JSON string; a content warning is held to SPOILER_BYTES. Realistic posts in Japanese take
 // at most about 35 KB.
 export const STATUS_CONTENT_BYTES = 128 * 1024;
 export const SPOILER_BYTES = 16 * 1024;
 
-// HTML-1, RES-2: at least every stored bound (status content, bios, presented field values), so none is cut: a cut
+// At least every stored bound (status content, bios, presented field values), so none is cut: a cut
 // inside an attribute drops its element and all after it.
 export const STORED_HTML_LIMIT = Math.max(STATUS_CONTENT_BYTES, REMOTE_BIO_BYTES);
 
@@ -257,18 +255,14 @@ function sanitizeRemoteWithin(html: string, bytes: number, onAnchor?: (anchor: R
   return sanitizeRemoteFitting(html, (sanitized) => jsonStringBytes(sanitized) <= bytes, onAnchor);
 }
 
-// Mastodon cuts a remote collection's raw description at the same count before it sanitizes it
-// (process_featured_collection_service.rb truncated_summary).
 export function sanitizeRemoteCodePoints(html: string, points: number): string {
   return sanitizeRemoteFitting(html, (sanitized) => [...sanitized].length <= points);
 }
 
-// RES-2.
 export function sanitizeRemoteBio(html: string): string {
   return sanitizeRemoteWithin(html, REMOTE_BIO_BYTES);
 }
 
-// RES-2.
 export function sanitizeRemoteContent(html: string, onAnchor?: (anchor: RawAnchor) => void): string {
   return sanitizeRemoteWithin(html, STATUS_CONTENT_BYTES, onAnchor);
 }
@@ -317,8 +311,7 @@ export function remoteHtmlText(html: string): string {
   return htmlText(html.replace(/<br\b[^>]*>|<\/p>/g, " $&"));
 }
 
-// Mastodon's PlainTextFormatter for a remote status (what filters match). Every br ends a line here; Mastodon breaks
-// only at `<br>` and `<br />` as written (docs/mastodon-deviations.md, Filters).
+// Mastodon's PlainTextFormatter for a remote status (what filters match); every br ends a line.
 export function remotePlainText(html: string): string {
   return htmlText(html.replace(/(?:<br\b[^>]*>|<\/p>)+/g, "$&\n")).replace(/(?:\r\n|\r|\n)$/, "");
 }
@@ -326,13 +319,12 @@ export function remotePlainText(html: string): string {
 // The elements Mastodon's Sanitize::Config::MASTODON_OEMBED keeps (sanitize_config.rb:139-155).
 const EMBED_ELEMENTS = new Set(["audio", "iframe", "source", "video"]);
 const IFRAME_ATTRIBUTES = new Set(["src", "width", "height"]);
-// The longest a card keeps is stored-bounds.ts CARD_EMBED_SRC_BYTES.
 const IFRAME_ATTRIBUTE_CHARS = 512;
 
 export type IframeAttributes = { src?: string | null; width?: string | null; height?: string | null };
 
 // Reads with sanitize-html's parser options, so it counts the elements sanitize-html would see; an attribute's first
-// occurrence wins, as in sanitize-html. The caller judges src and dimensions (stored-bounds.ts).
+// occurrence wins, as in sanitize-html. The caller judges src and dimensions.
 export function oembedIframe(html: string): IframeAttributes | null {
   const seen: { elements: number; iframe: IframeAttributes | null; capturing: IframeAttributes | null } = {
     elements: 0,

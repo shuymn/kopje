@@ -1,6 +1,6 @@
 import { httpUrl } from "../../platform/http-url";
 
-// HTML-3: http(s) only; no page browses remote items.
+// http(s) only; no page browses remote items.
 export type Link = { href: string; external: boolean; host: string };
 
 // A URL of the instance's own host is shortened to its path and query only when that resolves back to exactly the same

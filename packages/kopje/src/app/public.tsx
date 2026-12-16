@@ -13,7 +13,6 @@ import type { FollowDirection, ProfileTab } from "../web/types";
 import { page, type Web } from "./context";
 import {
   cursorBounds,
-  l1Page,
   mastodonShell,
   missing,
   ownerOf,
@@ -21,6 +20,7 @@ import {
   pageCursor,
   pagingOf,
   publicFeed,
+  scriptedPage,
   siteFor,
 } from "./public-pages";
 import { registerStatusPages } from "./public-status";
@@ -42,7 +42,7 @@ async function profile(c: Context<Web>, handle: string, tab: ProfileTab) {
     tab.kind === "posts" && cursor === null
       ? await publicFeed(c, site, { kind: "pinned", accountId: account.id }, null)
       : null;
-  return l1Page(
+  return scriptedPage(
     c,
     site,
     <ProfilePage
@@ -60,7 +60,7 @@ async function profile(c: Context<Web>, handle: string, tab: ProfileTab) {
   );
 }
 
-// R13: an account that hides its lists shows neither, to anyone.
+// An account that hides its lists shows neither, to anyone.
 async function follows(c: Context<Web>, handle: string, direction: FollowDirection) {
   const { site, account } = await ownerOf(c, handle);
   if (account === null) {
@@ -152,7 +152,7 @@ export function registerPublicPages(app: Hono<Web>): void {
     }
     const cursor = pageCursor(c);
     const feed = await publicFeed(c, site, { kind: "tag", tag }, cursor);
-    return l1Page(
+    return scriptedPage(
       c,
       site,
       <TagPage

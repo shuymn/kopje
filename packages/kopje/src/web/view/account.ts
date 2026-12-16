@@ -49,7 +49,6 @@ export function accountView(account: Account, domain: string, allowance: EmojiAl
   return {
     ...authorView(account, domain, allowance),
     header: httpUrl(account.header)?.href ?? null,
-    // HTML-1.
     bio: account.note === "" ? null : sanitizedWithEmoji(account.note, field()),
     fields: account.fields.map((f) => ({ name: field().text(f.name), value: sanitizedField(f.value, field()) })),
     stats: { posts: account.statuses_count, following: account.following_count, followers: account.followers_count },

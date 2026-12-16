@@ -70,7 +70,7 @@ export function plan(root = ROOT) {
     "// Written by scripts/build-assets.mjs from src/web/kopje.css and src/client/; never edited by hand.",
     "",
     `export const STYLESHEET = "/assets/${cssName}";`,
-    `export const L1_SCRIPT = "/assets/${jsName}";`,
+    `export const CLIENT_SCRIPT = "/assets/${jsName}";`,
     "",
   ].join("\n");
   return {

@@ -7,7 +7,7 @@
    Spacing comes from the scale (--s1 to --s6) and from the parent: siblings are spaced by their container's gap, never
    by margins on the children. One group (a field's label, control and hint) is --s2 apart, sibling blocks --s4, a
    page's sections --s6. Type comes from --t1 to --t5, weights 400 (text), 600 (labels, controls, names) and 700
-   (headings), line heights 1.6 (text), 1.25 (headings) and 1 (controls). test-node/stylesheet.test.ts holds every
+   (headings), line heights 1.6 (text), 1.25 (headings) and 1 (controls). browser/pages.spec.ts holds every
    margin, padding, gap and type declaration to these; an exception is commented directly above its declaration. */
 
 /* ---- tokens: light and dark from the system (light-dark), dark is the primary design */
@@ -139,7 +139,7 @@ a {
   color: var(--accent);
 }
 
-/* A link whose href the sanitizer dropped (not http(s), HTML-3) is text, not a link. */
+/* A link whose href the sanitizer dropped (not http(s)) is text, not a link. */
 a:not([href]) {
   color: inherit;
 }

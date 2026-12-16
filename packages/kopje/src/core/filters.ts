@@ -4,7 +4,7 @@
 export const FILTER_CONTEXTS = ["home", "notifications", "public", "thread", "account"] as const;
 export type FilterContext = (typeof FILTER_CONTEXTS)[number];
 
-export const FILTER_ACTIONS = ["warn", "hide"] as const;
+export const FILTER_ACTIONS = ["warn", "hide", "blur"] as const;
 export type FilterAction = (typeof FILTER_ACTIONS)[number];
 
 export const MAX_FILTERS = 100;

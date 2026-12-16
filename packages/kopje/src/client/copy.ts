@@ -1,5 +1,5 @@
 // The copy control, rendered hidden by the server with its texts in data-*. It holds no UI text, fetches nothing and
-// writes only textContent and attributes, so Trusted Types needs no policy (WEB-2). Without the Clipboard API (not a
+// writes only textContent and attributes, so Trusted Types needs no policy. Without the Clipboard API (not a
 // secure context) the controls stay hidden.
 
 export type Clip = { writeText(text: string): Promise<void> };

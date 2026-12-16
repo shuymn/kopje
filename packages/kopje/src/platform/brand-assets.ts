@@ -5,8 +5,8 @@
 export const DEFAULT_AVATAR = "/assets/avatar.jpg";
 export const DEFAULT_HEADER = "/assets/header.jpg";
 export const DEFAULT_THUMBNAIL = "/assets/thumbnail.jpg";
-// The preview_url of a video or gifv attachment without a preview image of its own (status-presenter.ts
-// playablePreview): a plain dark 16:9 image for a video with no still of its own. Clients give a video an image preview
+// The preview_url of a video or gifv attachment without a preview image of its own:
+// a plain dark 16:9 image for a video with no still of its own. Clients give a video an image preview
 // (Mastodon makes one from every video), and some drop a video whose preview_url is null.
 export const VIDEO_POSTER = "/assets/video-poster.png";
 // The thumbnail's alt text, /api/v2/instance's thumbnail.description.
@@ -22,7 +22,7 @@ export const APPLE_TOUCH_ICON = "/assets/apple-touch-icon.png";
 // Kopje's mark beside the server's name in every page header, drawn from the 48 px icon (sharp up to 2x at 20 px).
 export const FAVICON_48 = "/assets/favicon-48.png";
 
-// The icon sizes /api/v2/instance lists (Mastodon lists nine, 36 to 512 px; docs/mastodon-deviations.md).
+// The icon sizes /api/v2/instance lists.
 export const INSTANCE_ICONS = [
   { path: FAVICON_48, size: "48x48" },
   { path: FAVICON_192, size: "192x192" },

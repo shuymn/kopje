@@ -19,9 +19,6 @@ import {
   signIn,
 } from "./support";
 
-// M1a end to end, in order, on the one CoreStore an install has: /setup, Access sign-in and invitations, the admin
-// endpoints, OAuth 2.0 with PKCE and out-of-band codes, the credential endpoints, /settings and the public pages.
-
 const SETUP_TOKEN = "setup-token-of-at-least-32-characters";
 const OOB = "urn:ietf:wg:oauth:2.0:oob";
 const APP_REDIRECT = "kopjeapp://callback";

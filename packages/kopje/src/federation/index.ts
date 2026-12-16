@@ -81,7 +81,7 @@ function webfinger(c: Context<Federated>, subject: string, actorUri: string, pro
       ],
     },
     200,
-    { "content-type": "application/jrd+json; charset=utf-8", "access-control-allow-origin": "*" },
+    { "content-type": "application/jrd+json; charset=utf-8" },
   );
 }
 

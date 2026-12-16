@@ -16,7 +16,7 @@ import { useUi } from "../web/ui";
 import { address } from "../web/view/account";
 import { formOf, message, page, sessionOf, siteOf, type Web, type WebSession } from "./context";
 
-// /authorize_interaction (WEB-4): where another server sends a signed-in person to follow an account or open a
+// /authorize_interaction: where another server sends a signed-in person to follow an account or open a
 // status from here. Looking up asks other servers, so it is a POST behind the session's CSRF token.
 
 const PATH = "/authorize_interaction";
@@ -40,7 +40,7 @@ async function postOf(c: Context<Web>): Promise<Post | Response> {
   return { session, form, site: siteOf((await coreStore(c.env).instance()).config, c.req.url) };
 }
 
-// VIS-4: read as an anonymous viewer, so the page shows nothing only the signed-in account may read.
+// Read as an anonymous viewer, so the page shows nothing only the signed-in account may read.
 async function targetOf(c: Context<Web>, uri: string, domain: string): Promise<InteractionTarget> {
   if (uri === "" || uri.length > WEB_URL_LIMIT) {
     return { kind: "not_found" };

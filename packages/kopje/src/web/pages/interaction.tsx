@@ -11,7 +11,7 @@ import { accountView, address, displayName } from "../view/account";
 import { emojiAllowance } from "../view/emoji";
 import { postView } from "../view/post";
 
-// /authorize_interaction's pages (WEB-4).
+// /authorize_interaction's pages.
 
 const LOOK_UP = "/authorize_interaction";
 const FOLLOW = "/authorize_interaction/follow";
@@ -70,7 +70,6 @@ const FollowForm: FC<{ accountId: string; uri: string; csrf: string; label: stri
   </form>
 );
 
-// VIS-4.
 export const InteractionResultPage: FC<{
   site: Site;
   target: Exclude<InteractionTarget, { kind: "not_found" }>;

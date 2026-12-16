@@ -9,6 +9,7 @@ import { registerInstanceRoutes } from "./instance";
 import { registerInteractionRoutes } from "./interactions";
 import { registerListRoutes } from "./lists";
 import { registerMediaRoutes } from "./media";
+import { registerNotificationGroupRoutes } from "./notification-groups";
 import { registerNotificationRoutes } from "./notifications";
 import { registerOAuthRoutes } from "./oauth";
 import { registerPollRoutes } from "./polls";
@@ -21,7 +22,6 @@ import { registerStatusRoutes } from "./statuses";
 import { registerStreamingRoutes } from "./streaming";
 import { registerTimelineRoutes } from "./timelines";
 
-// Baseline Mastodon API router for M0 skeleton; M1-M3 wire domain endpoints here.
 // Negative-space endpoints share notServedJson / emptyListJson stubs and never grow full implementations.
 
 export function notServedJson() {
@@ -51,6 +51,7 @@ export function createMastodonRoutes(): Hono<Api> {
   registerSocialRoutes(api);
   registerRelationRoutes(api);
   registerNotificationRoutes(api);
+  registerNotificationGroupRoutes(api);
   registerPushRoutes(api);
   registerConversationRoutes(api);
   registerListRoutes(api);

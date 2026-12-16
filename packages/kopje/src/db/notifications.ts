@@ -13,13 +13,15 @@ import { readStatus } from "./statuses";
 // What a local account was told and now reads (db/notify.ts writes both): its notifications, newest first and paged
 // by their ids, and its conversations, latest first and paged by the id of each one's latest status.
 
-type NotificationRow = {
+export type NotificationRow = {
   id: string;
   type: NotificationType;
   actor_id: string;
   status_id: string | null;
   created_at: number;
 };
+
+export const NOTIFICATION_COLUMNS = "id, type, actor_id, status_id, created_at";
 
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
@@ -32,7 +34,7 @@ function recordOf(sql: SqlStorage, row: NotificationRow, accountId: string): Not
     : { id: row.id, type: row.type, created_at: row.created_at, account, status };
 }
 
-export function readNotifications(sql: SqlStorage, query: NotificationQuery): NotificationPage {
+export function notificationsWhere(query: Omit<NotificationQuery, "limit">): { where: string; args: SqlValue[] } {
   const where = ["account_id = ?"];
   const args: SqlValue[] = [query.accountId];
   const add = (condition: string, ...values: SqlValue[]) => {
@@ -58,11 +60,16 @@ export function readNotifications(sql: SqlStorage, query: NotificationQuery): No
   if (above !== null) {
     add("id > ?", above);
   }
+  return { where: where.join(" AND "), args };
+}
+
+export function readNotifications(sql: SqlStorage, query: NotificationQuery): NotificationPage {
+  const { where, args } = notificationsWhere(query);
   const ascending = query.minId !== null;
   const rows = all<NotificationRow>(
     sql,
-    `SELECT id, type, actor_id, status_id, created_at FROM notifications
-     WHERE ${where.join(" AND ")} ORDER BY id ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications
+     WHERE ${where} ORDER BY id ${ascending ? "ASC" : "DESC"} LIMIT ?`,
     ...args,
     query.limit + 1,
   );
