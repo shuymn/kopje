@@ -8,8 +8,9 @@ import { normalizeTag } from "../core/stored";
 // client changes with `subscribe` and `unsubscribe` messages and which outlives hibernation.
 // Non-responsibilities: NO SQLite storage (.sql is forbidden by lint) and NO database imports.
 
-// An event for the sockets subscribed to any of `channels` (see `channelOf`).
-export type StreamFrame = { channels: string[]; event: string; payload: string };
+// An event for the sockets subscribed to any of `channels` (see `channelOf`); one that tells no more than its name
+// has no payload.
+export type StreamFrame = { channels: string[]; event: string; payload?: string };
 
 // What a socket may read, from its token's scopes, and the channels it subscribed to.
 type Subscriptions = { streams: string[]; statuses: boolean; notifications: boolean };

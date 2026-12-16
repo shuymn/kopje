@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 
+import { type AccountState, EMPTY_STATE } from "../core/account-state";
 import type { PageBounds, Principal, StoredAccount } from "../core/model";
 import { cursorId } from "../core/timeline";
 import { coreStore } from "../db/core-store";
@@ -88,6 +89,16 @@ export async function viewerFor(c: Context<Api>, scope: RequiredScope): Promise<
   return grantsAny(principal.scopes.split(" "), scope) ? principal.account : outsideScopes(c);
 }
 
+// What a local account keeps for itself (core/account-state.ts), with how it uses hashtags when `tagUse` is set.
+export async function stateOf(env: Env, accountId: string, tagUse = false): Promise<AccountState> {
+  const state = await coreStore(env).accountState({ kind: "read", accountId, tagUse });
+  return typeof state === "string" ? EMPTY_STATE : state;
+}
+
+export function invalidJson(c: Context<Api>, error: string) {
+  return c.json({ error: `Validation failed: ${error}` }, 422);
+}
+
 export function flag(value: string | undefined): boolean {
   return value !== undefined && ["true", "1", "on"].includes(value);
 }
@@ -120,6 +131,15 @@ export function pageBounds(c: Context<Api>, fallback: number, max: number): Page
     minId: cursorId(c.req.query("min_id")),
     limit: limitOf(c.req.query("limit"), fallback, max),
   };
+}
+
+// One page of items a request's max_id, since_id, min_id and limit bound, newest first by their ids.
+export function pageOf<T extends { id: string }>(items: readonly T[], bounds: PageBounds): T[] {
+  const above = bounds.minId ?? bounds.sinceId;
+  const within = items
+    .filter((item) => (bounds.maxId === null || item.id < bounds.maxId) && (above === null || item.id > above))
+    .toSorted((a, b) => (a.id < b.id ? 1 : -1));
+  return bounds.minId === null ? within.slice(0, bounds.limit) : within.slice(-bounds.limit);
 }
 
 // RFC 8288: the request's own URL with its cursor replaced.

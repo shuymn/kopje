@@ -6,7 +6,17 @@ import { coreStore } from "../db/core-store";
 import { deliverRelation } from "../federation/delivery";
 import { publicHostname } from "../platform/http-url";
 import type { Scope } from "../security/scopes";
-import { accountFor, type Api, domainOf, flag, formFields, hostOf, notFoundJson, pageBounds } from "./http";
+import {
+  accountFor,
+  type Api,
+  domainOf,
+  flag,
+  formFields,
+  hostOf,
+  invalidJson,
+  notFoundJson,
+  pageBounds,
+} from "./http";
 import { presentAccount, presentRelationship } from "./presenters";
 import { ACCOUNT_LIMITS, accountsJson } from "./social";
 import type { MutedAccount } from "./types";
@@ -44,8 +54,6 @@ const REFUSALS: Record<Exclude<RelationRefusal, "missing">, string> = {
   limit: "You have blocked the maximum number of domains",
 };
 
-const invalid = (c: Context<Api>, error: string) => c.json({ error: `Validation failed: ${error}` }, 422);
-
 type Target = { accountId: string; targetId: string };
 
 // A mute silences notifications unless told otherwise, and lasts `duration` seconds when that is above zero.
@@ -73,7 +81,7 @@ async function answered(c: Context<Api>, outcome: RelationOutcome | RelationRefu
     return notFoundJson(c);
   }
   if (typeof outcome === "string") {
-    return invalid(c, REFUSALS[outcome]);
+    return invalidJson(c, REFUSALS[outcome]);
   }
   await deliverRelation(c.env, outcome);
   return c.json(outcome.link === null ? {} : presentRelationship(outcome.link));
@@ -86,7 +94,7 @@ async function change(c: Context<Api>, { kind, scope }: { kind: TargetKind; scop
   }
   const target = { accountId: account.id, targetId: c.req.param("id") ?? "" };
   const action = actionOf(kind, target, await formFields(c));
-  return "error" in action ? invalid(c, action.error) : answered(c, await coreStore(c.env).relate(action));
+  return "error" in action ? invalidJson(c, action.error) : answered(c, await coreStore(c.env).relate(action));
 }
 
 // The list's accounts; a muted one says when its mute runs out.
@@ -119,7 +127,7 @@ async function changeDomain(c: Context<Api>, kind: "block-domain" | "unblock-dom
   }
   const domain = publicHostname((await formFields(c)).domain ?? c.req.query("domain") ?? "");
   if (domain === null || domain === domainOf(account)) {
-    return invalid(c, "Domain is not a domain name of another server");
+    return invalidJson(c, "Domain is not a domain name of another server");
   }
   return answered(c, await coreStore(c.env).relate({ kind, accountId: account.id, domain }));
 }

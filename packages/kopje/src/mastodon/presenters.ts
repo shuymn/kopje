@@ -1,8 +1,9 @@
 import { escapeUTF8 } from "entities/escape";
 
+import type { AccountState } from "../core/account-state";
 import type { ConversationRecord, MediaRow, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
 import type { RelationLink } from "../core/relations";
-import type { StoredMention } from "../core/stored";
+import { normalizeTag, type StoredMention } from "../core/stored";
 import { isDistributable } from "../core/visibility";
 import { DEFAULT_AVATAR, DEFAULT_HEADER, VIDEO_POSTER } from "../platform/brand-assets";
 import { mediaUrl } from "../platform/media-files";
@@ -14,6 +15,7 @@ import {
   type CredentialAccount,
   type CustomEmoji,
   type EditVersion,
+  type FeaturedTag,
   type MediaAttachment,
   type MediaMeta,
   type Mention,
@@ -210,13 +212,14 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
   };
 }
 
-export function presentNotification(record: NotificationRecord, domain: string, viewerId: string): Notification {
+// `status` is the notification's status as its reader is shown it (mastodon/screening.ts).
+export function presentNotification(record: NotificationRecord, domain: string, status: Status | null): Notification {
   return {
     id: record.id,
     type: record.type,
     created_at: isoOf(record.created_at),
     account: presentAccount(record.account, domain),
-    ...(record.status === null ? {} : { status: presentStatus(record.status, domain, viewerId) }),
+    ...(status === null ? {} : { status }),
   };
 }
 
@@ -243,4 +246,31 @@ export function statusVersions(record: StatusRecord, domain: string): EditVersio
 export function presentHistory(record: StatusRecord, domain: string): StatusEdit[] {
   const account = presentAccount(record.account, domain);
   return statusVersions(record, domain).map((version) => ({ ...version, account }));
+}
+
+// A hashtag by the name status_tags indexes it under. `following` is said to a viewer only.
+export function presentTag(name: string, domain: string, following?: boolean) {
+  const tag = { name, url: `https://${domain}/tags/${encodeURIComponent(name)}`, history: [] };
+  return following === undefined ? tag : { ...tag, following };
+}
+
+// An account's featured hashtags, each with the name status_tags indexes it under. `state` is read with its tag use.
+export function presentFeaturedTags(
+  state: AccountState,
+  username: string,
+  domain: string,
+): { key: string; featured: FeaturedTag }[] {
+  return state.featuredTags.map(({ id, name }) => {
+    const key = normalizeTag(name);
+    const use = state.tagUse?.featured[key];
+    const lastStatusAt = use?.lastStatusAt ?? null;
+    const featured = {
+      id,
+      name,
+      url: `https://${domain}/@${username}/tagged/${encodeURIComponent(key)}`,
+      statuses_count: String(use?.statuses ?? 0),
+      last_status_at: lastStatusAt === null ? null : isoOf(lastStatusAt).slice(0, 10),
+    };
+    return { key, featured };
+  });
 }

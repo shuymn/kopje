@@ -1,5 +1,9 @@
+import type { AccountState } from "../core/account-state";
+import { listShows } from "../core/lists";
 import type { InboundActivity, InteractionAction, LiveEvent, StatusRow } from "../core/model";
-import { isFollowing } from "./follows";
+import { normalizeTag } from "../core/stored";
+import { keptState } from "./accounts";
+import { isFollowing, listsOf } from "./follows";
 import { readConversations, readNotifications } from "./notifications";
 import { all, one } from "./sql";
 import { canRead, recordsOf, rowOf } from "./statuses";
@@ -100,6 +104,27 @@ export function statusesNamedBy(sql: SqlStorage, activity: InboundActivity): Sta
   }
 }
 
+// Where a status another account wrote belongs for a local account, as db/timelines.ts lists it: on its home
+// timeline and on its lists' timelines.
+function placedFor(
+  sql: SqlStorage,
+  accountId: string,
+  row: StatusRow,
+  followedTags: AccountState["followedTags"],
+): { home: boolean; lists: string[] } {
+  const follows = row.visibility !== "direct" && isFollowing(sql, accountId, row.account_id);
+  const naming = follows ? listsOf(sql, accountId, null, row.account_id) : [];
+  const excluded = naming.some((list) => list.exclusive === 1);
+  const tags = (JSON.parse(row.tags_json) as { name: string }[]).map((tag) => normalizeTag(tag.name));
+  const tagged =
+    row.visibility === "public" && row.reblog_of_id === null && followedTags.some((tag) => tags.includes(tag.name));
+  const ownerFollows = (target: string) => isFollowing(sql, accountId, target);
+  return {
+    home: (follows && !excluded) || tagged,
+    lists: naming.filter((list) => listShows(list, row, ownerFollows)).map((list) => list.id),
+  };
+}
+
 // One event for each local account that may read the status and hides neither its author nor, for a boost, the
 // author of its original; a status that is gone again tells nothing.
 function statusEvents(sql: SqlStorage, change: Extract<LiveChange, { kind: "status" | "delete" }>): LiveEvent[] {
@@ -115,14 +140,17 @@ function statusEvents(sql: SqlStorage, change: Extract<LiveChange, { kind: "stat
     if (!canRead(sql, row, accountId) || authors.some((author) => hidden.has(author))) {
       return [];
     }
-    // As the home timeline lists it (db/timelines.ts).
-    const follows = row.visibility !== "direct" && isFollowing(sql, accountId, row.account_id);
-    const home = row.account_id === accountId || follows;
+    const state = keptState(sql, accountId);
+    const placed =
+      row.account_id === accountId
+        ? { home: true, lists: [] }
+        : placedFor(sql, accountId, row, state?.followedTags ?? []);
     if (change.kind === "delete") {
-      return [{ event: "delete", accountId, home, status: row }];
+      return [{ event: "delete", accountId, ...placed, status: row }];
     }
     const status = recordsOf(sql, [row], accountId)[0];
-    return status === undefined ? [] : [{ event: change.edited ? "status.update" : "update", accountId, home, status }];
+    const event = change.edited ? "status.update" : "update";
+    return status === undefined ? [] : [{ event, accountId, ...placed, filters: state?.filters ?? [], status }];
   });
 }
 
@@ -140,9 +168,11 @@ export function liveEvents(sql: SqlStorage, change: LiveChange): LiveEvent[] {
     }));
   }
   const query = { accountId, id, types: null, excludeTypes: [], fromAccountId: null, ...bounds };
+  const filters = keptState(sql, accountId)?.filters ?? [];
   return readNotifications(sql, query).notifications.map((notification) => ({
     event: "notification",
     accountId,
+    filters,
     notification,
   }));
 }

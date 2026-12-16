@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
+import type { AccountState, StateAction, StateRefusal } from "../core/account-state";
+import type { ListAction, ListRefusal, ListRow } from "../core/lists";
 import type {
   AccountHandle,
   AccountPage,
@@ -56,7 +58,7 @@ import type {
 } from "../core/relations";
 import type { TimelinePage, TimelineQuery } from "../core/timeline";
 import { PACKAGE_VERSION } from "../platform/package-version";
-import { ACCOUNT_BY, accountsNamed, deliveryInboxes, findAccount, updateLocalProfile } from "./accounts";
+import { ACCOUNT_BY, accountState, accountsNamed, deliveryInboxes, findAccount, updateLocalProfile } from "./accounts";
 import {
   authenticatePrincipal,
   bootstrapInstance,
@@ -73,7 +75,7 @@ import {
   saveInstance,
   signInAccount,
 } from "./auth";
-import { commitFollow, followList } from "./follows";
+import { changeLists, commitFollow, followList } from "./follows";
 import { interactStatus, statusInteractors } from "./interactions";
 import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedBy, withBoosts } from "./live";
 import { createMedia, updateMedia } from "./media";
@@ -322,6 +324,14 @@ export class CoreStore extends DurableObject<Env> {
 
   followList(query: FollowListQuery): AccountPage {
     return followList(this.#sql, query);
+  }
+
+  lists(action: ListAction): ListRow[] | ListRefusal {
+    return this.tx((sql) => changeLists(sql, () => this.#nextId(), action));
+  }
+
+  accountState(action: StateAction): AccountState | StateRefusal {
+    return this.tx((sql) => accountState(sql, () => this.#nextId(), action));
   }
 }
 

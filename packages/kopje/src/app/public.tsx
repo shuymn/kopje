@@ -1,7 +1,8 @@
 import type { Context, Hono } from "hono";
 
 import { coreStore } from "../db/core-store";
-import { presentAccount } from "../mastodon/presenters";
+import { stateOf } from "../mastodon/http";
+import { presentAccount, presentFeaturedTags } from "../mastodon/presenters";
 import { isHashtagName, normalizeTag } from "../mastodon/text";
 import { PUBLIC_HEADERS } from "../web/headers";
 import { FeaturedPage } from "../web/pages/featured";
@@ -105,25 +106,28 @@ export function registerPublicPages(app: Hono<Web>): void {
   app.get(`${HANDLE}/followers`, (c) => follows(c, c.req.param("handle"), "followers"));
   app.get(`${HANDLE}/following`, (c) => follows(c, c.req.param("handle"), "following"));
 
-  // The accounts the profile's owner endorses. Featured hashtags arrive in M3b.
+  // The hashtags the profile's owner features and the accounts it endorses.
   app.get(`${HANDLE}/featured`, async (c) => {
     const { site, account } = await ownerOf(c, c.req.param("handle"));
     if (account === null) {
       return missing(c, site);
     }
     const cursor = pageCursor(c);
-    const { accounts, more } = await coreStore(c.env).followList({
-      accountId: account.id,
-      list: "endorsements",
-      ...cursorBounds(cursor),
-      sinceId: null,
-      limit: PAGE_SIZE,
-    });
+    const [{ accounts, more }, state] = await Promise.all([
+      coreStore(c.env).followList({
+        accountId: account.id,
+        list: "endorsements",
+        ...cursorBounds(cursor),
+        sinceId: null,
+        limit: PAGE_SIZE,
+      }),
+      stateOf(c.env, account.id, true),
+    ]);
     return page(
       c,
       <FeaturedPage
         account={presentAccount(account, site.domain)}
-        tags={[]}
+        tags={presentFeaturedTags(state, account.username, site.domain)}
         accounts={accounts.map((endorsed) => presentAccount(endorsed, site.domain))}
         cursor={cursor}
         paging={pagingOf(

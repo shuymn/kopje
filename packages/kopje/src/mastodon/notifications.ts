@@ -4,7 +4,7 @@ import type { NotificationQuery } from "../core/model";
 import { cursorId } from "../core/timeline";
 import { coreStore } from "../db/core-store";
 import { accountFor, type Api, domainOf, linkHeader, notFoundJson, pageBounds } from "./http";
-import { presentNotification } from "./presenters";
+import { screenedNotification, screenFor } from "./screening";
 
 // A local account's notifications: newest first, paged by max_id, since_id and min_id, with the next and previous
 // pages in Link.
@@ -39,14 +39,17 @@ export function registerNotificationRoutes(api: Hono<Api>): void {
     if (account instanceof Response) {
       return account;
     }
-    const { notifications } = await coreStore(c.env).notifications(queryOf(c, account.id, null));
+    const [{ notifications }, screen] = await Promise.all([
+      coreStore(c.env).notifications(queryOf(c, account.id, null)),
+      screenFor(c.env, account.id, "notifications"),
+    ]);
     const newest = notifications[0];
     const oldest = notifications.at(-1);
     if (newest !== undefined && oldest !== undefined) {
       c.header("link", linkHeader(c, newest.id, oldest.id));
     }
     const domain = domainOf(account);
-    return c.json(notifications.map((record) => presentNotification(record, domain, account.id)));
+    return c.json(notifications.flatMap((record) => screenedNotification(record, domain, screen) ?? []));
   });
 
   api.get(NOTIFICATION, async (c) => {
@@ -54,9 +57,12 @@ export function registerNotificationRoutes(api: Hono<Api>): void {
     if (account instanceof Response) {
       return account;
     }
-    const { notifications } = await coreStore(c.env).notifications(queryOf(c, account.id, c.req.param("id")));
+    const [{ notifications }, screen] = await Promise.all([
+      coreStore(c.env).notifications(queryOf(c, account.id, c.req.param("id"))),
+      screenFor(c.env, account.id, null),
+    ]);
     const [found] = notifications;
-    return found === undefined ? notFoundJson(c) : c.json(presentNotification(found, domainOf(account), account.id));
+    return found === undefined ? notFoundJson(c) : c.json(screenedNotification(found, domainOf(account), screen));
   });
 
   api.post("/api/v1/notifications/clear", async (c) => {

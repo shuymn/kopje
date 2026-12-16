@@ -87,7 +87,10 @@ CREATE TABLE IF NOT EXISTS local_credentials (
   pubkey_pem TEXT NOT NULL,
   preferences_json TEXT NOT NULL DEFAULT '{}',
   markers_json TEXT NOT NULL DEFAULT '{}',
-  domain_blocks_json TEXT NOT NULL DEFAULT '[]'
+  domain_blocks_json TEXT NOT NULL DEFAULT '[]',
+  followed_tags_json TEXT NOT NULL DEFAULT '[]',
+  featured_tags_json TEXT NOT NULL DEFAULT '[]',
+  filters_json TEXT NOT NULL DEFAULT '[]'
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS invitations (
@@ -329,3 +332,18 @@ CREATE TABLE IF NOT EXISTS conversations (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS conversations_account ON conversations (account_id, last_status_id DESC);
+
+-- A local account's (account_id) list of accounts it follows: member_ids_json names them, and an account leaves it
+-- when the follow ends. replies_policy says which replies the list's timeline shows, and an exclusive list keeps its
+-- members out of the home timeline.
+CREATE TABLE IF NOT EXISTS lists (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  replies_policy TEXT NOT NULL DEFAULT 'list' CHECK (replies_policy IN ('followed', 'list', 'none')),
+  exclusive INTEGER NOT NULL DEFAULT 0,
+  member_ids_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS lists_account ON lists (account_id, id);

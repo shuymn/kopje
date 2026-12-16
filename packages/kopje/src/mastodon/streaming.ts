@@ -1,5 +1,6 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 
+import type { FilterContext } from "../core/filters";
 import type { LiveEvent, StatusRow } from "../core/model";
 import { normalizeTag } from "../core/stored";
 import { coreStore } from "../db/core-store";
@@ -8,7 +9,8 @@ import { grants } from "../security/scopes";
 import { sha256Hex } from "../security/tokens";
 import type { StreamFrame } from "../stream/user-stream";
 import { type Api, hostOf } from "./http";
-import { presentConversation, presentNotification, presentStatus } from "./presenters";
+import { presentConversation } from "./presenters";
+import { screenedNotification, screenedStatus } from "./screening";
 import type { Tag } from "./types";
 
 // Mastodon's streaming API over WebSocket. The Worker authenticates a connection and forwards the upgrade to the
@@ -17,10 +19,13 @@ import type { Tag } from "./types";
 
 type Placed = Pick<StatusRow, "visibility" | "is_local" | "reblog_of_id" | "tags_json">;
 
+type Placement = { home: boolean; lists: readonly string[] };
+
 // The channels (stream/user-stream.ts channelOf) a status is on for one account: its home timeline when `home`,
-// its direct messages, and the public and hashtag timelines, which list no boost. `media` null stands for unknown.
-export function statusChannels(status: Placed, home: boolean, media: boolean | null): string[] {
-  const channels = home ? ["user"] : [];
+// its lists' timelines, its direct messages, and the public and hashtag timelines, which list no boost. `media` null
+// stands for unknown.
+export function statusChannels(status: Placed, placed: Placement, media: boolean | null): string[] {
+  const channels = [...(placed.home ? ["user"] : []), ...placed.lists.map((id) => `list ${id}`)];
   if (status.visibility === "direct") {
     channels.push("direct");
   }
@@ -37,26 +42,53 @@ export function statusChannels(status: Placed, home: boolean, media: boolean | n
   return channels;
 }
 
-function frameOf(event: LiveEvent, domain: string): StreamFrame {
+// The context a channel's statuses are filtered in; the direct messages' is none.
+function contextOf(channel: string): FilterContext | null {
+  if (channel === "direct") {
+    return null;
+  }
+  return channel === "user" || channel.startsWith("list ") ? "home" : "public";
+}
+
+// One frame for each filter context the status's channels are read in, as the account's filters show it there.
+function statusFrames(event: LiveEvent & { event: "update" | "status.update" }, domain: string): StreamFrame[] {
+  const { status, accountId: viewerId, filters } = event;
+  const channels = statusChannels(status, event, (status.reblog ?? status).media.length > 0);
+  return [...new Set(channels.map(contextOf))].flatMap((context) => {
+    const shown = screenedStatus(status, domain, { viewerId, filters, context });
+    const read = channels.filter((channel) => contextOf(channel) === context);
+    return shown === null ? [] : [{ channels: read, event: event.event, payload: JSON.stringify(shown) }];
+  });
+}
+
+function framesOf(event: LiveEvent, domain: string): StreamFrame[] {
   if (event.event === "notification") {
-    const payload = JSON.stringify(presentNotification(event.notification, domain, event.accountId));
-    return { channels: ["user", "user:notification"], event: event.event, payload };
+    const screen = { viewerId: event.accountId, filters: event.filters, context: "notifications" as const };
+    const told = screenedNotification(event.notification, domain, screen);
+    return told === null
+      ? []
+      : [{ channels: ["user", "user:notification"], event: event.event, payload: JSON.stringify(told) }];
   }
   if (event.event === "conversation") {
     const payload = JSON.stringify(presentConversation(event.conversation, domain, event.accountId));
-    return { channels: ["direct"], event: event.event, payload };
+    return [{ channels: ["direct"], event: event.event, payload }];
   }
   if (event.event === "delete") {
-    const channels = statusChannels(event.status, event.home, null);
-    return { channels, event: event.event, payload: event.status.id };
+    return [{ channels: statusChannels(event.status, event, null), event: event.event, payload: event.status.id }];
   }
-  const { status } = event;
-  const shown = status.reblog ?? status;
-  return {
-    channels: statusChannels(status, event.home, shown.media.length > 0),
-    event: event.event,
-    payload: JSON.stringify(presentStatus(status, domain, event.accountId)),
-  };
+  return statusFrames(event, domain);
+}
+
+const dispatchFailed = (error: unknown) =>
+  logWarn("kopje.stream.dispatch_failed", { message: error instanceof Error ? error.message : "unknown" });
+
+// Tells an account's streams that its filters changed, for its clients to read them again. Best effort.
+export async function tellFiltersChanged(env: Env, accountId: string): Promise<void> {
+  try {
+    await env.USER_STREAM.getByName(accountId).broadcast([{ channels: ["user"], event: "filters_changed" }]);
+  } catch (error) {
+    dispatchFailed(error);
+  }
 }
 
 // Tells the streams what CoreStore's commits changed since the last call. Best effort: a failure is logged and
@@ -65,14 +97,14 @@ export async function dispatchLive(env: Env, domain: string): Promise<void> {
   try {
     const frames = new Map<string, StreamFrame[]>();
     for (const event of await coreStore(env).drainLive()) {
-      const frame = frameOf(event, domain);
-      if (frame.channels.length > 0) {
-        frames.set(event.accountId, [...(frames.get(event.accountId) ?? []), frame]);
+      const told = framesOf(event, domain).filter((frame) => frame.channels.length > 0);
+      if (told.length > 0) {
+        frames.set(event.accountId, [...(frames.get(event.accountId) ?? []), ...told]);
       }
     }
     await Promise.all([...frames].map(([accountId, list]) => env.USER_STREAM.getByName(accountId).broadcast(list)));
   } catch (error) {
-    logWarn("kopje.stream.dispatch_failed", { message: error instanceof Error ? error.message : "unknown" });
+    dispatchFailed(error);
   }
 }
 
