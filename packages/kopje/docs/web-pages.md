@@ -15,8 +15,8 @@ they are not built until an operator wants them on the web.
   address, and its control appears only once the script runs. Each script is one standalone file under `/assets`,
   named exactly by the page's CSP, and is agreed per component before it is added. The public pages' components share
   one such file, the L1 bundle, built from `src/client/` by `scripts/build-assets.mjs` and published under a
-  fingerprinted name (`/assets/kopje.<hash>.js`) beside the stylesheet's; what its pages' CSP allows is WEB-2 in
-  [threat-model.md](threat-model.md).
+  fingerprinted name (`/assets/kopje.<hash>.js`) beside the stylesheet's, and is named explicitly in the page's
+  `Content-Security-Policy` (`src/web/headers.ts`).
 - **One stylesheet, served minified.** All pages share `src/web/kopje.css`, plain CSS with native nesting and
   `light-dark()` and no preprocessor, published by `scripts/build-assets.mjs` as `/assets/kopje.<hash>.css` with only
   comments and whitespace removed, so a comment explaining a rule stays in the source. The served file's budget is
@@ -32,9 +32,8 @@ they are not built until an operator wants them on the web.
   the pages admit only per component (above); for CSS it is a choice made for now, until an operator's visitors need
   an older browser.
 - **English UI, ready for translation.** Kopje's own text comes from the string catalogue (`STRINGS` in
-  `src/web/strings.ts`), and `lint/web-strings.js` holds `src/web/**/*.tsx` to it, except `src/web/setup-pages.tsx`; the
-  routes in `src/app/` are outside its scope. The setup wizard and the status page after it (`src/app/setup.tsx`) are
-  inline English. A form's validation or upload failure is shown in the English of the Mastodon API's error. Text with
+  `src/web/strings.ts`), and `lint/web-strings.js` holds `src/web/**/*.tsx` to it, except `src/web/setup-pages.tsx`. A
+  form's validation or upload failure is shown in the English of the Mastodon API's error. Text with
   numbers or names is a function of its arguments, and dates and numbers are formatted with `Intl`. The page's `lang` is
   the UI language, and user-written content carries its own `lang`: a post's language where it has one, and `lang=""`
   (unknown) where it has none, so the text does not take the UI language's glyphs and hyphenation. An account records no
@@ -57,30 +56,28 @@ error answers included.
   path that none of its account routes takes. Those take a name of `[^@/.]+` only, so a post's Boosts, Favourites and
   Quotes tabs, every page under `/@username@domain` and every page under a stored username with a dot (cutover keeps
   one) are the shell's; a 404 or 410 there carries `noindex` too.
-- **`noindex` where Mastodon's own page sends it**: the hashtag, followers and following pages and the embed; a
-  collection's page sends `noindex, noarchive`.
+- **`noindex` where Mastodon's own page sends it**: the hashtag, followers and following pages and the embed.
 - **Otherwise as Mastodon's own page**: none on a first page, and `noindex, follow` on a page with a cursor, which
-  Mastodon does not serve ([mastodon-deviations.md](mastodon-deviations.md), "Public pages"). A 404 or 410 there carries
+  Mastodon does not serve. A 404 or 410 there carries
   none, as Mastodon's error page.
 - **The handoff pages carry `noindex`**: Mastodon serves no page at either path.
 
-| Kopje path                                                                                 | Mastodon 4.7.5                                                      | Robots: first page / with a cursor                                                          |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `/@u`, `/@u/with_replies`, `/@u/media`, `/@u/tagged/:tag`, `/@u/featured`                  | `accounts#show`                                                     | none / `noindex, follow`                                                                    |
-| `/@u/:id`                                                                                  | `statuses#show`                                                     | none / `noindex, follow`                                                                    |
-| `/@u/:id/reblogs`, `/@u/:id/favourites`, `/@u/:id/quotes`                                  | `home#index`                                                        | `noindex` / `noindex`                                                                       |
-| `/@u/:id/embed`                                                                            | `statuses#embed`                                                    | `noindex`                                                                                   |
-| `/@u/followers`, `/@u/following`                                                           | `follower_accounts#index`, `following_accounts#index`               | `noindex` / `noindex`                                                                       |
-| `/tags/:name`                                                                              | `tags#show`                                                         | `noindex` / `noindex`                                                                       |
-| `/collections/:id`                                                                         | `collections#show`                                                  | `noindex, noarchive`                                                                        |
-| `/@u/interact`                                                                             | `statuses#show`, which reads `interact` as a status id (a 404)      | `noindex`                                                                                   |
-| `/@u/:id/interact`                                                                         | `home#index`                                                        | `noindex`                                                                                   |
-| `/about`, `/privacy-policy`, `/terms-of-service`, `/terms-of-service/:date`                | `about#show`, `privacy#show`, `terms_of_service#show`               | none                                                                                        |
-| `/authorize_interaction`                                                                   | `authorize_interactions#show`, which signs the viewer in first      | none: Kopje's form ([mastodon-deviations.md](mastodon-deviations.md), "Remote interaction") |
-| `/`                                                                                        | `home#index`, without `noindex` at `/`                              | a 302 to `/about`                                                                           |
-| any `/@u…` page above spelled `/@u@<this domain>…`, or under a name with a dot (`/@u.x/…`) | `home#index`                                                        | `noindex` / `noindex`                                                                       |
-| `/@u.x`                                                                                    | `accounts#show`, which reads `u` and the format `x`                 | none / `noindex, follow`                                                                    |
-| `/@user@remote.example…`                                                                   | `home#index`, which sends an anonymous viewer on to a known account | a 404 with `noindex`; a known account's `tagged` URL a 302 to its own server                |
+| Kopje path                                                                                 | Mastodon 4.7.5                                                      | Robots: first page / with a cursor                                           |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `/@u`, `/@u/with_replies`, `/@u/media`, `/@u/tagged/:tag`, `/@u/featured`                  | `accounts#show`                                                     | none / `noindex, follow`                                                     |
+| `/@u/:id`                                                                                  | `statuses#show`                                                     | none / `noindex, follow`                                                     |
+| `/@u/:id/reblogs`, `/@u/:id/favourites`, `/@u/:id/quotes`                                  | `home#index`                                                        | `noindex` / `noindex`                                                        |
+| `/@u/:id/embed`                                                                            | `statuses#embed`                                                    | `noindex`                                                                    |
+| `/@u/followers`, `/@u/following`                                                           | `follower_accounts#index`, `following_accounts#index`               | `noindex` / `noindex`                                                        |
+| `/tags/:name`                                                                              | `tags#show`                                                         | `noindex` / `noindex`                                                        |
+| `/@u/interact`                                                                             | `statuses#show`, which reads `interact` as a status id (a 404)      | `noindex`                                                                    |
+| `/@u/:id/interact`                                                                         | `home#index`                                                        | `noindex`                                                                    |
+| `/about`, `/privacy-policy`, `/terms-of-service`, `/terms-of-service/:date`                | `about#show`, `privacy#show`, `terms_of_service#show`               | none                                                                         |
+| `/authorize_interaction`                                                                   | `authorize_interactions#show`, which signs the viewer in first      | none: Kopje's remote interaction form                                        |
+| `/`                                                                                        | `home#index`, without `noindex` at `/`                              | a 302 to `/about`                                                            |
+| any `/@u…` page above spelled `/@u@<this domain>…`, or under a name with a dot (`/@u.x/…`) | `home#index`                                                        | `noindex` / `noindex`                                                        |
+| `/@u.x`                                                                                    | `accounts#show`, which reads `u` and the format `x`                 | none / `noindex, follow`                                                     |
+| `/@user@remote.example…`                                                                   | `home#index`, which sends an anonymous viewer on to a known account | a 404 with `noindex`; a known account's `tagged` URL a 302 to its own server |
 
 ## UI rules
 
@@ -131,8 +128,8 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   class is built from a value.
 - A paged list is `PagedList`: the empty line, the list, then `Pager`, built on `LinkButton`, showing only the sides
   offered (`rel="prev"` and `rel="next"`), the older one at the row's end. `src/web/view/pager.ts` decides them; the
-  side past a read's far end is offered only where a row may lie, never for a full page alone
-  ([visibility.md](visibility.md), "Read bounds"). Newest-first lists read "Newer posts" /
+  side past a read's far end is offered only where a row may lie, never for a full page alone. Newest-first lists read
+  "Newer posts" /
   "Older posts" and "Newer accounts" / "Older accounts", oldest-first replies "Earlier replies" / "Later replies";
   under 30rem they shorten to "Newer" / "Older" ("Earlier" / "Later"), the full label staying the link's name
   (browser job).
@@ -173,8 +170,7 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   its text, plain, two lines at most (its warning instead where it has one), from the page's own anonymous read;
   then "Continue" with the whole host, then the search fallback. The row links nowhere: the page's one link is the
   handoff (browser job).
-- A post too large to show is a slim muted row (`.stub`): why ("Too large to show here."), its address, date and
-  "Open post". A quote of the page's own post (its Quotes tab) is one line, "Quoting this post".
+- A quote of the page's own post (its Quotes tab) is one line, "Quoting this post".
 - An alert is `Alert` (ok, warn or fail): one box, a bar and icon in the status's colour, the title in bold with
   no colon, the detail small below (browser job). A field's error is `FieldError`, under its field in place of its
   hint, named by the control's `aria-describedby`, the control `aria-invalid` with the fail colour's border.
@@ -229,8 +225,8 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   an image's bottom left, a video's top left (clear of its controls), and for audio in a slot above the player, kept
   without a badge, so every player is full width and in line. The popover is anchored below its badge, or above it where
   there is no room, never over it (browser job). A player is named by the popover's text (`aria-labelledby`), so its
-  description is on the page once; an image's is its `alt` too, a second copy its page's read counts (`altCopyBytes`,
-  [response-inventory.md](response-inventory.md)). The descriptions are in the post's language (`lang`). A missing
+  description is on the page once; an image's is its `alt` too. The descriptions are in the post's language (`lang`).
+  A missing
   description shows no marker; an image's link is still named, in hidden text.
 - An attachment of an account whose domain a block with `reject_media` rules is a link to its remote file, as Mastodon
   links one it never downloaded, with no preview or player; the account shows the default avatar and header and no

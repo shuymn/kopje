@@ -1,8 +1,7 @@
-import type { Quote, ShallowQuote, Status } from "../../domain/status-presenter";
-import type { StatusStub } from "../../domain/web-pages/budget";
-import type { ParentLink } from "../../domain/web-pages/parents";
+import type { Quote, ShallowQuote, Status } from "../../mastodon/types";
 import { type SafeHtml, sanitizedWithEmoji } from "../safe-html";
-import { address, type AuthorView, authorView } from "./account";
+import type { ParentLink } from "../types";
+import { authorView, type AuthorView } from "./account";
 import { type EmojiAllowance, emojiFields, type Inline } from "./emoji";
 import { type Link, linkTo } from "./link";
 import { type MediaView, mediaView } from "./media";
@@ -112,14 +111,4 @@ function quoteView(quote: Quote | ShallowQuote, domain: string, allowance: Emoji
 // Only a post shown at once, with no content warning or sensitive media over it.
 export function likelyLcp(post: PostView): MediaView | null {
   return post.cw.length === 0 && !post.sensitive ? (post.media[0] ?? null) : null;
-}
-
-export type StubView = { link: Link | null; address: string | null; createdAt: string | null };
-
-export function stubView(stub: StatusStub, domain: string): StubView {
-  return {
-    link: linkTo(stub.url, domain),
-    address: stub.acct === null ? null : address({ acct: stub.acct }, domain),
-    createdAt: stub.created_at,
-  };
 }

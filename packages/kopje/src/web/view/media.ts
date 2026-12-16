@@ -1,12 +1,11 @@
-import type { MediaAttachment } from "../../domain/status-presenter";
+import type { MediaAttachment, MediaSize } from "../../mastodon/types";
 import { VIDEO_POSTER } from "../../platform/brand-assets";
 import { httpUrl } from "../../platform/http-url";
 import { type Link, linkTo } from "./link";
 
-// A media attachment as the pages show it (HTML-3: http(s) URLs only). Any other stored type is `unknown`, shown as a
-// link, and the type itself is never written. A preview equal to the url is none, since the presenter stands an unknown
-// file's url in for a missing preview. An attachment withheld by a domain block's reject_media is a link to its http(s)
-// remote_url, so the browser loads none of its files and nothing under /media_proxy/.
+// A media attachment as the pages show it (http(s) URLs only). Any other stored type is `unknown`, shown as a link,
+// and the type itself is never written. A preview equal to the url is none. An attachment withheld by a domain block's
+// reject_media is a link to its http(s) remote_url, so the browser loads none of its files.
 type MediaKind = "image" | "video" | "gifv" | "audio" | "unknown";
 
 export type MediaView = {
@@ -21,37 +20,47 @@ export type MediaView = {
 
 const KINDS: readonly string[] = ["image", "video", "gifv", "audio"] satisfies MediaKind[];
 
+function resolvePreview(media: MediaAttachment, domain: string, full: string): string | null {
+  const previewUrl = httpUrl(media.preview_url);
+  if (previewUrl === null || (previewUrl.host === domain && previewUrl.pathname === VIDEO_POSTER)) {
+    return null;
+  }
+  return previewUrl.href === full ? null : previewUrl.href;
+}
+
+// meta.small may be a custom thumbnail's, so a video or gifv with one is sized by its original.
+function resolveSize(media: MediaAttachment): Pick<MediaSize, "width" | "height"> | undefined {
+  const small = media.meta?.small;
+  const original = media.meta?.original;
+  if (
+    small !== undefined &&
+    (media.type === "video" || media.type === "gifv") &&
+    typeof original?.width === "number" &&
+    typeof original.height === "number"
+  ) {
+    return { width: original.width, height: original.height };
+  }
+  return small;
+}
+
 export function mediaView(media: MediaAttachment, domain: string): MediaView | null {
   const withheld = media.withheld === true;
   const full = httpUrl(withheld ? media.remote_url : media.url)?.href;
   if (full === undefined) {
     return null;
   }
-  const alt = (media.description ?? "").trim() === "" ? "" : (media.description ?? "");
+  const rawAlt = media.description ?? "";
+  const alt = rawAlt.trim() === "" ? "" : rawAlt;
   const link = linkTo(full, domain);
   if (withheld) {
     return { kind: "unknown", full, link, preview: null, alt };
   }
-  const previewUrl = httpUrl(media.preview_url);
-  const preview =
-    previewUrl === null || (previewUrl.host === domain && previewUrl.pathname === VIDEO_POSTER)
-      ? undefined
-      : previewUrl.href;
-  // meta.small may be a custom thumbnail's, so a video or gifv with one is sized by its original.
-  const small = media.meta?.small;
-  const original = media.meta?.original;
-  const size =
-    small !== undefined &&
-    (media.type === "video" || media.type === "gifv") &&
-    typeof original?.width === "number" &&
-    typeof original.height === "number"
-      ? { width: original.width, height: original.height }
-      : small;
+  const size = resolveSize(media);
   return {
     kind: KINDS.includes(media.type) ? (media.type as MediaKind) : "unknown",
     full,
     link,
-    preview: preview === undefined || preview === full ? null : preview,
+    preview: resolvePreview(media, domain, full),
     alt,
     ...(size === undefined ? {} : { width: size.width, height: size.height }),
   };

@@ -6,12 +6,11 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { LOCAL_TIME, rewriteLocalTimes } from "../src/client/local-time";
-import { MAX_RAW_LENGTH } from "../src/domain/status-text";
+import { MAX_RAW_LENGTH } from "../src/mastodon/types";
 import { APPLE_TOUCH_ICON, DEFAULT_AVATAR, DEFAULT_HEADER, FAVICON, FAVICON_192 } from "../src/platform/brand-assets";
 import { L1_SCRIPT, STYLESHEET } from "../src/web/asset-versions";
 import { textareaText } from "../src/web/textarea";
-import { contrast } from "../test-node/contrast";
-import { FakeTime, fakePage } from "../test-node/local-time-dom";
+import { contrast } from "./contrast";
 import {
   ASSET_HEADERS,
   CONSENT_PAGE_HEADERS,
@@ -26,6 +25,7 @@ import {
   remoteMediaHeaders,
   UNAVAILABLE_PAGE_HEADERS,
 } from "./headers";
+import { FakeTime, fakePage } from "./local-time-dom";
 import { type FixturePage, ORIGIN, pageNamed, type PageName, PAGES } from "./pages";
 import { PAGES_DIR } from "./render";
 
@@ -331,10 +331,6 @@ const HOLDS: [page: PageName, selector: string, count: number][] = [
   // A content warning and sensitive media; a content warning on the embed.
   ["profile", "details.cw", 1],
   ["profile", "details.sensitive", 1],
-  // The stub's row (a post card without an author block) and the feed's reply-to line.
-  ["profile", "article.stub", 1],
-  // The stub says why it is a stub, first on its line.
-  ["profile", "article.stub > .meta > span:first-child:not(.handle)", 1],
   // An open poll with its counts hidden says when they appear; an ended one and an open one with counts do not.
   ["profile", ".poll:has(.opts > li > .share) > p.hint", 0],
   ["profile", ".poll > .meta + p.hint", 1],
@@ -357,19 +353,9 @@ const HOLDS: [page: PageName, selector: string, count: number][] = [
   ["featured", "ul.hashtags > li > a", 2],
   ["featured", "ul.accounts > li .who", 2],
   ["featured", ".pager a.btn", 1],
-  // A collection's page: its heading above the owner's row, its hashtag linked, its members as rows in one card and
-  // no pager; a sensitive one's description and members inside its disclosure.
-  ["collection", "main > .stack > h1 + .who", 1],
-  ["collection", 'main a[href="/tags/walks"]', 1],
-  ["collection", "ul.accounts", 1],
-  ["collection", "ul.accounts > li .who", 2],
-  ["collection", ".pager", 0],
-  ["collection", "details", 0],
-  ["collection-sensitive", "details.cw > .stack > p + section ul.accounts > li .who", 2],
-  // The hashtag page: its heading, a stub, the reply-to line and both pager links offered.
+  // The hashtag page: its heading, the reply-to line and both pager links offered.
   ["tag", "main > h1", 1],
   ["tag", "main > h1 > svg", 0],
-  ["tag", "article.stub", 1],
   ["tag", ".reply-to", 1],
   ["tag", ".pager a.btn", 2],
   ["embed", "details.cw", 1],
@@ -382,10 +368,9 @@ const HOLDS: [page: PageName, selector: string, count: number][] = [
   ["status", "ol.thread[aria-label] > li > article.post", 1],
   ["status", 'nav.tabs > a[aria-current="page"]', 1],
   ["status", "main > p.muted", 1],
-  // A later page of a thread's replies: two ancestors, the replies after the stub, both pager links.
+  // A later page of a thread's replies: two ancestors, the replies, both pager links.
   ["thread", "ol.thread[aria-label] > li > article.post", 2],
   ["thread", "ul.feed > li > article.post", 2],
-  ["thread", "ul.feed > li > article.stub", 1],
   ["thread", ".pager a.btn", 2],
   ["thread", 'meta[name="robots"]', 1],
   // A later page of the Boosts tab: the four tabs, the current one marked, the focal post's three counts linked
@@ -395,12 +380,11 @@ const HOLDS: [page: PageName, selector: string, count: number][] = [
   ["boosts", "article.focal .counts > a", 3],
   ["boosts", "ul.accounts > li .who", 2],
   ["boosts", ".pager a.btn", 2],
-  // The Quotes tab: the stub's row, two quotes each naming the post in one line, a reply-to line, the newer link not
+  // The Quotes tab: two quotes each naming the post in one line, a reply-to line, the newer link not
   // offered.
   ["quotes", 'nav.tabs > a[aria-current="page"][href$="/quotes"]', 1],
   ["quotes", "article.focal .counts > a", 4],
   ["quotes", "ul.feed > li > article.post", 2],
-  ["quotes", "ul.feed > li > article.stub", 1],
   ["quotes", "ul.feed .quote", 0],
   ["quotes", "ul.feed article.post p.label", 2],
   ["quotes", "ul.feed .reply-to", 1],
@@ -740,11 +724,11 @@ test("status: a local video and audio file load under the page's media-src", asy
   const files: Record<string, { type: string; bytes: Buffer }> = {
     "/media/51/full.bin": {
       type: "video/mp4",
-      bytes: readFileSync(new URL("../test/fixtures/av/cap-44k.mp4", import.meta.url)),
+      bytes: readFileSync(new URL("./fixtures/sample.mp4", import.meta.url)),
     },
     "/media/55/full.bin": {
       type: "audio/mpeg",
-      bytes: readFileSync(new URL("../test/fixtures/av/mp3.mp3", import.meta.url)),
+      bytes: readFileSync(new URL("./fixtures/sample.mp3", import.meta.url)),
     },
   };
   const requested: string[] = [];

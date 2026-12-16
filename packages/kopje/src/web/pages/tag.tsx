@@ -1,11 +1,8 @@
 import type { FC } from "hono/jsx";
 
-import type { Status } from "../../domain/status-presenter";
-import type { StatusStub } from "../../domain/web-pages/budget";
-import type { PageCursor, Paging } from "../../domain/web-pages/paging";
-import type { ParentLink } from "../../domain/web-pages/parents";
-import type { Site } from "../../domain/web-pages/site";
+import type { Status } from "../../mastodon/types";
 import { Layout } from "../components/layout";
+import type { PageCursor, Paging, ParentLink, Site } from "../types";
 import { useUi } from "../ui";
 import { emojiAllowance } from "../view/emoji";
 import { newestFirstPager } from "../view/pager";
@@ -14,7 +11,6 @@ import { StatusFeed } from "./status";
 export type TagView = {
   tag: string;
   statuses: Status[];
-  stub: StatusStub | null;
   parents: Record<string, ParentLink>;
   cursor: PageCursor;
   paging: Paging;
@@ -26,7 +22,7 @@ export function tagPath(tag: string): string {
 }
 
 // A spelling serves its normalized name's page when tag-page-name.ts admits it; there is no redirect.
-export const TagPage: FC<TagView> = ({ tag, statuses, stub, parents, cursor, paging, site }) => {
+export const TagPage: FC<TagView> = ({ tag, statuses, parents, cursor, paging, site }) => {
   const { m } = useUi();
   const { domain } = site;
   const base = tagPath(tag);
@@ -52,7 +48,6 @@ export const TagPage: FC<TagView> = ({ tag, statuses, stub, parents, cursor, pag
       <h1>{title}</h1>
       <StatusFeed
         statuses={statuses}
-        stub={stub}
         parentOf={(status) => (status.in_reply_to_id === null ? null : (parents[status.in_reply_to_id] ?? null))}
         emptyText={m.tag.noPosts}
         pager={pager}

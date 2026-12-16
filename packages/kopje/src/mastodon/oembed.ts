@@ -1,20 +1,7 @@
-import { escapeHtml } from "../domain/plain-text";
-import type { Status } from "../domain/status-presenter";
-import { railsBlank } from "../platform/rails-blank";
-import { rubyToI } from "../platform/ruby-to-i";
-import { type ApiHandler, present, storeCall } from "./context";
-import { recordNotFound } from "./errors";
+import type { Status } from "./types";
 
-// Mastodon 4.5's Api::OEmbedController and OEmbedSerializer: a status of this instance as a `rich` embed of its embed
-// page, under the status page's rule (VIS-4).
+// Mastodon OEmbedSerializer HTML markup for a local status embed iframe.
 
-// OEmbedSerializer::DEFAULT_WIDTH
-const DEFAULT_WIDTH = 400;
-
-// OEmbedSerializer#cache_age: a day.
-const CACHE_AGE = 86_400;
-
-// OEmbedSerializer::INLINE_STYLES, squished.
 const STYLES = {
   blockquote:
     "background: #FCF8FF; border-radius: 8px; border: 1px solid #C9C4DA; margin: 0; max-width: 540px; min-width: 270px; overflow: hidden; padding: 0;",
@@ -24,34 +11,15 @@ const STYLES = {
   divView: "font-weight: 500;",
 };
 
-// Each parameter is Rails' params[name]: the last value the query gives.
-export const oembed: ApiHandler = async (c, deps) => {
-  const url = c.req.queries("url")?.at(-1) ?? "";
-  const found = await storeCall(c, deps, (s, b) => s.embeddedStatus(b, { url, present: present(c), now: deps.now() }));
-  // Api::OEmbedController#require_public_status!, and StatusFinder's RecordNotFound.
-  if (found.status !== "ok") {
-    return recordNotFound();
-  }
-  const status = found.value;
-  const { domain } = found;
-  const maxheight = c.req.queries("maxheight")?.at(-1);
-  return c.json({
-    type: "rich",
-    version: "1.0",
-    author_name: status.account.display_name === "" ? status.account.username : status.account.display_name,
-    author_url: status.account.url,
-    provider_name: domain,
-    provider_url: `https://${domain}/`,
-    cache_age: CACHE_AGE,
-    html: embedHtml(status, domain),
-    // OEmbedSerializer#width and #height: Ruby's to_i; a blank maxheight (Rails' blank?: U+0085 is a space, U+FEFF not)
-    // is no height.
-    width: rubyToI(c.req.queries("maxwidth")?.at(-1) ?? String(DEFAULT_WIDTH)),
-    height: maxheight === undefined || railsBlank(maxheight) ? null : rubyToI(maxheight),
-  });
-};
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 
-// OEmbedSerializer#html, every value escaped; `data-allowed-prefixes` keeps embed.js to this instance's pages.
 export function embedHtml(status: Status, domain: string): string {
   const root = `https://${domain}/`;
   const path = `@${status.account.username}/${status.id}`;

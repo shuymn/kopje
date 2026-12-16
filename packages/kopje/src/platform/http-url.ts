@@ -1,46 +1,32 @@
-import { hostDomain, normalizeDomain } from "./domain-name";
-import { STATUS_URI_LIMIT } from "./identity-bounds";
-import { httpUrl } from "./media-adoption";
+// Basic URL validation and origin comparison helpers.
 
-export { httpUrl };
+const IPV4_LITERAL = /^\d{1,3}(\.\d{1,3}){3}$/;
 
-// Whether `text` is written as an http(s) URL: it begins `http://` or `https://`, in any letter case (Mastodon's
-// SearchService#url_query?, read case-insensitively: docs/mastodon-deviations.md, Search).
-export function isHttpUrlText(text: string): boolean {
-  return /^https?:\/\//i.test(text);
+export const WEB_URL_LIMIT = 2048;
+
+export type PublicShapeViolation = "scheme" | "credentials" | "ip-literal" | "local-host";
+
+export type WebUrlRefusal = "invalid-url" | PublicShapeViolation | "port" | "trailing-dot" | "url-too-long";
+
+export function httpUrl(value: string | null | undefined): URL | null {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
 }
 
-// `text` as URL parsing reads it before parsing (the WHATWG URL Standard's basic URL parser): its leading and trailing
-// C0 controls and spaces removed, then every ASCII tab, LF and CR. Linear in `text`.
-export function urlPreprocessed(text: string): string {
-  let start = 0;
-  let end = text.length;
-  while (start < end && text.charCodeAt(start) <= 0x20) {
-    start++;
-  }
-  while (end > start && text.charCodeAt(end - 1) <= 0x20) {
-    end--;
-  }
-  return text.slice(start, end).replace(/[\t\n\r]/g, "");
-}
-
-// Whether a and b are http: or https: URLs of one origin (scheme, host and port, as URL parsing normalizes them). Any
-// other id has no origin to share, not even with itself: an opaque id serializes its origin as "null", and a blob: URL
-// takes the origin of the URL inside it.
 export function sameOrigin(a: string | null, b: string | null): boolean {
   const x = httpUrl(a);
   const y = httpUrl(b);
   return x !== null && y !== null && x.origin === y.origin;
 }
 
-// URL parsing has already normalized IPv4 forms like 0x7f.1 or 2130706433 to dotted quads.
-const IPV4_LITERAL = /^\d{1,3}(\.\d{1,3}){3}$/;
-
-// NET-1's rules that need no lookup: https, no credentials, no literal IP, no local or single-label name. Every
-// outbound sink applies them (NET-3), and so does Web Push registration before it stores an endpoint (PUSH-2).
-export type PublicShapeViolation = "scheme" | "credentials" | "ip-literal" | "local-host";
-
-function publicShapeViolation(url: URL): PublicShapeViolation | null {
+export function publicShapeViolation(url: URL): PublicShapeViolation | null {
   if (url.protocol !== "https:") {
     return "scheme";
   }
@@ -57,13 +43,6 @@ function publicShapeViolation(url: URL): PublicShapeViolation | null {
   return null;
 }
 
-// The longest URL a web page sink hop requests (NET-3), in characters of its serialized ASCII form.
-export const WEB_URL_LIMIT = 2048;
-
-export type WebUrlRefusal = "invalid-url" | PublicShapeViolation | "port" | "trailing-dot" | "url-too-long";
-
-// The URL a web page sink hop requests, its fragment removed, or the rule it breaks: NET-1's rules that need no lookup,
-// the default port, no trailing dot, at most WEB_URL_LIMIT characters.
 export function webUrl(input: string | URL): URL | WebUrlRefusal {
   let url: URL;
   try {
@@ -83,50 +62,4 @@ export function webUrl(input: string | URL): URL | WebUrlRefusal {
     return "trailing-dot";
   }
   return url.href.length > WEB_URL_LIMIT ? "url-too-long" : url;
-}
-
-// The rule a remote media URL breaks (NET-3): webUrl's, or the instance's own host `domain`; null when it is fetched.
-// The fetch and the enqueue share it, so nothing is enqueued that the fetch refuses.
-export function remoteMediaUrlRefusal(input: string, domain: string): WebUrlRefusal | "own-host" | null {
-  const url = webUrl(input);
-  if (!(url instanceof URL)) {
-    return url;
-  }
-  return hostDomain(url.href) === (normalizeDomain(domain) ?? domain) ? "own-host" : null;
-}
-
-// publicShapeViolation as a message, or null.
-export function publicShapeRefusal(url: URL): string | null {
-  switch (publicShapeViolation(url)) {
-    case "scheme":
-      return `Refused non-https URL: ${url.protocol}`;
-    case "credentials":
-      return "Refused URL with credentials";
-    case "ip-literal":
-      return `Refused literal IP host: ${url.hostname}`;
-    case "local-host":
-      return `Refused local host: ${url.hostname}`;
-    case null:
-      return null;
-  }
-}
-
-// The serialized form of an http(s) URL when it is at most `limit` characters (a serialized URL is ASCII, so its
-// length is its size in bytes), else null: a presented URL stays within its bound however it was derived or
-// normalized (RES-2).
-export function boundedHref(value: string | null, limit: number): string | null {
-  const href = httpUrl(value)?.href ?? null;
-  return href !== null && href.length <= limit ? href : null;
-}
-
-// The longest fetch target a Store answer prepares (docs/engineering.md, "How a request talks to the Store"): the
-// longest identity fetched, a status uri, in serialized URL characters, which are ASCII bytes.
-const FETCH_TARGET_LIMIT = STATUS_URI_LIMIT;
-
-// The serialized form of a URL the document loader would request (NET-1's shape, federation/loader.ts) within
-// FETCH_TARGET_LIMIT, else null. Both the Worker's hint and the Store's preparation judge a target with it, so a
-// target the loader refuses is never prepared for.
-export function fetchableHref(value: string): string | null {
-  const url = httpUrl(value);
-  return url !== null && publicShapeViolation(url) === null && url.href.length <= FETCH_TARGET_LIMIT ? url.href : null;
 }

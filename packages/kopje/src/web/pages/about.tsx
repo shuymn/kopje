@@ -1,11 +1,10 @@
 import type { FC } from "hono/jsx";
 
-import type { Account } from "../../domain/accounts";
-import type { InstanceRule } from "../../domain/instance";
-import type { Site } from "../../domain/web-pages/site";
+import type { Account, InstanceRule } from "../../mastodon/types";
 import { Card, LinkTo, Rich } from "../components/basics";
 import { Layout } from "../components/layout";
 import { sanitizedDocument } from "../safe-html";
+import type { Site } from "../types";
 import { useUi } from "../ui";
 import { address } from "../view/account";
 import { linkTo } from "../view/link";

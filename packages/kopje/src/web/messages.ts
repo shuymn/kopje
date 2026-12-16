@@ -1,6 +1,6 @@
 import type { Child } from "hono/jsx";
 
-import type { Visibility } from "../domain/accounts";
+import type { Visibility } from "../mastodon/types";
 
 // The shape of a web UI catalogue. English is STRINGS (strings.ts); a translation is another value of
 // this type, so a missing key is a type error. Text with a number or a name is a function, so each language orders
@@ -98,14 +98,6 @@ export type Messages = {
     noHashtags: string;
     noAccounts: string;
   };
-  // A local collection's page: its title (the collection's name), the heading of its members, the line of a
-  // collection with none, and the summary of a sensitive collection's disclosure.
-  collection: {
-    title: (name: string) => string;
-    accounts: string;
-    noAccounts: string;
-    sensitive: string;
-  };
   post: {
     inReplyTo: string;
     sensitiveMedia: string;
@@ -113,9 +105,6 @@ export type Messages = {
     hide: string;
     edited: string;
     viewOn: (domain: string) => string;
-    // A post of a list too large to show beside the rest of its page: why it is not shown, and a link to it.
-    tooLarge: string;
-    open: string;
     // The line of a status page's tab with nothing to show: its replies, boosts, favourites or quotes. Replies
     // counted but none shown here are on other servers.
     noReplies: string;

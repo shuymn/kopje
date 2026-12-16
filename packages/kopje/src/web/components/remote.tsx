@@ -4,7 +4,7 @@ import type { Messages } from "../messages";
 import { useUi } from "../ui";
 import { interactPath, type RemoteTarget } from "../view/remote";
 import { Card, FieldError } from "./basics";
-import { Dialog } from "./dialog";
+import { ActionsMenu, Dialog, DialogOpener } from "./dialog";
 import { Icon } from "./icon";
 import { L1Context } from "./layout";
 import { InlineText } from "./post";
@@ -190,3 +190,21 @@ export const Panel: FC<{ title: Child; oneLine?: boolean; children?: Child }> = 
     </Card>
   </>
 );
+
+export const StatusActionsMenu: FC<{ remote: RemoteTarget | null }> = ({ remote }) => {
+  const { m } = useUi();
+  return (
+    <ActionsMenu id="actions">
+      {remote === null ? null : (
+        <DialogOpener dialog={INTERACT_DIALOG} class="btn quiet">
+          <Icon name="ext" size={18} decorative />
+          {m.remote.openOnYourServer}
+        </DialogOpener>
+      )}
+      <DialogOpener dialog={EMBED_DIALOG} class="btn quiet">
+        <Icon name="code" size={18} decorative />
+        {m.embed.embed}
+      </DialogOpener>
+    </ActionsMenu>
+  );
+};

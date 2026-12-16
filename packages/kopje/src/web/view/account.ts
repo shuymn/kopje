@@ -1,4 +1,4 @@
-import type { Account } from "../../domain/accounts";
+import type { Account } from "../../mastodon/types";
 import { httpUrl } from "../../platform/http-url";
 import { type SafeHtml, sanitizedField, sanitizedWithEmoji } from "../safe-html";
 import { type EmojiAllowance, emojiField, emojiFields, type Inline } from "./emoji";

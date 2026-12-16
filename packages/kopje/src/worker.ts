@@ -1,73 +1,61 @@
-import { createApp } from "./app/app";
-import { scheduledBackup } from "./jobs/backup";
-import { scheduledDeliveries } from "./jobs/deliver";
-import { handleQueue, runScheduledJobs } from "./jobs/queue";
-import {
-  handleScheduled,
-  scheduledCardImages,
-  scheduledFieldLinks,
-  scheduledLinkCards,
-  scheduledMedia,
-  scheduledRemoteMedia,
-  scheduledRemoteStills,
-} from "./jobs/scheduled";
-import { processorClient } from "./media-processor";
-import { errorFields } from "./platform/error-message";
-import { imagesCodec } from "./platform/images";
-import { defaultStore } from "./platform/store-client";
-import { generateRsaKeyPair } from "./security/key-wrap";
-import { buildOf } from "./version";
+import { Hono } from "hono";
 
-export { MediaProcessor } from "./media-processor";
-export { Store } from "./store";
+import { CoreStore } from "./db/core-store";
+import { acceptsActivityPub } from "./federation";
+import { createMastodonRoutes } from "./mastodon/routes";
+import { logError } from "./platform/log";
+import { UserStream } from "./stream/user-stream";
+import { errorPage } from "./web/error-pages";
+import { MEDIA_PROXY_ROUTE, MEDIA_ROUTE, serveMedia, serveMediaProxy } from "./web/media";
 
-const now = () => Date.now();
-const app = createApp({ build: buildOf, now, mediaProcessor: (env) => processorClient(env, buildOf(env)) });
-const delivery = { now, fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) };
-const inboxDeps = {
-  build: buildOf,
-  store: defaultStore,
-  now,
-  keygen: generateRsaKeyPair,
-  loader: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) },
-};
+export { CoreStore, UserStream };
+
+function createApp(): Hono<{ Bindings: Env }> {
+  const app = new Hono<{ Bindings: Env }>();
+
+  app.get("/admin/health", async (c) => {
+    const store = c.env.STORE.getByName("store");
+    return c.json(await store.health());
+  });
+
+  app.get(MEDIA_ROUTE, serveMedia);
+  app.on("HEAD", MEDIA_ROUTE, serveMedia);
+  app.get(MEDIA_PROXY_ROUTE, serveMediaProxy);
+
+  app.route("/", createMastodonRoutes());
+
+  app.get("/", (c) => c.redirect("/about", 302));
+
+  app.notFound((c) => {
+    if (c.req.path.startsWith("/api/") || acceptsActivityPub(c.req.header("accept"))) {
+      return c.json({ error: "Not found" }, 404);
+    }
+    return errorPage(c, 404);
+  });
+
+  app.onError((error, c) => {
+    logError("kopje.worker.error", { message: error.message, path: c.req.path });
+    if (c.req.path.startsWith("/api/")) {
+      return c.json({ error: "Internal server error" }, 500);
+    }
+    return errorPage(c, 500);
+  });
+
+  return app;
+}
+
+const app = createApp();
 
 export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),
-  queue: (batch, env) => handleQueue(batch, env, { ...inboxDeps, delivery }),
-  // Every 5 minutes; each round is a no-op in maintenance and runs on its own.
-  scheduled: (_controller, env, ctx) => {
-    ctx.waitUntil(scheduledFieldLinks(env, inboxDeps));
-    ctx.waitUntil(scheduledLinkCards(env, inboxDeps));
-    ctx.waitUntil(scheduledCardImages(env, inboxDeps));
-    ctx.waitUntil(scheduledRemoteMedia(env, inboxDeps));
-    ctx.waitUntil(
-      scheduledRemoteStills(env, {
-        build: buildOf,
-        store: defaultStore,
-        stills: (e) => processorClient(e, buildOf(e))?.stills ?? null,
-        images: (e) => imagesCodec(e.IMAGES),
-        now,
-      }),
-    );
-    ctx.waitUntil(
-      scheduledMedia(env, {
-        build: buildOf,
-        store: defaultStore,
-        processor: (e) => processorClient(e, buildOf(e)),
-        images: (e) => imagesCodec(e.IMAGES),
-      }),
-    );
-    ctx.waitUntil(
-      defaultStore(env)
-        .streamTick(buildOf(env))
-        .catch((error: unknown) => console.error({ event: "kopje.stream.tick-failed", ...errorFields(error) })),
-    );
-    ctx.waitUntil(
-      scheduledBackup(env, { build: buildOf, store: defaultStore, now, fetch: (request) => fetch(request) }),
-    );
-    ctx.waitUntil(scheduledDeliveries(env, { ...delivery, build: buildOf, store: defaultStore }));
-    ctx.waitUntil(handleScheduled(env, { build: buildOf, now: () => Date.now(), store: defaultStore }));
-    ctx.waitUntil(runScheduledJobs(env, inboxDeps));
+  queue: (batch) => {
+    for (const message of batch.messages) {
+      logError("kopje.queue.unknown", { id: message.id });
+      message.ack();
+    }
+    return Promise.resolve();
+  },
+  scheduled: () => {
+    // M3b / M4 wire scheduled status publication and daily TTL cache GC here.
   },
 } satisfies ExportedHandler<Env>;

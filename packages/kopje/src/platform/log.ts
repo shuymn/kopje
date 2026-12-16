@@ -1,18 +1,20 @@
-// Shared pieces of Kopje's log events (docs/observability.md; DATA-5 in docs/threat-model.md). The rules a log call
-// follows are checked by the kopje/log-events lint rule (lint/log-events.js).
+// Single structured-JSON logging choke-point for Cloudflare Workers Logs.
+// All server-side log output goes through logInfo/logWarn/logError so every entry is valid searchable JSON.
 
-// A level above info: `error` when something that should have worked did not, `warn` when a bound or a degraded mode
-// was hit as designed. Lifecycle events and expected outcomes pass none.
-export type LogLevel = "warn" | "error";
+export type LogFields = Readonly<Record<string, string | number | boolean | null | undefined>>;
 
-// An injected log sink (the Store's kernel and admin, the backup job), so tests can read the entries.
-export type LogSink = (entry: Record<string, unknown>, level?: LogLevel) => void;
+function serialize(event: string, fields?: LogFields): string {
+  return JSON.stringify({ event, ...fields });
+}
 
-export const consoleSink: LogSink = (entry, level) => console[level ?? "log"](entry);
+export function logInfo(event: string, fields?: LogFields): void {
+  console.log(serialize(event, fields));
+}
 
-// Methods logged as they are; any other is logged as OTHER (DATA-5).
-const LOGGED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"]);
+export function logWarn(event: string, fields?: LogFields): void {
+  console.warn(serialize(event, fields));
+}
 
-export function loggedMethod(method: string): string {
-  return LOGGED_METHODS.has(method) ? method : "OTHER";
+export function logError(event: string, fields?: LogFields): void {
+  console.error(serialize(event, fields));
 }

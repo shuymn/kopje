@@ -1,7 +1,4 @@
-// The package's public entry: the Worker's handlers and the Durable Object classes, the Store and the media processor.
-// An instance re-exports them from its own entry module (`export { default, MediaProcessor, Store } from 'kopje'`);
-// nothing else in the package is public API.
-// The parameters are left opaque on purpose: the runtime passes them, and an instance never calls these itself.
+// Public entrypoint types of the kopje package: the Worker handlers and the CoreStore & UserStream Durable Objects.
 
 export interface KopjeWorker {
   fetch(request: Request, env: unknown, ctx: unknown): Response | Promise<Response>;
@@ -12,15 +9,14 @@ export interface KopjeWorker {
 declare const worker: KopjeWorker;
 export default worker;
 
-// The SQLite-backed Durable Object that holds the instance. Bind it as STORE with a `new_sqlite_classes` migration.
-// oxlint-disable-next-line typescript/no-extraneous-class -- the class is the binding; its members are the runtime's
-export declare class Store {
+// The SQLite-backed Durable Object holding relational state. Bind as STORE with a `new_sqlite_classes` migration.
+// oxlint-disable-next-line typescript/no-extraneous-class -- runtime Durable Object binding class
+export declare class CoreStore {
   constructor(ctx: unknown, env: unknown);
 }
 
-// The media processor's Container Durable Object. Unbound, it is never instantiated; the instance template's optional
-// block binds it as MEDIA_PROCESSOR with a `new_sqlite_classes` migration and builds its image from container/.
-// oxlint-disable-next-line typescript/no-extraneous-class -- the class is the binding; its members are the runtime's
-export declare class MediaProcessor {
+// The per-account stateless WebSocket Hibernation Durable Object. Bind as USER_STREAM.
+// oxlint-disable-next-line typescript/no-extraneous-class -- runtime Durable Object binding class
+export declare class UserStream {
   constructor(ctx: unknown, env: unknown);
 }

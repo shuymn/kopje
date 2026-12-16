@@ -1,8 +1,8 @@
 import { type Child, createContext, type FC, useContext } from "hono/jsx";
 
-import type { Site } from "../../domain/web-pages/site";
 import { APPLE_TOUCH_ICON, FAVICON, FAVICON_48, FAVICON_192 } from "../../platform/brand-assets";
 import { L1_SCRIPT, STYLESHEET } from "../asset-versions";
+import type { Site } from "../types";
 import { useUi } from "../ui";
 import { Html } from "./html";
 

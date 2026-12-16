@@ -1,6 +1,5 @@
-import type { CustomEmoji } from "../../domain/custom-emojis";
+import { type CustomEmoji, EMOJI_SHORTCODE, isEmojiUrl } from "../../mastodon/types";
 import { httpUrl } from "../../platform/http-url";
-import { EMOJI_SHORTCODE, isEmojiUrl } from "../../platform/stored-bounds";
 
 // Custom emoji on the pages (HTML-3): a reference to one of a field's own emojis becomes an image while the page's
 // allowance lasts (EMOJI_FIELD_IMAGES, EMOJI_PAGE_IMAGES, EMOJI_PAGE_BYTES), in the order the page builds its fields,

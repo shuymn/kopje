@@ -1,24 +1,18 @@
 import type { FC } from "hono/jsx";
 
-import type { Account } from "../../domain/accounts";
-import type { Status } from "../../domain/status-presenter";
-import { taggedPath } from "../../domain/tagged-path";
-import type { StatusStub } from "../../domain/web-pages/budget";
-import type { PageCursor, Paging } from "../../domain/web-pages/paging";
-import type { ParentLink } from "../../domain/web-pages/parents";
-import type { ProfileTab } from "../../domain/web-pages/profile";
-import type { Site } from "../../domain/web-pages/site";
+import type { Account, Status } from "../../mastodon/types";
 import { Tabs } from "../components/basics";
 import { Layout, Robots } from "../components/layout";
-import { InlineText, PostCard, PostFeed, PostStub } from "../components/post";
+import { InlineText, PostCard, PostFeed } from "../components/post";
 import { ProfileHead } from "../components/profile";
 import type { Messages } from "../messages";
 import { plainText } from "../safe-html";
+import { type PageCursor, type Paging, type ParentLink, type ProfileTab, type Site, taggedPath } from "../types";
 import { useUi } from "../ui";
 import { accountView, address, displayName } from "../view/account";
 import { emojiAllowance, emojiField } from "../view/emoji";
 import { newestFirstPager } from "../view/pager";
-import { postView, stubView } from "../view/post";
+import { postView } from "../view/post";
 import { accountTarget } from "../view/remote";
 
 export type ProfileView = {
@@ -26,7 +20,6 @@ export type ProfileView = {
   tab: ProfileTab;
   pins: Status[];
   statuses: Status[];
-  stub: StatusStub | null;
   parents: Record<string, ParentLink>;
   cursor: PageCursor;
   paging: Paging;
@@ -75,7 +68,6 @@ export const ProfilePage: FC<ProfileView> = ({
   tab,
   pins,
   statuses,
-  stub,
   parents,
   cursor,
   paging,
@@ -109,7 +101,7 @@ export const ProfilePage: FC<ProfileView> = ({
       </li>
     );
   };
-  const empty = pins.length === 0 && statuses.length === 0 && stub === null;
+  const empty = pins.length === 0 && statuses.length === 0;
   return (
     <Layout
       title={title}
@@ -135,11 +127,6 @@ export const ProfilePage: FC<ProfileView> = ({
       {tab.kind === "tagged" ? <h2>#{tab.tag}</h2> : null}
       <PostFeed empty={empty} emptyText={m.profile.noPosts} pager={pager}>
         {pins.map((status) => card(status, { icon: "pin", text: m.post.pinned }))}
-        {stub === null ? null : (
-          <li>
-            <PostStub stub={stubView(stub, domain)} />
-          </li>
-        )}
         {statuses.map((status) => card(status))}
       </PostFeed>
     </Layout>

@@ -1,52 +1,25 @@
 #!/usr/bin/env bash
-# Runs the vitest suites a change can affect: Kopje's code suites (workerd and streaming), its Node suite, the checks
-# of its TLA+ specification, or none.
+# Runs the vitest suites a change can affect: Kopje's workerd suite (`kopje`) and its Node suite (`kopje-cli`).
 #
-#   scripts/test-affected.sh suites < paths   prints kopje=, kopje_code= and kopje_spec=<bool> for the changed paths
-#   scripts/test-affected.sh [vitest args]     runs the affected suites
-#
-# The second form takes KOPJE, KOPJE_CODE and KOPJE_SPEC from the environment when CI has already decided, and
-# otherwise compares the working tree with its merge base on origin/main. Paths outside the package (the lockfile, root
-# config, workflows) affect every suite, and so does an empty list; of them, only the dependencies and the test
-# configuration affect the specification's checks (below). The Kopje instance template (deploy/) counts as Kopje.
-# Callers list paths with --no-renames, so a move names both its source and its destination.
-#
-# Markdown counts as what reads it. Kopje's is read only by its Node suite (test-node/), so a Kopje change that is
-# all Markdown sets kopje_code=false and runs only that suite, except the OAuth scope table that test/vectors.test.ts
-# imports. Markdown outside the package affects no suite.
-#
-# The specifications' checks (kopje-spec, vitest.spec.config.ts, about 33 minutes, split so that each of CI's four
-# test shards runs about a quarter, two media-upload parts side by side) read only the specifications, their fixtures and drift record, the files that run
-# and compare them, the dependencies and the test configuration, so only a change to one of those sets kopje_spec=true.
+#   scripts/test-affected.sh suites < paths   prints kopje= and kopje_code=<bool> for the changed paths
+#   scripts/test-affected.sh [vitest args]    runs the affected suites
 set -euo pipefail
 
 suites() {
-	local kopje=false kopje_code=false kopje_spec=false seen=false path
+	local kopje=false kopje_code=false seen=false path
 	while IFS= read -r path || [ -n "$path" ]; do
 		[ -n "$path" ] || continue
 		seen=true
 		case $path in
-			packages/kopje/docs/mastodon-api-spec/client-api/auth-oauth.md) kopje=true kopje_code=true ;;
 			packages/kopje/*.md | deploy/*.md) kopje=true ;;
 			*.md) ;;
 			*) kopje=true kopje_code=true ;;
 		esac
-		case $path in
-			packages/kopje/spec/* | packages/kopje/test/fixtures/collection-consent/* | \
-				packages/kopje/test-node/collection-consent-spec/* | packages/kopje/test-node/media-upload-spec/* | \
-				packages/kopje/scripts/media-upload-plan.mjs | \
-				packages/kopje/test-node/collection-consent-fixtures.ts | packages/kopje/scripts/collection-consent-plan.mjs | \
-				packages/kopje/test/collection-consent-observe.ts | packages/kopje/test/collection-consent-replay.test.ts | \
-				package.json | packages/kopje/package.json | pnpm-lock.yaml | pnpm-workspace.yaml | mise.toml | mise.lock | \
-				vitest.config.ts | packages/kopje/vitest.spec.config.ts | scripts/test-affected.sh | .github/workflows/ci.yml)
-				kopje_spec=true
-				;;
-		esac
 	done
 	if [ "$seen" = false ]; then
-		kopje=true kopje_code=true kopje_spec=true
+		kopje=true kopje_code=true
 	fi
-	printf 'kopje=%s\nkopje_code=%s\nkopje_spec=%s\n' "$kopje" "$kopje_code" "$kopje_spec"
+	printf 'kopje=%s\nkopje_code=%s\n' "$kopje" "$kopje_code"
 }
 
 if [ "${1:-}" = suites ]; then
@@ -62,26 +35,51 @@ if [ -z "${KOPJE:-}" ]; then
 	fi
 	KOPJE=$(sed -n 's/^kopje=//p' <<< "$result")
 	KOPJE_CODE=$(sed -n 's/^kopje_code=//p' <<< "$result")
-	KOPJE_SPEC=$(sed -n 's/^kopje_spec=//p' <<< "$result")
 fi
-# A caller that decides only KOPJE (the release workflow) runs all of Kopje's suites.
 KOPJE_CODE=${KOPJE_CODE:-$KOPJE}
-KOPJE_SPEC=${KOPJE_SPEC:-$KOPJE}
 
 projects=()
+dirs=()
 if [ "$KOPJE" = true ]; then
 	if [ "$KOPJE_CODE" = true ]; then
-		projects+=(--project kopje --project kopje-streaming --project kopje-main-runtime)
+		projects+=(--project kopje)
+		[ -d packages/kopje/test ] && dirs+=(packages/kopje/test)
 	fi
 	projects+=(--project kopje-cli)
-	if [ "$KOPJE_SPEC" = true ]; then
-		projects+=(--project kopje-spec)
-	fi
+	[ -d packages/kopje/test-node ] && dirs+=(packages/kopje/test-node)
 fi
-echo "test-affected: kopje=$KOPJE kopje_code=$KOPJE_CODE kopje_spec=$KOPJE_SPEC" >&2
+echo "test-affected: kopje=$KOPJE kopje_code=$KOPJE_CODE" >&2
 if [ ${#projects[@]} -eq 0 ]; then
 	echo 'test-affected: no suite reads the changed paths' >&2
 	exit 0
 fi
 
-exec pnpm run test "${projects[@]}" "$@"
+file_count=0
+if [ ${#dirs[@]} -gt 0 ]; then
+	file_count=$(find "${dirs[@]}" -type f -name '*.test.ts' | wc -l | tr -d '[:space:]')
+fi
+
+args=()
+while [ $# -gt 0 ]; do
+	if [ "$1" = --shard ] && [ $# -ge 2 ] && [[ "$2" =~ ^([0-9]+)/([0-9]+)$ ]]; then
+		idx=${BASH_REMATCH[1]}
+		total=${BASH_REMATCH[2]}
+		if [ "$file_count" -gt 0 ] && [ "$file_count" -lt "$total" ]; then
+			if [ "$idx" -gt "$file_count" ]; then
+				echo "test-affected: shard $idx/$total exceeds $file_count test file(s); skipping empty shard" >&2
+				exit 0
+			fi
+			if [ "$file_count" -gt 1 ]; then
+				args+=(--shard "$idx/$file_count")
+			fi
+		else
+			args+=(--shard "$2")
+		fi
+		shift 2
+		continue
+	fi
+	args+=("$1")
+	shift
+done
+
+exec pnpm run test "${projects[@]}" ${args[@]+"${args[@]}"}

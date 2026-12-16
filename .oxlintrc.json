@@ -4,11 +4,7 @@
   "jsPlugins": ["./packages/kopje/lint/plugin.js"],
   "categories": { "correctness": "error", "suspicious": "error" },
   "options": { "typeAware": true, "reportUnusedDisableDirectives": "error" },
-  "ignorePatterns": [
-    "packages/kopje/docs/mastodon-api-spec/**",
-    "packages/kopje/public/assets/kopje.*.js",
-    "packages/kopje/worker-configuration.d.ts"
-  ],
+  "ignorePatterns": ["packages/kopje/public/assets/kopje.*.js", "packages/kopje/worker-configuration.d.ts"],
   "rules": {
     "eslint/array-callback-return": "error",
     "eslint/eqeqeq": ["error", "always", { "null": "ignore" }],
@@ -24,8 +20,6 @@
     "eslint/no-regex-spaces": "error",
     "eslint/no-self-compare": "error",
     "eslint/no-unreachable-loop": "error",
-    // A property destructured beside a rest element is left out of the rest on purpose. No varsIgnorePattern: it would
-    // also exempt an `_`-named import (test-node/lint-config.test.ts).
     "eslint/no-unused-vars": [
       "error",
       {
@@ -42,8 +36,6 @@
     "eslint/prefer-spread": "error",
     "eslint/symbol-description": "error",
     "import/export": "error",
-    // A module read at load before its cycle partner has initialized sees undefined (esbuild turns top-level const
-    // into var), so no value import may close a cycle; a type import is erased (test-node/lint-config.test.ts).
     "import/no-cycle": ["error", { "ignoreTypes": true }],
     "import/no-duplicates": "error",
     "import/no-mutable-exports": "error",
@@ -84,76 +76,57 @@
     "unicorn/require-number-to-fixed-digits-argument": "error",
     "vitest/valid-expect": ["error", { "maxArgs": 2 }],
 
-    // Rules the categories turn on that do not fit Kopje.
-    // Kopje types SQL rows and JSON reads with `as`; the rule is in no typescript-eslint preset.
     "typescript/no-unsafe-type-assertion": "off",
-    // Shadowing is not a defect here; the rule is in neither the eslint nor the typescript-eslint recommended set.
     "eslint/no-shadow": "off",
-    // Test-local helpers sit next to the tests that use them.
     "unicorn/consistent-function-scoping": "off",
-    // `import fc from "fast-check"` and `fc.*` are fast-check's documented usage.
     "import/no-named-as-default-member": "off",
-    // Mastodon's API names a parameter `_destroy`.
     "eslint/no-underscore-dangle": "off",
-    // `[...text]` counts code points, as Mastodon does.
     "typescript/no-misused-spread": "off",
-    // tsc's `noImplicitReturns` covers it, and accepts exhaustive `switch`es that end without a return.
     "typescript/consistent-return": "off",
-    // `db.first<T>()` and its kin let the caller name the row type.
     "typescript/no-unnecessary-type-parameters": "off",
-    // Loop state changes through `Object.assign` and closures the rule does not follow.
     "eslint/no-unmodified-loop-condition": "off",
-    // Both report callbacks that are correct as written.
     "promise/always-return": "off",
     "promise/no-promise-in-callback": "off",
-    // Tests are table and property driven, and assert through oracle helpers.
     "vitest/expect-expect": "off",
     "vitest/no-conditional-expect": "off",
     "vitest/no-standalone-expect": "off",
-    // Prose comments that start with "it (" read as commented-out tests.
     "vitest/no-commented-out-tests": "off",
     "vitest/require-mock-type-parameters": "off"
   },
   "overrides": [
-    // lint/signing-keys.js; test-node/signing-keys.test.ts pins this wiring.
-    { "files": ["packages/kopje/src/**/*.ts"], "rules": { "kopje/signing-keys": "error" } },
-    // packages/kopje/lint/plugin.js; test-node/lint-config.test.ts pins this wiring.
-    {
-      "files": ["packages/kopje/src/**/*.{ts,tsx}"],
-      "rules": { "kopje/fedify-usage": "error", "kopje/log-events": "error" }
-    },
-    // lint/layering.js and lint/store-sql-registration.js, on every source module, so no module's import() of a
-    // computed specifier passes; test-node/store-sql-registration.test.ts pins this wiring.
+    // Anti-bloat complexity, file-size, dependency-fanout, and architectural guardrails on Kopje sources.
     {
       "files": ["packages/kopje/src/**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}"],
-      "rules": { "kopje/layering": "error", "kopje/store-sql-registration": "error" }
+      "rules": {
+        "kopje/layering": "error",
+        "kopje/chokepoints": "error",
+        "eslint/complexity": ["error", { "max": 18 }],
+        "eslint/max-depth": ["error", { "max": 4 }],
+        "eslint/max-lines": ["error", { "max": 400, "skipBlankLines": true, "skipComments": true }],
+        "import/max-dependencies": ["error", { "max": 15, "ignoreTypeImports": true }],
+        "typescript/restrict-template-expressions": ["error", { "allowNullish": false }]
+      }
     },
-    // lint/gc-at-writes.js; test-node/gc-at-writes.test.ts pins this wiring.
-    { "files": ["packages/kopje/src/**/*.{ts,tsx}"], "rules": { "kopje/gc-at-writes": "error" } },
-    // The setup wizard is not in the catalogue (docs/web-pages.md, "English UI, ready for translation").
-    { "files": ["packages/kopje/src/web/**/*.tsx"], "rules": { "kopje/web-strings": "error" } },
-    { "files": ["packages/kopje/src/web/setup-pages.tsx"], "rules": { "kopje/web-strings": "off" } },
-    // A nullish value must not reach SQL or HTML text through `${}` (test-node/lint-config.test.ts).
     {
-      "files": ["packages/kopje/src/**/*.{ts,tsx}"],
-      "rules": { "typescript/restrict-template-expressions": ["error", { "allowNullish": false }] }
+      "files": ["packages/kopje/src/web/**/*.tsx"],
+      "rules": {
+        "kopje/web-strings": "error",
+        "eslint/max-lines": ["error", { "max": 550, "skipBlankLines": true, "skipComments": true }]
+      }
     },
-    // Vitest types its asymmetric matchers (`expect.any(String)` and its kin) as `any`, so a test may assign one;
-    // no-unsafe-member-access and no-unsafe-argument stay on in tests.
+    {
+      "files": ["packages/kopje/src/web/setup-pages.tsx"],
+      "rules": { "kopje/web-strings": "off" }
+    },
     {
       "files": ["packages/kopje/test/**", "packages/kopje/test-node/**"],
       "rules": { "typescript/no-unsafe-assignment": "off" }
     },
-    // oxlint does not read the CLI's `/* global */` comments.
     {
       "files": ["packages/kopje/cli/**/*.js"],
       "env": { "node": true },
       "rules": { "eslint/no-redeclare": "error", "eslint/no-undef": "error" }
     },
-    // Untyped scripts. lint/ and the embed scripts have no tsconfig: every value is `any`, and an index read is judged
-    // without noUncheckedIndexedAccess, so a cast the package's settings need looks unnecessary. tsc checks the other
-    // three with checkJs (packages/kopje/scripts/tsconfig.json, scripts/tsconfig.json), but their JSON reads, RPC
-    // results and dynamic imports are still `any`.
     {
       "files": [
         "packages/kopje/scripts/**",
@@ -171,9 +144,7 @@
         "typescript/no-unsafe-return": "off"
       }
     },
-    // The embed scripts are hand-written ES5.
     { "files": ["packages/kopje/public/assets/embed*.js"], "rules": { "eslint/no-var": "off" } },
-    // node:test awaits the `describe` and `it` calls itself.
     { "files": ["scripts/*.test.mjs"], "rules": { "typescript/no-floating-promises": "off" } }
   ]
 }
