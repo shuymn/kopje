@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 
 import { coreStore } from "../db/core-store";
+import { federateProfile } from "../federation/fanout";
 import { presentCredentialAccount } from "../mastodon/presenters";
 import { profileChange } from "../mastodon/profile";
 import { clientIp } from "../platform/http-url";
@@ -129,7 +130,10 @@ export function registerAccountRoutes(app: Hono<Web>): void {
     if ("errors" in change) {
       return settingsPage(c, post.session, change.errors);
     }
-    await coreStore(c.env).updateProfile(post.session.account.id, change.patch);
+    const saved = await coreStore(c.env).updateProfile(post.session.account.id, change.patch);
+    if (saved !== null) {
+      await federateProfile(c.env, saved);
+    }
     return c.redirect("/settings?notice=saved", 303);
   });
 

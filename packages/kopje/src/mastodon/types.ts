@@ -1,9 +1,10 @@
+import type { NotificationType } from "../core/model";
 import type { Visibility } from "../core/visibility";
-import { httpUrl } from "../platform/http-url";
 
 // Canonical Mastodon REST API entity types and input limits shared by Worker presenters, REST handlers, and Web SSR.
 
 export type { Visibility };
+export { EMOJI_SHORTCODE, isEmojiUrl } from "../core/stored";
 
 export const MAX_DISPLAY_NAME = 40;
 export const MAX_RAW_LENGTH = 10_000;
@@ -29,13 +30,6 @@ export const LOCAL_USERNAME_BYTES = 64;
 // What /setup and an invitation accept for a new local account.
 export const NEW_USERNAME = /^[A-Za-z0-9_]{1,30}$/;
 export const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
-
-export const EMOJI_SHORTCODE = /^[A-Za-z0-9_]+$/;
-
-export function isEmojiUrl(value: string): boolean {
-  const url = httpUrl(value);
-  return url !== null && url.href.length <= 512;
-}
 
 export type CustomEmoji = {
   shortcode: string;
@@ -268,6 +262,14 @@ export type Status = {
   quote_approval: QuoteApproval;
   card: PreviewCard | null;
   poll: Poll | null;
+};
+
+export type Notification = {
+  id: string;
+  type: NotificationType;
+  created_at: string;
+  account: Account;
+  status?: Status;
 };
 
 export type StatusEdit = {

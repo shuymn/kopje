@@ -584,6 +584,13 @@ describe("being followed from another server", () => {
 
   it("serves a private note to a signed GET of a follower, whose own actor names the signing key", async () => {
     const guarded = await publish(lock, "For the followers of the lock", "private");
+    expect(remote.queued.splice(0)).toMatchObject([
+      {
+        senderAccountId: lock.id,
+        inboxUrl: `${REMOTE}/inbox`,
+        activity: { type: "Create", to: [`${lock.uri}/followers`], object: { id: guarded.uri } },
+      },
+    ]);
     const path = `/ap/users/m2a_lock/statuses/${guarded.id}`;
     expect((await call(path, { headers: AP })).status).toBe(404);
     expect((await getSigned(remote, "carol", path)).status).toBe(404);

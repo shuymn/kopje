@@ -2,6 +2,9 @@ import { escapeUTF8 } from "entities/escape";
 import { LinkifyIt } from "linkify-it";
 
 import type { AccountHandle } from "../core/model";
+import { normalizeTag } from "../core/stored";
+
+export { normalizeTag };
 
 // A local status's plain text as Mastodon's TextFormatter reads it: URLs (found by linkify-it), mentions and hashtags
 // (Mastodon's own patterns), rendered to HTML the sanitizer keeps whole (security/html.ts) and counted as
@@ -40,10 +43,6 @@ export type Segment =
 
 // `mentions` and `tags` each name an account or a lowercase hashtag once.
 export type ParsedText = { segments: Segment[]; mentions: AccountHandle[]; tags: string[] };
-
-export function normalizeTag(name: string): string {
-  return name.normalize("NFKC").toLowerCase();
-}
 
 function hasHashtagCore(name: string): boolean {
   if (HAS_ALPHA.test(name)) {

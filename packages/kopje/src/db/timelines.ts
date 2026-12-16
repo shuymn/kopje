@@ -3,9 +3,10 @@ import type { TimelinePage, TimelineQuery, TimelineScope } from "../core/timelin
 import { profileVisibilities } from "../core/visibility";
 import { ACCEPTED_TARGETS, isFollowing } from "./follows";
 import { all, type SqlValue } from "./sql";
-import { recordsOf } from "./statuses";
+import { canRead, recordsOf } from "./statuses";
 
-type Filter = { from: string; where: string[]; args: SqlValue[] };
+// `cursor` is the column a page is ordered and bounded by: the statuses' ids unless a scope names another.
+type Filter = { from: string; where: string[]; args: SqlValue[]; cursor?: string };
 
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 
@@ -18,7 +19,7 @@ function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | n
         args: [scope.accountId, scope.accountId],
       };
     case "public":
-      return { from: "statuses s", where: ["s.visibility = 'public'"], args: [] };
+      return { from: "statuses s", where: ["s.visibility = 'public'", "s.reblog_of_id IS NULL"], args: [] };
     case "tag":
       return {
         from: "status_tags t JOIN statuses s ON s.id = t.status_id",
@@ -45,11 +46,18 @@ function scopeFilter(sql: SqlStorage, scope: TimelineScope, viewerId: string | n
         where: ["s.in_reply_to_id = ?", "s.visibility IN ('public', 'unlisted')"],
         args: [scope.statusId],
       };
+    case "favourites":
+      return {
+        from: "favourites f JOIN statuses s ON s.id = f.status_id",
+        where: ["f.account_id = ?"],
+        args: [scope.accountId],
+        cursor: "f.id",
+      };
   }
 }
 
 export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePage {
-  const { from, where, args } = scopeFilter(sql, query.scope, query.viewerId);
+  const { from, where, args, cursor = "s.id" } = scopeFilter(sql, query.scope, query.viewerId);
   const add = (condition: string, value?: SqlValue) => {
     where.push(condition);
     if (value !== undefined) {
@@ -70,15 +78,16 @@ export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePag
   // min_id reads the page just above it and max_id the page just below it, whichever way the list runs.
   const ascending = oldestFirst ? query.maxId === null : query.minId !== null;
   if (query.maxId !== null) {
-    add("s.id < ?", query.maxId);
+    add(`${cursor} < ?`, query.maxId);
   }
   const above = query.minId ?? query.sinceId;
   if (above !== null) {
-    add("s.id > ?", above);
+    add(`${cursor} > ?`, above);
   }
-  const rows = all<StatusRow>(
+  const rows = all<StatusRow & { cursor_id: string }>(
     sql,
-    `SELECT s.* FROM ${from} WHERE ${where.join(" AND ")} ORDER BY s.id ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+    `SELECT s.*, ${cursor} AS cursor_id FROM ${from} WHERE ${where.join(" AND ")}
+     ORDER BY ${cursor} ${ascending ? "ASC" : "DESC"} LIMIT ?`,
     ...args,
     query.limit + 1,
   );
@@ -86,5 +95,14 @@ export function readTimeline(sql: SqlStorage, query: TimelineQuery): TimelinePag
   if (ascending !== oldestFirst) {
     page.reverse();
   }
-  return { statuses: recordsOf(sql, page, query.viewerId), more: rows.length > query.limit };
+  const cursors = page.map((row) => row.cursor_id).toSorted();
+  // A favourite outlives the right to read what it names: a followers-only status after an unfollow.
+  const readable = query.scope.kind === "favourites" ? page.filter((row) => canRead(sql, row, query.viewerId)) : page;
+  const statuses = readable.map(({ cursor_id: _cursor, ...row }) => row);
+  return {
+    statuses: recordsOf(sql, statuses, query.viewerId),
+    more: rows.length > query.limit,
+    newest: cursors.at(-1) ?? null,
+    oldest: cursors[0] ?? null,
+  };
 }

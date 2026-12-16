@@ -101,6 +101,10 @@ export async function installRemote(): Promise<Remote> {
     remote.queued.push(body as DeliveryMessage);
     return Promise.resolve({} as QueueSendResponse);
   });
+  vi.spyOn(env.QUEUE, "sendBatch").mockImplementation((messages: Iterable<MessageSendRequest>) => {
+    remote.queued.push(...[...messages].map((message) => message.body as DeliveryMessage));
+    return Promise.resolve({} as QueueSendBatchResponse);
+  });
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);

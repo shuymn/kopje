@@ -1,0 +1,61 @@
+import type { Context, Hono } from "hono";
+
+import type { InteractionAction } from "../core/model";
+import { API_VISIBILITIES, type Visibility } from "../core/visibility";
+import { coreStore } from "../db/core-store";
+import { federateInteraction } from "../federation/fanout";
+import { accountFor, type Api, domainOf, formFields, notFoundJson, pageBounds, viewerFor } from "./http";
+import { presentStatus } from "./presenters";
+import { ACCOUNT_LIMITS, accountsJson } from "./social";
+
+// Favourites and boosts of a status, and the accounts behind its two counters. A boost's id stands for its original
+// everywhere here, as in Mastodon.
+
+const STATUS = "/api/v1/statuses/:id{[0-9]+}";
+
+// One step of the token's account on a status, told to the status's server (and, for a boost, to the account's
+// followers) when it changed something, and answered with the status as it then stands.
+async function interact(c: Context<Api>, kind: InteractionAction["kind"]) {
+  const account = await accountFor(c, kind.endsWith("favourite") ? "write:favourites" : "write:statuses");
+  if (account instanceof Response) {
+    return account;
+  }
+  const asked = kind === "reblog" ? (await formFields(c)).visibility : undefined;
+  const visibility = API_VISIBILITIES.includes(asked as Visibility) ? (asked as Visibility) : null;
+  const outcome = await coreStore(c.env).interactStatus({
+    kind,
+    accountId: account.id,
+    statusId: c.req.param("id") ?? "",
+    visibility,
+  });
+  if (outcome === "missing") {
+    return notFoundJson(c);
+  }
+  if (outcome === "forbidden") {
+    return c.json({ error: "Validation failed: This status cannot be boosted" }, 422);
+  }
+  await federateInteraction(c.env, account, outcome, kind.startsWith("un"));
+  return c.json(presentStatus(outcome.status, domainOf(account), account.id));
+}
+
+async function interactors(c: Context<Api>, list: "reblogs" | "favourites") {
+  const viewer = await viewerFor(c, "read:accounts");
+  if (viewer instanceof Response) {
+    return viewer;
+  }
+  const page = await coreStore(c.env).statusInteractors({
+    statusId: c.req.param("id") ?? "",
+    list,
+    viewerId: viewer?.id ?? null,
+    ...pageBounds(c, ...ACCOUNT_LIMITS),
+  });
+  return page === null ? notFoundJson(c) : accountsJson(c, page);
+}
+
+export function registerInteractionRoutes(api: Hono<Api>): void {
+  for (const kind of ["favourite", "unfavourite", "reblog", "unreblog"] as const) {
+    api.post(`${STATUS}/${kind}`, (c) => interact(c, kind));
+  }
+  api.get(`${STATUS}/favourited_by`, (c) => interactors(c, "favourites"));
+  api.get(`${STATUS}/reblogged_by`, (c) => interactors(c, "reblogs"));
+}

@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 
-import type { Principal, StoredAccount } from "../core/model";
+import type { PageBounds, Principal, StoredAccount } from "../core/model";
+import { cursorId } from "../core/timeline";
 import { coreStore } from "../db/core-store";
 import { grantsAny, type RequiredScope } from "../security/scopes";
 import { sha256Hex } from "../security/tokens";
@@ -96,6 +97,16 @@ const CURSORS = ["max_id", "since_id", "min_id"];
 export function limitOf(value: string | undefined, fallback: number, max: number): number {
   const limit = Number.parseInt(value ?? "", 10);
   return Number.isInteger(limit) && limit > 0 ? Math.min(limit, max) : fallback;
+}
+
+// The page a request's max_id, since_id, min_id and limit ask for.
+export function pageBounds(c: Context<Api>, fallback: number, max: number): PageBounds {
+  return {
+    maxId: cursorId(c.req.query("max_id")),
+    sinceId: cursorId(c.req.query("since_id")),
+    minId: cursorId(c.req.query("min_id")),
+    limit: limitOf(c.req.query("limit"), fallback, max),
+  };
 }
 
 // RFC 8288: the request's own URL with its cursor replaced.

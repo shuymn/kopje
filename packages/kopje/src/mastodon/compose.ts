@@ -1,9 +1,11 @@
-import type { StatusDraft, StoredAccount } from "../core/model";
+import type { AccountHandle, StatusDraft, StoredAccount } from "../core/model";
+import { statusVersion, type StoredMention } from "../core/stored";
 import { coreStore } from "../db/core-store";
+import { resolveRemote } from "../federation/remote";
 import { flag } from "./http";
-import { acctOf, statusVersion } from "./presenters";
+import { acctOf } from "./presenters";
 import { handleKey, MAX_STATUS_CHARACTERS, parseStatusText, statusHtml, statusLength } from "./text";
-import { MAX_RAW_LENGTH, type Mention, type Tag } from "./types";
+import { MAX_RAW_LENGTH, type Tag } from "./types";
 
 // A local status's text from a create or edit request to the draft CoreStore saves.
 
@@ -33,21 +35,44 @@ export function composed(form: Record<string, string>, defaults: ComposeDefaults
   return { text, spoilerText, sensitive: sensitive || spoilerText !== "", language };
 }
 
+// A status asks other servers for this many of the accounts it mentions at most.
+const MAX_RESOLVED_MENTIONS = 5;
+
+// The accounts CoreStore knows among the handles, after asking their servers for the first few it does not know:
+// a mention of an account nobody here has met still links to it and reaches it. A failed lookup leaves a mention text.
+async function mentionedAccounts(env: Env, handles: AccountHandle[], domain: string): Promise<StoredAccount[]> {
+  if (handles.length === 0) {
+    return [];
+  }
+  const store = coreStore(env);
+  const known = await store.accountsNamed(handles);
+  const cached = new Set(known.map(handleKey));
+  const unknown = handles.flatMap((handle) =>
+    handle.domain === null || cached.has(handleKey(handle)) ? [] : [`@${handle.username}@${handle.domain}`],
+  );
+  if (unknown.length === 0) {
+    return known;
+  }
+  const asked = unknown.slice(0, MAX_RESOLVED_MENTIONS);
+  await Promise.all(asked.map((address) => resolveRemote(env, address, domain, null)));
+  return store.accountsNamed(handles);
+}
+
 // Renders the text for the instance at `domain`, linking each mention of an account CoreStore knows. A mention that
 // names this domain is a local account's.
 export async function draftOf(env: Env, { text, spoilerText, sensitive, language }: Composed, domain: string) {
   const parsed = parseStatusText(text);
-  const local = (handle: { username: string; domain: string | null }) =>
-    handle.domain === domain ? { ...handle, domain: null } : handle;
+  const local = (handle: AccountHandle) => (handle.domain === domain ? { ...handle, domain: null } : handle);
   const handles = parsed.mentions.map(local);
-  const known = handles.length === 0 ? [] : await coreStore(env).accountsNamed(handles);
+  const known = await mentionedAccounts(env, handles, domain);
   const accounts = new Map<string, StoredAccount>(known.map((account) => [handleKey(account), account]));
   const html = statusHtml(parsed, { domain, mention: (handle) => accounts.get(handleKey(local(handle))) });
-  const mentions: Mention[] = [...accounts.values()].map((account) => ({
+  const mentions: StoredMention[] = [...accounts.values()].map((account) => ({
     id: account.id,
     username: account.username,
     url: account.url,
     acct: acctOf(account),
+    uri: account.uri,
   }));
   const tags: Tag[] = parsed.tags.map((name) => ({
     name,

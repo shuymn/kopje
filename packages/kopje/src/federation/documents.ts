@@ -1,4 +1,5 @@
-import type { FollowOutcome, StatusRecord, StoredAccount } from "../core/model";
+import type { FollowOutcome, StatusRecord, StatusRow, StoredAccount } from "../core/model";
+import type { StoredMention } from "../core/stored";
 import { profileFieldHtml } from "../security/html";
 
 // The JSON-LD documents this server serves and sends. Their shapes are fixed, so they are written as plain objects
@@ -36,10 +37,6 @@ export function acceptsActivityPub(acceptHeader: string | null | undefined): boo
 }
 
 const isoOf = (time: number) => new Date(time).toISOString();
-
-export function localActorUri(domain: string, username: string): string {
-  return `https://${domain}/ap/users/${username}`;
-}
 
 export function instanceActorUri(domain: string): string {
   return `https://${domain}/ap/actor`;
@@ -97,12 +94,7 @@ export function instanceActorDocument(domain: string, publicKeyPem: string): Jso
   };
 }
 
-type StoredMention = { username: string; url: string; acct: string };
 type StoredTag = { name: string; url: string };
-
-function mentionHref(mention: StoredMention, domain: string): string {
-  return mention.acct.includes("@") ? mention.url : localActorUri(domain, mention.username);
-}
 
 function audienceOf(record: StatusRecord, mentioned: string[]): { to: string[]; cc: string[] } {
   const followers = `${record.account.uri}/followers`;
@@ -118,7 +110,7 @@ function audienceOf(record: StatusRecord, mentioned: string[]): { to: string[]; 
   }
 }
 
-function noteObject(record: StatusRecord, domain: string): Json {
+function noteObject(record: StatusRecord): Json {
   const mentions = JSON.parse(record.mentions_json) as StoredMention[];
   const tags = JSON.parse(record.tags_json) as StoredTag[];
   return {
@@ -135,33 +127,87 @@ function noteObject(record: StatusRecord, domain: string): Json {
     replies: record.replies_uri,
     ...audienceOf(
       record,
-      mentions.map((mention) => mentionHref(mention, domain)),
+      mentions.map((mention) => mention.uri),
     ),
     tag: [
-      ...mentions.map((mention) => ({
-        type: "Mention",
-        href: mentionHref(mention, domain),
-        name: `@${mention.acct}`,
-      })),
+      ...mentions.map((mention) => ({ type: "Mention", href: mention.uri, name: `@${mention.acct}` })),
       ...tags.map((tag) => ({ type: "Hashtag", href: tag.url, name: `#${tag.name}` })),
     ],
   };
 }
 
-export function noteDocument(record: StatusRecord, domain: string): Json {
-  return { "@context": NOTE_CONTEXT, ...noteObject(record, domain) };
+export function noteDocument(record: StatusRecord): Json {
+  return { "@context": NOTE_CONTEXT, ...noteObject(record) };
 }
 
-function createActivity(record: StatusRecord, domain: string): Json {
-  const note = noteObject(record, domain);
+// An Update is named after the edit it tells of, so each edit is an activity of its own.
+function noteActivityObject(record: StatusRecord, type: "Create" | "Update"): Json {
+  const note = noteObject(record);
+  const id =
+    type === "Create" ? `${record.uri}/activity` : `${record.uri}#updates/${record.edited_at ?? record.created_at}`;
+  return { id, type, actor: record.account.uri, published: note.published, to: note.to, cc: note.cc, object: note };
+}
+
+export function noteActivity(record: StatusRecord, type: "Create" | "Update"): Json {
+  return { "@context": NOTE_CONTEXT, ...noteActivityObject(record, type) };
+}
+
+// Addressed to everyone, since any server may hold a copy; a direct status's only to the remote actors it mentioned.
+export function deleteActivity(record: StatusRecord): Json {
+  const mentions = JSON.parse(record.mentions_json) as StoredMention[];
+  const mentioned = mentions.filter((mention) => mention.acct.includes("@")).map((mention) => mention.uri);
   return {
-    id: `${record.uri}/activity`,
-    type: "Create",
+    "@context": AS_CONTEXT,
+    id: `${record.uri}#delete`,
+    type: "Delete",
     actor: record.account.uri,
-    published: note.published,
-    to: note.to,
-    cc: note.cc,
-    object: note,
+    to: record.visibility === "direct" ? mentioned : [AS_PUBLIC],
+    object: { id: record.uri, type: "Tombstone" },
+  };
+}
+
+export type BoostRow = Pick<StatusRow, "uri" | "visibility" | "created_at">;
+
+// A public or unlisted boost: the row's URI is the Announce's id.
+export function announceObject(boost: BoostRow, booster: StoredAccount, original: StatusRecord): Json {
+  const followers = `${booster.uri}/followers`;
+  const author = original.account.uri;
+  const audience =
+    boost.visibility === "public"
+      ? { to: [AS_PUBLIC], cc: [followers, author] }
+      : { to: [followers], cc: [AS_PUBLIC, author] };
+  return {
+    id: boost.uri,
+    type: "Announce",
+    actor: booster.uri,
+    published: isoOf(boost.created_at),
+    ...audience,
+    object: original.uri,
+  };
+}
+
+export function likeObject(likeUri: string, actor: StoredAccount, target: StatusRecord): Json {
+  return { id: likeUri, type: "Like", actor: actor.uri, object: target.uri };
+}
+
+// A Like or an Announce as it is sent, or the Undo that takes it back when `undo` is set.
+export function sentActivity(activity: Json, undo: boolean): Json {
+  const { id, actor, to, cc } = activity;
+  return undo
+    ? { "@context": AS_CONTEXT, id: `${String(id)}/undo`, type: "Undo", actor, to, cc, object: activity }
+    : { "@context": AS_CONTEXT, ...activity };
+}
+
+// The account's actor as it now is, for the servers that cache it.
+export function actorUpdateActivity(account: StoredAccount, domain: string): Json {
+  const { "@context": context, ...actor } = actorDocument(account, domain);
+  return {
+    "@context": context,
+    id: `${account.uri}#updates/${account.updated_at}`,
+    type: "Update",
+    actor: account.uri,
+    to: [AS_PUBLIC],
+    object: actor,
   };
 }
 
@@ -186,8 +232,12 @@ export function collectionPageDocument(pageId: string, partOf: string, items: un
   };
 }
 
-export function outboxItems(records: StatusRecord[], domain: string): Json[] {
-  return records.map((record) => createActivity(record, domain));
+export function outboxItems(records: StatusRecord[]): Json[] {
+  return records.map((record) =>
+    record.reblog === null
+      ? noteActivityObject(record, "Create")
+      : announceObject(record, record.account, record.reblog),
+  );
 }
 
 export function repliesDocument(record: StatusRecord, replyUris: string[]): Json {

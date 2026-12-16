@@ -3,6 +3,7 @@ import type { Context, Hono } from "hono";
 import type { StatusRecord, StatusRefusal } from "../core/model";
 import { API_VISIBILITIES, type Visibility } from "../core/visibility";
 import { coreStore } from "../db/core-store";
+import { federateStatus } from "../federation/fanout";
 import { sha256Hex } from "../security/tokens";
 import { composed, draftOf } from "./compose";
 import { type Api, domainOf, formFields, hostOf, notFoundJson, userFor, viewerFor } from "./http";
@@ -10,7 +11,7 @@ import { presentHistory, presentStatus } from "./presenters";
 import type { StatusApplication } from "./types";
 
 // The status endpoints: create, read, edit, delete, history, source and context. A status the viewer may not read
-// answers as a missing one.
+// answers as a missing one. Each change of a local status is told to the servers of its audience.
 
 const STATUS = "/api/v1/statuses/:id{[0-9]+}";
 
@@ -54,15 +55,23 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     const domain = domainOf(account);
     const application: StatusApplication | null = app === null ? null : { name: app.name, website: app.website };
     const key = c.req.header("idempotency-key");
+    const draft = await draftOf(c.env, text, domain);
     const created = await coreStore(c.env).createStatus({
-      ...(await draftOf(c.env, text, domain)),
+      ...draft,
       accountId: account.id,
       visibility: visibility as Visibility,
       inReplyToId: form.in_reply_to_id ?? null,
       applicationJson: application === null ? null : JSON.stringify(application),
       idempotencyHash: key === undefined ? null : await sha256Hex(key),
     });
-    return created === null ? notFoundJson(c) : c.json(presentStatus(created, domain, account.id));
+    if (created === null) {
+      return notFoundJson(c);
+    }
+    // A repeated Idempotency-Key answers with the status its first use made, which was announced then.
+    if (created.created_at === draft.at) {
+      await federateStatus(c.env, "Create", created);
+    }
+    return c.json(presentStatus(created, domain, account.id));
   });
 
   api.get(STATUS, async (c) => {
@@ -93,8 +102,16 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       return invalid(c, text.error);
     }
     const domain = domainOf(account);
-    const edited = await store.editStatus(id, account.id, await draftOf(c.env, text, domain));
-    return typeof edited === "string" ? refusal(c, edited) : c.json(presentStatus(edited, domain, account.id));
+    const draft = await draftOf(c.env, text, domain);
+    const edited = await store.editStatus(id, account.id, draft);
+    if (typeof edited === "string") {
+      return refusal(c, edited);
+    }
+    // A change of language alone makes no new version, and none to tell of.
+    if (edited.edited_at === draft.at) {
+      await federateStatus(c.env, "Update", edited);
+    }
+    return c.json(presentStatus(edited, domain, account.id));
   });
 
   api.delete(STATUS, async (c) => {
@@ -107,6 +124,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     if (typeof deleted === "string") {
       return refusal(c, deleted);
     }
+    await federateStatus(c.env, "Delete", deleted);
     // The text in place of the content, so a client can redraft the status.
     const { content: _content, ...status } = presentStatus(deleted, domainOf(account), account.id);
     return c.json({ ...status, text: deleted.content_raw });

@@ -1,12 +1,13 @@
 import type { Context, Hono } from "hono";
 
-import { cursorId, type TimelineQuery, type TimelineScope } from "../core/timeline";
+import type { TimelineQuery, TimelineScope } from "../core/timeline";
 import { coreStore } from "../db/core-store";
-import { accountFor, type Api, flag, hostOf, limitOf, linkHeader, notFoundJson, viewerFor } from "./http";
+import { accountFor, type Api, flag, hostOf, linkHeader, notFoundJson, pageBounds, viewerFor } from "./http";
 import { presentStatus } from "./presenters";
 import { normalizeTag } from "./text";
 
-// The timelines: newest first, paged by max_id, since_id and min_id, with the next and previous pages in Link.
+// The timelines and the favourites list: newest first, paged by max_id, since_id and min_id, with the next and
+// previous pages in Link.
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 40;
@@ -25,21 +26,16 @@ async function timeline(c: Context<Api>, scope: TimelineScope, viewerId: string 
   if (flag(c.req.query("only_media"))) {
     return c.json([]);
   }
-  const { statuses } = await coreStore(c.env).timeline({
+  const { statuses, newest, oldest } = await coreStore(c.env).timeline({
     scope,
     viewerId,
     origin: filters.origin ?? null,
     excludeReplies: filters.excludeReplies ?? false,
     excludeReblogs: filters.excludeReblogs ?? false,
-    maxId: cursorId(c.req.query("max_id")),
-    sinceId: cursorId(c.req.query("since_id")),
-    minId: cursorId(c.req.query("min_id")),
-    limit: limitOf(c.req.query("limit"), DEFAULT_LIMIT, MAX_LIMIT),
+    ...pageBounds(c, DEFAULT_LIMIT, MAX_LIMIT),
   });
-  const newest = statuses[0];
-  const oldest = statuses.at(-1);
-  if (newest !== undefined && oldest !== undefined) {
-    c.header("link", linkHeader(c, newest.id, oldest.id));
+  if (newest !== null && oldest !== null) {
+    c.header("link", linkHeader(c, newest, oldest));
   }
   return c.json(statuses.map((status) => presentStatus(status, hostOf(c), viewerId)));
 }
@@ -54,6 +50,13 @@ export function registerTimelineRoutes(api: Hono<Api>): void {
       excludeReplies: flag(c.req.query("exclude_replies")),
       excludeReblogs: flag(c.req.query("exclude_reblogs")),
     });
+  });
+
+  api.get("/api/v1/favourites", async (c) => {
+    const account = await accountFor(c, "read:favourites");
+    return account instanceof Response
+      ? account
+      : timeline(c, { kind: "favourites", accountId: account.id }, account.id, {});
   });
 
   api.get("/api/v1/timelines/public", async (c) => {

@@ -1,12 +1,12 @@
 import type { Context, Hono } from "hono";
 
-import type { FollowAction, FollowListQuery, SearchHits } from "../core/model";
+import type { AccountPage, FollowAction, FollowListQuery, SearchHits } from "../core/model";
 import { cursorId } from "../core/timeline";
 import { coreStore } from "../db/core-store";
 import { deliverFollow } from "../federation/delivery";
 import { resolveRemote } from "../federation/remote";
 import { WEB_URL_LIMIT } from "../platform/http-url";
-import { accountFor, type Api, flag, hostOf, limitOf, linkHeader, notFoundJson, viewerFor } from "./http";
+import { accountFor, type Api, flag, hostOf, limitOf, linkHeader, notFoundJson, pageBounds, viewerFor } from "./http";
 import { presentAccount, presentRelationship, presentStatus } from "./presenters";
 import { normalizeTag } from "./text";
 
@@ -15,7 +15,7 @@ import { normalizeTag } from "./text";
 const ACCOUNT = "/api/v1/accounts/:id{[0-9]+}";
 const MAX_RELATIONSHIPS = 40;
 const SEARCH_LIMITS = [20, 40] as const;
-const ACCOUNT_LIMITS = [40, 80] as const;
+export const ACCOUNT_LIMITS = [40, 80] as const;
 
 const withFirst = <T extends { id: string }>(first: T | null, rest: T[]): T[] =>
   first === null ? rest : [first, ...rest.filter((item) => item.id !== first.id)];
@@ -89,21 +89,19 @@ async function follow(c: Context<Api>, kind: FollowAction["kind"]) {
   return link === undefined ? notFoundJson(c) : c.json(presentRelationship(link));
 }
 
-async function accountList(c: Context<Api>, accountId: string, list: FollowListQuery["list"]) {
-  const { accounts } = await coreStore(c.env).followList({
-    accountId,
-    list,
-    maxId: cursorId(c.req.query("max_id")),
-    sinceId: cursorId(c.req.query("since_id")),
-    minId: cursorId(c.req.query("min_id")),
-    limit: limitOf(c.req.query("limit"), ...ACCOUNT_LIMITS),
-  });
+// A page of accounts with the next and previous pages in Link.
+export function accountsJson(c: Context<Api>, { accounts }: AccountPage) {
   const newest = accounts[0];
   const oldest = accounts.at(-1);
   if (newest !== undefined && oldest !== undefined) {
     c.header("link", linkHeader(c, newest.id, oldest.id));
   }
   return c.json(accounts.map((account) => presentAccount(account, hostOf(c))));
+}
+
+async function accountList(c: Context<Api>, accountId: string, list: FollowListQuery["list"]) {
+  const bounds = pageBounds(c, ...ACCOUNT_LIMITS);
+  return accountsJson(c, await coreStore(c.env).followList({ accountId, list, ...bounds }));
 }
 
 // An account that hides its lists shows them to itself only.

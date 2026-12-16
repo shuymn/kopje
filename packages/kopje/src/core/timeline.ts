@@ -10,7 +10,9 @@ export type TimelineScope =
   // What the account's profile lists for the viewer (core/visibility.ts profileVisibilities).
   | { kind: "account"; accountId: string; tagged: string | null }
   // The public and unlisted replies to a status, oldest first.
-  | { kind: "replies"; statusId: string };
+  | { kind: "replies"; statusId: string }
+  // What the account favourited and may still read, latest favourite first, paged by the favourites' ids.
+  | { kind: "favourites"; accountId: string };
 
 export type TimelineQuery = {
   scope: TimelineScope;
@@ -26,7 +28,8 @@ export type TimelineQuery = {
 
 // In the scope's order. `more` is true only when a further status lies past the page's far end: the newer side for a
 // page read from min_id, the older side otherwise (the opposite two for replies).
-export type TimelinePage = { statuses: StatusRecord[]; more: boolean };
+// `newest` and `oldest` are the cursors of the page's two ends, null for an empty page.
+export type TimelinePage = { statuses: StatusRecord[]; more: boolean; newest: string | null; oldest: string | null };
 
 // Every id CoreStore mints from 2018 until 2453 has this many digits (a millisecond timestamp shifted 16 bits).
 const ID_DIGITS = 18;

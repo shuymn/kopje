@@ -4,10 +4,12 @@ import type { InstanceState } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { DEFAULT_THUMBNAIL, DEFAULT_THUMBNAIL_DESCRIPTION, INSTANCE_ICONS } from "../platform/brand-assets";
 import { SOFTWARE_REPOSITORY } from "../platform/package-version";
-import { accountFor, type Api, formFields } from "./http";
+import { registerAccountRoutes } from "./accounts";
+import type { Api } from "./http";
+import { registerInteractionRoutes } from "./interactions";
+import { registerNotificationRoutes } from "./notifications";
 import { registerOAuthRoutes } from "./oauth";
-import { presentAccount, presentCredentialAccount } from "./presenters";
-import { profileChange } from "./profile";
+import { presentAccount } from "./presenters";
 import { registerSocialRoutes } from "./social";
 import { registerStatusRoutes } from "./statuses";
 import { MAX_STATUS_CHARACTERS, URL_CHARACTERS } from "./text";
@@ -106,40 +108,12 @@ export function createMastodonRoutes(): Hono<Api> {
 
   registerOAuthRoutes(api);
 
-  api.get("/api/v1/accounts/verify_credentials", async (c) => {
-    const account = await accountFor(c, ["profile", "read:accounts"]);
-    return account instanceof Response ? account : c.json(presentCredentialAccount(account, new URL(account.uri).host));
-  });
-
-  api.patch("/api/v1/accounts/update_credentials", async (c) => {
-    const account = await accountFor(c, "write:accounts");
-    if (account instanceof Response) {
-      return account;
-    }
-    const change = profileChange(await formFields(c));
-    if ("errors" in change) {
-      return c.json({ error: `Validation failed: ${change.errors.join(", ")}` }, 422);
-    }
-    const saved = (await coreStore(c.env).updateProfile(account.id, change.patch)) ?? account;
-    return c.json(presentCredentialAccount(saved, new URL(saved.uri).host));
-  });
-
-  api.get("/api/v1/accounts/lookup", async (c) => {
-    const host = new URL(c.req.url).host;
-    const [username = "", domain = host] = (c.req.query("acct") ?? "").replace(/^@/, "").split("@");
-    const handle = { username, domain: domain.toLowerCase() === host ? null : domain };
-    const [account] = await coreStore(c.env).accountsNamed([handle]);
-    return account === undefined ? notServedJson() : c.json(presentAccount(account, host));
-  });
-
-  api.get("/api/v1/accounts/:id{[0-9]+}", async (c) => {
-    const account = await coreStore(c.env).account("id", c.req.param("id"));
-    return account === null ? notServedJson() : c.json(presentAccount(account, new URL(c.req.url).host));
-  });
-
+  registerAccountRoutes(api);
   registerStatusRoutes(api);
+  registerInteractionRoutes(api);
   registerTimelineRoutes(api);
   registerSocialRoutes(api);
+  registerNotificationRoutes(api);
 
   api.get("/api/v1/streaming/health", (c) => c.text("OK"));
 
