@@ -4,6 +4,7 @@ import { type AccountState, namesTag } from "../core/account-state";
 import type { AccountRow, StoredAccount } from "../core/model";
 import { coreStore } from "../db/core-store";
 import { federateProfile } from "../federation/fanout";
+import { emojisIn } from "./emojis";
 import {
   accountFor,
   type Api,
@@ -18,6 +19,7 @@ import {
 import { presentAccount, presentCredentialAccount, presentFeaturedTags, presentTag } from "./presenters";
 import { profileChange } from "./profile";
 import { isHashtagName, normalizeTag } from "./text";
+import type { AccountField } from "./types";
 import { deleteStored, exceedsUpload, PROFILE_IMAGE_BYTES, storeImage, uploadOf } from "./uploads";
 
 // The account endpoints: the token's own account with its profile, preferences and featured hashtags, and any
@@ -31,6 +33,7 @@ export const PROFILE_IMAGE_LABEL: Record<ProfileImage, string> = { avatar: "Avat
 
 // Saves a profile with the avatar and header uploaded for it, each stored in R2 first, and tells the account's
 // followers. A refused image saves nothing. A replaced image's file is deleted once the profile no longer names it.
+// The profile shows the instance's custom emojis its name, its note and its fields name.
 export async function saveProfile(
   env: Env,
   account: StoredAccount,
@@ -52,7 +55,11 @@ export async function saveProfile(
     await deleteStored(env, Object.values(keys));
     return { errors };
   }
-  const saved = (await coreStore(env).updateProfile(account.id, { ...patch, ...keys })) ?? account;
+  const next = { ...account, ...patch };
+  const fields = JSON.parse(next.fields_json) as AccountField[];
+  const texts = [next.display_name, next.bio_raw, ...fields.flatMap((field) => [field.name, field.value])];
+  const emojis_json = JSON.stringify(await emojisIn(env, domainOf(account), texts));
+  const saved = (await coreStore(env).updateProfile(account.id, { ...patch, ...keys, emojis_json })) ?? account;
   const replaced = PROFILE_IMAGES.filter((kind) => keys[`${kind}_key`] !== undefined);
   await deleteStored(
     env,

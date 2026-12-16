@@ -9,17 +9,19 @@ import type {
   StatusRow,
   StoredAccount,
 } from "../core/model";
+import type { VoteRefusal } from "../core/poll";
 import { boostVisibility, isDistributable, type Visibility } from "../core/visibility";
 import { accountPage, findAccount } from "./accounts";
 import { flagStatus, isFlagAction } from "./flags";
 import { isFollowedHere } from "./follows";
 import { notify, unnotify } from "./notify";
+import { votePoll } from "./polls";
 import { one } from "./sql";
 import { canRead, countStatus, readStatus, removeStatus, rowOf, visibleRow } from "./statuses";
 
 // Favourites and boosts, a local account's and another server's alike, and a local account's marks on a status
-// (db/flags.ts). A counter moves only with the row that stands for it, so repeating an action or its undo changes
-// nothing.
+// (db/flags.ts) and votes in its poll (db/polls.ts). A counter moves only with the row that stands for it, so
+// repeating an action or its undo changes nothing.
 
 // The id of the Like that now stands, or null when the account had favourited the status already.
 function addFavourite(
@@ -129,8 +131,11 @@ function act(
   actor: StoredAccount,
   target: StatusRow,
   action: InteractionAction,
-): Acted | "forbidden" | FlagRefusal {
+): Acted | StatusRefusal | FlagRefusal | VoteRefusal {
   const done: Acted = { likeUri: null, boost: null, answerId: target.id };
+  if (action.kind === "vote") {
+    return votePoll(sql, actor.id, target, action.choices, Date.now()) ?? done;
+  }
   if (isFlagAction(action.kind)) {
     return flagStatus(sql, nextId, actor.id, target, action.kind) ?? done;
   }
@@ -152,13 +157,13 @@ function act(
   return { likeUri: null, boost: added.made ? added.row : null, answerId: added.row?.id ?? target.id };
 }
 
-// "missing" also when the account may not read the status; "forbidden" for a boost of a direct status, or of
-// another account's followers-only one.
+// "missing" also when the account may not read the status, and for a vote on a status without a poll; "forbidden"
+// for a boost of a direct status, or of another account's followers-only one.
 export function interactStatus(
   sql: SqlStorage,
   nextId: () => string,
   action: InteractionAction,
-): InteractionOutcome | StatusRefusal | FlagRefusal {
+): InteractionOutcome | StatusRefusal | FlagRefusal | VoteRefusal {
   const actor = findAccount(sql, "id", action.accountId);
   const named = visibleRow(sql, action.statusId, action.accountId);
   const target =

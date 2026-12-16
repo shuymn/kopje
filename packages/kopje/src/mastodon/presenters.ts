@@ -2,6 +2,7 @@ import { escapeUTF8 } from "entities/escape";
 
 import type { AccountState } from "../core/account-state";
 import type { ConversationRecord, MediaRow, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
+import { isExpired, pollOf } from "../core/poll";
 import type { RelationLink } from "../core/relations";
 import { normalizeTag, type StoredMention } from "../core/stored";
 import { isDistributable } from "../core/visibility";
@@ -21,6 +22,7 @@ import {
   type Mention,
   type Notification,
   OWNER_ROLE,
+  type Poll,
   type QuoteApproval,
   type QuotePolicyName,
   type Relationship,
@@ -165,6 +167,29 @@ function presentMentions(mentionsJson: string): Mention[] {
   return stored.map(({ id, username, url, acct }) => ({ id, username, url, acct }));
 }
 
+// A status's poll, whose id is the status's; null for a status without one. A poll that hides its totals shows each
+// choice's count to its author alone until it ends. `voted` is said of the author too, who may not vote.
+export function presentPoll(record: StatusRecord, viewerId: string | null): Poll | null {
+  const poll = pollOf(record);
+  if (poll === null) {
+    return null;
+  }
+  const expired = isExpired(poll, Date.now());
+  const counted = expired || !poll.hide_totals || record.account_id === viewerId;
+  const own = viewerId === null ? undefined : poll.votes[viewerId];
+  return {
+    id: record.id,
+    expires_at: poll.expires_at === null ? null : isoOf(poll.expires_at),
+    expired,
+    multiple: poll.multiple,
+    votes_count: poll.options.reduce((sum, option) => sum + option.votes_count, 0),
+    voters_count: poll.voters_count,
+    options: poll.options.map(({ title, votes_count }) => ({ title, votes_count: counted ? votes_count : null })),
+    emojis: poll.emojis,
+    ...(viewerId === null ? {} : { voted: own !== undefined || record.account_id === viewerId, own_votes: own ?? [] }),
+  };
+}
+
 // `viewerId` is null for an anonymous viewer, who gets no viewer-relative fields. A boost is the booster's empty
 // status around its original, and says of the viewer what the original does.
 export function presentStatus(record: StatusRecord, domain: string, viewerId: string | null): Status {
@@ -196,7 +221,7 @@ export function presentStatus(record: StatusRecord, domain: string, viewerId: st
     quote: null,
     quote_approval: quoteApproval(record, viewerId),
     card: null,
-    poll: null,
+    poll: presentPoll(record, viewerId),
   };
   if (viewerId === null) {
     return status;

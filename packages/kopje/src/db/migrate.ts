@@ -13,6 +13,7 @@ const ID_TABLES = [
   "status_flags",
   "conversations",
   "lists",
+  "scheduled_statuses",
 ];
 
 export function appliedMigrations(sql: SqlStorage): string[] {

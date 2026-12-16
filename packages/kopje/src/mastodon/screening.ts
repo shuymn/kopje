@@ -1,5 +1,6 @@
 import { type FilterContext, matchFilters, type StoredFilter } from "../core/filters";
 import type { NotificationRecord, StatusRecord } from "../core/model";
+import { pollOf } from "../core/poll";
 import { remotePlainText } from "../security/html";
 import { stateOf } from "./http";
 import { presentNotification, presentStatus } from "./presenters";
@@ -17,10 +18,13 @@ export async function screenFor(env: Env, viewerId: string | null, context: Filt
 
 export const isoOrNull = (time: number | null) => (time === null ? null : new Date(time).toISOString());
 
-// What Mastodon matches keywords against: the warning, the text and each attachment's description.
+// What Mastodon matches keywords against: the warning, the text, each attachment's description and each choice of
+// the poll.
 function searchableText(status: StatusRecord): string {
   const text = status.is_local === 1 ? status.content_raw : remotePlainText(status.content_html);
-  return [status.spoiler_text, text, ...status.media.map((media) => media.description)].join("\n\n");
+  const descriptions = status.media.map((media) => media.description);
+  const choices = pollOf(status)?.options.map((option) => option.title) ?? [];
+  return [status.spoiler_text, text, ...descriptions, ...choices].join("\n\n");
 }
 
 // A boost is matched as its original; a status the viewer wrote is never filtered.

@@ -10,6 +10,7 @@ import type {
   StatusRow,
   StoredAccount,
 } from "../core/model";
+import { pollOf, savedPoll, type StoredPoll } from "../core/poll";
 import { canView, countsAsPost, isDistributable } from "../core/visibility";
 import { findAccount } from "./accounts";
 import { isFollowing } from "./follows";
@@ -141,6 +142,8 @@ export function countReply(sql: SqlStorage, row: Pick<StatusRow, "in_reply_to_id
   }
 }
 
+const pollJson = (poll: StoredPoll | null) => (poll === null ? null : JSON.stringify(poll));
+
 // A repeated Idempotency-Key answers with the status its first use made. null when the status it replies to is
 // missing or not the author's to read.
 export function createStatus(
@@ -184,6 +187,7 @@ export function createStatus(
     in_reply_to_uri: parent?.uri ?? null,
     replies_uri: `${uri}/replies`,
     visibility,
+    poll_json: pollJson(savedPoll(null, input.poll, at)),
     application_json: input.applicationJson,
     created_at: at,
   });
@@ -212,8 +216,9 @@ function ownRow(sql: SqlStorage, id: string, accountId: string): StatusRow | Sta
   return row.account_id === accountId && row.is_local === 1 ? row : "forbidden";
 }
 
-// A new version when the text, warning, sensitivity or attachments changed; a change of language alone is saved
-// without one, as Mastodon does. A boost has no text to edit.
+// A new version when the text, warning, sensitivity or attachments changed, and for every edit of a status with a
+// poll, whose end the edit sets anew; a change of language alone is saved without one, as Mastodon does. A boost
+// has no text to edit.
 export function editStatus(
   sql: SqlStorage,
   nextId: () => string,
@@ -230,13 +235,16 @@ export function editStatus(
   }
   const { content } = draft;
   const shown = mediaOf(sql, id).map((media) => media.id);
+  const poll = savedPoll(pollOf(row), draft.poll, draft.at);
   const changed =
     row.content_raw !== content.content_raw ||
     row.spoiler_text !== content.spoiler_text ||
     row.sensitive !== content.sensitive ||
-    shown.join() !== draft.mediaIds.join();
+    shown.join() !== draft.mediaIds.join() ||
+    row.poll_json !== null ||
+    poll !== null;
   if (changed) {
-    update(sql, "statuses", { ...content, edited_at: draft.at }, "id = ?", id);
+    update(sql, "statuses", { ...content, poll_json: pollJson(poll), edited_at: draft.at }, "id = ?", id);
     attachMedia(sql, id, draft.mediaIds);
     sql.exec(
       "UPDATE statuses SET edits_json = json_insert(edits_json, '$[#]', json(?)) WHERE id = ?",

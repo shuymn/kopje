@@ -7,6 +7,7 @@ import {
   isActor,
   Note,
   PropertyValue,
+  Question,
   Service,
 } from "@fedify/vocab";
 
@@ -219,7 +220,7 @@ async function resolve(env: Env, query: string, localDomain: string, viewerId: s
     const account = await remoteAccountOf(object, loader, at);
     return account === null ? nothing : store.cacheRemote({ account, status: null }, viewerId);
   }
-  if (!(object instanceof Note)) {
+  if (!(object instanceof Note || object instanceof Question)) {
     return nothing;
   }
   // A lookup is nobody's delivery: only a note anyone may read is cached from one.

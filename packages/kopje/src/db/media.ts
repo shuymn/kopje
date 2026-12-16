@@ -39,7 +39,10 @@ export function updateMedia(sql: SqlStorage, id: string, accountId: string, patc
   return mediaRow(sql, id);
 }
 
+const RESERVED = "SELECT s.id FROM scheduled_statuses s, json_each(s.media_ids_json) m WHERE m.value = ?";
+
 // Whether each id names an upload of the account that is free, or already on `statusId`, and none is named twice.
+// An upload a scheduled status keeps for itself is not free.
 export function canAttach(
   sql: SqlStorage,
   accountId: string,
@@ -50,7 +53,8 @@ export function canAttach(
     row !== null &&
     row.account_id === accountId &&
     row.storage_key !== null &&
-    (row.status_id === null || row.status_id === statusId);
+    (row.status_id === null || row.status_id === statusId) &&
+    one(sql, RESERVED, row.id) === null;
   return new Set(ids).size === ids.length && ids.every((id) => usable(mediaRow(sql, id)));
 }
 

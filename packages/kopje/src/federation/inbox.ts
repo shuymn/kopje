@@ -12,6 +12,7 @@ import {
   Like,
   Move,
   Note,
+  Question,
   Reject,
   Undo,
   Update,
@@ -23,13 +24,14 @@ import { coreStore } from "../db/core-store";
 import { sameOrigin } from "../platform/http-url";
 import { readBoundedBytes } from "../platform/safe-fetch";
 import { deliverFollow } from "./delivery";
+import { federateTally } from "./fanout";
 import { cachedKeys, instanceLoader } from "./loader";
 import { remoteNoteOf } from "./notes";
 import { fetchActor, keyOwner, remoteAccountOf, resolveRemote } from "./remote";
-import { hrefOf, optionsOf, publicAudience } from "./vocab";
+import { hrefOf, optionsOf, publicAudience, textOf } from "./vocab";
 
 // The inbox pipeline: the edge gate here (size, signature, actor and origin), the pure reducers and the atomic commit
-// in CoreStore (commitActivity), and the side effects through the Queue (deliverFollow).
+// in CoreStore (commitActivity), and the side effects through the Queue (deliverFollow, federateTally).
 
 const MAX_INBOX_BYTES = 256 * 1024;
 
@@ -46,7 +48,8 @@ async function actorUpdate(activity: Update, named: Named, gate: Gate): Promise<
   return account === null ? null : { ...named, kind: "update", account };
 }
 
-// The note a Create or an Update carries, when the activity's own actor wrote it on its own origin.
+// The note or the Question a Create or an Update carries, when the activity's own actor wrote it on its own origin.
+// Its name is the choice it votes for when it answers a poll.
 async function noteChange(
   activity: Create | Update,
   named: Named,
@@ -55,7 +58,7 @@ async function noteChange(
 ): Promise<InboundActivity | null> {
   const object = await activity.getObject(optionsOf(gate.loader));
   const { author } = gate;
-  if (!(object instanceof Note) || author === null) {
+  if (!(object instanceof Note || object instanceof Question) || author === null) {
     return null;
   }
   if (hrefOf(object.attributionId) !== named.actorUri || !sameOrigin(hrefOf(object.id), named.actorUri)) {
@@ -70,7 +73,7 @@ async function noteChange(
     at: Date.now(),
     source,
   });
-  return note === null ? null : { ...named, kind: "note", change, note };
+  return note === null ? null : { ...named, kind: "note", change, note, choice: textOf(object.name) || null };
 }
 
 // A boost of a public or unlisted audience. The status it boosts is fetched first when CoreStore does not hold it.
@@ -199,9 +202,12 @@ export async function receiveActivity(c: Context<Federated>, { domain }: { domai
   }
   const gate = { env: c.env, loader, domain, author: signed.author, source: body.json };
   const inbound = await inboundOf(signed.activity, gate);
-  const outcomes = inbound === null ? [] : await coreStore(c.env).commitActivity(inbound);
-  for (const outcome of outcomes) {
-    await deliverFollow(c.env, outcome);
+  const outcome = inbound === null ? null : await coreStore(c.env).commitActivity(inbound);
+  for (const follow of outcome?.follows ?? []) {
+    await deliverFollow(c.env, follow);
+  }
+  if (outcome !== null && outcome.tallied !== null) {
+    await federateTally(c.env, outcome.tallied);
   }
   return c.body(null, 202);
 }

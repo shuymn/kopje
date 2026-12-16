@@ -2,14 +2,18 @@ import type { AccountHandle, StatusDraft, StoredAccount } from "../core/model";
 import { statusVersion, type StoredMention } from "../core/stored";
 import { coreStore } from "../db/core-store";
 import { resolveRemote } from "../federation/remote";
+import { emojisIn } from "./emojis";
 import { flag, listOf } from "./http";
 import { acctOf } from "./presenters";
 import { handleKey, MAX_STATUS_CHARACTERS, parseStatusText, statusHtml, statusLength } from "./text";
-import { MAX_RAW_LENGTH, type Tag } from "./types";
+import { MAX_RAW_LENGTH, POLL_LIMITS, type Tag } from "./types";
 
 // A local status's text from a create or edit request to the draft CoreStore saves.
 
 export type ComposeDefaults = { spoilerText: string; sensitive: boolean; language: string | null };
+
+// A poll's choices and how long it runs, in seconds.
+export type PollFields = { options: string[]; expiresIn: number; multiple: boolean; hideTotals: boolean };
 
 export type Composed = {
   text: string;
@@ -17,6 +21,7 @@ export type Composed = {
   sensitive: boolean;
   language: string | null;
   mediaIds: string[];
+  poll: PollFields | null;
 };
 
 // An ISO 639 code of two or three letters, with an optional region or script (zh-TW, sr-Latn).
@@ -26,15 +31,52 @@ const lines = (text: string) => text.replace(/\r\n?/g, "\n");
 
 export const MAX_STATUS_MEDIA = 4;
 
+// The poll a request asks for as Mastodon's PollValidator reads it: blank choices are left out, and what is left is
+// two to four different ones. null for a request without one.
+function pollFields(form: Record<string, string>): PollFields | { error: string } | null {
+  if (!Object.keys(form).some((key) => key.startsWith("poll["))) {
+    return null;
+  }
+  const limits = POLL_LIMITS;
+  const options = listOf(form, "poll\\[options\\]")
+    .map((option) => option.trim())
+    .filter((option) => option !== "");
+  if (options.length < 2) {
+    return { error: "Options must have more than one item" };
+  }
+  if (options.length > limits.max_options) {
+    return { error: `Options can't contain more than ${limits.max_options} items` };
+  }
+  if (options.some((option) => [...option].length > limits.max_characters_per_option)) {
+    return { error: `Options cannot be longer than ${limits.max_characters_per_option} characters each` };
+  }
+  if (new Set(options).size < options.length) {
+    return { error: "Options contain duplicate items" };
+  }
+  const expiresIn = Number(form["poll[expires_in]"] ?? "");
+  if (!Number.isInteger(expiresIn) || expiresIn < limits.min_expiration || expiresIn > limits.max_expiration) {
+    return { error: `Expires in must be between ${limits.min_expiration} and ${limits.max_expiration} seconds` };
+  }
+  return { options, expiresIn, multiple: flag(form["poll[multiple]"]), hideTotals: flag(form["poll[hide_totals]"]) };
+}
+
 // The fields as Mastodon's PostStatusService and UpdateStatusService read them: a field the request leaves out keeps
 // its default, a content warning marks the status sensitive, and a language that is no code falls back. A status
-// with media needs no text; one that names no media_ids has none, also after an edit.
+// with media needs no text; one that names no media_ids has none, also after an edit, and likewise one that asks
+// for no poll. A status has a poll or media, never both.
 export function composed(form: Record<string, string>, defaults: ComposeDefaults): Composed | { error: string } {
   const text = lines(form.status ?? "");
   const spoilerText = lines(form.spoiler_text ?? defaults.spoilerText);
   const mediaIds = listOf(form, "media_ids");
   if (mediaIds.length > MAX_STATUS_MEDIA) {
     return { error: `Cannot attach more than ${MAX_STATUS_MEDIA} files` };
+  }
+  const poll = pollFields(form);
+  if (poll !== null && "error" in poll) {
+    return poll;
+  }
+  if (poll !== null && mediaIds.length > 0) {
+    return { error: "Polls cannot have media attached" };
   }
   if (text.trim() === "" && mediaIds.length === 0) {
     return { error: "Text can't be blank" };
@@ -45,7 +87,7 @@ export function composed(form: Record<string, string>, defaults: ComposeDefaults
   }
   const sensitive = form.sensitive === undefined ? defaults.sensitive : flag(form.sensitive);
   const language = form.language !== undefined && LANGUAGE.test(form.language) ? form.language : defaults.language;
-  return { text, spoilerText, sensitive: sensitive || spoilerText !== "", language, mediaIds };
+  return { text, spoilerText, sensitive: sensitive || spoilerText !== "", language, mediaIds, poll };
 }
 
 // A status asks other servers for this many of the accounts it mentions at most.
@@ -72,9 +114,10 @@ async function mentionedAccounts(env: Env, handles: AccountHandle[], domain: str
 }
 
 // Renders the text for the instance at `domain`, linking each mention of an account CoreStore knows. A mention that
-// names this domain is a local account's.
+// names this domain is a local account's. The text and the poll's choices each show the instance's custom emojis
+// they name.
 export async function draftOf(env: Env, composed: Composed, domain: string) {
-  const { text, spoilerText, sensitive, language, mediaIds } = composed;
+  const { text, spoilerText, sensitive, language, mediaIds, poll } = composed;
   const parsed = parseStatusText(text);
   const local = (handle: AccountHandle) => (handle.domain === domain ? { ...handle, domain: null } : handle);
   const handles = parsed.mentions.map(local);
@@ -92,6 +135,8 @@ export async function draftOf(env: Env, composed: Composed, domain: string) {
     name,
     url: `https://${domain}/tags/${encodeURIComponent(name)}`,
   }));
+  const emojis = await emojisIn(env, domain, [text, spoilerText]);
+  const pollEmojis = poll === null ? [] : await emojisIn(env, domain, poll.options);
   const at = Date.now();
   const draft: StatusDraft = {
     content: {
@@ -102,10 +147,12 @@ export async function draftOf(env: Env, composed: Composed, domain: string) {
       language,
       mentions_json: JSON.stringify(mentions),
       tags_json: JSON.stringify(tags),
+      emojis_json: JSON.stringify(emojis),
     },
     tags: parsed.tags,
     mediaIds,
-    version: statusVersion({ html, spoilerText, sensitive }, at),
+    poll: poll === null ? null : { ...poll, emojis: pollEmojis },
+    version: statusVersion({ html, spoilerText, sensitive, emojis, pollOptions: poll?.options ?? null }, at),
     at,
   };
   return draft;

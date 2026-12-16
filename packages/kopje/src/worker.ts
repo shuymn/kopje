@@ -10,6 +10,7 @@ import {
   retryDelaySeconds,
 } from "./federation";
 import { createMastodonRoutes } from "./mastodon/routes";
+import { publishScheduled } from "./mastodon/scheduled";
 import { tellStreams } from "./mastodon/streaming";
 import { logError } from "./platform/log";
 import { UserStream } from "./stream/user-stream";
@@ -71,8 +72,6 @@ export default {
       message.ack();
     }
   },
-  scheduled: (_controller, env, ctx) => {
-    // M3b / M4 wire scheduled status publication and daily TTL cache GC here.
-    ctx.waitUntil(coreStore(env).saveInstance({ last_cron_at: Date.now() }));
-  },
+  // M4 wires the daily TTL cache GC here.
+  scheduled: (_controller, env) => publishScheduled(env),
 } satisfies ExportedHandler<Env>;

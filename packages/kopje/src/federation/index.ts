@@ -2,15 +2,18 @@ import { verifyRequest } from "@fedify/fedify/sig";
 import type { Context, Hono } from "hono";
 
 import type { InstanceState, StatusRecord, StoredAccount } from "../core/model";
+import { localEmojis } from "../core/stored";
 import { cursorId, type TimelineScope } from "../core/timeline";
 import { coreStore } from "../db/core-store";
 import { httpUrl } from "../platform/http-url";
+import { mediaUrl } from "../platform/media-files";
 import { PACKAGE_VERSION, SOFTWARE_REPOSITORY } from "../platform/package-version";
 import {
   acceptsActivityPub,
   actorDocument,
   collectionDocument,
   collectionPageDocument,
+  emojiDocument,
   instanceActorDocument,
   instanceActorUri,
   type Json,
@@ -250,6 +253,16 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
   app.get(
     "/ap/actor/outbox",
     served((_c, { domain }) => activityJson(collectionDocument(`${instanceActorUri(domain)}/outbox`, 0, false))),
+  );
+
+  // The id the Emoji tags of this server's documents name.
+  app.get(
+    "/ap/emojis/:shortcode",
+    served((c, { domain, state }) => {
+      const emoji = localEmojis(state.config).find(({ shortcode }) => shortcode === param(c, "shortcode"));
+      const url = emoji === undefined ? null : mediaUrl(domain, emoji.storage_key);
+      return emoji === undefined || url === null ? notFound(c) : activityJson(emojiDocument({ ...emoji, url }));
+    }),
   );
 
   app.post("/ap/inbox", served(receiveActivity));

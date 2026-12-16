@@ -1,4 +1,5 @@
 import type { StoredFilter } from "./filters";
+import type { NewPoll } from "./poll";
 import type { FollowActivity, FollowState } from "./reducers/follow";
 import type { Visibility } from "./visibility";
 
@@ -72,6 +73,7 @@ export type InstanceRow = {
   terms_updated_at: number | null;
   terms_effective_date: string | null;
   rules_json: string;
+  custom_emojis_json: string;
   admin_account_id: string | null;
   access_team_domain: string | null;
   access_account_id: string | null;
@@ -156,6 +158,7 @@ export type StatusRow = {
   tags_json: string;
   emojis_json: string;
   edits_json: string;
+  poll_json: string | null;
   application_json: string | null;
   replies_count: number;
   reblogs_count: number;
@@ -222,12 +225,20 @@ export type StatusContext = { ancestors: StatusRecord[]; descendants: StatusReco
 
 // A local status's text as the Worker validated and rendered it. `tags` are the lowercase names status_tags indexes,
 // and `version` is this text's entry in edits_json, written at `at`. `mediaIds` are the author's uploads the status
-// shows, in order; CoreStore adds them to the version as it attaches them.
+// shows, in order; CoreStore adds them to the version as it attaches them. A status has a poll or media, never both.
 export type StatusDraft = {
   mediaIds: string[];
+  poll: NewPoll | null;
   content: Pick<
     StatusRow,
-    "content_raw" | "content_html" | "spoiler_text" | "sensitive" | "language" | "mentions_json" | "tags_json"
+    | "content_raw"
+    | "content_html"
+    | "spoiler_text"
+    | "sensitive"
+    | "language"
+    | "mentions_json"
+    | "tags_json"
+    | "emojis_json"
   >;
   tags: string[];
   version: string;
@@ -245,7 +256,7 @@ export type NewStatus = StatusDraft & {
 // "missing" also when the account may not read the status; "forbidden" when it may but is not the author.
 export type StatusRefusal = "missing" | "forbidden";
 
-// A media id that names no upload of the author's, or one already on another status.
+// A media id that names no upload of the author's, or one already on another status or kept by a scheduled one.
 export type MediaRefusal = "media";
 
 export type AccountHandle = { username: string; domain: string | null };
@@ -291,6 +302,7 @@ export type RemoteStatus = Pick<
   | "language"
   | "tags_json"
   | "emojis_json"
+  | "poll_json"
   | "created_at"
   | "edited_at"
 >;
@@ -329,19 +341,24 @@ export type FollowOutcome = {
 export type FollowRefusal = "forbidden";
 
 // `objectUri` is the Follow an Accept or a Reject answers, and the Follow, Like, Announce or Block an Undo takes
-// back. A Move's `target` is the account its actor says it moved to, as that account's server describes it now.
+// back. A Move's `target` is the account its actor says it moved to, as that account's server describes it now. A
+// note's `choice` is its name, which makes it a vote when the note answers a local poll that has that choice.
 export type InboundActivity = { id: string; actorUri: string } & (
   | { kind: "follow"; targetUri: string }
   | { kind: "accept" | "reject"; objectUri: string }
   | { kind: "undo"; objectUri: string }
   | { kind: "update"; account: RemoteAccount }
   | { kind: "delete"; targetUri: string }
-  | { kind: "note"; change: "create" | "update"; note: RemoteNote }
+  | { kind: "note"; change: "create" | "update"; note: RemoteNote; choice: string | null }
   | { kind: "like"; targetUri: string }
   | { kind: "announce"; targetUri: string; visibility: "public" | "unlisted" }
   | { kind: "block"; targetUri: string }
   | { kind: "move"; target: RemoteAccount }
 );
+
+// What an inbound activity's commit asks to send: the answers to the follows it changed, and the local poll a vote
+// was counted in, whose audience learns the new tally.
+export type InboundOutcome = { follows: FollowOutcome[]; tallied: StatusRecord | null };
 
 // A page of a list that orders by id, newest first: below max_id, or above since_id or min_id.
 export type PageBounds = { maxId: string | null; sinceId: string | null; minId: string | null; limit: number };
@@ -376,14 +393,12 @@ export type FlagAction = "bookmark" | "unbookmark" | "pin" | "unpin" | "mute" | 
 // A pin of a status that is not the account's own public or unlisted one, or one past MAX_PINNED_STATUSES.
 export type FlagRefusal = "unpinnable" | "pin-limit";
 
-export type InteractionAction = {
-  kind: "favourite" | "unfavourite" | "reblog" | "unreblog" | FlagAction;
-  accountId: string;
-  // A boost's id stands for its original.
-  statusId: string;
-  // The visibility asked for a boost; null for the account's default.
-  visibility: Visibility | null;
-};
+// A boost's id stands for its original. `visibility` is the one asked for a boost, null for the account's default;
+// a vote's `choices` are indices of the poll's options.
+export type InteractionAction = { accountId: string; statusId: string } & (
+  | { kind: "favourite" | "unfavourite" | "reblog" | "unreblog" | FlagAction; visibility: Visibility | null }
+  | { kind: "vote"; choices: number[] }
+);
 
 // `status` is what the endpoint answers with: the boost after a reblog, otherwise `target`, the status acted on.
 // `likeUri` and `boost` name the Like or the Announce the action made or took back; both are null when it changed
@@ -405,7 +420,16 @@ export type Audience = {
   personal: string[];
 };
 
-export type NotificationType = "mention" | "status" | "reblog" | "favourite" | "follow" | "follow_request" | "update";
+// A `poll` notification tells a poll's author and its voters that it ended; its actor is the author.
+export type NotificationType =
+  | "mention"
+  | "status"
+  | "reblog"
+  | "favourite"
+  | "follow"
+  | "follow_request"
+  | "update"
+  | "poll";
 
 export type NotificationRecord = {
   id: string;

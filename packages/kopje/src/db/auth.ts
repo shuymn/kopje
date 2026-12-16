@@ -11,8 +11,11 @@ import type {
   Revocation,
   SigningKey,
 } from "../core/model";
+import { type LocalEmoji, localEmojis } from "../core/stored";
 import { findAccount } from "./accounts";
 import { all, insert, one, update } from "./sql";
+
+export type EmojiChange = { add: LocalEmoji } | { remove: string };
 
 // Instance configuration, local account bootstrap & sign-in, OAuth 2.0 persistence, and signing key retrieval.
 
@@ -52,8 +55,32 @@ export function readInstance(sql: SqlStorage): InstanceState {
   return { config, admin, members: members.map((row) => row.email), statuses: posted?.n ?? 0 };
 }
 
-export function saveInstance(sql: SqlStorage, patch: Partial<InstanceRow>): void {
-  update(sql, "instance_config", { ...patch, updated_at: Date.now() }, "id = 1");
+// Returns the added or removed emoji's storage_key when `emoji` changed custom_emojis_json, or null otherwise.
+export function saveInstance(sql: SqlStorage, patch: Partial<InstanceRow>, emoji?: EmojiChange): string | null {
+  let changedKey: string | null = null;
+  let custom_emojis_json = patch.custom_emojis_json;
+  if (emoji !== undefined) {
+    const emojis = localEmojis(readInstance(sql).config);
+    if ("add" in emoji) {
+      if (emojis.some((item) => item.shortcode === emoji.add.shortcode)) {
+        return null;
+      }
+      changedKey = emoji.add.storage_key;
+      custom_emojis_json = JSON.stringify([...emojis, emoji.add]);
+    } else {
+      const removed = emojis.find((item) => item.shortcode === emoji.remove);
+      if (removed === undefined) {
+        return null;
+      }
+      changedKey = removed.storage_key;
+      custom_emojis_json = JSON.stringify(emojis.filter((item) => item !== removed));
+    }
+  }
+  const next = custom_emojis_json === undefined ? patch : { ...patch, custom_emojis_json };
+  if (Object.keys(next).length > 0) {
+    update(sql, "instance_config", { ...next, updated_at: Date.now() }, "id = 1");
+  }
+  return changedKey;
 }
 
 export function bootstrapInstance(

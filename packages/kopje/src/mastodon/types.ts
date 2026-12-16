@@ -25,6 +25,13 @@ export const ACCOUNT_LIMITS = {
   max_display_name_length: MAX_DISPLAY_NAME,
   max_note_length: MAX_NOTE_LENGTH,
 };
+// configuration.polls of both instance documents: a poll's choices, and its duration in seconds.
+export const POLL_LIMITS = {
+  max_options: 4,
+  max_characters_per_option: 50,
+  min_expiration: 300,
+  max_expiration: 2_629_746,
+};
 export const APP_WEBSITE_LIMIT = 2000;
 export const LOCAL_USERNAME_BYTES = 64;
 // What /setup and an invitation accept for a new local account.
