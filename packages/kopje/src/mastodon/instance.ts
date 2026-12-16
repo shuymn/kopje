@@ -16,7 +16,7 @@ import { IMAGE_BYTES, PLAYABLE_BYTES } from "./uploads";
 // What the instance says of itself: both versions of the instance document, with the limits clients compose within.
 
 const MASTODON_COMPAT_VERSION = "4.5.0";
-const MASTODON_API_LEVEL = 8;
+const MASTODON_API_LEVEL = 7;
 
 const CONFIGURATION = {
   accounts: ACCOUNT_LIMITS,

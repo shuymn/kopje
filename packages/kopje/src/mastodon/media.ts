@@ -149,4 +149,20 @@ export function registerMediaRoutes(api: Hono<Api>): void {
   });
 
   api.put(MEDIA, (c) => change(c));
+
+  api.delete(MEDIA, async (c) => {
+    const account = await accountFor(c, "write:media");
+    if (account instanceof Response) {
+      return account;
+    }
+    const deleted = await coreStore(c.env).deleteMedia(c.req.param("id"), account.id);
+    if (deleted === "missing") {
+      return notFoundJson(c);
+    }
+    if (deleted === "attached") {
+      return c.json({ error: "Media attachment is currently used by a status" }, 422);
+    }
+    await deleteStored(c.env, [deleted.storage_key, deleted.preview_key]);
+    return c.json({});
+  });
 }

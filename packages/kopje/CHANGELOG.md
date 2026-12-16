@@ -18,7 +18,8 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   Durable Object binding alongside `STORE` (`CoreStore`). Fresh installs use `deploy/wrangler.jsonc` as shipped.
 - **Migrating from `0.10.x`**: no migration runs in place on the `0.10.x` SQLite schema. Export the `0.10.x` instance
   with `kopje-admin dump`, convert it to `kopje-ndjson` version 1, and import it into a freshly set up `0.11.0` instance
-  with `kopje-admin import` by following [docs/migration-guide.md](docs/migration-guide.md). `USER_KEK`, wrapped local
+  with `kopje-admin import` in a maintenance window by following
+  [docs/migration-guide.md](docs/migration-guide.md). `USER_KEK`, wrapped local
   signing keys, existing R2 `files/<token>/{full,small}` media objects, local actor URIs, `https://<domain>/ap/o/<uuid>`
   status URIs, and hex quote authorization stamps carry over without re-keying or moving R2 objects.
 
@@ -38,17 +39,21 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   than 30 days.
 - Step-by-step `0.10.x` to `0.11.0` operator and coding-agent migration runbook
   ([docs/migration-guide.md](docs/migration-guide.md)).
+- CORS for browser-hosted Mastodon clients such as Elk and Phanpy: `/api/*`, `/oauth/token` and `/oauth/revoke` answer
+  any origin and expose `Link`; `/.well-known/*`, `/nodeinfo/*` and actor documents answer cross-origin reads. The
+  sign-in, consent, settings, setup and admin pages stay same-origin.
 
 ### Changed
 
 - Rebuilt the Worker, `@fedify/fedify` ActivityPub surface, and `CoreStore` around pure domain reducers and normalized
-  rows hydrated in the Worker, advertising `api_versions.mastodon: 8`: statuses, edit history, thread `context`, polls,
-  scheduled statuses, local and remote custom emojis, media v1/v2, timelines, lists (including `exclusive`), followed
-  and featured hashtags, Worker-JS Filters v1/v2, markers and preferences, bookmarks/pins/thread mutes, DM
-  conversations, blocks/timed mutes/domain blocks, account `Move`, VAPID Web Push (`aes128gcm` and `aesgcm`),
-  Queue-driven `rel="me"` profile link verification and OpenGraph/Twitter/oEmbed preview cards, Mastodon 4.5 + FEP-044f
-  and Misskey quote posts, and the preserved server-rendered public web pages (`/setup`, `/login`, `/settings`,
-  `/oauth/authorize`, profiles, posts, quotes, embeds, tags, handoff, `/about`, and legal pages).
+  rows hydrated in the Worker, advertising `api_versions.mastodon: 7`: statuses, edit history, thread `context`, polls,
+  scheduled statuses, local and remote custom emojis, media v1/v2 (including `DELETE /api/v1/media/:id`), timelines,
+  lists (including `exclusive`), followed and featured hashtags, Worker-JS Filters v1/v2 (`warn`, `hide` and `blur`),
+  grouped notifications (`/api/v2/notifications`) and unread counts, markers and preferences, bookmarks/pins/thread
+  mutes, DM conversations, blocks/timed mutes/domain blocks, account `Move`, VAPID Web Push (`aes128gcm` and
+  `aesgcm`), Queue-driven `rel="me"` profile link verification and OpenGraph/Twitter/oEmbed preview cards, Mastodon
+  4.5 + FEP-044f and Misskey quote posts, and the preserved server-rendered public web pages (`/setup`, `/login`,
+  `/settings`, `/oauth/authorize`, profiles, posts, quotes, embeds, tags, handoff, `/about`, and legal pages).
 
 ### Removed
 

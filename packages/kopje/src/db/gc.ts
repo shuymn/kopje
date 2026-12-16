@@ -1,3 +1,4 @@
+import { UPLOAD_IN_USE } from "./media";
 import { all, one } from "./sql";
 import { removeStatus, rowOf } from "./statuses";
 
@@ -8,15 +9,9 @@ const REMOTE_TTL_MS = 30 * DAY_MS;
 
 const EXPIRING = ["web_sessions", "oauth_codes", "status_idempotency", "tombstones"];
 
-// An upload an edit took off its status stays referenced by that status's earlier versions in edits_json.
 const ABANDONED_UPLOADS = `
   DELETE FROM media_attachments
-  WHERE status_id IS NULL AND created_at <= ?
-    AND id NOT IN (SELECT m.value FROM scheduled_statuses s, json_each(s.media_ids_json) m)
-    AND NOT EXISTS (
-      SELECT 1 FROM statuses s, json_each(s.edits_json) version, json_each(version.value, '$.media_attachments') shown
-      WHERE s.account_id = media_attachments.account_id AND s.edited_at IS NOT NULL
-        AND json_extract(shown.value, '$.id') = media_attachments.id)
+  WHERE status_id IS NULL AND created_at <= ? AND NOT ${UPLOAD_IN_USE}
   RETURNING storage_key, preview_key`;
 
 // Every NOT IN subquery must exclude NULL, or the predicate is NULL for every row and nothing is collected.

@@ -253,7 +253,7 @@ afterAll(() => {
 describe("the quote API level", () => {
   it("says it serves Mastodon's quote endpoints", async () => {
     const instance = await ok<{ api_versions: { mastodon: number } }>("/api/v2/instance");
-    expect(instance.api_versions.mastodon).toBe(8);
+    expect(instance.api_versions.mastodon).toBe(7);
   });
 });
 

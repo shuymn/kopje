@@ -41,6 +41,32 @@ export function updateMedia(sql: SqlStorage, id: string, accountId: string, patc
 
 const RESERVED = "SELECT s.id FROM scheduled_statuses s, json_each(s.media_ids_json) m WHERE m.value = ?";
 
+// Kopje 0.10.x kept avatars, headers and emojis as media_attachments rows no status shows, and a dump converted
+// from it may still hold them: a row is in use while an account or a custom emoji names one of its keys.
+export const UPLOAD_IN_USE = `(
+  id IN (SELECT m.value FROM scheduled_statuses s, json_each(s.media_ids_json) m WHERE m.value IS NOT NULL)
+  OR EXISTS (
+    SELECT 1 FROM statuses s, json_each(s.edits_json) version, json_each(version.value, '$.media_attachments') shown
+    WHERE s.account_id = media_attachments.account_id AND s.edited_at IS NOT NULL
+      AND json_extract(shown.value, '$.id') = media_attachments.id)
+  OR EXISTS (
+    SELECT 1 FROM accounts a
+    WHERE a.avatar_key IN (media_attachments.storage_key, media_attachments.preview_key)
+       OR a.header_key IN (media_attachments.storage_key, media_attachments.preview_key))
+  OR EXISTS (
+    SELECT 1 FROM instance_config c, json_each(c.custom_emojis_json) emoji
+    WHERE json_extract(emoji.value, '$.storage_key') IN (media_attachments.storage_key, media_attachments.preview_key))
+)`;
+
+export function deleteMedia(sql: SqlStorage, id: string, accountId: string): MediaRow | "missing" | "attached" {
+  const row = mediaRow(sql, id);
+  if (row === null || row.account_id !== accountId || row.storage_key === null) {
+    return "missing";
+  }
+  const freed = `DELETE FROM media_attachments WHERE id = ? AND status_id IS NULL AND NOT ${UPLOAD_IN_USE} RETURNING id`;
+  return one(sql, freed, id) === null ? "attached" : row;
+}
+
 // Whether each id names an upload of the account that is free, or already on `statusId`, and none is named twice.
 // An upload a scheduled status keeps for itself is not free.
 export function canAttach(

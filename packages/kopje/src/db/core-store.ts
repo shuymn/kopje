@@ -51,6 +51,11 @@ import type {
   StatusRow,
   StoredAccount,
 } from "../core/model";
+import type {
+  NotificationGroupPage,
+  NotificationGroupQuery,
+  NotificationGroupRecord,
+} from "../core/notification-groups";
 import type { VoteRefusal } from "../core/poll";
 import type { PushAction, PushTarget, StoredPush } from "../core/push";
 import type { QuoteCase, QuotePolicy, QuoteRefusal, QuoteRevocation, QuoteRuling, QuoteStamp } from "../core/quotes";
@@ -97,8 +102,14 @@ import { changeLists, commitFollow, followList } from "./follows";
 import { collectGarbage } from "./gc";
 import { interactStatus, statusInteractors } from "./interactions";
 import { boostNamedBy, changesSince, type LiveChange, liveEvents, statusesNamedBy, withDependents } from "./live";
-import { createMedia, updateMedia } from "./media";
+import { createMedia, deleteMedia, updateMedia } from "./media";
 import { appliedMigrations, highestId, migrate } from "./migrate";
+import {
+  countNotifications,
+  dismissNotificationGroup,
+  readNotificationGroup,
+  readNotificationGroups,
+} from "./notification-groups";
 import { dismissNotifications, readConversations, readNotifications, updateConversation } from "./notifications";
 import { pushSubscription, pushTargets } from "./push";
 import { quoteCase, revokeQuote, setQuotePolicy, settleQuote, stampedQuote } from "./quote-approvals";
@@ -322,6 +333,10 @@ export class CoreStore extends DurableObject<Env> {
     return updateMedia(this.#sql, id, accountId, patch);
   }
 
+  deleteMedia(id: string, accountId: string): MediaRow | "missing" | "attached" {
+    return this.tx((sql) => deleteMedia(sql, id, accountId));
+  }
+
   // What the commits since the last call tell the streams, each event once.
   drainLive(): LiveEvent[] {
     return this.#pendingLive.splice(0).flatMap((change) => liveEvents(this.#sql, change));
@@ -345,6 +360,22 @@ export class CoreStore extends DurableObject<Env> {
 
   dismissNotifications(accountId: string, id: string | null): number {
     return dismissNotifications(this.#sql, accountId, id);
+  }
+
+  notificationGroups(query: NotificationGroupQuery): NotificationGroupPage {
+    return readNotificationGroups(this.#sql, query);
+  }
+
+  notificationGroup(accountId: string, key: string, sampleSize: number): NotificationGroupRecord | null {
+    return readNotificationGroup(this.#sql, accountId, key, sampleSize);
+  }
+
+  dismissNotificationGroup(accountId: string, key: string): number {
+    return dismissNotificationGroup(this.#sql, accountId, key);
+  }
+
+  countNotifications(query: NotificationQuery, groupedTypes: string[] | null): number {
+    return countNotifications(this.#sql, query, groupedTypes);
   }
 
   deliveryInboxes(audience: Audience): string[] {
