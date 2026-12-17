@@ -8,6 +8,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.11.0-rc.1] - 2026-12-18
+
+A first release candidate of 0.11.0, published under the npm dist-tag `next`.
+
 ### Instance changes
 
 - **Breaking (`0.11.0` architecture & storage reset)**: `Store` and the `MediaProcessor` container are replaced by two
