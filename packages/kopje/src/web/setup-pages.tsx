@@ -234,10 +234,6 @@ const AccessForm: FC<{ ctx: StepCtx; primaryClass: string | undefined }> = ({
         <input type="radio" name="mode" value="adopt" />
         <span>Recovery: take over the objects with Kopje's names, whatever they are now</span>
       </label>
-      <label class="check">
-        <input type="radio" name="mode" value="recreate" />
-        <span>Recovery: create new objects (delete the old ones in the dashboard afterwards)</span>
-      </label>
     </fieldset>
     <button type="submit" class={primaryClass}>
       {fields.teamDomain === null ? "Create" : "Update"} the Access applications
@@ -254,9 +250,10 @@ const AccessSection: FC<{ ctx: StepCtx; result: CheckResult | undefined; primary
     <h2>Zero Trust and Access</h2>
     <div class="card pad">
       <p>
-        Access protects sign-in (<code>/oauth/authorize</code>) and <code>/admin</code> with two applications. Kopje
-        checks your Zero Trust team, then creates or updates both applications and their policies with a short-lived API
-        token. The token is used for this one request only and is not kept.
+        Access protects sign-in (<code>/login</code>, <code>/settings</code>, <code>/oauth/authorize</code>) and{" "}
+        <code>/admin</code> with two applications. Kopje checks your Zero Trust team, then creates or updates both
+        applications and their policies with a short-lived API token. The token is used for this one request only and is
+        not kept.
       </p>
       {ctx.fields.teamDomain === null ? (
         <p class="hint">Not configured yet.</p>
@@ -333,8 +330,8 @@ const RuntimeCheckSections: FC<{
       <h2>Images</h2>
       <div class="card pad">
         <p>
-          Uploads are re-encoded through the Images binding. This transforms a tiny image (one transformation of the
-          monthly allowance; the free plan includes 5,000).
+          Still image uploads make a preview and a blurhash through the Images binding. This transforms a tiny image
+          (one transformation of the monthly allowance; the free plan includes 5,000).
         </p>
         <Result result={imagesResult} />
         <form method="post" action="/setup/check/images">
@@ -537,24 +534,27 @@ export const ChecklistPage: FC = () => (
           which asks for payment details. Add a login method (one-time PIN works).
         </li>
         <li>
-          <strong>Create a short-lived API token</strong> for step 2 with Access: Apps and Policies, Edit, and Access:
-          Organizations, Identity Providers, and Groups, Read. Delete it afterwards.
+          <strong>Create a short-lived API token</strong> for step 2 with Account, <em>Access: Apps and Policies</em>,
+          Edit; Account, <em>Access: Organizations, Identity Providers, and Groups</em>, Read; Account,{" "}
+          <em>Access: Service Tokens</em>, Read (with a service token client ID); Account, <em>Account Settings</em>,
+          Read (when no account ID is entered); and Zone, <em>Zone</em>, Read plus Zone, <em>Bot Management</em>, Read
+          (optional, to check Bot Fight Mode from the wizard). Delete it afterwards.
         </li>
         <li>
           <strong>Optional: a service token for the admin CLI.</strong> Create it under Access, Service credentials, and
           enter its client ID in step 2. Keep the client secret for the CLI.
         </li>
         <li>
-          <strong>Optional: Images Paid.</strong> Without it, 5,000 transformations a month are included; each upload
-          uses up to three. Raise <code>IMAGES_MONTHLY_TRANSFORMS</code> after buying more.
+          <strong>Optional: Images Paid.</strong> Without it, 5,000 transformations a month are included; each still
+          image upload uses two.
         </li>
         <li>
           <strong>Turn off Bot Fight Mode</strong> for the zone.
         </li>
         <li>
           <strong>Set the secrets</strong>: <code>SETUP_TOKEN</code> (at least 32 characters) for this wizard,{" "}
-          <code>USER_KEK</code> before the first account is made, and remove <code>SETUP_TOKEN</code> once setup is
-          complete.
+          <code>USER_KEK</code> before the first account is made, <code>VAPID_JWK</code> (optional) for Web Push
+          notifications, and remove <code>SETUP_TOKEN</code> once setup is complete.
         </li>
       </ol>
     </Card>

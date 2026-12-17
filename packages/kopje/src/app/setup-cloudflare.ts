@@ -34,7 +34,7 @@ async function cloudflare<T>(token: string, path: string, method = "GET", body?:
   return envelope.result;
 }
 
-export type AccessMode = "reconcile" | "adopt" | "recreate";
+export type AccessMode = "reconcile" | "adopt";
 
 export type AccessRequest = {
   token: string;
@@ -69,11 +69,11 @@ async function applyApp(request: AccessRequest, base: string, spec: AppSpec): Pr
   let current: AccessApp | undefined;
   if (request.mode === "adopt") {
     current = await byName();
-  } else if (request.mode === "reconcile") {
+  } else {
     const aud = spec.knownAud;
     current = aud === undefined ? undefined : await find(`aud=${encodeURIComponent(aud)}`, (app) => app.aud === aud);
     if (current === undefined && (await byName()) !== undefined) {
-      throw new SetupProblem(`An Access application named "${spec.name}" exists already. Choose a recovery option.`);
+      throw new SetupProblem(`An Access application named "${spec.name}" exists already. Choose the recovery option.`);
     }
   }
   const body = {
@@ -104,7 +104,11 @@ export async function reconcileAccess(request: AccessRequest): Promise<AccessDra
     const tokens = await cloudflare<{ id: string; client_id: string }[]>(token, `${base}/service_tokens`);
     const serviceToken = tokens.find((candidate) => candidate.client_id === request.serviceTokenClientId);
     if (serviceToken === undefined) {
-      throw new SetupProblem("No service token of this account has that client ID.");
+      throw new SetupProblem(
+        tokens.length === 0
+          ? "No service tokens were returned. Check the client ID and grant Access: Service Tokens, Read."
+          : "No service token of this account has that client ID.",
+      );
     }
     const include = [{ service_token: { token_id: serviceToken.id } }];
     adminPolicies.push({ name: "Kopje admin CLI", decision: "non_identity", include });

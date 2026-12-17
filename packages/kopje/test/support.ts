@@ -64,6 +64,7 @@ type AccessApp = { id: string; aud: string; name: string; body: Record<string, u
 
 export type Outbound = {
   apps: AccessApp[];
+  serviceTokens: { id: string; client_id: string; name: string }[];
   requests: { method: string; url: string; authorization: string | null }[];
   assertion: (aud: string, claims: Record<string, unknown>) => Promise<string>;
   fightMode: boolean;
@@ -77,6 +78,7 @@ export async function installOutbound(): Promise<Outbound> {
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: "test-key", alg: "RS256", use: "sig" };
   const outbound: Outbound = {
     apps: [],
+    serviceTokens: [{ id: "service-token-uuid", client_id: SERVICE_TOKEN, name: "cli" }],
     requests: [],
     fightMode: false,
     assertion: (aud, claims) =>
@@ -93,7 +95,7 @@ export async function installOutbound(): Promise<Outbound> {
       return ok({ auth_domain: TEAM, name: "Test team" });
     }
     if (path === "/service_tokens") {
-      return ok([{ id: "service-token-uuid", client_id: SERVICE_TOKEN, name: "cli" }]);
+      return ok(outbound.serviceTokens);
     }
     if (path === "/apps" && method === "GET") {
       const name = url.searchParams.get("name");

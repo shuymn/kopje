@@ -159,7 +159,22 @@ describe("/setup wizard", () => {
       mode: "reconcile",
     };
     const invalid = await call("/setup/access", { jar, form: { ...form, team: "not a team", api_token: API_TOKEN } });
-    expect(await invalid.text()).toContain("Check these fields: team.");
+    const invalidHtml = await invalid.text();
+    expect(invalidHtml).toContain("Check these fields: team.");
+    expect(invalidHtml).not.toContain('value="recreate"');
+    expect(invalidHtml).toContain("<code>/login</code>, <code>/settings</code>, <code>/oauth/authorize</code>");
+
+    const checklist = await (await call("/setup/checklist")).text();
+    expect(checklist).toContain("Access: Service Tokens");
+    expect(checklist).toContain("VAPID_JWK");
+    expect(checklist).not.toContain("IMAGES_MONTHLY_TRANSFORMS");
+
+    const savedTokens = outbound.serviceTokens;
+    outbound.serviceTokens = [];
+    const unreadable = await call("/setup/access", { jar, form: { ...form, api_token: API_TOKEN } });
+    expect(await unreadable.text()).toContain("grant Access: Service Tokens, Read.");
+    outbound.serviceTokens = savedTokens;
+
     const unknown = await call("/setup/access", {
       jar,
       form: { ...form, service_token_client_id: "other", api_token: API_TOKEN },
@@ -202,7 +217,7 @@ describe("/setup wizard", () => {
     const { access: _, ...withoutAccess } = JSON.parse(draft) as Record<string, unknown>;
     await store().saveInstance({ setup_draft_json: JSON.stringify(withoutAccess) });
     const clash = await call("/setup/access", { jar, form: { ...form, api_token: API_TOKEN } });
-    expect(await clash.text()).toContain("exists already. Choose a recovery option.");
+    expect(await clash.text()).toContain("exists already. Choose the recovery option.");
     expect((await call("/setup/access", { jar, form: { ...form, mode: "adopt", api_token: API_TOKEN } })).status).toBe(
       303,
     );

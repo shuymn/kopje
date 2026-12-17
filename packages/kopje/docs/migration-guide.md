@@ -38,8 +38,12 @@ applied in name order:
 
 ```sh
 for f in node_modules/kopje/migrations/*.sql; do sqlite3 v010.db < "$f"; done
+sqlite3 v010.db "CREATE TABLE IF NOT EXISTS kopje_state (key TEXT PRIMARY KEY, value TEXT);"
 sqlite3 v010.db < kopje-0.10.dump
 ```
+
+0.10.x created `kopje_state` at runtime outside `migrations/*.sql`; creating it first keeps `sqlite3` from failing on
+that table's `INSERT` statements in the dump.
 
 The target format is defined by `src/core/backup.ts` (Valibot schemas; one JSON object per `\n`-ended line): the
 header first, the records in any order, the trailer last. Every record's `data` holds exactly the columns of its
@@ -117,44 +121,50 @@ Access settings are not in a dump: the target keeps what its own `/setup` wrote.
 
 `local` is `null` for a remote account. For a local one:
 
-| 0.11.0 field                               | 0.10.x source                                                                                                   |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `email`                                    | `local_accounts.email`                                                                                          |
-| `role`                                     | `owner` for the account `admin_email` names, `user` for every other                                             |
-| `wrapped_privkey`                          | `<base64(privkey_salt)>.<base64(privkey)>`: standard base64 of the two BLOBs, joined by a dot                   |
-| `pubkey_pem`                               | `local_accounts.pubkey`                                                                                         |
-| `preferences_json`                         | `{}`                                                                                                            |
-| `markers_json`                             | `markers`: `{"home":{"last_read_id","version","updated_at"},"notifications":{...}}`                             |
-| `domain_blocks_json`                       | `domain_blocks.domain` of the account, as an array of text                                                      |
-| `followed_tags_json`, `featured_tags_json` | `[{"id","name"}]`: `tag_follows` with a new id and its `name`; `featured_tags` with its `id` and `display_name` |
-| `filters_json`                             | `filters` with their `filter_keywords` and `filter_statuses`, as `StoredFilter` (`src/core/filters.ts`)         |
+| 0.11.0 field                               | 0.10.x source                                                                                                                       |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `email`                                    | `local_accounts.email`                                                                                                              |
+| `role`                                     | `owner` for the account `admin_email` names, `user` for every other                                                                 |
+| `wrapped_privkey`                          | `<base64(privkey_salt)>.<base64(privkey)>`: standard base64 of the two BLOBs, joined by a dot                                       |
+| `pubkey_pem`                               | `local_accounts.pubkey`                                                                                                             |
+| `preferences_json`                         | `{}`                                                                                                                                |
+| `markers_json`                             | `markers`: `{"home":{"last_read_id","version","updated_at"},"notifications":{...}}` (remap `notifications.last_read_id`, see below) |
+| `domain_blocks_json`                       | `domain_blocks.domain` of the account, as an array of text                                                                          |
+| `followed_tags_json`, `featured_tags_json` | `[{"id","name"}]`: `tag_follows` with a new id and its `name`; `featured_tags` with its `id` and `display_name`                     |
+| `filters_json`                             | `filters` with their `filter_keywords` and `filter_statuses`, as `StoredFilter` (`src/core/filters.ts`)                             |
 
 The private keys are not unwrapped during the conversion, so it needs no `USER_KEK`: 0.10.x and 0.11.0 wrap a key the
 same way (PBKDF2-SHA-256 with 10,000 iterations of the KEK and the 16-byte salt, then AES-256-GCM with the salt as
 IV), and only the encoding of the two byte strings changes.
 
+`markers.home.last_read_id` names a status id and stays as it is. `markers.notifications.last_read_id` in 0.10.x is
+that table's small integer id: replace it with the new 18-digit `id` of the highest kept notification of the account
+whose 0.10.x `id <= Number(last_read_id)` (or `"0"` when none is at or below it), so already-read notifications do not
+count as unread after import.
+
 ### `status` (from `statuses`, with `status_edits`, `polls`, `poll_votes`, `quotes`, `status_mentions`, `status_tags`, `status_cards`)
 
+Leave out any `statuses` row with `withdrawn = 1` (0.10.x kept undone boosts that way) and every row that points at it.
 `id`, `uri`, `url`, `account_id`, `in_reply_to_id`, `in_reply_to_account_id`, `in_reply_to_uri`, `reblog_of_id`,
 `spoiler_text`, `sensitive`, `language`, the four counters and `edited_at` carry over. `uri` is not rewritten: that
 is what keeps `https://<domain>/ap/o/<uuid>` alive.
 
-| 0.11.0 field                                                                      | 0.10.x source                                                                                                                                                                                                   |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `is_local`                                                                        | `1` when the author's `domain IS NULL`                                                                                                                                                                          |
-| `content_html`, `content_raw`                                                     | `content`, `source_text` (`''` when `NULL`)                                                                                                                                                                     |
-| `visibility`                                                                      | `visibility`; `limited` becomes `direct` or is left out, see below                                                                                                                                              |
-| `created_at`, `fetched_at`                                                        | `published_at`; `created_at` (the time the row was received) for a remote status, `null` for a local one                                                                                                        |
-| `replies_uri`                                                                     | `null` for a local status; the id of `replies` in `raw` for a remote one, else `null`                                                                                                                           |
-| `quote_id`, `quote_uri`, `quote_state`, `quote_approval_uri`, `quote_request_uri` | `quotes`: `quoted_status_id`, `quoted_uri`, `state`, `approval_uri` (or `<quoted author uri>/quote_authorizations/<authorization_id>` when `authorization_id` is set), `activity_uri`; all `null` without a row |
-| `quote_policy`                                                                    | `statuses.quote_policy >> 16`: bit 2 `public`, bit 4 `followers`, bit 8 `following`, none `nobody`                                                                                                              |
-| `mentions_json`                                                                   | `status_mentions` with `silent = 0` (every row for a `limited` status, see below), as `{"id","username","url","acct","uri"}` of each mentioned account                                                          |
-| `tags_json`                                                                       | `status_tags`, as `{"name","url":"https://<domain>/tags/<name>"}`; the import rebuilds `status_tags` from it                                                                                                    |
-| `emojis_json`                                                                     | `emojis` as `{"shortcode","url","static_url","visible_in_picker"}`, else `[]`                                                                                                                                   |
-| `poll_json`                                                                       | `polls` and `poll_votes`, as `StoredPoll` (`src/core/poll.ts`), else `null`                                                                                                                                     |
-| `card_json`                                                                       | `status_cards` with `fetched_at` set, as `PreviewCard` (`src/mastodon/types.ts`) with `image: null`, else `null`                                                                                                |
-| `edits_json`                                                                      | `status_edits` in `id` order, as the versions `statusVersion` writes (`src/core/stored.ts`)                                                                                                                     |
-| `application_json`                                                                | `null`                                                                                                                                                                                                          |
+| 0.11.0 field                                                                      | 0.10.x source                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `is_local`                                                                        | `1` when the author's `domain IS NULL`                                                                                                                                                                                               |
+| `content_html`, `content_raw`                                                     | `content`, `source_text` (`''` when `NULL`)                                                                                                                                                                                          |
+| `visibility`                                                                      | `visibility`; `limited` becomes `direct` or is left out, see below                                                                                                                                                                   |
+| `created_at`, `fetched_at`                                                        | `published_at`; `created_at` (the time the row was received) for a remote status, `null` for a local one                                                                                                                             |
+| `replies_uri`                                                                     | `null` for a local status; the id of `replies` in `raw` for a remote one, else `null`                                                                                                                                                |
+| `quote_id`, `quote_uri`, `quote_state`, `quote_approval_uri`, `quote_request_uri` | `quotes` with `withdrawn = 0`: `quoted_status_id`, `quoted_uri`, `state`, `approval_uri` (or `<quoted author uri>/quote_authorizations/<authorization_id>` when `authorization_id` is set), `activity_uri`; all `null` without a row |
+| `quote_policy`                                                                    | `statuses.quote_policy >> 16`: bit 2 `public`, bit 4 `followers`, bit 8 `following`, none `nobody`                                                                                                                                   |
+| `mentions_json`                                                                   | `status_mentions` with `silent = 0` (every row for a `limited` status, see below), as `{"id","username","url","acct","uri"}` of each mentioned account                                                                               |
+| `tags_json`                                                                       | `status_tags`, as `{"name","url":"https://<domain>/tags/<name>"}`; the import rebuilds `status_tags` from it                                                                                                                         |
+| `emojis_json`                                                                     | `emojis` as `{"shortcode","url","static_url","visible_in_picker"}`, else `[]`                                                                                                                                                        |
+| `poll_json`                                                                       | `polls` (with `removed = 0`) and `poll_votes`, as `StoredPoll` (`src/core/poll.ts`), else `null`                                                                                                                                     |
+| `card_json`                                                                       | `status_cards` with `fetched_at` set, as `PreviewCard` (`src/mastodon/types.ts`) with `type` mapped from `card_type` (`0` `"link"`, `1` `"photo"`, `2` `"video"`, `3` `"rich"`) and `image: null`, else `null`                       |
+| `edits_json`                                                                      | `status_edits` in `id` order, as the versions `statusVersion` writes (`src/core/stored.ts`)                                                                                                                                          |
+| `application_json`                                                                | `null`                                                                                                                                                                                                                               |
 
 A `StoredPoll` takes `options` from the titles in `polls.options` and the counts at the same index in
 `polls.tallies`, `expires_at` in epoch ms, `votes` as `{"<account id>":[<choice>,...]}` from the `poll_votes` of the
@@ -179,7 +189,9 @@ every accepted follower of its author, so `limited` must not become `private`:
 out:
 
 - a row with `processed = 0`;
-- a row that only a custom emoji names;
+- a row with `thumbnail_of IS NOT NULL` (0.10.x stored uploaded custom thumbnails as separate unattached rows with
+  empty URLs, while writing the active preview path onto the parent attachment's `preview_url`);
+- a row that any `custom_emojis` row names (`custom_emojis.id`, including rows with `disabled = 1`);
 - a row whose `<file_token>/full.<ext>` is an account's `avatar_key` or `header_key`. 0.10.x kept avatars and
   headers as `media_attachments` rows with no status; 0.11.0 reads them from the account's own columns.
 
@@ -212,7 +224,7 @@ image survives a row left in by mistake.
 | `favourite`        | `favourites`: `activity_uri` ← `uri`                                                                                                                                                                                                                                     |
 | `notification`     | `notifications`: `actor_id` ← `from_account_id`, `dedup_key` ← `<type>:<actor_id>:<status_id or ''>`                                                                                                                                                                     |
 | `status_flag`      | `bookmarks` as `kind: "bookmark"`, `status_pins` as `kind: "pin"`, and `conversation_mutes` as `kind: "mute"` on the earliest status whose `thread` is the muted one                                                                                                     |
-| `conversation`     | `conversations`: `participant_ids_json` is the other accounts' ids sorted as text, and `scope_key` the same ids joined by `,`                                                                                                                                            |
+| `conversation`     | `conversations` whose `last_status_id` names a kept status: `participant_ids_json` is the other accounts' ids sorted as text, `scope_key` the same ids joined by `,`, and `updated_at` (plus the time used to mint `id`) that status's `published_at`                    |
 | `list`             | `lists`, with `member_ids_json` from `list_accounts`                                                                                                                                                                                                                     |
 | `scheduled_status` | `scheduled_statuses`: `params_json` as `ScheduledParams` (`src/core/scheduled.ts`), `media_ids_json` its uploads' ids                                                                                                                                                    |
 
@@ -234,9 +246,8 @@ Two facts shape the cutover:
   its own store holds no use for. A 0.11.0 Worker whose store is still empty deletes nothing; from the import on,
   only one of the two Workers may keep its Cron Triggers.
 
-### Option 1 (recommended): blue/green in a maintenance window
-
-The 0.10.x Worker is not modified and stays deployed as the way back.
+Deploy a new 0.11.0 Worker alongside the 0.10.x Worker and switch the Custom Domain during a maintenance window, so
+the 0.10.x Worker and its `Store` Durable Object stay untouched until you are ready to delete them.
 
 **Before the window**
 
@@ -256,13 +267,23 @@ The 0.10.x Worker is not modified and stays deployed as the way back.
 2. Convert it to `kopje-0.11.ndjson` ([Convert the dump](#2-convert-the-dump)).
 3. Move the Custom Domain from the 0.10.x Worker to the 0.11.0 Worker, and remove the 0.10.x Worker's Cron
    Triggers. From here to the end of the import the instance answers as a fresh one.
-4. Open `https://<domain>/setup`, configure Access and create the owner ([setup.md](setup.md)). The owner is a
+4. Remove the 0.10.x Cloudflare Access applications (`Kopje <domain> sign-in` and `Kopje <domain> admin`) and
+   reusable policies (`Kopje <domain> admin` and `Kopje <domain> admin CLI`) in Zero Trust or via the Cloudflare API.
+   0.11.0 creates `Kopje sign-in (<domain>)` (`/login`, `/settings`, `/oauth/authorize`) and
+   `Kopje admin (<domain>)` (`/admin`) with inline policies, and Cloudflare Access refuses overlapping destination
+   paths (`422`). Custom Access policies added manually on the 0.10.x applications are not carried over.
+5. Open `https://<domain>/setup`, configure Access and create the owner ([setup.md](setup.md)). The owner is a
    placeholder, which the import replaces.
-5. Import at once: `kopje-admin import kopje-0.11.ndjson`, with `KOPJE_ORIGIN` and the Access service token. The
-   answer is `{"ok":true,"counts":{...}}`; compare `counts` with what you converted. An import is one transaction:
-   a refusal (`422` for the dump, `409` for a target that is no longer fresh) leaves the target as it was.
-6. Delete `SETUP_TOKEN` (`npx wrangler secret delete SETUP_TOKEN`).
-7. Verify:
+6. Import at once: `kopje-admin import kopje-0.11.ndjson`, with `KOPJE_ORIGIN=https://<domain>` (replacing 0.10.x's
+   `KOPJE_ADMIN_URL`) and the Access service token (`CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`). The answer
+   is `{"ok":true,"counts":{...}}`; compare `counts` with what you converted. An import is one transaction: a refusal
+   (`422` for the dump, `409` for a target that is no longer fresh) leaves the target as it was.
+7. If the instance has more than one local account (or pending invitations), sign in as the imported admin at
+   `https://<domain>/login?return=%2Fsetup` and click **Update the Access applications** once. Step 5 ran before the
+   import, so the sign-in Access policy initially admitted only the admin's email; updating it adds every imported
+   local account and invitation email.
+8. Delete `SETUP_TOKEN` (`npx wrangler secret delete SETUP_TOKEN`).
+9. Verify:
    - `GET /ap/users/<username>` (`Accept: application/activity+json`) answers the same `publicKey.publicKeyPem` as
      the 0.10.x instance did, for every local account, and `GET /ap/actor` the same instance key;
    - `GET /ap/o/<uuid>` of an old public status answers its `Note` with the same `id`;
@@ -276,34 +297,10 @@ The 0.10.x Worker is not modified and stays deployed as the way back.
 **The way back**
 
 During the window or after it, move the Custom Domain back to the untouched 0.10.x Worker and restore its Cron
-Triggers; restore the bucket from its backup if a file is missing. What was posted on 0.11.0 in between is not on
-0.10.x. Delete the 0.10.x Worker, and with it its `Store` Durable Object, only once you are satisfied.
-
-### Option 2: in-place Worker upgrade
-
-The same Worker moves to 0.11.0 in a maintenance window that lasts from the deploy to the end of the import, and
-there is no way back but the dump and the bucket backup: `deleted_classes` deletes the `Store` Durable Object and
-everything in it.
-
-1. Take the final dump and convert it first. Do not deploy before the converted file passes an import into a
-   scratch 0.11.0 Worker (Option 1, the rehearsal).
-2. Update `deploy/` to 0.11.0 and write its Durable Object migrations as the history of this Worker:
-
-   ```jsonc
-   "durable_objects": {
-     "bindings": [
-       { "name": "STORE", "class_name": "CoreStore" },
-       { "name": "USER_STREAM", "class_name": "UserStream" },
-     ],
-   },
-   "migrations": [
-     { "tag": "v1", "new_sqlite_classes": ["Store"] },
-     { "tag": "v2", "new_sqlite_classes": ["CoreStore", "UserStream"], "deleted_classes": ["Store"] },
-   ],
-   ```
-
-3. Deploy with a new `SETUP_TOKEN`, then run `/setup`, import, delete `SETUP_TOKEN` and verify as in Option 1,
-   the window's steps 4 to 7.
+Triggers, set `SETUP_TOKEN` on the 0.10.x Worker and re-run its `/setup` Access step once to issue fresh Access
+applications for 0.10.x, and restore the bucket from its backup if a file is missing. What was posted on 0.11.0 in
+between is not on 0.10.x. Delete the 0.10.x Worker, and with it its `Store` Durable Object, only once you are
+satisfied.
 
 ## 4. What is not carried over
 

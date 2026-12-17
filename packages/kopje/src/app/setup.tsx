@@ -19,7 +19,7 @@ import {
 } from "../web/setup-pages";
 import type { AccessDraft, SetupView } from "../web/types";
 import { clearHostCookie, formOf, hostCookie, message, page, sessionOf, setHostCookie, type Web } from "./context";
-import { type AccessMode, type AccessRequest, botFightMode, reconcileAccess, SetupProblem } from "./setup-cloudflare";
+import { type AccessRequest, botFightMode, reconcileAccess, SetupProblem } from "./setup-cloudflare";
 
 // The /setup wizard. Until the admin exists it is opened by SETUP_TOKEN, held as a session of its own; afterwards only
 // the signed-in owner sees it, to run the checks again and update the Access applications.
@@ -169,7 +169,6 @@ async function setupPost(c: Context<Web>): Promise<SetupPost | Response> {
   return { ...setup, auth, form, host: new URL(c.req.url).host };
 }
 
-const MODES: readonly string[] = ["adopt", "recreate"];
 const ACCESS_FIELDS = {
   team: /^[a-z0-9-]{1,63}$/,
   account_id: /^(?:[0-9a-f]{32})?$/,
@@ -210,7 +209,7 @@ function accessRequest(post: SetupPost, members: string[]): AccessRequest | stri
     accountId: values.account_id,
     adminEmail: values.admin_email,
     serviceTokenClientId: values.service_token_client_id === "" ? null : values.service_token_client_id,
-    mode: MODES.includes(field("mode")) ? (field("mode") as AccessMode) : "reconcile",
+    mode: field("mode") === "adopt" ? "adopt" : "reconcile",
     known: previous === null ? null : { signInAud: previous.signInAud, adminAud: previous.adminAud },
     members: [...new Set([values.admin_email, ...members])],
   };
