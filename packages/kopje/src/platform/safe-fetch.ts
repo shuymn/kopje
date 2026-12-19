@@ -1,4 +1,5 @@
 import { webUrl, type WebUrlRefusal } from "./http-url";
+import { PACKAGE_VERSION } from "./package-version";
 
 // The single outbound network choke-point. All outbound HTTP requests in Kopje go through safeFetch so SSRF checks,
 // redirect hop verification, timeouts, and response body byte caps are enforced in one place.
@@ -6,6 +7,7 @@ import { webUrl, type WebUrlRefusal } from "./http-url";
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_MAX_REDIRECTS = 3;
 export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+const DEFAULT_USER_AGENT = `Kopje/${PACKAGE_VERSION}`;
 
 export class SafeFetchError extends Error {
   readonly code: WebUrlRefusal | "too-many-redirects" | "body-too-large" | "missing-location";
@@ -39,9 +41,14 @@ function shouldDowngradeToGet(status: number, method: string): boolean {
 function resolveInitialRequest(input: string | URL | Request, options: SafeFetchOptions) {
   const current: string | URL = input instanceof Request ? input.url : input;
   const rawMethod = options.method ?? (input instanceof Request ? input.method : "GET");
+  const headers = new Headers(options.headers ?? (input instanceof Request ? input.headers : undefined));
+  if (!headers.has("user-agent")) {
+    headers.set("user-agent", DEFAULT_USER_AGENT);
+  }
   return {
     current,
     method: rawMethod.toUpperCase(),
+    headers,
     body: options.body ?? null,
   };
 }
@@ -50,7 +57,9 @@ export async function safeFetch(input: string | URL | Request, options: SafeFetc
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-  let { current, method, body } = resolveInitialRequest(input, options);
+  const initial = resolveInitialRequest(input, options);
+  const { headers } = initial;
+  let { current, method, body } = initial;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const validated = webUrl(current);
@@ -59,7 +68,7 @@ export async function safeFetch(input: string | URL | Request, options: SafeFetc
     }
     const init = {
       method,
-      ...(options.headers === undefined ? {} : { headers: options.headers }),
+      headers,
       body,
       redirect: "manual" as const,
     };

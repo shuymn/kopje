@@ -18,7 +18,7 @@ export const PUBLIC = `${AS}#Public`;
 
 type Doc = Record<string, unknown>;
 
-export type Seen = { method: string; url: string; signedBy: string | null; body: Doc | null };
+export type Seen = { method: string; url: string; userAgent: string | null; signedBy: string | null; body: Doc | null };
 
 export type Remote = {
   keys: CryptoKeyPair;
@@ -109,7 +109,13 @@ export async function installRemote(): Promise<Remote> {
     const request = new Request(input, init);
     const url = new URL(request.url);
     const body = request.method === "POST" ? await request.clone().json<Doc>() : null;
-    remote.requests.push({ method: request.method, url: request.url, signedBy: await signerOf(request), body });
+    remote.requests.push({
+      method: request.method,
+      url: request.url,
+      userAgent: request.headers.get("user-agent"),
+      signedBy: await signerOf(request),
+      body,
+    });
     if (url.origin !== REMOTE) {
       return new Response("unexpected outbound request", { status: 599 });
     }

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { instanceLoader } from "../src/federation/loader";
 import { keyOwner } from "../src/federation/remote";
 import type { Account, CredentialAccount, Relationship, Status } from "../src/mastodon/types";
+import { PACKAGE_VERSION } from "../src/platform/package-version";
 import { exportPublicKeyPem, generateRsaKeyPair, wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
 import { returnPath } from "../src/web/session";
@@ -537,6 +538,7 @@ describe("being followed from another server", () => {
       const mark = remote.requests.length;
       expect(await drain(remote)).toEqual({ acked: 1, retried: 0 });
       expect(delivered(remote, mark)).toMatchObject([{ signedBy: alice.uri, activity: { type: "Accept" } }]);
+      expect(remote.requests.slice(mark).every((seen) => seen.userAgent === `Kopje/${PACKAGE_VERSION}`)).toBe(true);
       expect((await credentials(alice)).followers_count).toBe(2);
     }
     expect(await relationship(alice, bobId)).toMatchObject({ followed_by: true, following: false });
@@ -620,6 +622,11 @@ describe("being followed from another server", () => {
       headers: { "content-type": "application/activity+json" },
     });
     expect(unsigned.status).toBe(401);
+    const unsignedLegacy = await call("/inbox", {
+      json: { ...follow, actor: actorUri("bob") },
+      headers: { "content-type": "application/activity+json" },
+    });
+    expect(unsignedLegacy.status).toBe(401);
     const other = await generateRsaKeyPair();
     expect((await deliverSigned(remote, "bob", follow, "/ap/inbox", { privateKey: other.privateKey })).status).toBe(
       401,
@@ -660,10 +667,11 @@ describe("being followed from another server", () => {
       remote,
       "multi",
       { id: `${REMOTE}/follows/multi-1`, type: "Follow", object: erin.uri },
-      "/ap/inbox",
+      "/inbox",
       { keyId: `${multiUri}#second-key`, privateKey: secondKey.privateKey },
     );
     expect(response.status).toBe(202);
+    expect(remote.requests.at(-1)?.userAgent).toBe(`Kopje/${PACKAGE_VERSION}`);
     expect((await credentials(erin)).followers_count).toBe(1);
     expect(remote.queued.splice(0)).toMatchObject([
       { senderAccountId: erin.id, inboxUrl: `${multiUri}/inbox`, activity: { type: "Accept" } },

@@ -7,7 +7,8 @@ window. This guide is written to be followed step by step by an operator or a co
 
 What stays the same, so followers and other servers notice nothing:
 
-- the instance domain, every local actor URI (`https://<domain>/ap/users/<username>`) and its key id (`#main-key`);
+- the instance domain, every local actor URI (`https://<domain>/ap/users/<username>`), its key id (`#main-key`),
+  and the 0.10.x shared inbox (`POST /inbox`, served alongside `POST /ap/inbox`);
 - every signing key: the wrapped private keys move as bytes, under the same `USER_KEK`;
 - every status URI: a local status of 0.10.x keeps `https://<domain>/ap/o/<uuid>`, which 0.11.0 serves at
   `GET /ap/o/:id`, and the statuses 0.11.0 creates are named `https://<domain>/ap/users/<username>/statuses/<id>`;
@@ -38,7 +39,7 @@ applied in name order:
 
 ```sh
 for f in node_modules/kopje/migrations/*.sql; do sqlite3 v010.db < "$f"; done
-sqlite3 v010.db "CREATE TABLE IF NOT EXISTS kopje_state (key TEXT PRIMARY KEY, value TEXT);"
+sqlite3 v010.db "CREATE TABLE IF NOT EXISTS kopje_state (name TEXT PRIMARY KEY, value TEXT);"
 sqlite3 v010.db < kopje-0.10.dump
 ```
 
@@ -72,7 +73,10 @@ Rules that hold for every record:
   `CoreStore` mints ids above the highest imported one.
 - **Dangling rows are dropped.** Leave out an account with `deleted_at` set and every row that names it, and every
   row that names an account or status you left out: the import runs with foreign keys on and refuses the whole dump
-  otherwise.
+  otherwise. On a long-running instance, also apply 0.11.0's 30-day cache rule during conversion (drop remote
+  statuses older than 30 days that no kept status, favourite, bookmark, pin, mute, notification or conversation
+  references, along with remote accounts left unreferenced) so the NDJSON file stays well within Cloudflare's 100 MB
+  request body and Durable Object memory limits.
 - The trailer's `counts` are the exact number of records of each kind.
 
 ### `instance` (from `instance_settings`, one row per `name`)
@@ -145,12 +149,13 @@ count as unread after import.
 ### `status` (from `statuses`, with `status_edits`, `polls`, `poll_votes`, `quotes`, `status_mentions`, `status_tags`, `status_cards`)
 
 Leave out any `statuses` row with `withdrawn = 1` (0.10.x kept undone boosts that way) and every row that points at it.
-`id`, `uri`, `url`, `account_id`, `in_reply_to_id`, `in_reply_to_account_id`, `in_reply_to_uri`, `reblog_of_id`,
+`id`, `uri`, `account_id`, `in_reply_to_id`, `in_reply_to_account_id`, `in_reply_to_uri`, `reblog_of_id`,
 `spoiler_text`, `sensitive`, `language`, the four counters and `edited_at` carry over. `uri` is not rewritten: that
 is what keeps `https://<domain>/ap/o/<uuid>` alive.
 
 | 0.11.0 field                                                                      | 0.10.x source                                                                                                                                                                                                                        |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `url`                                                                             | `null` for a boost (`reblog_of_id` set); `<author url>/<status id>` for a local status (0.10.x stored `NULL`); `url ?? uri` for a remote status                                                                                      |
 | `is_local`                                                                        | `1` when the author's `domain IS NULL`                                                                                                                                                                                               |
 | `content_html`, `content_raw`                                                     | `content`, `source_text` (`''` when `NULL`)                                                                                                                                                                                          |
 | `visibility`                                                                      | `visibility`; `limited` becomes `direct` or is left out, see below                                                                                                                                                                   |

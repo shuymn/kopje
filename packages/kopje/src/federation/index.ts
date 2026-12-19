@@ -268,6 +268,8 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
     }),
   );
 
+  // Kopje 0.10 named the shared inbox /inbox; other servers that cached a local actor before 0.11 still post there.
+  app.post("/inbox", served(receiveActivity));
   app.post("/ap/inbox", served(receiveActivity));
   app.post("/ap/users/:username/inbox", forAccount(receiveActivity));
 

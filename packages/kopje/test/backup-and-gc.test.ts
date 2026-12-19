@@ -378,6 +378,20 @@ describe("the logical backup", () => {
       [/Line 2 is not valid JSON/, text.replace('{"kind":"instance"', '{kind:"instance"')],
       [/not a valid record: data\.extra/, set("status", ({ data }) => ({ data: { ...data, extra: 1 } }))],
       [/not a valid record: data\.created_at/, set("status", ({ data }) => ({ data: { ...data, created_at: "now" } }))],
+      [
+        /every status that is not a boost, and no boost, has a url/,
+        set("status", ({ data }) => ({ data: { ...data, url: null } })),
+      ],
+      [
+        /every status that is not a boost, and no boost, has a url/,
+        dumpOf(
+          lines.map((line) =>
+            line.kind === "status" && line.data?.reblog_of_id !== null
+              ? { ...line, data: { ...line.data, url: `${ORIGIN}/boost` } }
+              : line,
+          ),
+        ),
+      ],
       [/FOREIGN KEY/, set("favourite", ({ data }) => ({ data: { ...data, status_id: "1" } }))],
       [/of other\.test, and this instance is kopje\.test/, set("header", () => ({ domain: "other.test" }))],
       [

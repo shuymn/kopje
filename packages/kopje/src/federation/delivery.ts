@@ -16,6 +16,7 @@ export type DeliveryMessage = {
 };
 
 const MAX_RETRY_DELAY_S = 60 * 60;
+const DELIVERY_TIMEOUT_MS = 30_000;
 
 export function isDeliveryMessage(body: unknown): body is DeliveryMessage {
   const message = body as Partial<DeliveryMessage> | null;
@@ -66,8 +67,9 @@ export async function deliver(env: Env, message: DeliveryMessage): Promise<"ack"
   try {
     const response = await safeFetch(message.inboxUrl, {
       method: "POST",
-      headers: { "content-type": "application/activity+json" },
+      headers: { "content-type": "application/activity+json", accept: "application/activity+json" },
       body: JSON.stringify(message.activity),
+      timeoutMs: DELIVERY_TIMEOUT_MS,
       prepare: signedBy(signer),
     });
     await response.body?.cancel();
@@ -76,7 +78,11 @@ export async function deliver(env: Env, message: DeliveryMessage): Promise<"ack"
     return status === 408 || status === 429 || status >= 500 ? "retry" : "ack";
   } catch (error) {
     const refused = error instanceof SafeFetchError;
-    logWarn("kopje.deliver.failed", { inbox: message.inboxUrl, refused });
+    logWarn("kopje.deliver.failed", {
+      inbox: message.inboxUrl,
+      refused,
+      message: error instanceof Error ? error.message : "unknown",
+    });
     return refused ? "ack" : "retry";
   }
 }
