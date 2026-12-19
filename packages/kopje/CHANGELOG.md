@@ -8,6 +8,15 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.11.0-rc.3] - 2026-12-19
+
+A third release candidate of 0.11.0, published under the npm dist-tag `next`.
+
+### Instance changes
+
+- No `CoreStore` SQLite schema migration or `wrangler.jsonc` change from `0.11.0-rc.2` (for `0.10.x` instances, the
+  `0.11.0-rc.1` migration notes below still apply).
+
 ### Fixed
 
 - Answer `GET /.well-known/webfinger` without a `resource` with `400` instead of `404`, as RFC 7033 section 4.2 asks.
