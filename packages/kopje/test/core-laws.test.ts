@@ -248,8 +248,8 @@ describe("who may quote a status", () => {
       [FOLLOWING, null],
     )) {
       const policy = approversPolicy({ everyone, collections }, { followers_uri, following_uri });
-      const toFollowers = followers_uri !== null && collections.includes(FOLLOWERS);
-      const toFollowing = following_uri !== null && collections.includes(FOLLOWING);
+      const toFollowers = collections.some((uri) => uri === followers_uri);
+      const toFollowing = collections.some((uri) => uri === following_uri);
       const expected = toFollowers ? "followers" : toFollowing ? "following" : "nobody";
       expect(policy, JSON.stringify({ everyone, collections, followers_uri, following_uri })).toBe(
         everyone ? "public" : expected,
@@ -628,7 +628,7 @@ describe("a keyword filter", () => {
 describe("the sanitizer of another server's HTML", () => {
   const ALLOWED_TAGS = "a b blockquote br code del em i li ol p pre rp rt ruby s span strong u ul".split(" ");
   const ALLOWED_ATTRIBUTES = ["href", "class", "translate", "rel", "target", "lang", "value", "start", "reversed"];
-  const FORBIDDEN_MARKUP = /<\s*(?:script|iframe|style|svg|object|img|math|textarea)/i;
+  const FORBIDDEN_ELEMENTS = ["script", "iframe", "style", "svg", "object", "img", "math", "textarea"];
   const UNPAIRED_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
   const url = fc.constantFrom(
@@ -689,7 +689,13 @@ describe("the sanitizer of another server's HTML", () => {
   }
 
   function expectSafe(html: string): void {
-    expect(html).not.toMatch(FORBIDDEN_MARKUP);
+    for (const opened of html.split("<").slice(1)) {
+      const name = opened.trimStart().toLowerCase();
+      expect(
+        FORBIDDEN_ELEMENTS.filter((forbidden) => name.startsWith(forbidden)),
+        html,
+      ).toEqual([]);
+    }
     for (const { name, attributes } of elementsOf(html)) {
       expect(ALLOWED_TAGS, html).toContain(name);
       expect(Object.keys(attributes).filter((attribute) => !ALLOWED_ATTRIBUTES.includes(attribute))).toEqual([]);
@@ -703,17 +709,67 @@ describe("the sanitizer of another server's HTML", () => {
     }
   }
 
+  function lowercaseWordEnd(html: string, from: number): number {
+    let end = from;
+    while (end < html.length && html.charAt(end) >= "a" && html.charAt(end) <= "z") {
+      end += 1;
+    }
+    return end;
+  }
+
+  function quotedValueEnd(html: string, from: number): number {
+    if (!html.startsWith('="', from)) {
+      return from;
+    }
+    const quote = html.indexOf('"', from + 2);
+    if (quote === -1) {
+      return from;
+    }
+    const value = html.slice(from + 2, quote);
+    return value.includes("<") || value.includes(">") ? from : quote + 1;
+  }
+
+  // The tag written at `start` as `<name>`, `</name>` or `<name key key="value">`, when one is.
+  function tagAt(html: string, start: number): { closes: boolean; name: string; end: number } | undefined {
+    if (html[start] !== "<") {
+      return undefined;
+    }
+    const closes = html[start + 1] === "/";
+    const nameStart = start + (closes ? 2 : 1);
+    let at = lowercaseWordEnd(html, nameStart);
+    if (at === nameStart) {
+      return undefined;
+    }
+    const name = html.slice(nameStart, at);
+    while (html[at] === " ") {
+      const attributeEnd = lowercaseWordEnd(html, at + 1);
+      if (attributeEnd === at + 1) {
+        return undefined;
+      }
+      at = quotedValueEnd(html, attributeEnd);
+    }
+    return html[at] === ">" ? { closes, name, end: at + 1 } : undefined;
+  }
+
   // Every tag is closed by its own end tag in turn, and no `<` stands outside a tag.
   function expectWellFormed(html: string): void {
     const open: string[] = [];
-    const rest = html.replace(/<(\/?)([a-z]+)(?: [a-z]+(?:="[^"<>]*")?)*>/g, (_, slash: string, name: string) => {
-      if (slash === "/") {
-        expect(open.pop(), html).toBe(name);
-      } else if (name !== "br") {
-        open.push(name);
+    let rest = "";
+    let at = 0;
+    while (at < html.length) {
+      const tag = tagAt(html, at);
+      if (tag === undefined) {
+        rest += html[at];
+        at += 1;
+        continue;
       }
-      return "";
-    });
+      if (tag.closes) {
+        expect(open.pop(), html).toBe(tag.name);
+      } else if (tag.name !== "br") {
+        open.push(tag.name);
+      }
+      at = tag.end;
+    }
     expect(open, html).toEqual([]);
     expect(rest, html).not.toMatch(/[<>]/);
     expect(html).not.toMatch(UNPAIRED_SURROGATE);
