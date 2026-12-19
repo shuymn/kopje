@@ -1,8 +1,10 @@
-import { env, exports } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import { transitioned, unchanged } from "../src/core/reducers/types";
 import { API_VISIBILITIES, isDistributable, isPubliclyReadable, requiresMention } from "../src/core/visibility";
+import { BACKED_UP_TABLES } from "../src/db/backup";
 import { createMastodonRoutes, emptyListJson, notServedJson } from "../src/mastodon/routes";
 import { sameOrigin } from "../src/platform/http-url";
 import { logError, logInfo, logWarn } from "../src/platform/log";
@@ -39,6 +41,7 @@ import { safeCloseArgs } from "../src/stream/user-stream";
 import { buildOf } from "../src/version";
 import { CONSENT_HEADERS, embedHeaders, HANDOFF_HEADERS, scriptedHeaders } from "../src/web/headers";
 import { csrfMatches, csrfToken } from "../src/web/session";
+import { call } from "./support";
 
 describe("Worker boundaries and isolated Durable Objects", () => {
   it("initializes CoreStore synchronously in blockConcurrencyWhile and reports health", async () => {
@@ -76,20 +79,20 @@ describe("Worker boundaries and isolated Durable Objects", () => {
   });
 
   it("serves baseline Mastodon endpoints, R2 media, and negative-space stubs from the Worker", async () => {
-    const v1 = await exports.default.fetch("https://kopje.test/api/v1/instance");
+    const v1 = await call("/api/v1/instance");
     expect(v1.status).toBe(200);
     expect((await v1.json<{ title: string }>()).title).toBe("Kopje");
 
-    const v2 = await exports.default.fetch("https://kopje.test/api/v2/instance");
+    const v2 = await call("/api/v2/instance");
     expect(v2.status).toBe(200);
 
-    const streamHealth = await exports.default.fetch("https://kopje.test/api/v1/streaming/health");
+    const streamHealth = await call("/api/v1/streaming/health");
     expect(streamHealth.status).toBe(200);
 
-    const trends = await exports.default.fetch("https://kopje.test/api/v1/trends/statuses");
+    const trends = await call("/api/v1/trends/statuses");
     expect(await trends.json()).toEqual([]);
 
-    const admin = await exports.default.fetch("https://kopje.test/api/v1/admin/accounts");
+    const admin = await call("/api/v1/admin/accounts");
     expect(admin.status).toBe(404);
 
     const negativeSpacePrefixes = [
@@ -123,10 +126,64 @@ describe("Worker boundaries and isolated Durable Objects", () => {
     await env.MEDIA.put(`files/${token}/full`, new Uint8Array([1, 2, 3, 4]), {
       httpMetadata: { contentType: "image/png" },
     });
-    const mediaRes = await exports.default.fetch(`https://kopje.test/media/${token}/full.png`);
+    const mediaRes = await call(`/media/${token}/full.png`);
     expect(mediaRes.status).toBe(200);
     expect(mediaRes.headers.get("cache-control")).toContain("immutable");
     expect(new Uint8Array(await mediaRes.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]));
+  });
+
+  it("classifies every SQLite table's growth bound and logical backup policy", async () => {
+    // Architectural invariant for single-DO CoreStore: every table in sqlite_master must be explicitly accounted for
+    // in both growth boundedness ("local" operator/member-bounded vs. "gc" TTL-pruned in src/db/gc.ts) and logical
+    // backup policy ("exported" in src/db/backup.ts, "derived" on import, "ephemeral", or schema "metadata").
+    const lifecycle: Record<
+      string,
+      { growth: "local" | "gc"; backup: "exported" | "derived" | "ephemeral" | "metadata" }
+    > = {
+      _migrations: { growth: "local", backup: "metadata" },
+      account_relations: { growth: "local", backup: "exported" },
+      accounts: { growth: "gc", backup: "exported" },
+      activity_dedup: { growth: "gc", backup: "ephemeral" },
+      conversations: { growth: "local", backup: "exported" },
+      favourites: { growth: "local", backup: "exported" },
+      follows: { growth: "local", backup: "exported" },
+      instance_config: { growth: "local", backup: "exported" },
+      invitations: { growth: "local", backup: "exported" },
+      lists: { growth: "local", backup: "exported" },
+      local_credentials: { growth: "local", backup: "exported" },
+      media_attachments: { growth: "gc", backup: "exported" },
+      notifications: { growth: "local", backup: "exported" },
+      oauth_apps: { growth: "gc", backup: "ephemeral" },
+      oauth_codes: { growth: "gc", backup: "ephemeral" },
+      oauth_tokens: { growth: "gc", backup: "ephemeral" },
+      scheduled_statuses: { growth: "local", backup: "exported" },
+      status_flags: { growth: "local", backup: "exported" },
+      status_idempotency: { growth: "gc", backup: "ephemeral" },
+      status_tags: { growth: "gc", backup: "derived" },
+      statuses: { growth: "gc", backup: "exported" },
+      tombstones: { growth: "gc", backup: "ephemeral" },
+      web_sessions: { growth: "gc", backup: "ephemeral" },
+    };
+    const liveTables = await runInDurableObject(env.STORE.getByName("store"), (_, state) =>
+      state.storage.sql
+        .exec<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
+        )
+        .toArray()
+        .map((row) => row.name),
+    );
+    expect(
+      liveTables,
+      "Desirable state: classify every new SQLite table's growth bound (local vs. GC in src/db/gc.ts) and backup policy (src/db/backup.ts) so single-DO CoreStore stays small and kopje-admin export never omits persistent data.",
+    ).toEqual(Object.keys(lifecycle).toSorted());
+    const uncollectedEphemeral = Object.entries(lifecycle)
+      .filter(([, policy]) => policy.backup === "ephemeral" && policy.growth !== "gc")
+      .map(([table]) => table);
+    expect(uncollectedEphemeral).toEqual([]);
+    const exportedTables = Object.entries(lifecycle)
+      .filter(([, policy]) => policy.backup === "exported")
+      .map(([table]) => table);
+    expect(exportedTables).toEqual([...BACKED_UP_TABLES].toSorted());
   });
 
   it("enforces SSRF and byte caps at the single safeFetch choke-point", async () => {

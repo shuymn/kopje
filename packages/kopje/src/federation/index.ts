@@ -195,6 +195,10 @@ export function registerFederationRoutes(app: Hono<Federated>): void {
     "/.well-known/webfinger",
     served(async (c, { domain }) => {
       const resource = c.req.query("resource") ?? "";
+      // RFC 7033 section 4.2: a request that names no resource is a bad one, not one for a resource nobody has.
+      if (resource === "") {
+        return c.json({ error: "The resource parameter is missing" }, 400);
+      }
       if (resource.toLowerCase() === `acct:${domain}@${domain}` || resource === instanceActorUri(domain)) {
         return webfinger(c, domain, instanceActorUri(domain), `https://${domain}/about`, domain);
       }

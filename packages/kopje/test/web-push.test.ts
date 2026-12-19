@@ -6,21 +6,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { StoredPush } from "../src/core/push";
 import { isPushMessage, type PushMessage, pushPlaintext } from "../src/mastodon/push-delivery";
 import type { Account, Notification, Relationship, Status, WebPushSubscription } from "../src/mastodon/types";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
+import { sha256Hex } from "../src/security/tokens";
 import { MAX_PUSH_PLAINTEXT, type PushEncoding, vapidKeys } from "../src/security/web-push";
 import worker from "../src/worker";
 import { actorUri, addActor, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
-import { ORIGIN, OWNER_EMAIL } from "./support";
+import { AS, bearer, bootInstance, type Doc, type Member, member, MINUTE, store, teardown, tokenFor } from "./harness";
+import { call, ORIGIN } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "push-client";
-const AS = "https://www.w3.org/ns/activitystreams";
 const AP_JSON = { "content-type": "application/activity+json" };
 const PUSH_ORIGIN = "https://push.example";
 const SUBSCRIPTION = "/api/v1/push/subscription";
-const MINUTE = 60_000;
 
 const VAPID_JWK = {
   kty: "EC",
@@ -36,8 +31,8 @@ const withVapid = (raw: string | undefined): Env => ({ ...env, VAPID_JWK: raw })
 const pushEnv = withVapid(JSON.stringify(VAPID_JWK));
 const plainEnv = withVapid(undefined);
 
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; uri: string; token: string };
+const PUSH_SCOPES = "read write follow push";
+
 type Init = { method?: string; json?: unknown; form?: Record<string, string>; token?: string; env?: Env };
 
 let remote: Remote;
@@ -47,27 +42,14 @@ let cara: Member;
 
 const pushService = { status: 201, down: false, received: [] as Request[] };
 
-async function api(path: string, init: Init = {}): Promise<Response> {
-  const headers = new Headers();
-  let body: string | null = null;
-  if (init.form !== undefined) {
-    body = new URLSearchParams(init.form).toString();
-    headers.set("content-type", "application/x-www-form-urlencoded");
-  } else if (init.json !== undefined) {
-    body = JSON.stringify(init.json);
-    headers.set("content-type", "application/json");
-  }
-  if (init.token !== undefined) {
-    headers.set("authorization", `Bearer ${init.token}`);
-  }
-  const method = init.method ?? (body === null ? "GET" : "POST");
-  const request = new Request(`${ORIGIN}${path}`, { method, headers, body });
-  return worker.fetch(
-    request as Request<unknown, IncomingRequestCfProperties>,
-    init.env ?? pushEnv,
-    {} as ExecutionContext,
-  );
-}
+// Every request of this file reaches the Worker with VAPID keys unless `env` says otherwise.
+const api = (path: string, { token, env: bindings = pushEnv, ...init }: Init = {}) =>
+  call(path, {
+    ...init,
+    env: bindings,
+    origin: null,
+    ...(token === undefined ? {} : { headers: bearer({ token }) }),
+  });
 
 async function ok<T>(path: string, init: Init = {}): Promise<T> {
   const response = await api(path, init);
@@ -79,28 +61,6 @@ async function refused(path: string, init: Init = {}): Promise<[number, string]>
   const response = await api(path, init);
   const { error } = await response.json<{ error?: string }>();
   return [response.status, error ?? ""];
-}
-
-async function tokenFor(accountId: string | null, scopes: string, clientId = CLIENT_ID): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: clientId,
-    account_id: accountId,
-    scopes,
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-async function member(name: string): Promise<Member> {
-  const username = `local_${name}`;
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
-  await store().signIn(email, session, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  return { id, username, uri: `${ORIGIN}/ap/users/${username}`, token: await tokenFor(id, "read write follow push") };
 }
 
 const P256 = { name: "ECDH", namedCurve: "P-256" } as const;
@@ -238,18 +198,7 @@ const follow = (who: Member, targetId: string) =>
   ok<Relationship>(`/api/v1/accounts/${targetId}/follow`, { token: who.token, method: "POST" });
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Push Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow push",
-    created_at: Date.now(),
-  });
+  await bootInstance({ name: "Push Client", scopes: PUSH_SCOPES });
   remote = await installRemote();
   const remoteFetch = globalThis.fetch;
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
@@ -264,9 +213,9 @@ beforeAll(async () => {
   });
   addActor(remote, "rita");
   addActor(remote, "sam");
-  alice = await member("alice");
-  ben = await member("ben");
-  cara = await member("cara");
+  alice = await member("alice", { scopes: PUSH_SCOPES });
+  ben = await member("ben", { scopes: PUSH_SCOPES });
+  cara = await member("cara", { scopes: PUSH_SCOPES });
   await ok("/api/v1/accounts/update_credentials", {
     token: ben.token,
     method: "PATCH",
@@ -292,10 +241,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("the VAPID key", () => {
   const { x, y, d } = VAPID_JWK;

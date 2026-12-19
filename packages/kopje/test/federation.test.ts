@@ -1,10 +1,7 @@
-import { env } from "cloudflare:workers";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { DeliveryMessage } from "../src/federation/delivery";
 import type { Account, Notification, Relationship, Status, StatusEdit } from "../src/mastodon/types";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
 import {
   actorUri,
   addActor,
@@ -16,20 +13,28 @@ import {
   REMOTE,
   type Remote,
 } from "./federation-support";
-import { call, csrfOf, type Jar, ORIGIN, OWNER_EMAIL } from "./support";
+import {
+  AS,
+  bearer,
+  bootInstance,
+  type Doc,
+  get,
+  idsOf,
+  type Member,
+  member,
+  publish,
+  send,
+  store,
+  teardown,
+  tokenFor,
+} from "./harness";
+import { call, csrfOf, ORIGIN } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "federation-client";
-const AS = "https://www.w3.org/ns/activitystreams";
 const NOTE_CONTEXT = [
   AS,
   { toot: "http://joinmastodon.org/ns#", Emoji: "toot:Emoji", Hashtag: "as:Hashtag", sensitive: "as:sensitive" },
 ];
 const SHARED_INBOX = `${REMOTE}/inbox`;
-
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; uri: string; token: string; jar: Jar };
 
 let remote: Remote;
 let alice: Member;
@@ -37,49 +42,6 @@ let ben: Member;
 let lock: Member;
 let ritaId: string;
 let samId: string;
-
-async function tokenFor(accountId: string, scopes: string): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: accountId,
-    scopes,
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-async function member(username: string, profile: Record<string, string | number> = {}): Promise<Member> {
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = randomToken();
-  const expires_at = Date.now() + 3_600_000;
-  await store().signIn(email, { token_hash: await sha256Hex(session), expires_at }, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  await store().updateProfile(id, profile);
-  return {
-    id,
-    username,
-    uri: `${ORIGIN}/ap/users/${username}`,
-    token: await tokenFor(id, "read write follow"),
-    jar: new Map([["__Host-kopje_session", session]]),
-  };
-}
-
-const bearer = (who: Member) => ({ authorization: `Bearer ${who.token}` });
-
-async function get<T>(path: string, who?: Member): Promise<T> {
-  const response = await call(path, who === undefined ? {} : { headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function send<T>(path: string, who: Member, json: unknown = {}, method = "POST"): Promise<T> {
-  const response = await call(path, { json, method, headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
 
 const codeOf = async (path: string, who?: Member, method = "GET") =>
   (
@@ -89,10 +51,7 @@ const codeOf = async (path: string, who?: Member, method = "GET") =>
       headers: who === undefined ? {} : bearer(who),
     })
   ).status;
-const publish = (who: Member, status: string, visibility: string, more: Doc = {}) =>
-  send<Status>("/api/v1/statuses", who, { status, visibility, ...more });
 const statusOf = (id: string, who?: Member) => get<Status>(`/api/v1/statuses/${id}`, who);
-const idsOf = async (path: string, who?: Member) => (await get<{ id: string }[]>(path, who)).map((item) => item.id);
 const notificationsOf = (who: Member, query = "") => get<Notification[]>(`/api/v1/notifications?limit=80${query}`, who);
 // The types of the notifications `who` has from the account `acct`, newest first.
 const toldBy = async (who: Member, acct: string) =>
@@ -139,26 +98,15 @@ async function remoteFollows(name: string, target: Member, n: number): Promise<v
 }
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Federation Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
+  await bootInstance();
   remote = await installRemote();
   addActor(remote, "rita");
   addActor(remote, "sam");
   addActor(remote, "solo", { endpoints: {} });
   addActor(remote, "nina", { endpoints: {} });
-  alice = await member("alice", { display_name: "Alice" });
-  ben = await member("ben");
-  lock = await member("locked", { locked: 1 });
+  alice = await member("alice", { exact: true, profile: { display_name: "Alice" } });
+  ben = await member("ben", { exact: true });
+  lock = await member("locked", { exact: true, profile: { locked: 1 } });
   for (const name of ["rita", "sam", "solo"]) {
     await remoteFollows(name, alice, 1);
   }
@@ -167,10 +115,7 @@ beforeAll(async () => {
   samId = (await get<Account>("/api/v1/accounts/lookup?acct=sam@remote.example")).id;
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("what a local status tells other servers", () => {
   const audience = [SHARED_INBOX, `${actorUri("nina")}/inbox`, `${actorUri("solo")}/inbox`].toSorted();
@@ -505,7 +450,7 @@ describe("favourites", () => {
     expect(await toldBy(ben, "alice")).toEqual([]);
     expect(sent()).toEqual([]);
 
-    const readOnly = { authorization: `Bearer ${await tokenFor(alice.id, "read")}` };
+    const readOnly = bearer({ token: await tokenFor(alice.id, "read") });
     expect((await call(`${path}/favourite`, { json: {}, headers: readOnly })).status).toBe(403);
     expect(await codeOf("/api/v1/statuses/1/favourite", alice, "POST")).toBe(404);
     expect(await codeOf("/api/v1/favourites")).toBe(401);
@@ -828,7 +773,7 @@ describe("notifications", () => {
     expect(await send("/api/v1/notifications/clear", alice)).toEqual({});
     expect(await notificationsOf(alice)).toEqual([]);
     expect(await notificationsOf(lock)).toHaveLength(others);
-    const readOnly = { authorization: `Bearer ${await tokenFor(lock.id, "read")}` };
+    const readOnly = bearer({ token: await tokenFor(lock.id, "read") });
     expect((await call("/api/v1/notifications/clear", { json: {}, headers: readOnly })).status).toBe(403);
   });
 });

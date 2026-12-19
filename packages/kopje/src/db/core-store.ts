@@ -256,7 +256,7 @@ export class CoreStore extends DurableObject<Env> {
   }
 
   revoke(by: Revocation): void {
-    revokeGrant(this.#sql, by);
+    this.tx((sql) => revokeGrant(sql, by));
   }
 
   pushSubscription(action: PushAction): StoredPush | null {

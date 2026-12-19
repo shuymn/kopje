@@ -13,21 +13,33 @@ import type {
   Status,
   StatusEdit,
 } from "../src/mastodon/types";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
 import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
-import { call, installOutbound, ORIGIN, type Outbound, OWNER_EMAIL, SERVICE_TOKEN, TEAM } from "./support";
+import {
+  AS,
+  bearer,
+  bootInstance,
+  type Doc,
+  get,
+  listen,
+  type Member,
+  member,
+  MINUTE,
+  type Parts,
+  PNG,
+  pngFile,
+  publish,
+  runCron,
+  send,
+  store,
+  teardown,
+  travel,
+  upload,
+} from "./harness";
+import { call, installOutbound, ORIGIN, type Outbound, SERVICE_TOKEN, TEAM } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "polls-client";
 const ADMIN_AUD = "a".repeat(64);
-const AS = "https://www.w3.org/ns/activitystreams";
 const TOOT = "http://joinmastodon.org/ns#";
-const MINUTE = 60_000;
 
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; uri: string; token: string };
 type Scheduled = {
   id: string;
   scheduled_at: string;
@@ -52,51 +64,6 @@ let alice: Member;
 let ben: Member;
 let cara: Member;
 
-// 6x4.
-const PNG = Uint8Array.from(
-  atob(
-    "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAECAIAAAAiZtkUAAAAN0lEQVR4nAXBgQAAMAzEwOAU4iGK8ziDKESwdgc4uFh8KEKcuLHxRSPUqVtbX7XCOeeePd/p+QG+ICSRjfsSsAAAAABJRU5ErkJggg==",
-  ),
-  (char) => char.charCodeAt(0),
-);
-const pngFile = (name = "a.png") => new File([PNG], name, { type: "image/png" });
-
-async function tokenFor(accountId: string, scopes: string): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: accountId,
-    scopes,
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-async function member(name: string): Promise<Member> {
-  const username = `local_${name}`;
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
-  await store().signIn(email, session, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  return { id, username, uri: `${ORIGIN}/ap/users/${username}`, token: await tokenFor(id, "read write follow") };
-}
-
-const bearer = (who: Member) => ({ authorization: `Bearer ${who.token}` });
-
-async function get<T>(path: string, who?: Member): Promise<T> {
-  const response = await call(path, who === undefined ? {} : { headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function send<T>(path: string, who: Member, json: unknown = {}, method = "POST"): Promise<T> {
-  const response = await call(path, { json, method, headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
 // The status and the error a refused request answers with.
 async function refused(path: string, who: Member, json: unknown = {}, method = "POST"): Promise<[number, string]> {
   const response = await call(path, { json, method, headers: bearer(who) });
@@ -113,24 +80,6 @@ const codeOf = async (path: string, who: Member | undefined, json?: unknown, met
     })
   ).status;
 
-type Parts = Record<string, string | File>;
-
-function multipart(path: string, parts: Parts, headers: Record<string, string>): Promise<Response> {
-  const body = new FormData();
-  for (const [name, value] of Object.entries(parts)) {
-    body.append(name, value);
-  }
-  return exports.default.fetch(new Request(`${ORIGIN}${path}`, { method: "POST", headers, body }));
-}
-
-async function upload(who: Member): Promise<MediaAttachment> {
-  const response = await multipart("/api/v2/media", { file: pngFile() }, bearer(who));
-  expect(response.status).toBe(200);
-  return response.json<MediaAttachment>();
-}
-
-const publish = (who: Member, status: string, more: Doc = {}) =>
-  send<Status>("/api/v1/statuses", who, { status, ...more });
 const pollOf = (options: string[], more: Doc = {}) => ({ poll: { options, expires_in: 600, ...more } });
 const ask = (who: Member, status: string, options: string[], more: Doc = {}, rest: Doc = {}) =>
   publish(who, status, { ...pollOf(options, more), ...rest });
@@ -205,63 +154,20 @@ async function homeStatus(who: Member, uri: string): Promise<Status> {
   return found as Status;
 }
 
-// Moves the clock on by `ms`; afterEach brings it back.
-function travel(ms: number): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.now() + ms);
-}
-
-// The Worker's scheduled handler, run through the runtime as a Cron Trigger runs it.
-const cronTrigger = exports.default as unknown as { scheduled(options: { cron: string }): Promise<unknown> };
-const runCron = () => cronTrigger.scheduled({ cron: "*/5 * * * *" });
-
-type Frame = { stream?: string[]; event?: string; payload?: string };
-
-// Every frame the socket received since the last take, once at least `count` have arrived.
-async function listen(who: Member, stream: string) {
-  const url = `${ORIGIN}/api/v1/streaming?access_token=${who.token}&stream=${stream}`;
-  const response = await exports.default.fetch(new Request(url, { headers: { upgrade: "websocket" } }));
-  expect(response.status).toBe(101);
-  const ws = response.webSocket;
-  if (ws === null) {
-    throw new Error("the upgrade carries no socket");
-  }
-  ws.accept();
-  const frames: Frame[] = [];
-  ws.addEventListener("message", (event) => {
-    frames.push(JSON.parse(String(event.data)) as Frame);
-  });
-  const take = async (count: number) => {
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(count), { timeout: 5000 });
-    return frames.splice(0);
-  };
-  return { ws, take };
-}
-
 const adminHeaders = async () => ({
   "cf-access-jwt-assertion": await outbound.assertion(ADMIN_AUD, { common_name: SERVICE_TOKEN, sub: "" }),
 });
 const admin = async (path: string, method = "GET") =>
   call(path, { method, origin: null, headers: await adminHeaders() });
-const addEmoji = async (parts: Parts) => multipart("/admin/emojis", parts, await adminHeaders());
+const addEmoji = async (parts: Parts) =>
+  call("/admin/emojis", { multipart: parts, origin: null, headers: await adminHeaders() });
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
+  await bootInstance();
   await store().saveInstance({
     access_team_domain: TEAM,
     access_admin_aud: ADMIN_AUD,
     service_token_client_id: SERVICE_TOKEN,
-  });
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Polls Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
   });
   // Cloudflare Access' key set and the other server answer through the one global fetch.
   outbound = await installOutbound();
@@ -292,10 +198,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("custom emojis", () => {
   let blobcat: CustomEmoji;
@@ -484,9 +387,7 @@ describe("local polls", () => {
       ["poll[multiple]", "true"],
       ["poll[hide_totals]", "1"],
     ]);
-    const response = await exports.default.fetch(
-      new Request(`${ORIGIN}/api/v1/statuses`, { method: "POST", headers: bearer(alice), body }),
-    );
+    const response = await call("/api/v1/statuses", { form: body, headers: bearer(alice), origin: null });
     expect(response.status).toBe(200);
     const { poll } = await response.json<Status>();
     expect(poll).toMatchObject({ multiple: true, options: [{ title: "One" }, { title: "Two" }, { title: "Three" }] });

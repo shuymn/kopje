@@ -8,6 +8,19 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Fixed
+
+- Answer `GET /.well-known/webfinger` without a `resource` with `400` instead of `404`, as RFC 7033 section 4.2 asks.
+- Store another server's HTML in the form the sanitizer reads back unchanged, so the Mastodon API and the web pages
+  serve the same markup for content whose dropped elements stood between two elements that close one another, and
+  read a `<kopje-heading>` element in remote HTML as an unknown element instead of a heading.
+- Read no `language` from the undetermined tag (`und`) Pleroma and Akkoma give every string, and take the language
+  a `contentMap` names instead.
+- Tell a poll's choices apart title by title, so an edit or another server's retally that only moves a line break
+  between two titles starts the count again instead of keeping the old choices.
+- Decrement `quotes_count` and mark surviving quotes as `deleted` when a cached remote actor is deleted, and prune stale
+  app-only (`client_credentials`) OAuth tokens and unredeemed OAuth applications during daily garbage collection.
+
 ## [0.11.0-rc.2] - 2026-12-19
 
 A second release candidate of 0.11.0, published under the npm dist-tag `next`.

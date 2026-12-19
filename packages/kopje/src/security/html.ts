@@ -39,8 +39,10 @@ const DROPPED_WITH_CONTENT = [
 const ALLOWED_CLASS = /^(?:(?:h|p|u|dt|e)-.|(?:mention|hashtag|ellipsis|invisible|quote-inline)$)/;
 
 // A transform can rename a tag but not wrap it, so a heading becomes this placeholder and then <p><strong>. Text
-// cannot forge it: sanitize-html escapes every '<' it does not emit itself.
+// cannot forge it: sanitize-html escapes every '<' it does not emit itself. Nor can an element of this name in the
+// input: it is renamed to NOT_A_HEADING, which no allowlist holds, so only its text is kept.
 const HEADING = "kopje-heading";
+const NOT_A_HEADING = "kopje-unknown";
 const HEADING_OPEN = new RegExp(`<${HEADING}( lang="[^"]*")?>`, "g");
 
 type Attributes = Record<string, string>;
@@ -130,6 +132,7 @@ const OPTIONS: Options = {
     a: anchorTag,
     p: (_, attribs: Attributes) => ({ tagName: "p", attribs: filtered(attribs) }),
     span: (_, attribs: Attributes) => ({ tagName: "span", attribs: filtered(attribs) }),
+    [HEADING]: () => ({ tagName: NOT_A_HEADING, attribs: {} }),
     ...Object.fromEntries(
       ["h1", "h2", "h3", "h4", "h5", "h6"].map((tag) => [
         tag,
@@ -183,8 +186,13 @@ function capturing(onAnchor: (anchor: RawAnchor) => void): Options {
   };
 }
 
+// Read twice: the parser closes an open element where the next one implies its end (a p at a p, an a at an a) only
+// while no other element stands between them, and an element that is dropped stands between them all the same. The
+// first reading can so nest what the second, of allowlisted elements alone, closes; what the second writes reads
+// back as itself, so every later sanitizing of the stored HTML (web/safe-html.ts) leaves it as the API serves it.
 export function sanitizeRemoteHtml(html: string, onAnchor?: (anchor: RawAnchor) => void): string {
-  return sanitizedWith(html, onAnchor === undefined ? OPTIONS : capturing(onAnchor), REMOTE_HTML_RAW_LIMIT);
+  const read = sanitizedWith(html, onAnchor === undefined ? OPTIONS : capturing(onAnchor), REMOTE_HTML_RAW_LIMIT);
+  return sanitizedWith(read, OPTIONS, read.length);
 }
 
 export function sanitizeStoredHtml(html: string): string {

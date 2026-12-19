@@ -37,6 +37,13 @@ const TABLES: readonly { kind: TableKind; table: string }[] = [
   { kind: "scheduled_status", table: "scheduled_statuses" },
 ];
 
+export const BACKED_UP_TABLES: readonly string[] = [
+  "instance_config",
+  "accounts",
+  "local_credentials",
+  ...TABLES.map(({ table }) => table),
+];
+
 const INSTANCE_COLUMNS = `title, short_description, extended_description, contact_email, privacy_policy_html,
   privacy_updated_at, terms_html, terms_updated_at, terms_effective_date, rules_json, custom_emojis_json,
   admin_account_id, instance_wrapped_privkey, instance_pubkey_pem, created_at, updated_at`;

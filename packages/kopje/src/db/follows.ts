@@ -280,8 +280,9 @@ export function followList(sql: SqlStorage, query: FollowListQuery): AccountPage
   return accountPage(sql, listing, query);
 }
 
-// Deletes a cached remote account. Its follows, favourites, boosts and replies go with it (ON DELETE CASCADE), so
-// each is taken out of the counter it moved first, and the account off the lists that name it.
+// Deletes a cached remote account. Its follows, favourites, boosts, replies and quotes go with it (ON DELETE
+// CASCADE), so each is taken out of the counter it moved first, the account off the lists that name it, and what
+// quoted a status of its marked as quoting a deleted one.
 export function removeRemoteAccount(sql: SqlStorage, id: string): void {
   unlist(sql, id, null);
   sql.exec(
@@ -300,6 +301,20 @@ export function removeRemoteAccount(sql: SqlStorage, id: string): void {
        WHERE r.in_reply_to_id = statuses.id AND r.account_id = ? AND r.visibility IN ('public', 'unlisted')))
      WHERE id IN (SELECT in_reply_to_id FROM statuses WHERE account_id = ?)`,
     id,
+    id,
+  );
+  sql.exec(
+    `UPDATE statuses SET quotes_count = max(0, quotes_count - (
+       SELECT count(*) FROM statuses q
+       WHERE q.quote_id = statuses.id AND q.account_id = ? AND q.quote_state = 'accepted'
+         AND q.reblog_of_id IS NULL AND q.visibility IN ('public', 'unlisted')))
+     WHERE id IN (SELECT quote_id FROM statuses WHERE account_id = ?)`,
+    id,
+    id,
+  );
+  sql.exec(
+    `UPDATE statuses SET quote_id = NULL, quote_state = 'deleted', quote_approval_uri = NULL
+     WHERE quote_id IN (SELECT id FROM statuses WHERE account_id = ?)`,
     id,
   );
   sql.exec(
