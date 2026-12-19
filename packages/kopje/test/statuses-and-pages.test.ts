@@ -1,5 +1,4 @@
-import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { cursorId } from "../src/core/timeline";
 import { canView } from "../src/core/visibility";
@@ -7,95 +6,32 @@ import { parseStatusText, statusHtml, statusLength } from "../src/mastodon/text"
 import type { Status, StatusEdit } from "../src/mastodon/types";
 import { publicHostname } from "../src/platform/http-url";
 import { sanitizeStoredHtml } from "../src/security/html";
-import { randomToken, sha256Hex } from "../src/security/tokens";
-import { call, type Jar, ORIGIN, OWNER_EMAIL } from "./support";
-
-const store = () => env.STORE.getByName("store");
-const KEY = { wrapped_privkey: "wrapped", pubkey_pem: "pem" };
-const CLIENT_ID = "statuses-client";
-
-type Member = { id: string; username: string; token: string; readOnly: string; jar: Jar };
+import { bearer, bootInstance, get, idsOf, type Member, member, send, store, teardown, tokenFor } from "./harness";
+import { call, ORIGIN } from "./support";
 
 let alice: Member;
 let bob: Member;
 
-async function tokenFor(accountId: string, scopes: string): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: accountId,
-    scopes,
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-// A local account as an invitation and a first sign-in make it, with a web session and two tokens.
-async function member(username: string): Promise<Member> {
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = randomToken();
-  const signedIn = await store().signIn(
-    email,
-    { token_hash: await sha256Hex(session), expires_at: Date.now() + 3_600_000 },
-    KEY,
-  );
-  expect(signedIn).toBe(true);
-  const id = (await store().account("username", username))?.id ?? "";
-  return {
-    id,
-    username,
-    token: await tokenFor(id, "read write"),
-    readOnly: await tokenFor(id, "read"),
-    jar: new Map([["__Host-kopje_session", session]]),
-  };
-}
-
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...KEY, username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Statuses Client",
-    website: "https://client.example",
-    redirect_uris_json: "[]",
-    scopes: "read write",
-    created_at: Date.now(),
-  });
-  alice = await member("alice");
-  bob = await member("bob");
+  await bootInstance({ name: "Statuses Client", website: "https://client.example" });
+  alice = await member("alice", { exact: true });
+  bob = await member("bob", { exact: true });
 });
 
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+afterAll(teardown);
 
 type PostFields = Record<string, string | boolean>;
 
 function post(who: Member, fields: PostFields, headers: Record<string, string> = {}): Promise<Response> {
-  return call("/api/v1/statuses", { json: fields, headers: { ...bearer(who.token), ...headers } });
+  return call("/api/v1/statuses", { json: fields, headers: { ...bearer(who), ...headers } });
 }
 
-async function posted(who: Member, fields: PostFields): Promise<Status> {
-  const response = await post(who, fields);
-  expect(response.status).toBe(200);
-  return response.json<Status>();
-}
+const posted = (who: Member, fields: PostFields) => send<Status>("/api/v1/statuses", who, fields);
 
-function get(path: string, who?: Member): Promise<Response> {
-  return call(path, who === undefined ? {} : { headers: bearer(who.token) });
-}
+// The answer itself, whatever its status.
+const read = (path: string, who?: Member) => call(path, who === undefined ? {} : { headers: bearer(who) });
 
-async function statusOf(id: string, who?: Member): Promise<Status> {
-  return (await get(`/api/v1/statuses/${id}`, who)).json<Status>();
-}
-
-async function idsOf(path: string, who?: Member): Promise<string[]> {
-  const response = await get(path, who);
-  expect(response.status).toBe(200);
-  return (await response.json<Status[]>()).map((status) => status.id);
-}
+const statusOf = (id: string, who?: Member) => get<Status>(`/api/v1/statuses/${id}`, who);
 
 const robotsOf = (html: string) => /<meta name="robots" content="([^"]+)"/.exec(html)?.[1] ?? null;
 
@@ -207,7 +143,7 @@ describe("POST /api/v1/statuses", () => {
   it("takes a form body, a content warning, a visibility and a language", async () => {
     const response = await call("/api/v1/statuses", {
       form: { status: "Behind a warning", spoiler_text: "Spoilers", visibility: "unlisted", language: "ja" },
-      headers: bearer(alice.token),
+      headers: bearer(alice),
     });
     expect(await response.json()).toMatchObject({
       spoiler_text: "Spoilers",
@@ -223,7 +159,10 @@ describe("POST /api/v1/statuses", () => {
 
   it("refuses a missing token, a read-only token and invalid fields", async () => {
     expect((await call("/api/v1/statuses", { json: { status: "x" } })).status).toBe(401);
-    const readOnly = await call("/api/v1/statuses", { json: { status: "x" }, headers: bearer(alice.readOnly) });
+    const readOnly = await call("/api/v1/statuses", {
+      json: { status: "x" },
+      headers: bearer({ token: await tokenFor(alice.id, "read") }),
+    });
     expect(readOnly.status).toBe(403);
     const blank = await post(alice, { status: "  \n " });
     expect(blank.status).toBe(422);
@@ -282,7 +221,7 @@ describe("reading, editing and deleting a status", () => {
     const direct = await posted(alice, { status: "For @bob only", visibility: "direct" });
     const note = await posted(alice, { status: "A note to self", visibility: "direct" });
 
-    expect((await get(`/api/v1/statuses/${unlisted.id}`)).status).toBe(200);
+    expect((await read(`/api/v1/statuses/${unlisted.id}`)).status).toBe(200);
     expect(await statusOf(unlisted.id)).not.toHaveProperty("favourited");
     for (const [status, viewer, expected] of [
       [hidden, undefined, 404],
@@ -293,36 +232,31 @@ describe("reading, editing and deleting a status", () => {
       [direct, alice, 200],
       [note, bob, 404],
     ] as const) {
-      expect((await get(`/api/v1/statuses/${status.id}`, viewer)).status).toBe(expected);
-      expect((await get(`/api/v1/statuses/${status.id}/context`, viewer)).status).toBe(expected);
-      expect((await get(`/api/v1/statuses/${status.id}/history`, viewer)).status).toBe(expected);
+      expect((await read(`/api/v1/statuses/${status.id}`, viewer)).status).toBe(expected);
+      expect((await read(`/api/v1/statuses/${status.id}/context`, viewer)).status).toBe(expected);
+      expect((await read(`/api/v1/statuses/${status.id}/history`, viewer)).status).toBe(expected);
     }
     expect(hidden.quote_approval).toEqual({ automatic: [], manual: [], current_user: "automatic" });
     expect((await statusOf(direct.id, bob)).quote_approval.current_user).toBe("denied");
-    expect((await call(`/api/v1/statuses/${unlisted.id}`, { headers: bearer("not-a-token") })).status).toBe(401);
-    const appToken = randomToken();
-    await store().createToken({
-      token_hash: await sha256Hex(appToken),
-      client_id: CLIENT_ID,
-      account_id: null,
-      scopes: "read",
-      created_at: Date.now(),
-    });
+    expect((await call(`/api/v1/statuses/${unlisted.id}`, { headers: bearer({ token: "not-a-token" }) })).status).toBe(
+      401,
+    );
+    const appToken = { token: await tokenFor(null, "read") };
     expect((await call(`/api/v1/statuses/${unlisted.id}`, { headers: bearer(appToken) })).status).toBe(200);
     expect((await call(`/api/v1/statuses/${hidden.id}`, { headers: bearer(appToken) })).status).toBe(404);
     expect((await call("/api/v1/timelines/home", { headers: bearer(appToken) })).status).toBe(403);
-    expect((await get("/api/v1/statuses/1")).status).toBe(404);
+    expect((await read("/api/v1/statuses/1")).status).toBe(404);
   });
 
   it("edits a status, keeps every version and gives its source", async () => {
     const original = await posted(alice, { status: "First draft #drafts" });
     const put = (who: Member, fields: PostFields) =>
-      call(`/api/v1/statuses/${original.id}`, { method: "PUT", json: fields, headers: bearer(who.token) });
+      call(`/api/v1/statuses/${original.id}`, { method: "PUT", json: fields, headers: bearer(who) });
 
     expect((await put(bob, { status: "Mine now" })).status).toBe(403);
     expect((await put(alice, { status: " " })).status).toBe(422);
     expect(
-      (await call("/api/v1/statuses/1", { method: "PUT", json: { status: "x" }, headers: bearer(alice.token) })).status,
+      (await call("/api/v1/statuses/1", { method: "PUT", json: { status: "x" }, headers: bearer(alice) })).status,
     ).toBe(404);
 
     const edited = await (await put(alice, { status: "Final text #finals", spoiler_text: "Edited" })).json<Status>();
@@ -340,7 +274,7 @@ describe("reading, editing and deleting a status", () => {
 
     // The same text again is no new version.
     await put(alice, { status: "Final text #finals", language: "en" });
-    const history = await (await get(`/api/v1/statuses/${original.id}/history`)).json<StatusEdit[]>();
+    const history = await (await read(`/api/v1/statuses/${original.id}/history`)).json<StatusEdit[]>();
     expect(history.map((version) => [version.spoiler_text, version.sensitive])).toEqual([
       ["", false],
       ["Edited", true],
@@ -351,9 +285,9 @@ describe("reading, editing and deleting a status", () => {
     expect(history[3]?.account.id).toBe(alice.id);
     expect((await statusOf(original.id)).language).toBe("en");
 
-    const source = await get(`/api/v1/statuses/${original.id}/source`, alice);
+    const source = await read(`/api/v1/statuses/${original.id}/source`, alice);
     expect(await source.json()).toEqual({ id: original.id, text: "Final text #finals", spoiler_text: "Edited" });
-    expect((await get(`/api/v1/statuses/${original.id}/source`)).status).toBe(401);
+    expect((await read(`/api/v1/statuses/${original.id}/source`)).status).toBe(401);
   });
 
   it("deletes a status with its counters and gives back its text", async () => {
@@ -363,7 +297,7 @@ describe("reading, editing and deleting a status", () => {
     const count = async () => (await store().account("id", alice.id))?.statuses_count ?? 0;
     const before = await count();
     const remove = (who: Member, id: string) =>
-      call(`/api/v1/statuses/${id}`, { method: "DELETE", headers: bearer(who.token) });
+      call(`/api/v1/statuses/${id}`, { method: "DELETE", headers: bearer(who) });
 
     expect((await remove(bob, reply.id)).status).toBe(403);
     expect((await call(`/api/v1/statuses/${reply.id}`, { method: "DELETE" })).status).toBe(401);
@@ -373,7 +307,7 @@ describe("reading, editing and deleting a status", () => {
     expect(body).toMatchObject({ id: reply.id, text: "A reply to delete" });
     expect(body).not.toHaveProperty("content");
 
-    expect((await get(`/api/v1/statuses/${reply.id}`, alice)).status).toBe(404);
+    expect((await read(`/api/v1/statuses/${reply.id}`, alice)).status).toBe(404);
     expect((await remove(alice, reply.id)).status).toBe(404);
     expect(await count()).toBe(before - 1);
     expect((await statusOf(parent.id)).replies_count).toBe(0);
@@ -387,7 +321,7 @@ describe("reading, editing and deleting a status", () => {
     const aside = await posted(alice, { status: "Aside", in_reply_to_id: middle.id, visibility: "private" });
     type Context = { ancestors: Status[]; descendants: Status[] };
     const context = async (id: string, who?: Member) => {
-      const { ancestors, descendants } = await (await get(`/api/v1/statuses/${id}/context`, who)).json<Context>();
+      const { ancestors, descendants } = await (await read(`/api/v1/statuses/${id}/context`, who)).json<Context>();
       return { ancestors: ancestors.map((status) => status.id), descendants: descendants.map((status) => status.id) };
     };
     expect(await context(middle.id)).toEqual({ ancestors: [root.id], descendants: [leaf.id] });
@@ -405,7 +339,7 @@ describe("timelines", () => {
   let reply = "";
 
   beforeAll(async () => {
-    carol = await member("carol");
+    carol = await member("carol", { exact: true });
     for (const text of ["One #fieldnotes", "Two", "Three #FieldNotes", "Four", "Five"]) {
       listed.unshift((await posted(carol, { status: text })).id);
     }
@@ -424,7 +358,7 @@ describe("timelines", () => {
       unlisted,
     ]);
     expect(await idsOf("/api/v1/timelines/home?only_media=true", carol)).toEqual([]);
-    expect((await get("/api/v1/timelines/home")).status).toBe(401);
+    expect((await read("/api/v1/timelines/home")).status).toBe(401);
   });
 
   it("lists only public statuses on the public and hashtag timelines", async () => {
@@ -441,7 +375,7 @@ describe("timelines", () => {
 
   it("pages with max_id, min_id and since_id and names both neighbours in Link", async () => {
     const base = `/api/v1/accounts/${carol.id}/statuses?exclude_replies=true`;
-    const first = await get(`${base}&limit=2`);
+    const first = await read(`${base}&limit=2`);
     expect((await first.json<Status[]>()).map((status) => status.id)).toEqual([unlisted, listed[0]]);
     expect(first.headers.get("link")).toBe(
       `<${ORIGIN}${base}&limit=2&max_id=${listed[0]}>; rel="next", <${ORIGIN}${base}&limit=2&min_id=${unlisted}>; rel="prev"`,
@@ -450,7 +384,7 @@ describe("timelines", () => {
     expect(await idsOf(`${base}&limit=2&min_id=${listed[3]}`)).toEqual([listed[1], listed[2]]);
     expect(await idsOf(`${base}&limit=2&since_id=${listed[3]}`)).toEqual([unlisted, listed[0]]);
     expect(await idsOf(`${base}&limit=2&max_id=1`)).toEqual([]);
-    const empty = await get(`${base}&max_id=1`);
+    const empty = await read(`${base}&max_id=1`);
     expect(empty.headers.get("link")).toBeNull();
   });
 
@@ -462,7 +396,7 @@ describe("timelines", () => {
     expect(await idsOf(`${path}?tagged=fieldnotes`)).toEqual([unlisted, listed[2], listed[4]]);
     expect(await idsOf(`${path}?pinned=true`)).toEqual([]);
     expect(await idsOf(`${path}?only_media=1`)).toEqual([]);
-    expect((await get("/api/v1/accounts/1/statuses")).status).toBe(404);
+    expect((await read("/api/v1/accounts/1/statuses")).status).toBe(404);
   });
 });
 
@@ -475,7 +409,7 @@ describe("public pages", () => {
   const replies: string[] = [];
 
   beforeAll(async () => {
-    dana = await member("dana");
+    dana = await member("dana", { exact: true });
     first = await posted(dana, { status: "First post by Dana #walks" });
     hidden = await posted(dana, { status: "Dana private words #walks", visibility: "private" });
     await posted(dana, { status: "Dana direct words", visibility: "direct" });
@@ -489,7 +423,7 @@ describe("public pages", () => {
     await call(`/api/v1/statuses/${edited.id}`, {
       method: "PUT",
       json: { status: "After the edit" },
-      headers: bearer(dana.token),
+      headers: bearer(dana),
     });
   });
 
@@ -566,7 +500,7 @@ describe("public pages", () => {
   });
 
   it("offers an older page only when a post lies past the page", async () => {
-    const erin = await member("erin");
+    const erin = await member("erin", { exact: true });
     const ids: string[] = [];
     for (let index = 0; index < 20; index++) {
       ids.push((await posted(erin, { status: `Erin post ${index}` })).id);

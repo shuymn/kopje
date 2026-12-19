@@ -1,17 +1,27 @@
-import { env, exports } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { DeliveryMessage } from "../src/federation/delivery";
 import type { Account, Conversation, MutedAccount, Notification, Relationship, Status } from "../src/mastodon/types";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
 import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
-import { call, ORIGIN, OWNER_EMAIL } from "./support";
+import {
+  AS,
+  bearer,
+  bootInstance,
+  type Doc,
+  type Frame,
+  get,
+  idsOf,
+  listen,
+  type Member,
+  member,
+  nextPage,
+  publish,
+  send,
+  teardown,
+  tokenFor,
+} from "./harness";
+import { call } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "relations-client";
-const AS = "https://www.w3.org/ns/activitystreams";
 // The terms Mastodon's documents declare beside the ActivityStreams context.
 const MASTODON_CONTEXT = [
   AS,
@@ -19,56 +29,14 @@ const MASTODON_CONTEXT = [
   { Hashtag: "as:Hashtag", movedTo: { "@id": "as:movedTo", "@type": "@id" } },
 ];
 
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; uri: string; token: string };
-
 let remote: Remote;
 let alice: Member;
 let ben: Member;
 let cara: Member;
 
-async function tokenFor(accountId: string, scopes: string): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: accountId,
-    scopes,
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-async function member(name: string): Promise<Member> {
-  const username = `local_${name}`;
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
-  await store().signIn(email, session, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  return { id, username, uri: `${ORIGIN}/ap/users/${username}`, token: await tokenFor(id, "read write follow") };
-}
-
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
-
-async function get<T>(path: string, who?: Member): Promise<T> {
-  const response = await call(path, who === undefined ? {} : { headers: bearer(who.token) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function send<T>(path: string, who: Member, json: unknown = {}, method = "POST"): Promise<T> {
-  const response = await call(path, { json, method, headers: bearer(who.token) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
 const codeOf = async (path: string, who: Member, json: unknown = {}, method = "POST") =>
-  (await call(path, { json, method, headers: bearer(who.token) })).status;
+  (await call(path, { json, method, headers: bearer(who) })).status;
 
-const publish = (who: Member, status: string, visibility: string, more: Doc = {}) =>
-  send<Status>("/api/v1/statuses", who, { status, visibility, ...more });
-const idsOf = async (path: string, who?: Member) => (await get<{ id: string }[]>(path, who)).map((item) => item.id);
 const statusOf = (id: string, who?: Member) => get<Status>(`/api/v1/statuses/${id}`, who);
 const onStatus = (status: { id: string }, action: string, who: Member) =>
   send<Status>(`/api/v1/statuses/${status.id}/${action}`, who);
@@ -81,13 +49,6 @@ const notificationsOf = async (who: Member) =>
   (await get<Notification[]>("/api/v1/notifications", who)).map(
     (told) => `${told.type}:${told.account.username}:${told.status?.id ?? ""}`,
   );
-
-// The page a list's Link header names as the next one.
-function nextPage(response: Response): string {
-  const next = /<([^>]+)>; rel="next"/.exec(response.headers.get("link") ?? "")?.[1] ?? "";
-  expect(next).toContain("max_id=");
-  return next.replace(ORIGIN, "");
-}
 
 const sent = (): DeliveryMessage[] => remote.queued.splice(0);
 const typesOf = (messages: DeliveryMessage[]) => messages.map((message) => String(message.activity.type));
@@ -135,56 +96,18 @@ async function followRemote(who: Member, name: string, account: Account): Promis
   expect((await relationOf(who, account))?.following, name).toBe(true);
 }
 
-type Frame = { stream?: string[]; event?: string; payload?: string };
-type Socket = { ws: WebSocket; take: (count: number) => Promise<Frame[]> };
-
-// Every frame the socket received since the last take, once at least `count` have arrived.
-async function listen(who: Member, stream: string): Promise<Socket> {
-  const url = `${ORIGIN}/api/v1/streaming?access_token=${who.token}&stream=${stream}`;
-  const response = await exports.default.fetch(new Request(url, { headers: { upgrade: "websocket" } }));
-  expect(response.status).toBe(101);
-  const ws = response.webSocket;
-  if (ws === null) {
-    throw new Error("the upgrade carries no socket");
-  }
-  ws.accept();
-  const frames: Frame[] = [];
-  ws.addEventListener("message", (event) => {
-    frames.push(JSON.parse(String(event.data)) as Frame);
-  });
-  const take = async (count: number) => {
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(count), { timeout: 5000 });
-    return frames.splice(0);
-  };
-  return { ws, take };
-}
-
 const shown = (frames: Frame[]) => frames.map((frame) => [frame.stream?.join(" "), frame.event]);
 const payloadOf = <T>(frame: Frame | undefined) => JSON.parse(frame?.payload ?? "{}") as T;
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Relations Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
+  await bootInstance();
   remote = await installRemote();
   alice = await member("alice");
   ben = await member("ben");
   cara = await member("cara");
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("bookmarks", () => {
   it("lists what an account bookmarked, latest bookmark first, and says so on each status", async () => {
@@ -197,7 +120,7 @@ describe("bookmarks", () => {
     for (const status of [second, first, third, first]) {
       expect(await onStatus(status, "bookmark", ben)).toMatchObject({ id: status.id, bookmarked: true });
     }
-    const page = await call("/api/v1/bookmarks?limit=2", { headers: bearer(ben.token) });
+    const page = await call("/api/v1/bookmarks?limit=2", { headers: bearer(ben) });
     expect((await page.json<Status[]>()).map((status) => status.id)).toEqual([third.id, first.id]);
     expect(await idsOf(nextPage(page), ben)).toEqual([second.id]);
 
@@ -219,8 +142,8 @@ describe("bookmarks", () => {
 
   it("asks for the bookmark scopes", async () => {
     const status = await publish(alice, "Scoped bookmark", "public");
-    const reader = bearer(await tokenFor(ben.id, "read write:statuses"));
-    const writer = bearer(await tokenFor(ben.id, "write:bookmarks read:statuses"));
+    const reader = bearer({ token: await tokenFor(ben.id, "read write:statuses") });
+    const writer = bearer({ token: await tokenFor(ben.id, "write:bookmarks read:statuses") });
     const path = `/api/v1/statuses/${status.id}/bookmark`;
     expect((await call(path, { method: "POST", headers: reader })).status).toBe(403);
     expect((await call(path, { method: "POST", headers: writer })).status).toBe(200);
@@ -261,7 +184,7 @@ describe("pinned statuses", () => {
       more.push(await onStatus(await publish(owner, `Pin ${n}`, "public"), "pin", owner));
     }
     const sixth = await publish(owner, "One too many", "public");
-    const refusal = await call(`/api/v1/statuses/${sixth.id}/pin`, { method: "POST", headers: bearer(owner.token) });
+    const refusal = await call(`/api/v1/statuses/${sixth.id}/pin`, { method: "POST", headers: bearer(owner) });
     expect(refusal.status).toBe(422);
     expect((await refusal.json<{ error: string }>()).error).toContain("maximum number");
     // Pinning a pinned status again is no sixth pin.
@@ -330,7 +253,7 @@ describe("thread mutes", () => {
     const heard = await publish(cara, `@${author.username} a third answer`, "public", { in_reply_to_id: root.id });
     expect((await notificationsOf(author))[0]).toBe(`mention:${cara.username}:${heard.id}`);
 
-    const scoped = bearer(await tokenFor(author.id, "read write:statuses"));
+    const scoped = bearer({ token: await tokenFor(author.id, "read write:statuses") });
     expect((await call(`/api/v1/statuses/${root.id}/mute`, { method: "POST", headers: scoped })).status).toBe(403);
   });
 });
@@ -383,7 +306,7 @@ describe("conversations", () => {
     heard.ws.close();
     said.ws.close();
 
-    const page = await call("/api/v1/conversations?limit=1", { headers: bearer(ann.token) });
+    const page = await call("/api/v1/conversations?limit=1", { headers: bearer(ann) });
     expect((await page.json<Conversation[]>()).map((conversation) => conversation.id)).toEqual([mine?.id]);
     const older = await get<Conversation[]>(nextPage(page), ann);
     expect(older.map((conversation) => conversation.last_status?.id)).toEqual([group.id]);
@@ -402,7 +325,7 @@ describe("conversations", () => {
     await publish(bob, `@${ann.username} once more`, "direct");
     expect((await conversationsOf(ann))[0]).toMatchObject({ unread: true, accounts: [{ id: bob.id }] });
 
-    const scoped = bearer(await tokenFor(ann.id, "read write:statuses"));
+    const scoped = bearer({ token: await tokenFor(ann.id, "read write:statuses") });
     expect((await call(read, { method: "POST", headers: scoped })).status).toBe(403);
   });
 
@@ -427,7 +350,7 @@ describe("conversations", () => {
 describe("endorsements and notes", () => {
   it("endorses followed accounts on the profile, for as long as they are followed", async () => {
     const [fan, star, other] = [await member("fan"), await member("star"), await member("other")];
-    const refusal = await call(`/api/v1/accounts/${star.id}/pin`, { method: "POST", headers: bearer(fan.token) });
+    const refusal = await call(`/api/v1/accounts/${star.id}/pin`, { method: "POST", headers: bearer(fan) });
     expect(refusal.status).toBe(422);
     expect((await refusal.json<{ error: string }>()).error).toContain("already following");
     expect(await codeOf(`/api/v1/accounts/${fan.id}/pin`, fan)).toBe(422);
@@ -440,7 +363,7 @@ describe("endorsements and notes", () => {
     expect((await relationOf(fan, star))?.endorsed).toBe(true);
     expect((await relationOf(star, fan))?.endorsed).toBe(false);
 
-    const page = await call("/api/v1/endorsements?limit=1", { headers: bearer(fan.token) });
+    const page = await call("/api/v1/endorsements?limit=1", { headers: bearer(fan) });
     expect((await page.json<Account[]>()).map((account) => account.id)).toEqual([other.id]);
     expect(await idsOf(nextPage(page), fan)).toEqual([star.id]);
 
@@ -521,7 +444,7 @@ describe("blocks", () => {
     expect(await idsOf(tagged, bea)).toEqual([neutral.id, theirs.id]);
     expect(await idsOf(tagged, onlooker)).toEqual([neutral.id, theirs.id, mine.id]);
     expect(await idsOf(`/api/v1/accounts/${ada.id}/statuses`, bea)).toEqual([]);
-    expect((await call(`/api/v1/statuses/${mine.id}`, { headers: bearer(bea.token) })).status).toBe(404);
+    expect((await call(`/api/v1/statuses/${mine.id}`, { headers: bearer(bea) })).status).toBe(404);
     expect(await codeOf(`/api/v1/statuses/${mine.id}/favourite`, bea)).toBe(404);
     expect(await notificationsOf(ada)).toEqual([fromOnlooker]);
     const found = await get<{ accounts: Account[]; statuses: Status[] }>("/api/v2/search?q=blocktag", ada);
@@ -747,7 +670,7 @@ describe("domain blocks", () => {
     // Some clients name the domain of a DELETE in the query.
     const unblock = await call("/api/v1/domain_blocks?domain=remote.example", {
       method: "DELETE",
-      headers: bearer(quin.token),
+      headers: bearer(quin),
     });
     expect(unblock.status).toBe(200);
     expect(await unblock.json()).toEqual({});
@@ -756,7 +679,7 @@ describe("domain blocks", () => {
     expect(await relationOf(quin, sol)).toMatchObject({ domain_blocking: false, following: false });
     expect(await get<Status[]>(tagged, quin)).toHaveLength(2);
 
-    const reader = bearer(await tokenFor(quin.id, "read"));
+    const reader = bearer({ token: await tokenFor(quin.id, "read") });
     expect((await call("/api/v1/domain_blocks", { json: { domain: "x.example" }, headers: reader })).status).toBe(403);
   });
 });

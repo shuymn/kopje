@@ -1,12 +1,10 @@
-import { env, exports } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeliveryMessage } from "../src/federation/delivery";
 import { isQuoteCheck } from "../src/federation/quote-verification";
 import { isCardCrawl } from "../src/mastodon/cards";
 import type { Notification, Quote, Status } from "../src/mastodon/types";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
 import {
   actorUri,
   addActor,
@@ -18,20 +16,30 @@ import {
   REMOTE,
   type Remote,
 } from "./federation-support";
-import { ORIGIN, OWNER_EMAIL } from "./support";
+import {
+  act,
+  AS,
+  bearer,
+  bootInstance,
+  type Doc,
+  type Frame,
+  get,
+  listen,
+  type Member,
+  member,
+  MINUTE,
+  publish,
+  runCron,
+  send,
+  teardown,
+  travel,
+} from "./harness";
+import { assertStoreInvariants } from "./invariants";
+import { call, ORIGIN } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "quotes-client";
-const AS = "https://www.w3.org/ns/activitystreams";
 const QUOTE_REQUEST_CONTEXT = [AS, { QuoteRequest: "https://w3id.org/fep/044f#QuoteRequest" }];
-const MINUTE = 60_000;
 const AP_JSON = { accept: "application/activity+json" };
 
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; url: string; uri: string; token: string };
-type Init = { method?: string; json?: unknown; token?: string | undefined };
-type Frame = { stream?: string[]; event?: string; payload?: string };
 type Scheduled = { id: string; params: { quoted_status_id: string | null; quote_approval_policy: string | null } };
 
 let remote: Remote;
@@ -39,67 +47,27 @@ let alice: Member;
 let ben: Member;
 let cara: Member;
 
-async function api(path: string, init: Init = {}): Promise<Response> {
-  const headers = new Headers();
-  if (init.json !== undefined) {
-    headers.set("content-type", "application/json");
-  }
-  if (init.token !== undefined) {
-    headers.set("authorization", `Bearer ${init.token}`);
-  }
-  const body = init.json === undefined ? null : JSON.stringify(init.json);
-  const method = init.method ?? (body === null ? "GET" : "POST");
-  return exports.default.fetch(new Request(`${ORIGIN}${path}`, { method, headers, body }));
-}
-
-async function ok<T>(path: string, init: Init = {}): Promise<T> {
-  const response = await api(path, init);
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-const codeOf = async (path: string, init: Init = {}) => (await api(path, init)).status;
-
-async function member(name: string): Promise<Member> {
-  const username = `local_${name}`;
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
-  await store().signIn(email, session, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: id,
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
-  return { id, username, url: `${ORIGIN}/@${username}`, uri: `${ORIGIN}/ap/users/${username}`, token };
-}
-
-const post = (who: Member, json: Doc) => api("/api/v1/statuses", { token: who.token, json });
-const publish = (who: Member, status: string, more: Doc = {}) =>
-  ok<Status>("/api/v1/statuses", { token: who.token, json: { status, ...more } });
+const authOf = (who?: Member) => (who === undefined ? {} : { headers: bearer(who) });
+const post = (who: Member, json: Doc) => call("/api/v1/statuses", { json, ...authOf(who) });
 const quoteBy = (who: Member, target: { id: string }, status: string, more: Doc = {}) =>
   publish(who, status, { quoted_status_id: target.id, ...more });
-const read = (who: Member, id: string) => ok<Status>(`/api/v1/statuses/${id}`, { token: who.token });
+const read = (who: Member, id: string) => get<Status>(`/api/v1/statuses/${id}`, who);
 const quoteOf = (status: Status) => status.quote as Quote | null;
 const quotesOf = (target: { id: string }, who?: Member, query = "") =>
-  api(`/api/v1/statuses/${target.id}/quotes${query}`, { token: who?.token });
+  call(`/api/v1/statuses/${target.id}/quotes${query}`, authOf(who));
 const quoteIdsOf = async (target: { id: string }, who?: Member) =>
   (await (await quotesOf(target, who)).json<Status[]>()).map((status) => status.id);
 const setPolicy = (who: Member, target: { id: string }, policy: unknown, method = "PUT") =>
-  api(`/api/v1/statuses/${target.id}/interaction_policy`, {
-    token: who.token,
+  call(`/api/v1/statuses/${target.id}/interaction_policy`, {
     method,
     json: { quote_approval_policy: policy },
+    ...authOf(who),
   });
 const revoke = (who: Member, target: { id: string }, quoting: { id: string }) =>
-  api(`/api/v1/statuses/${target.id}/quotes/${quoting.id}/revoke`, { token: who.token, method: "POST" });
+  call(`/api/v1/statuses/${target.id}/quotes/${quoting.id}/revoke`, { method: "POST", ...authOf(who) });
 
 async function told(who: Member, type: string): Promise<Notification[]> {
-  return ok<Notification[]>(`/api/v1/notifications?types[]=${type}`, { token: who.token });
+  return get<Notification[]>(`/api/v1/notifications?types[]=${type}`, who);
 }
 
 const deliveries = () => (remote.queued as unknown[]).filter((body) => (body as Doc).kind === "ap-deliver");
@@ -141,9 +109,8 @@ const create = (name: string, note: Doc & { id: string }) =>
   inbox(name, { id: `${note.id}/activity`, type: "Create", object: note });
 
 async function cached(uri: string, who: Member = alice): Promise<Status> {
-  const { statuses } = await ok<{ statuses: Status[] }>(`/api/v2/search?type=statuses&q=${encodeURIComponent(uri)}`, {
-    token: who.token,
-  });
+  const path = `/api/v2/search?type=statuses&q=${encodeURIComponent(uri)}`;
+  const { statuses } = await get<{ statuses: Status[] }>(path, who);
   expect(statuses, uri).toHaveLength(1);
   return statuses[0] as Status;
 }
@@ -176,51 +143,11 @@ async function localDocument(url: string): Promise<{ status: number; body: Doc }
   return { status: response.status, body: response.status === 200 ? await response.json<Doc>() : {} };
 }
 
-type Listener = { ws: WebSocket; take: (count: number) => Promise<Frame[]> };
-
-async function listen(who: Member, stream = "user"): Promise<Listener> {
-  const url = `${ORIGIN}/api/v1/streaming?access_token=${who.token}&stream=${stream}`;
-  const response = await exports.default.fetch(new Request(url, { headers: { upgrade: "websocket" } }));
-  const ws = response.webSocket;
-  if (ws === null) {
-    throw new Error("the upgrade carries no socket");
-  }
-  ws.accept();
-  const frames: Frame[] = [];
-  ws.addEventListener("message", (event) => {
-    frames.push(JSON.parse(String(event.data)) as Frame);
-  });
-  const take = async (count: number) => {
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(count), { timeout: 5000 });
-    return frames.splice(0);
-  };
-  return { ws, take };
-}
-
 const updatesOf = (frames: Frame[]) =>
   frames.filter((frame) => frame.event === "status.update").map((frame) => JSON.parse(frame.payload ?? "{}") as Status);
 
-function travel(ms: number): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.now() + ms);
-}
-
-const cronTrigger = exports.default as unknown as { scheduled(options: { cron: string }): Promise<unknown> };
-const runCron = () => cronTrigger.scheduled({ cron: "*/5 * * * *" });
-
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Quotes Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
+  await bootInstance();
   remote = await installRemote();
   addActor(remote, "rita");
   addActor(remote, "rob");
@@ -245,14 +172,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("the quote API level", () => {
   it("says it serves Mastodon's quote endpoints", async () => {
-    const instance = await ok<{ api_versions: { mastodon: number } }>("/api/v2/instance");
+    const instance = await get<{ api_versions: { mastodon: number } }>("/api/v2/instance");
     expect(instance.api_versions.mastodon).toBe(7);
   });
 });
@@ -313,11 +237,7 @@ describe("quoting a local status", () => {
     const target = await publish(alice, "Before the edit");
     const quoting = await quoteBy(ben, target, "Worth reading");
     await quoteBy(alice, target, "My own quote of it");
-    await ok<Status>(`/api/v1/statuses/${target.id}`, {
-      token: alice.token,
-      method: "PUT",
-      json: { status: "After the edit" },
-    });
+    await send<Status>(`/api/v1/statuses/${target.id}`, alice, { status: "After the edit" }, "PUT");
     const updates = (await told(ben, "quoted_update")).filter((update) => update.status?.id === quoting.id);
     expect(updates).toMatchObject([{ type: "quoted_update", account: { id: alice.id } }]);
     expect(quoteOf(updates[0]?.status as Status)?.quoted_status?.content).toBe("<p>After the edit</p>");
@@ -329,47 +249,39 @@ describe("quoting a local status", () => {
     const quoting = await quoteBy(ben, target, "First wording", { quote_approval_policy: "followers" });
     const fallback = /<p class="quote-inline">.*<\/p>$/.exec(quoting.content ?? "")?.[0] ?? "";
     expect(fallback).not.toBe("");
-    const edited = await ok<Status>(`/api/v1/statuses/${quoting.id}`, {
-      token: ben.token,
-      method: "PUT",
-      json: { status: "Second wording" },
-    });
+    const edited = await send<Status>(`/api/v1/statuses/${quoting.id}`, ben, { status: "Second wording" }, "PUT");
     expect(edited.content).toBe(`<p>Second wording</p>${fallback}`);
     expect(quoteOf(edited)).toMatchObject({ state: "accepted", quoted_status: { id: target.id } });
     expect(edited.quote_approval.automatic).toEqual(["followers"]);
     expect(edited.card).toBeNull();
     expect((remote.queued as unknown[]).filter(isCardCrawl)).toEqual([]);
 
-    const opened = await ok<Status>(`/api/v1/statuses/${quoting.id}`, {
-      token: ben.token,
-      method: "PUT",
-      json: { status: "Second wording", quote_approval_policy: "public" },
-    });
+    const reworded = { status: "Second wording", quote_approval_policy: "public" };
+    const opened = await send<Status>(`/api/v1/statuses/${quoting.id}`, ben, reworded, "PUT");
     expect(opened.quote_approval.automatic).toEqual(["public"]);
     expect(opened.edited_at).toBe(edited.edited_at);
     const update = sentOf("Update").at(-1)?.activity.object as Doc;
     expect(update).toMatchObject({ id: quoting.uri, ...canQuote(PUBLIC) });
     const invalid = { status: "Third wording", quote_approval_policy: "following" };
-    expect(await codeOf(`/api/v1/statuses/${quoting.id}`, { token: ben.token, method: "PUT", json: invalid })).toBe(
-      422,
-    );
+    const refused = await call(`/api/v1/statuses/${quoting.id}`, { method: "PUT", json: invalid, ...authOf(ben) });
+    expect(refused.status).toBe(422);
   });
 
   it("shows the quote on the quoting status's page and lists it under the quoted status's Quotes tab", async () => {
     const target = await publish(alice, "On the public pages");
     const quoting = await quoteBy(ben, target, "Quoted for the web");
-    const page = await (await api(`/@${ben.username}/${quoting.id}`)).text();
+    const page = await (await call(`/@${ben.username}/${quoting.id}`)).text();
     expect(page).toContain('class="quote"');
     expect(page).toContain("On the public pages");
-    const targetPage = await (await api(`/@${alice.username}/${target.id}`)).text();
+    const targetPage = await (await call(`/@${alice.username}/${target.id}`)).text();
     expect(targetPage).toContain(`/@${alice.username}/${target.id}/quotes`);
-    const tab = await api(`/@${alice.username}/${target.id}/quotes`);
+    const tab = await call(`/@${alice.username}/${target.id}/quotes`);
     expect(tab.status).toBe(200);
     const listed = await tab.text();
     expect(listed).toContain("Quoted for the web");
     expect(listed).toContain("Quoting this post");
     expect(listed).not.toContain("No quotes yet.");
-    expect(await (await api(`/@${ben.username}/${quoting.id}/quotes`)).text()).toContain("No quotes yet.");
+    expect(await (await call(`/@${ben.username}/${quoting.id}/quotes`)).text()).toContain("No quotes yet.");
   });
 });
 
@@ -390,7 +302,7 @@ describe("who may quote a status", () => {
     expect(quoteOf(own)).toMatchObject({ state: "accepted", quoted_status: { id: hidden.id, quotes_count: 0 } });
     expect(own.quote_approval.automatic).toEqual([]);
 
-    const boost = await ok<Status>(`/api/v1/statuses/${target.id}/reblog`, { token: cara.token, method: "POST" });
+    const boost = await act(cara, target, "reblog");
     expect((await post(ben, { status: "x", quoted_status_id: boost.id })).status).toBe(422);
     const direct = await publish(alice, `@${ben.username} between us`, { visibility: "direct" });
     expect((await post(alice, { status: "x", quoted_status_id: direct.id })).status).toBe(422);
@@ -412,18 +324,18 @@ describe("who may quote a status", () => {
       current_user: "denied",
     });
     expect((await post(cara, { status: "x", quoted_status_id: followers.id })).status).toBe(403);
-    await ok(`/api/v1/accounts/${alice.id}/follow`, { token: cara.token, method: "POST" });
+    await send(`/api/v1/accounts/${alice.id}/follow`, cara);
     expect((await read(cara, followers.id)).quote_approval.current_user).toBe("automatic");
     expect(quoteOf(await quoteBy(cara, followers, "As a follower"))?.state).toBe("accepted");
-    await ok(`/api/v1/accounts/${alice.id}/unfollow`, { token: cara.token, method: "POST" });
+    await send(`/api/v1/accounts/${alice.id}/unfollow`, cara);
 
     const open = await publish(alice, "Anyone quotes this");
     expect((await read(cara, open.id)).quote_approval.current_user).toBe("automatic");
-    expect((await ok<Status>(`/api/v1/statuses/${open.id}`)).quote_approval.current_user).toBe("denied");
-    await ok(`/api/v1/accounts/${alice.id}/block`, { token: cara.token, method: "POST" });
+    expect((await get<Status>(`/api/v1/statuses/${open.id}`)).quote_approval.current_user).toBe("denied");
+    await send(`/api/v1/accounts/${alice.id}/block`, cara);
     expect((await read(cara, open.id)).quote_approval.current_user).toBe("denied");
     expect((await post(cara, { status: "x", quoted_status_id: open.id })).status).toBe(403);
-    await ok(`/api/v1/accounts/${alice.id}/unblock`, { token: cara.token, method: "POST" });
+    await send(`/api/v1/accounts/${alice.id}/unblock`, cara);
   });
 
   it("changes a status's policy through interaction_policy and tells other servers", async () => {
@@ -452,7 +364,7 @@ describe("who may quote a status", () => {
     expect((await setPolicy(alice, target, undefined)).status).toBe(422);
     expect((await setPolicy(ben, target, "public")).status).toBe(403);
     expect((await setPolicy(alice, { id: "1" }, "public")).status).toBe(404);
-    expect((await api(`/api/v1/statuses/${target.id}/interaction_policy`, { method: "PUT", json: {} })).status).toBe(
+    expect((await call(`/api/v1/statuses/${target.id}/interaction_policy`, { method: "PUT", json: {} })).status).toBe(
       401,
     );
   });
@@ -489,7 +401,7 @@ describe("the quotes of a status", () => {
     expect((await revoke(ben, target, quoting)).status).toBe(403);
     expect((await revoke(alice, target, target)).status).toBe(404);
     expect((await revoke(alice, { id: "1" }, quoting)).status).toBe(404);
-    expect((await api(`/api/v1/statuses/${target.id}/quotes/${quoting.id}/revoke`, { method: "POST" })).status).toBe(
+    expect((await call(`/api/v1/statuses/${target.id}/quotes/${quoting.id}/revoke`, { method: "POST" })).status).toBe(
       401,
     );
 
@@ -521,11 +433,11 @@ describe("the quotes of a status", () => {
     const kept = await publish(alice, "Stays");
     const leaving = await quoteBy(ben, kept, "Leaving");
     expect((await read(alice, kept.id)).quotes_count).toBe(1);
-    await ok(`/api/v1/statuses/${leaving.id}`, { token: ben.token, method: "DELETE" });
+    await send(`/api/v1/statuses/${leaving.id}`, ben, {}, "DELETE");
     expect((await read(alice, kept.id)).quotes_count).toBe(0);
 
     const stream = await listen(ben);
-    await ok(`/api/v1/statuses/${target.id}`, { token: alice.token, method: "DELETE" });
+    await send(`/api/v1/statuses/${target.id}`, alice, {}, "DELETE");
     expect(updatesOf(await stream.take(1))).toMatchObject([{ id: quoting.id, quote: { state: "deleted" } }]);
     stream.ws.close();
     expect((await read(ben, quoting.id)).quote).toEqual({ state: "deleted", quoted_status: null });
@@ -853,11 +765,46 @@ describe("a quote another server tells of", () => {
   });
 });
 
+describe("an account of another server that is deleted", () => {
+  it("takes its quotes out of the counts, and leaves a quote of its status marked deleted", async () => {
+    addActor(remote, "dee");
+    const target = await publish(alice, "Quoted by one who leaves");
+    const theirQuote = noteBy("dee", "leaving", { quote: target.uri });
+    await requestOf("dee", theirQuote, target.uri, { "@context": QUOTE_REQUEST_CONTEXT });
+    expect((await cached(theirQuote.id)).quote).toMatchObject({ state: "accepted" });
+    expect((await read(alice, target.id)).quotes_count).toBe(1);
+
+    const theirs = await delivering("dee", "quoted", canQuote(PUBLIC));
+    const quoting = await quoteBy(alice, theirs, "On dee's note");
+    const answer = {
+      id: `${quoting.uri}#quote-request`,
+      type: "QuoteRequest",
+      actor: alice.uri,
+      object: theirs.uri,
+      instrument: quoting.uri,
+    };
+    const stampUri = stamp("dee", "quoted", quoting.uri, theirs.uri);
+    await inbox("dee", { id: `${REMOTE}/activities/dee-accepts`, type: "Accept", object: answer, result: stampUri });
+    expect(await drain(remote)).toMatchObject({ retried: 0 });
+    expect(quoteOf(await read(alice, quoting.id))).toMatchObject({
+      state: "accepted",
+      quoted_status: { id: theirs.id, quotes_count: 1 },
+    });
+
+    await inbox("dee", { id: `${REMOTE}/deletes/dee`, type: "Delete", object: actorUri("dee") });
+    expect((await call(`/api/v1/statuses/${theirs.id}`, authOf(alice))).status).toBe(404);
+    expect((await read(alice, target.id)).quotes_count).toBe(0);
+    expect(await quoteIdsOf(target, alice)).toEqual([]);
+    expect((await read(alice, quoting.id)).quote).toEqual({ state: "deleted", quoted_status: null });
+    await assertStoreInvariants();
+  });
+});
+
 describe("a scheduled quote", () => {
   const inMinutes = (minutes: number) => new Date(Date.now() + minutes * MINUTE).toISOString();
   const schedule = (who: Member, target: { id: string }, status: string, more: Doc = {}) =>
     post(who, { status, scheduled_at: inMinutes(6), quoted_status_id: target.id, ...more });
-  const statusesOf = (who: Member) => ok<Status[]>(`/api/v1/accounts/${who.id}/statuses?limit=5`, { token: who.token });
+  const statusesOf = (who: Member) => get<Status[]>(`/api/v1/accounts/${who.id}/statuses?limit=5`, who);
 
   it("is checked when it is scheduled and again when it is published", async () => {
     const target = await publish(alice, "Quoted later");
@@ -886,6 +833,6 @@ describe("a scheduled quote", () => {
     });
     expect(earlier.map((status) => status.content)).not.toContainEqual(expect.stringContaining("Dropped by the Cron"));
     expect((await read(alice, closing.id)).quotes_count).toBe(0);
-    expect(await ok<Scheduled[]>("/api/v1/scheduled_statuses", { token: ben.token })).toEqual([]);
+    expect(await get<Scheduled[]>("/api/v1/scheduled_statuses", ben)).toEqual([]);
   });
 });

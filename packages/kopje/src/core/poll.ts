@@ -52,10 +52,11 @@ function openPoll(poll: NewPoll, at: number): StoredPoll {
   };
 }
 
-const titlesOf = (poll: StoredPoll) => poll.options.map((option) => option.title);
-
+// The same titles in the same places: a title may hold any character, a line break too.
 const sameChoices = (a: StoredPoll, b: StoredPoll) =>
-  a.multiple === b.multiple && titlesOf(a).join("\n") === titlesOf(b).join("\n");
+  a.multiple === b.multiple &&
+  a.options.length === b.options.length &&
+  a.options.every((option, index) => option.title === b.options[index]?.title);
 
 // The poll a status has after it was created or edited at `at`. An edit that changes the choices, or how many of
 // them a voter may make, starts the count again, as Mastodon's UpdateStatusService does.

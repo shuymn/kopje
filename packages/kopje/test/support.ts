@@ -2,6 +2,9 @@ import { exports } from "cloudflare:workers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { vi } from "vitest";
 
+import worker from "../src/worker";
+import { validateApiResponse } from "./contracts";
+
 export const ORIGIN = "https://kopje.test";
 export const TEAM = "team.cloudflareaccess.com";
 export const ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
@@ -11,15 +14,27 @@ export const API_TOKEN = "cf-api-token-used-once";
 
 export type Jar = Map<string, string>;
 
+// One body at most: `form` (urlencoded), `json`, or `multipart`. `env` answers through the Worker's module with
+// those bindings instead of the runtime's own.
 type CallInit = {
   method?: string;
   jar?: Jar;
-  form?: Record<string, string>;
+  form?: Record<string, string> | URLSearchParams;
   json?: unknown;
+  multipart?: Record<string, string | File>;
   headers?: Record<string, string>;
   origin?: string | null;
   host?: string;
+  env?: Env;
 };
+
+function multipartOf(parts: Record<string, string | File>): FormData {
+  const body = new FormData();
+  for (const [name, value] of Object.entries(parts)) {
+    body.append(name, value);
+  }
+  return body;
+}
 
 export async function call(path: string, init: CallInit = {}): Promise<Response> {
   const base = init.host ?? ORIGIN;
@@ -27,22 +42,26 @@ export async function call(path: string, init: CallInit = {}): Promise<Response>
   if (init.jar !== undefined && init.jar.size > 0) {
     headers.set("cookie", [...init.jar].map(([name, value]) => `${name}=${value}`).join("; "));
   }
-  let body: string | null = null;
+  let body: string | FormData | null = null;
   if (init.form !== undefined) {
     body = new URLSearchParams(init.form).toString();
     headers.set("content-type", "application/x-www-form-urlencoded");
   } else if (init.json !== undefined) {
     body = JSON.stringify(init.json);
     headers.set("content-type", "application/json");
+  } else if (init.multipart !== undefined) {
+    body = multipartOf(init.multipart);
   }
   const origin = init.origin === undefined ? base : init.origin;
   if (body !== null && origin !== null) {
     headers.set("origin", origin);
   }
   const method = init.method ?? (body === null ? "GET" : "POST");
-  const response = await exports.default.fetch(
-    new Request(`${base}${path}`, { method, headers, body, redirect: "manual" }),
-  );
+  const request = new Request(`${base}${path}`, { method, headers, body, redirect: "manual" });
+  const response =
+    init.env === undefined
+      ? await exports.default.fetch(request)
+      : await worker.fetch(request as Request<unknown, IncomingRequestCfProperties>, init.env, {} as ExecutionContext);
   for (const cookie of response.headers.getSetCookie()) {
     const pair = cookie.split(";")[0] ?? "";
     const name = pair.slice(0, pair.indexOf("="));
@@ -53,7 +72,15 @@ export async function call(path: string, init: CallInit = {}): Promise<Response>
       init.jar?.set(name, value);
     }
   }
+  await holdToContract(response, path, method);
   return response;
+}
+
+// Every 200 JSON answer of the Mastodon API is held to its wire contract (test/contracts.ts), whoever asked.
+async function holdToContract(response: Response, path: string, method: string): Promise<void> {
+  if (response.status === 200 && (response.headers.get("content-type") ?? "").includes("application/json")) {
+    validateApiResponse(path, method, response.status, await response.clone().json());
+  }
 }
 
 export function csrfOf(html: string): string {

@@ -1,8 +1,8 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { Account, MediaAttachment, Relationship, Status, StatusEdit } from "../src/mastodon/types";
+import type { Account, MediaAttachment, PreviewCard, Relationship, Status, StatusEdit } from "../src/mastodon/types";
 import { wrappedKey } from "../src/security/key-wrap";
 import { randomToken, sha256Hex } from "../src/security/tokens";
 import worker from "../src/worker";
@@ -17,14 +17,32 @@ import {
   REMOTE,
   type Remote,
 } from "./federation-support";
+import {
+  act,
+  AS,
+  bearer,
+  bootInstance,
+  CLIENT_ID,
+  type Doc,
+  get,
+  KEK,
+  type Member,
+  member,
+  PNG,
+  publish,
+  runCron,
+  send,
+  store,
+  teardown,
+  tokenFor,
+  travel,
+  upload,
+} from "./harness";
+import { assertStoreInvariants } from "./invariants";
 import { call, installOutbound, ORIGIN, type Outbound, OWNER_EMAIL, SERVICE_TOKEN, TEAM } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "backup-client";
 const ADMIN_AUD = "a".repeat(64);
 const ACCESS = { access_team_domain: TEAM, access_admin_aud: ADMIN_AUD, service_token_client_id: SERVICE_TOKEN };
-const AS = "https://www.w3.org/ns/activitystreams";
 const AP_JSON = { accept: "application/activity+json" };
 const NDJSON = "application/x-ndjson; charset=utf-8";
 const DAY = 86_400_000;
@@ -37,9 +55,27 @@ const EMOJI = {
   category: null,
   visible_in_picker: true,
 };
+const CARD: PreviewCard = {
+  url: "https://example.com/story",
+  title: "A story",
+  description: "",
+  language: null,
+  type: "link",
+  author_name: "",
+  author_url: "",
+  provider_name: "",
+  provider_url: "",
+  html: "",
+  width: 0,
+  height: 0,
+  image: null,
+  image_description: "",
+  embed_url: "",
+  blurhash: null,
+  published_at: null,
+  authors: [],
+};
 
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; email: string; uri: string; token: string };
 type Line = { kind: string; data: Doc & { id?: string }; local?: Doc | null; counts?: Record<string, number> } & Doc;
 
 let remote: Remote;
@@ -47,62 +83,6 @@ let outbound: Outbound;
 let alice: Member;
 let ben: Member;
 
-const PNG = Uint8Array.from(
-  atob(
-    "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAECAIAAAAiZtkUAAAAN0lEQVR4nAXBgQAAMAzEwOAU4iGK8ziDKESwdgc4uFh8KEKcuLHxRSPUqVtbX7XCOeeePd/p+QG+ICSRjfsSsAAAAABJRU5ErkJggg==",
-  ),
-  (char) => char.charCodeAt(0),
-);
-
-async function tokenFor(accountId: string): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: accountId,
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-async function member(name: string): Promise<Member> {
-  const username = `local_${name}`;
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
-  await store().signIn(email, session, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  return { id, username, email, uri: `${ORIGIN}/ap/users/${username}`, token: await tokenFor(id) };
-}
-
-const bearer = (who: Member) => ({ authorization: `Bearer ${who.token}` });
-
-async function get<T>(path: string, who?: Member): Promise<T> {
-  const response = await call(path, who === undefined ? {} : { headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function send<T>(path: string, who: Member, json: unknown = {}, method = "POST"): Promise<T> {
-  const response = await call(path, { json, method, headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function upload(who: Member): Promise<MediaAttachment> {
-  const body = new FormData();
-  body.append("file", new File([PNG], "a.png", { type: "image/png" }));
-  const request = new Request(`${ORIGIN}/api/v2/media`, { method: "POST", headers: bearer(who), body });
-  const response = await exports.default.fetch(request);
-  expect(response.status).toBe(200);
-  return response.json<MediaAttachment>();
-}
-
-const publish = (who: Member, status: string, more: Doc = {}) =>
-  send<Status>("/api/v1/statuses", who, { status, ...more });
-const act = (who: Member, status: { id: string }, action: string) =>
-  send<Status>(`/api/v1/statuses/${status.id}/${action}`, who);
 const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
 async function inbox(name: string, activity: Doc): Promise<void> {
@@ -219,14 +199,6 @@ async function views(): Promise<Record<string, unknown>> {
   return seen;
 }
 
-function travel(ms: number): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.now() + ms);
-}
-
-const cronTrigger = exports.default as unknown as { scheduled(options: { cron: string }): Promise<unknown> };
-const runCron = () => cronTrigger.scheduled({ cron: "*/5 * * * *" });
-
 const r2Key = (media: MediaAttachment) => `files/${new URL(media.url ?? "").pathname.split("/")[2] ?? ""}/full`;
 const isStored = async (media: MediaAttachment) => (await env.MEDIA.head(r2Key(media))) !== null;
 
@@ -234,24 +206,13 @@ const count = (query: string, ...args: (string | number)[]) =>
   runInDurableObject(store(), (_, state) => state.storage.sql.exec<{ n: number }>(query, ...args).one().n);
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
+  await bootInstance();
   await store().saveInstance({
     ...ACCESS,
     title: "Kopje Archive",
     short_description: "A backed up instance",
-    rules_json: JSON.stringify([{ id: "1", text: "Be kind", hint: "" }]),
+    rules_json: JSON.stringify([{ id: "1", text: "Be kind", hint: "", translations: {} }]),
     custom_emojis_json: JSON.stringify([EMOJI]),
-  });
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Backup Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
   });
   outbound = await installOutbound();
   const accessFetch = globalThis.fetch;
@@ -272,10 +233,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("the logical backup", () => {
   let dump: { text: string; lines: Line[] };
@@ -304,8 +262,7 @@ describe("the logical backup", () => {
     await send(`/api/v1/polls/${poll.id}/votes`, ben, { choices: [1] });
     await publish(ben, "Quoting", { quoted_status_id: first.id });
     const linked = await publish(alice, "Read https://example.com/story");
-    const card = { url: "https://example.com/story", title: "A story", type: "link" };
-    expect(await store().saveCard(linked.id, null, JSON.stringify(card))).toBe(true);
+    expect(await store().saveCard(linked.id, null, JSON.stringify(CARD))).toBe(true);
     await publish(alice, `@${ben.username} between us`, { visibility: "direct" });
     await publish(alice, "Later", { scheduled_at: inMinutes(60), media_ids: [(await upload(alice)).id] });
     const list = await send<{ id: string }>("/api/v1/lists", alice, { title: "Remote friends" });
@@ -317,8 +274,9 @@ describe("the logical backup", () => {
     });
     const liked = await noteBy("rita", "liked");
     await act(alice, { id: await cachedId(liked, alice) }, "favourite");
-    await runInDurableObject(store(), (_, state) =>
-      state.storage.sql.exec(
+    await runInDurableObject(store(), (_, state) => {
+      const { sql } = state.storage;
+      sql.exec(
         `INSERT INTO statuses (
            id, uri, url, account_id, is_local, quote_id, quote_uri, quote_state, quote_approval_uri,
            content_html, visibility, created_at
@@ -331,8 +289,10 @@ describe("the logical backup", () => {
         first.id,
         first.uri,
         `${alice.uri}/quote_authorizations/${LEGACY_STAMP_HEX}`,
-      ),
-    );
+      );
+      sql.exec("UPDATE accounts SET statuses_count = statuses_count + 1 WHERE id = ?", alice.id);
+      sql.exec("UPDATE statuses SET quotes_count = quotes_count + 1 WHERE id = ?", first.id);
+    });
     remote.queued.splice(0);
 
     const { response, text, lines } = await exported();
@@ -433,6 +393,7 @@ describe("the logical backup", () => {
     ben.token = await tokenFor(ben.id);
     expect(await views()).toEqual(before);
     expect((await importing(dump.text)).status).toBe(409);
+    await assertStoreInvariants();
   });
 
   it("signs as the restored accounts and mints ids above every restored one", async () => {
@@ -471,9 +432,14 @@ describe("the logical backup", () => {
       to: [PUBLIC],
     });
     expect((await call("/ap/o/00000000-0000-0000-0000-000000000000", { headers: AP_JSON })).status).toBe(404);
-    await runInDurableObject(store(), (_, state) =>
-      state.storage.sql.exec("UPDATE statuses SET visibility = 'private' WHERE id = ?", LEGACY_ID),
-    );
+    await runInDurableObject(store(), (_, state) => {
+      const { sql } = state.storage;
+      sql.exec(
+        "UPDATE statuses SET quotes_count = quotes_count - 1 WHERE id = (SELECT quote_id FROM statuses WHERE id = ?)",
+        LEGACY_ID,
+      );
+      sql.exec("UPDATE statuses SET visibility = 'private' WHERE id = ?", LEGACY_ID);
+    });
     expect((await call(new URL(LEGACY_URI).pathname, { headers: AP_JSON })).status).toBe(404);
   });
 });
@@ -510,11 +476,40 @@ describe("the daily garbage collection", () => {
     await send(`/api/v1/statuses/${edited.id}`, alice, { status: "Without it", media_ids: [] }, "PUT");
     const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
     await store().signIn(alice.email, session);
+    const registered = await (
+      await call("/api/v1/apps", {
+        method: "POST",
+        json: { client_name: "Abandoned App", redirect_uris: "urn:ietf:wg:oauth:2.0:oob", scopes: "read" },
+      })
+    ).json<{ client_id: string; client_secret: string }>();
+    const appGrant = await (
+      await call("/oauth/token", {
+        method: "POST",
+        json: {
+          grant_type: "client_credentials",
+          client_id: registered.client_id,
+          client_secret: registered.client_secret,
+        },
+      })
+    ).json<{ access_token: string }>();
+    await store().createCode({
+      code_hash: await sha256Hex(randomToken()),
+      client_id: registered.client_id,
+      account_id: alice.id,
+      redirect_uri: "urn:ietf:wg:oauth:2.0:oob",
+      scopes: "read",
+      code_challenge: null,
+      created_at: Date.now(),
+      expires_at: Date.now() + 600_000,
+    });
     expect(await count("SELECT count(*) AS n FROM tombstones")).toBe(1);
 
     await runCron();
     expect(await isCached(plain, alice)).toBe(true);
     expect(await isStored(abandoned)).toBe(true);
+    expect(
+      (await call("/api/v1/apps/verify_credentials", { headers: bearer({ token: appGrant.access_token }) })).status,
+    ).toBe(200);
 
     travel(31 * DAY);
     const now = Date.now();
@@ -536,8 +531,16 @@ describe("the daily garbage collection", () => {
     expect(history[0]?.media_attachments).toMatchObject([{ id: shown.id }]);
     expect(await count("SELECT count(*) AS n FROM media_attachments WHERE id = ?", abandoned.id)).toBe(0);
     expect(await count("SELECT count(*) AS n FROM web_sessions WHERE expires_at <= ?", now)).toBe(0);
+    expect(await count("SELECT count(*) AS n FROM oauth_codes WHERE expires_at <= ?", now)).toBe(0);
+    expect(await count("SELECT count(*) AS n FROM oauth_tokens WHERE account_id IS NULL")).toBe(0);
+    expect(await count("SELECT count(*) AS n FROM oauth_apps WHERE client_id = ?", registered.client_id)).toBe(0);
+    expect(await count("SELECT count(*) AS n FROM oauth_apps WHERE client_id = ?", CLIENT_ID)).toBe(1);
+    expect(
+      (await call("/api/v1/apps/verify_credentials", { headers: bearer({ token: appGrant.access_token }) })).status,
+    ).toBe(401);
     expect(await count("SELECT count(*) AS n FROM tombstones")).toBe(0);
     expect(await count("SELECT count(*) AS n FROM activity_dedup WHERE received_at <= ?", now - 7 * DAY)).toBe(0);
+    await assertStoreInvariants();
   });
 });
 
@@ -633,9 +636,16 @@ describe("a dump converted from Kopje 0.10", () => {
         quote_approval_uri: `${alice.uri}/quote_authorizations/${STAMP_HEX}`,
       }),
     ];
+    // The converter counts what it adds: the public status in its author's statuses, and the quote in its target's.
     const converted = lines.slice(0, -1).map((line) => {
-      const isAlice = line.kind === "account" && line.data.id === alice.id;
-      return isAlice ? { ...line, data: { ...line.data, avatar_key: AVATAR_KEY } } : line;
+      if (line.kind === "account" && line.data.id === alice.id) {
+        const statuses_count = Number(line.data.statuses_count) + 1;
+        return { ...line, data: { ...line.data, avatar_key: AVATAR_KEY, statuses_count } };
+      }
+      if (line.kind === "status" && line.data.id === quoted.id) {
+        return { ...line, data: { ...line.data, quotes_count: Number(line.data.quotes_count) + 1 } };
+      }
+      return line;
     });
     const counts = { ...lines.at(-1)?.counts };
     counts.media = (counts.media ?? 0) + 3;
@@ -644,6 +654,7 @@ describe("a dump converted from Kopje 0.10", () => {
     await setUpAfresh();
     const imported = await importing(dumpOf([...converted, ...added, { kind: "trailer", counts } as Line]));
     expect(imported).toEqual({ status: 200, body: { ok: true, counts } });
+    await assertStoreInvariants();
     for (const who of [alice, ben, cara]) {
       who.token = await tokenFor(who.id);
     }
@@ -685,5 +696,6 @@ describe("a dump converted from Kopje 0.10", () => {
     expect(await count("SELECT count(*) AS n FROM media_attachments WHERE storage_key = ?", AVATAR_KEY)).toBe(1);
     expect(await statusCode(`/media/${AVATAR_KEY}`)).toBe(200);
     expect((await get<Account>("/api/v1/accounts/verify_credentials", alice)).avatar).toBe(avatarUrl);
+    await assertStoreInvariants();
   });
 });

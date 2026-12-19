@@ -9,6 +9,12 @@ const REMOTE_TTL_MS = 30 * DAY_MS;
 
 const EXPIRING = ["web_sessions", "oauth_codes", "status_idempotency", "tombstones"];
 
+const UNUSED_OAUTH_APPS = `
+  DELETE FROM oauth_apps
+  WHERE created_at <= ?
+    AND client_id NOT IN (SELECT client_id FROM oauth_tokens)
+    AND client_id NOT IN (SELECT client_id FROM oauth_codes)`;
+
 const ABANDONED_UPLOADS = `
   DELETE FROM media_attachments
   WHERE status_id IS NULL AND created_at <= ? AND NOT ${UPLOAD_IN_USE}
@@ -50,6 +56,8 @@ function collect(sql: SqlStorage, now: number): string[] {
   for (const table of EXPIRING) {
     sql.exec(`DELETE FROM ${table} WHERE expires_at <= ?`, now);
   }
+  sql.exec("DELETE FROM oauth_tokens WHERE account_id IS NULL AND created_at <= ?", now - DEDUP_TTL_MS);
+  sql.exec(UNUSED_OAUTH_APPS, now - DEDUP_TTL_MS);
   sql.exec("DELETE FROM activity_dedup WHERE received_at <= ?", now - DEDUP_TTL_MS);
   const uploads = all<{ storage_key: string | null; preview_key: string | null }>(
     sql,

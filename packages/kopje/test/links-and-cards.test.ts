@@ -1,29 +1,33 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isCardCrawl } from "../src/mastodon/cards";
 import { isLinkCheck } from "../src/mastodon/link-verification";
 import type { Account, CredentialAccount, PreviewCard, Status } from "../src/mastodon/types";
 import { PACKAGE_VERSION } from "../src/platform/package-version";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
 import worker from "../src/worker";
 import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
-import { ORIGIN, OWNER_EMAIL } from "./support";
+import {
+  act,
+  AS,
+  bootInstance,
+  type Doc,
+  get,
+  listen,
+  type Member,
+  member,
+  MINUTE,
+  publish,
+  send,
+  store,
+  teardown,
+} from "./harness";
+import { ORIGIN } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "cards-client";
-const AS = "https://www.w3.org/ns/activitystreams";
 const SCHEMA = { schema: "http://schema.org#", PropertyValue: "schema:PropertyValue", value: "schema:value" };
-const MINUTE = 60_000;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; url: string; uri: string; token: string };
-type Init = { method?: string; json?: unknown; token?: string };
 type Page = { status?: number; type?: string; location?: string; body: string };
-type Frame = { stream?: string[]; event?: string; payload?: string };
 
 let remote: Remote;
 let alice: Member;
@@ -39,43 +43,6 @@ function serve(url: string, body: string, more: Omit<Page, "body"> = {}): void {
 }
 
 const fetchedBy = (url: string) => web.seen.filter((request) => request.url === url);
-
-async function api(path: string, init: Init = {}): Promise<Response> {
-  const headers = new Headers();
-  if (init.json !== undefined) {
-    headers.set("content-type", "application/json");
-  }
-  if (init.token !== undefined) {
-    headers.set("authorization", `Bearer ${init.token}`);
-  }
-  const body = init.json === undefined ? null : JSON.stringify(init.json);
-  const method = init.method ?? (body === null ? "GET" : "POST");
-  return exports.default.fetch(new Request(`${ORIGIN}${path}`, { method, headers, body }));
-}
-
-async function ok<T>(path: string, init: Init = {}): Promise<T> {
-  const response = await api(path, init);
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function member(name: string): Promise<Member> {
-  const username = `local_${name}`;
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
-  await store().signIn(email, session, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: id,
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
-  return { id, username, url: `${ORIGIN}/@${username}`, uri: `${ORIGIN}/ap/users/${username}`, token };
-}
 
 type Crawled = { acked: number; retried: number };
 
@@ -101,19 +68,18 @@ const crawl = () => consume(queuedCrawls());
 const fieldsOf = (values: string[]) => values.map((value, index) => ({ name: `Field ${index + 1}`, value }));
 
 const saveFields = (who: Member, values: string[], more: Doc = {}) =>
-  ok<CredentialAccount>("/api/v1/accounts/update_credentials", {
-    token: who.token,
-    method: "PATCH",
-    json: { fields_attributes: fieldsOf(values), ...more },
-  });
+  send<CredentialAccount>(
+    "/api/v1/accounts/update_credentials",
+    who,
+    { fields_attributes: fieldsOf(values), ...more },
+    "PATCH",
+  );
 
 const verifiedOf = (account: Account) => account.fields.map((field) => field.verified_at);
 
-const publish = (who: Member, status: string, more: Doc = {}) =>
-  ok<Status>("/api/v1/statuses", { token: who.token, json: { status, ...more } });
 const edit = (who: Member, id: string, status: string, more: Doc = {}) =>
-  ok<Status>(`/api/v1/statuses/${id}`, { token: who.token, method: "PUT", json: { status, ...more } });
-const read = (who: Member, id: string) => ok<Status>(`/api/v1/statuses/${id}`, { token: who.token });
+  send<Status>(`/api/v1/statuses/${id}`, who, { status, ...more }, "PUT");
+const read = (who: Member, id: string) => get<Status>(`/api/v1/statuses/${id}`, who);
 
 async function cardOf(who: Member, text: string): Promise<PreviewCard | null> {
   const status = await publish(who, text);
@@ -141,45 +107,14 @@ function noteBy(name: string, slug: string, content: string, more: Doc = {}): Do
 }
 
 async function remoteStatus(uri: string): Promise<Status> {
-  const { statuses } = await ok<{ statuses: Status[] }>(`/api/v2/search?type=statuses&q=${encodeURIComponent(uri)}`, {
-    token: alice.token,
-  });
+  const path = `/api/v2/search?type=statuses&q=${encodeURIComponent(uri)}`;
+  const { statuses } = await get<{ statuses: Status[] }>(path, alice);
   expect(statuses, uri).toHaveLength(1);
   return statuses[0] as Status;
 }
 
-async function listen(who: Member): Promise<{ ws: WebSocket; take: (count: number) => Promise<Frame[]> }> {
-  const url = `${ORIGIN}/api/v1/streaming?access_token=${who.token}&stream=user`;
-  const response = await exports.default.fetch(new Request(url, { headers: { upgrade: "websocket" } }));
-  const ws = response.webSocket;
-  if (ws === null) {
-    throw new Error("the upgrade carries no socket");
-  }
-  ws.accept();
-  const frames: Frame[] = [];
-  ws.addEventListener("message", (event) => {
-    frames.push(JSON.parse(String(event.data)) as Frame);
-  });
-  const take = async (count: number) => {
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(count), { timeout: 5000 });
-    return frames.splice(0);
-  };
-  return { ws, take };
-}
-
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Cards Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
+  await bootInstance();
   remote = await installRemote();
   const remoteFetch = globalThis.fetch;
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
@@ -215,10 +150,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("rel=me verification of profile links", () => {
   const SITE = "https://site.example/alice";
@@ -236,10 +168,10 @@ describe("rel=me verification of profile links", () => {
     expect(queued).toEqual([{ kind: "verify-links", accountId: alice.id }]);
 
     expect(await consume(queued)).toEqual({ acked: 1, retried: 0 });
-    const account = await ok<CredentialAccount>("/api/v1/accounts/verify_credentials", { token: alice.token });
+    const account = await get<CredentialAccount>("/api/v1/accounts/verify_credentials", alice);
     expect(verifiedOf(account)).toEqual([expect.stringMatching(ISO_TIME), expect.stringMatching(ISO_TIME), null, null]);
     expect(account.source.fields.map((field) => field.verified_at)).toEqual(verifiedOf(account));
-    expect(verifiedOf(await ok<Account>(`/api/v1/accounts/${alice.id}`))).toEqual(verifiedOf(account));
+    expect(verifiedOf(await get<Account>(`/api/v1/accounts/${alice.id}`))).toEqual(verifiedOf(account));
     expect(web.seen.map((request) => request.url).toSorted()).toEqual([BLOG, PLAIN, SITE]);
     for (const request of web.seen) {
       expect(request.headers.get("accept")).toBe("text/html, application/xhtml+xml");
@@ -251,7 +183,7 @@ describe("rel=me verification of profile links", () => {
     serve(SITE, page("", `<a rel="me" href="${alice.url}">Fediverse</a>`));
     await saveFields(alice, [SITE, "first"]);
     await crawl();
-    const [verifiedAt] = verifiedOf(await ok<Account>(`/api/v1/accounts/${alice.id}`));
+    const [verifiedAt] = verifiedOf(await get<Account>(`/api/v1/accounts/${alice.id}`));
     expect(verifiedAt).toMatch(ISO_TIME);
     web.seen.splice(0);
 
@@ -261,11 +193,12 @@ describe("rel=me verification of profile links", () => {
       ["Field 2", verifiedAt],
     ]);
     expect(queuedCrawls()).toEqual([]);
-    const noted = await ok<CredentialAccount>("/api/v1/accounts/update_credentials", {
-      token: alice.token,
-      method: "PATCH",
-      json: { note: "A new note alone" },
-    });
+    const noted = await send<CredentialAccount>(
+      "/api/v1/accounts/update_credentials",
+      alice,
+      { note: "A new note alone" },
+      "PATCH",
+    );
     expect(verifiedOf(noted)).toEqual([null, verifiedAt]);
 
     serve("https://site.example/other", page("", `<a rel="me" href="${ben.url}">Ben</a>`));
@@ -274,7 +207,7 @@ describe("rel=me verification of profile links", () => {
     expect(await crawl()).toEqual({ acked: 1, retried: 0 });
     expect(fetchedBy(SITE)).toEqual([]);
     expect(fetchedBy("https://site.example/other")).toHaveLength(1);
-    expect(verifiedOf(await ok<Account>(`/api/v1/accounts/${alice.id}`))).toEqual([null, null]);
+    expect(verifiedOf(await get<Account>(`/api/v1/accounts/${alice.id}`))).toEqual([null, null]);
   });
 
   it("verifies nothing from a page that is no HTML, is missing, or redirects off the public web", async () => {
@@ -286,7 +219,7 @@ describe("rel=me verification of profile links", () => {
 
     await saveFields(alice, ["https://json.example/", "https://missing.example/", "https://hop.example/"]);
     expect(await crawl()).toEqual({ acked: 1, retried: 0 });
-    expect(verifiedOf(await ok<Account>(`/api/v1/accounts/${alice.id}`))).toEqual([null, null, null]);
+    expect(verifiedOf(await get<Account>(`/api/v1/accounts/${alice.id}`))).toEqual([null, null, null]);
     expect(fetchedBy("https://127.0.0.1/profile")).toEqual([]);
 
     serve("http://plain.example/", backLink);
@@ -307,7 +240,7 @@ describe("rel=me verification of profile links", () => {
       { url: SITE, at },
       { url: BLOG, at },
     ]);
-    expect(verifiedOf(await ok<Account>(`/api/v1/accounts/${alice.id}`))).toEqual([null, at]);
+    expect(verifiedOf(await get<Account>(`/api/v1/accounts/${alice.id}`))).toEqual([null, at]);
   });
 
   it("verifies a remote actor's link and keeps it while the actor's updates keep the link", async () => {
@@ -322,27 +255,27 @@ describe("rel=me verification of profile links", () => {
     serve("https://vera.example/away", page("<title>Nobody's page</title>"));
 
     const search = "/api/v2/search?resolve=true&type=accounts&q=@vera@remote.example";
-    const [found] = (await ok<{ accounts: Account[] }>(search, { token: alice.token })).accounts;
+    const [found] = (await get<{ accounts: Account[] }>(search, alice)).accounts;
     expect(found?.fields).toMatchObject([{ name: "Site", verified_at: null }]);
     const queued = queuedCrawls();
     expect(queued).toEqual([{ kind: "verify-links", accountId: found?.id }]);
     expect(await consume(queued)).toEqual({ acked: 1, retried: 0 });
-    const [verifiedAt] = verifiedOf(await ok<Account>(`/api/v1/accounts/${found?.id}`));
+    const [verifiedAt] = verifiedOf(await get<Account>(`/api/v1/accounts/${found?.id}`));
     expect(verifiedAt).toMatch(ISO_TIME);
 
     const updatedAt = (minutes: number) => new Date(Date.now() + minutes * MINUTE).toISOString();
     const renamed = { ...vera, name: "Vera renamed", updated: updatedAt(1) };
     await inbox("vera", { id: `${REMOTE}/activities/vera-renamed`, type: "Update", object: renamed });
-    const kept = await ok<Account>(`/api/v1/accounts/${found?.id}`);
+    const kept = await get<Account>(`/api/v1/accounts/${found?.id}`);
     expect([kept.display_name, ...verifiedOf(kept)]).toEqual(["Vera renamed", verifiedAt]);
     expect(queuedCrawls()).toEqual([]);
 
     const moved = { ...vera, attachment: [field("https://vera.example/away")], updated: updatedAt(2) };
     await inbox("vera", { id: `${REMOTE}/activities/vera-moved`, type: "Update", object: moved });
-    expect(verifiedOf(await ok<Account>(`/api/v1/accounts/${found?.id}`))).toEqual([null]);
+    expect(verifiedOf(await get<Account>(`/api/v1/accounts/${found?.id}`))).toEqual([null]);
     expect(await crawl()).toEqual({ acked: 1, retried: 0 });
     expect(fetchedBy("https://vera.example/away")).toHaveLength(1);
-    expect(verifiedOf(await ok<Account>(`/api/v1/accounts/${found?.id}`))).toEqual([null]);
+    expect(verifiedOf(await get<Account>(`/api/v1/accounts/${found?.id}`))).toEqual([null]);
   });
 });
 
@@ -406,9 +339,9 @@ describe("link preview cards", () => {
       [STORY, `Kopje/${PACKAGE_VERSION}`],
     ]);
     expect((await read(alice, status.id)).card).toEqual(STORY_CARD);
-    expect((await ok<Status>(`/api/v1/statuses/${status.id}`)).card).toEqual(STORY_CARD);
+    expect((await get<Status>(`/api/v1/statuses/${status.id}`)).card).toEqual(STORY_CARD);
 
-    const boost = await ok<Status>(`/api/v1/statuses/${status.id}/reblog`, { token: ben.token, method: "POST" });
+    const boost = await act(ben, status, "reblog");
     expect([boost.card, boost.reblog?.card]).toEqual([null, STORY_CARD]);
     expect(queuedCrawls()).toEqual([]);
   });

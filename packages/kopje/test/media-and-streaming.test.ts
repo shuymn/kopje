@@ -12,15 +12,30 @@ import type {
   StatusEdit,
 } from "../src/mastodon/types";
 import { stripImageMetadata } from "../src/platform/image-strip";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
+import { validateStreamFrame } from "./contracts";
 import { actorUri, addActor, deliverSigned, installRemote, PUBLIC, REMOTE, type Remote } from "./federation-support";
-import { call, csrfOf, type Jar, ORIGIN, OWNER_EMAIL } from "./support";
+import {
+  AS,
+  bearer,
+  bootInstance,
+  type Doc,
+  type Frame,
+  get,
+  idsOf,
+  type Member,
+  member,
+  type Parts,
+  PNG,
+  publish,
+  send,
+  type Socket,
+  socketOf,
+  teardown,
+  tokenFor,
+  upload,
+} from "./harness";
+import { call, csrfOf, ORIGIN } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "media-client";
-const AS = "https://www.w3.org/ns/activitystreams";
 const NOTE_CONTEXT = [
   AS,
   {
@@ -34,9 +49,6 @@ const NOTE_CONTEXT = [
 const MIB = 1024 * 1024;
 const BLURHASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; uri: string; token: string; jar: Jar };
-
 let remote: Remote;
 let alice: Member;
 let ben: Member;
@@ -46,13 +58,6 @@ let cara: Member;
 const codes = (text: string) => [...text].map((char) => char.charCodeAt(0));
 const bytesOf = (...parts: (string | number[])[]) =>
   new Uint8Array(parts.flatMap((part) => (typeof part === "string" ? codes(part) : part)));
-// 6x4.
-const PNG = Uint8Array.from(
-  atob(
-    "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAECAIAAAAiZtkUAAAAN0lEQVR4nAXBgQAAMAzEwOAU4iGK8ziDKESwdgc4uFh8KEKcuLHxRSPUqVtbX7XCOeeePd/p+QG+ICSRjfsSsAAAAABJRU5ErkJggg==",
-  ),
-  (char) => char.charCodeAt(0),
-);
 // 7x5: an APP0 segment, optional 0xFF fill byte, then the frame header.
 const JPEG = bytesOf(
   [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10],
@@ -77,75 +82,17 @@ const SVG = bytesOf('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</s
 
 const fileOf = (data: Uint8Array, name: string, type: string) => new File([data], name, { type });
 
-async function tokenFor(accountId: string, scopes: string): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: accountId,
-    scopes,
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-async function member(username: string): Promise<Member> {
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = randomToken();
-  const expires_at = Date.now() + 3_600_000;
-  await store().signIn(email, { token_hash: await sha256Hex(session), expires_at }, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  return {
-    id,
-    username,
-    uri: `${ORIGIN}/ap/users/${username}`,
-    token: await tokenFor(id, "read write follow"),
-    jar: new Map([["__Host-kopje_session", session]]),
-  };
-}
-
-const bearer = (who: Member) => ({ authorization: `Bearer ${who.token}` });
-
-async function get<T>(path: string, who?: Member): Promise<T> {
-  const response = await call(path, who === undefined ? {} : { headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function send<T>(path: string, who: Member, json: unknown = {}, method = "POST"): Promise<T> {
-  const response = await call(path, { json, method, headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
 const codeOf = async (path: string, who: Member | undefined, json: unknown, method = "POST") =>
   (await call(path, { json, method, headers: who === undefined ? {} : bearer(who) })).status;
 
-type Parts = Record<string, string | File>;
-
-function multipart(path: string, parts: Parts, headers: Record<string, string>, method = "POST"): Promise<Response> {
-  const body = new FormData();
-  for (const [name, value] of Object.entries(parts)) {
-    body.append(name, value);
-  }
-  return exports.default.fetch(new Request(`${ORIGIN}${path}`, { method, headers, body, redirect: "manual" }));
-}
-
-async function upload(who: Member, parts: Parts, path = "/api/v2/media"): Promise<MediaAttachment> {
-  const response = await multipart(path, parts, bearer(who));
-  expect(response.status, path).toBe(200);
-  return response.json<MediaAttachment>();
-}
+// A multipart request with the headers given and no others: neither a token nor an Origin unless they name one.
+const multipart = (path: string, parts: Parts, headers: Record<string, string>, method = "POST") =>
+  call(path, { multipart: parts, headers, method, origin: null });
 
 async function refusalOf(response: Response): Promise<{ status: number; error: string }> {
   return { status: response.status, error: (await response.json<{ error: string }>()).error };
 }
 
-const pngOf = (who: Member, more: Parts = {}) => upload(who, { file: fileOf(PNG, "a.png", "image/png"), ...more });
-const publish = (who: Member, status: string, visibility: string, more: Doc = {}) =>
-  send<Status>("/api/v1/statuses", who, { status, visibility, ...more });
-const idsOf = async (path: string, who?: Member) => (await get<{ id: string }[]>(path, who)).map((item) => item.id);
 const pathOf = (url: string | null) => new URL(url ?? "").pathname;
 const fetchMedia = (url: string | null) => exports.default.fetch(new Request(url ?? ""));
 // The R2 object behind a /media/<token>/<variant>.<ext> URL.
@@ -195,23 +142,12 @@ async function byUri(uri: string, who: Member): Promise<Status> {
 }
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Media Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
+  await bootInstance();
   remote = await installRemote();
   addActor(remote, "rita");
-  alice = await member("alice");
-  ben = await member("ben");
-  cara = await member("cara");
+  alice = await member("alice", { exact: true });
+  ben = await member("ben", { exact: true });
+  cara = await member("cara", { exact: true });
   // Rita follows Alice, Ben follows Alice and Rita, and Cara follows nobody.
   await act("rita", "Follow", "follow-rita-alice", alice.uri);
   expect(await send<Relationship>(`/api/v1/accounts/${alice.id}/follow`, ben)).toMatchObject({ following: true });
@@ -223,10 +159,7 @@ beforeAll(async () => {
   expect((await get<Relationship[]>(`/api/v1/accounts/relationships?id[]=${ritaId}`, ben))[0]?.following).toBe(true);
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("media uploads", () => {
   it("stores each image type by what its bytes say, with its size, description and focus", async () => {
@@ -294,7 +227,7 @@ describe("media uploads", () => {
         return transformer as unknown as ImageTransformer;
       });
     const images = answering(false);
-    const made = await pngOf(alice);
+    const made = await upload(alice);
     expect(formats).toEqual(["image/webp", "rgba"]);
     expect(pathOf(made.preview_url)).toBe(pathOf(made.url).replace("full.png", "small.webp"));
     expect(made.meta).toMatchObject({ original: { width: 6, height: 4 }, small: { width: 9, height: 5, size: "9x5" } });
@@ -306,7 +239,7 @@ describe("media uploads", () => {
     images.mockRestore();
 
     const failing = answering(true);
-    const alone = await pngOf(alice);
+    const alone = await upload(alice);
     expect(alone).toMatchObject({
       preview_url: alone.url,
       blurhash: null,
@@ -378,7 +311,7 @@ describe("media uploads", () => {
   });
 
   it("lets its owner alone read and change an upload no status shows", async () => {
-    const media = await pngOf(alice, { description: "Before" });
+    const media = await upload(alice, { description: "Before" });
     const path = `/api/v1/media/${media.id}`;
     expect(await get<MediaAttachment>(path, alice)).toEqual(media);
     expect((await call(path, { headers: bearer(ben) })).status).toBe(404);
@@ -418,7 +351,7 @@ describe("statuses with media", () => {
   let plain: Status;
 
   beforeAll(async () => {
-    first = await pngOf(alice, { description: "The first", focus: "0.5,0.5" });
+    first = await upload(alice, { description: "The first", focus: "0.5,0.5" });
     second = await upload(alice, { file: fileOf(GIF, "b.gif", "image/gif") });
     spare = await upload(alice, { file: fileOf(MP3, "c.mp3", "audio/mpeg") });
     plain = await publish(alice, "Words alone #snapshots", "public");
@@ -460,22 +393,20 @@ describe("statuses with media", () => {
   });
 
   it("takes media_ids as a form sends them, and refuses what the author may not attach", async () => {
-    const extra = await pngOf(alice);
+    const extra = await upload(alice);
     const body = new URLSearchParams([
       ["status", "From a form #snapshots"],
       ["media_ids[]", spare.id],
       ["media_ids[]", extra.id],
     ]);
-    const posted = await exports.default.fetch(
-      new Request(`${ORIGIN}/api/v1/statuses`, { method: "POST", headers: bearer(alice), body }),
-    );
+    const posted = await call("/api/v1/statuses", { form: body, headers: bearer(alice), origin: null });
     expect(posted.status).toBe(200);
     const formed = await posted.json<Status>();
     expect(formed.media_attachments).toEqual([spare, extra]);
 
     const refused = async (more: Doc, who = alice) =>
       refusalOf(await call("/api/v1/statuses", { json: { status: "No", ...more }, headers: bearer(who) }));
-    const five = await Promise.all([1, 2, 3, 4, 5].map(() => pngOf(alice)));
+    const five = await Promise.all([1, 2, 3, 4, 5].map(() => upload(alice)));
     expect(await refused({ media_ids: five.map((media) => media.id) })).toEqual({
       status: 422,
       error: "Validation failed: Cannot attach more than 4 files",
@@ -496,7 +427,7 @@ describe("statuses with media", () => {
   });
 
   it("lists only the statuses with media where a timeline is asked for them", async () => {
-    const tagged = await publish(alice, "Pictured #snapshots", "public", { media_ids: [(await pngOf(alice)).id] });
+    const tagged = await publish(alice, "Pictured #snapshots", "public", { media_ids: [(await upload(alice)).id] });
     for (const path of [
       "/api/v1/timelines/public",
       "/api/v1/timelines/tag/snapshots",
@@ -957,30 +888,8 @@ describe("what the API says it does", () => {
   });
 });
 
-type Frame = { stream?: string[]; event?: string; payload?: string; error?: string; status?: number };
-type Socket = { ws: WebSocket; take: (count: number) => Promise<Frame[]> };
-
 const streaming = (query: string, headers: Record<string, string> = {}, path = "/api/v1/streaming") =>
   exports.default.fetch(new Request(`${ORIGIN}${path}${query}`, { headers: { upgrade: "websocket", ...headers } }));
-
-// Every frame the socket received since the last take, once at least `count` have arrived.
-function socketOf(response: Response): Socket {
-  expect(response.status).toBe(101);
-  const ws = response.webSocket;
-  if (ws === null) {
-    throw new Error("the upgrade carries no socket");
-  }
-  ws.accept();
-  const frames: Frame[] = [];
-  ws.addEventListener("message", (event) => {
-    frames.push(JSON.parse(String(event.data)) as Frame);
-  });
-  const take = async (count: number) => {
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(count), { timeout: 5000 });
-    return frames.splice(0);
-  };
-  return { ws, take };
-}
 
 const listen = async (who: Member, query = "") => socketOf(await streaming(`?access_token=${who.token}${query}`));
 
@@ -1231,6 +1140,38 @@ describe("streaming", () => {
     ]);
     for (const socket of [follower, stranger, author]) {
       socket.ws.close();
+    }
+  });
+
+  it("holds each frame to the wire contract of its event, and an event without one to none", async () => {
+    const socket = await listen(alice, "&stream=user");
+    const posted = await publish(alice, "Held to its contract", { visibility: "private" });
+    const [update] = await socket.take(1);
+    socket.ws.close();
+    expect(shown([update as Frame])).toEqual([["user", "update"]]);
+    const kept: Frame[] = [
+      update as Frame,
+      { ...update, event: "status.update" },
+      { stream: ["user"], event: "delete", payload: posted.id },
+      { stream: ["user"], event: "filters_changed" },
+    ];
+    for (const frame of kept) {
+      expect(() => validateStreamFrame(frame), frame.event).not.toThrow();
+    }
+    const broken: [string, Frame][] = [
+      ["a status without its url", { ...update, payload: JSON.stringify({ ...statusIn(update), url: null }) }],
+      ["a status where a notification belongs", { ...update, event: "notification" }],
+      ["a status where a conversation belongs", { ...update, event: "conversation" }],
+      ["an update that is no JSON", { ...update, payload: "not JSON" }],
+      ["an update without a payload", { stream: ["user"], event: "update" }],
+      ["a delete of no status", { stream: ["user"], event: "delete", payload: "" }],
+      ["a delete without a payload", { stream: ["user"], event: "delete" }],
+      ["filters_changed with a payload", { stream: ["user"], event: "filters_changed", payload: "{}" }],
+      ["an event nobody named", { stream: ["user"], event: "announcement", payload: "{}" }],
+      ["a frame on no stream", { event: "delete", payload: posted.id }],
+    ];
+    for (const [what, frame] of broken) {
+      expect(() => validateStreamFrame(frame), what).toThrow(/Desirable state/);
     }
   });
 });

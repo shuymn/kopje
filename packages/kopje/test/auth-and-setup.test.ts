@@ -1,10 +1,11 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { pkceChallenge, sha256Hex, verifySecret } from "../src/security/tokens";
 import { csrfToken } from "../src/web/session";
 import worker from "../src/worker";
+import { bearer, store, teardown } from "./harness";
 import {
   ACCOUNT_ID,
   API_TOKEN,
@@ -23,8 +24,6 @@ const SETUP_TOKEN = "setup-token-of-at-least-32-characters";
 const OOB = "urn:ietf:wg:oauth:2.0:oob";
 const APP_REDIRECT = "kopjeapp://callback";
 
-const store = () => env.STORE.getByName("store");
-
 let outbound: Outbound;
 let loginAud = "";
 let adminAud = "";
@@ -34,9 +33,7 @@ beforeAll(async () => {
   outbound = await installOutbound();
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
+afterAll(teardown);
 
 type Tokens = { access_token: string; scope: string; token_type: string; created_at: number };
 type App = { id: string; client_id: string; client_secret: string; redirect_uris: string[]; scopes: string[] };
@@ -72,8 +69,6 @@ async function userToken(jar: Jar, app: App, scope: string): Promise<string> {
   expect(response.status).toBe(200);
   return (await response.json<Tokens>()).access_token;
 }
-
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 describe("/setup wizard", () => {
   const jar: Jar = new Map();
@@ -470,12 +465,12 @@ describe("OAuth 2.0 and the credential endpoints", () => {
       form: { grant_type: "client_credentials", scope: "read" },
     });
     expect(viaBasic.status).toBe(200);
-    const verified = await call("/api/v1/apps/verify_credentials", { headers: bearer(tokens.access_token) });
+    const verified = await call("/api/v1/apps/verify_credentials", { headers: bearer({ token: tokens.access_token }) });
     expect(await verified.json()).toMatchObject({ name: "Test Client", website: "https://client.example" });
     expect((await call("/api/v1/apps/verify_credentials")).status).toBe(401);
-    expect((await call("/api/v1/accounts/verify_credentials", { headers: bearer(tokens.access_token) })).status).toBe(
-      403,
-    );
+    expect(
+      (await call("/api/v1/accounts/verify_credentials", { headers: bearer({ token: tokens.access_token }) })).status,
+    ).toBe(403);
     const beyond = await call("/oauth/token", {
       form: {
         client_id: app.client_id,
@@ -591,7 +586,9 @@ describe("OAuth 2.0 and the credential endpoints", () => {
     const reader = await userToken(owner, app, "read");
     const writer = await userToken(owner, app, "read write");
     expect((await call("/api/v1/accounts/verify_credentials")).status).toBe(401);
-    const account = await (await call("/api/v1/accounts/verify_credentials", { headers: bearer(reader) })).json();
+    const account = await (
+      await call("/api/v1/accounts/verify_credentials", { headers: bearer({ token: reader }) })
+    ).json();
     expect(account).toMatchObject({
       username: "owner",
       acct: "owner",
@@ -605,12 +602,12 @@ describe("OAuth 2.0 and the credential endpoints", () => {
     const refused = await call("/api/v1/accounts/update_credentials", {
       method: "PATCH",
       json: update,
-      headers: bearer(reader),
+      headers: bearer({ token: reader }),
     });
     expect(refused.status).toBe(403);
     const saved = await call("/api/v1/accounts/update_credentials", {
       method: "PATCH",
-      headers: bearer(writer),
+      headers: bearer({ token: writer }),
       json: {
         ...update,
         bot: true,
@@ -638,7 +635,7 @@ describe("OAuth 2.0 and the credential endpoints", () => {
     });
     const form = await call("/api/v1/accounts/update_credentials", {
       method: "PATCH",
-      headers: bearer(writer),
+      headers: bearer({ token: writer }),
       form: { "fields_attributes[0][name]": "Only", "fields_attributes[0][value]": "one", bot: "false" },
       origin: null,
     });
@@ -656,13 +653,13 @@ describe("OAuth 2.0 and the credential endpoints", () => {
       const response = await call("/api/v1/accounts/update_credentials", {
         method: "PATCH",
         json: invalid,
-        headers: bearer(writer),
+        headers: bearer({ token: writer }),
       });
       expect(response.status).toBe(422);
     }
     const links = await call("/api/v1/accounts/update_credentials", {
       method: "PATCH",
-      headers: bearer(writer),
+      headers: bearer({ token: writer }),
       json: { note: `${"x".repeat(470)} https://example.com/${"p".repeat(100)}` },
     });
     expect(links.status).toBe(200);
@@ -671,8 +668,12 @@ describe("OAuth 2.0 and the credential endpoints", () => {
       call("/oauth/revoke", { form: { client_id: app.client_id, client_secret: secret, token } });
     expect((await revoke(reader, "wrong")).status).toBe(403);
     expect((await revoke(reader, app.client_secret)).status).toBe(200);
-    expect((await call("/api/v1/accounts/verify_credentials", { headers: bearer(reader) })).status).toBe(401);
-    expect((await call("/api/v1/accounts/verify_credentials", { headers: bearer(writer) })).status).toBe(200);
+    expect((await call("/api/v1/accounts/verify_credentials", { headers: bearer({ token: reader }) })).status).toBe(
+      401,
+    );
+    expect((await call("/api/v1/accounts/verify_credentials", { headers: bearer({ token: writer }) })).status).toBe(
+      200,
+    );
   });
 });
 
@@ -738,7 +739,7 @@ describe("/settings, sessions and the public pages", () => {
       form: { csrf, client_id: app.client_id },
     });
     expect(revoked.headers.get("location")).toBe("/settings?notice=revoked");
-    expect((await call("/api/v1/accounts/verify_credentials", { headers: bearer(token) })).status).toBe(401);
+    expect((await call("/api/v1/accounts/verify_credentials", { headers: bearer({ token: token }) })).status).toBe(401);
 
     const other = await signIn(outbound, loginAud, OWNER_EMAIL);
     expect(await (await call("/settings", { jar: owner })).text()).toMatch(/other web sessions? (is|are) active\./);

@@ -148,6 +148,18 @@ async function remotePoll(question: Question, reading: NoteReading, emojis: Stor
   };
 }
 
+// BCP 47's tag for a language nobody determined. Pleroma and Akkoma give it to every string of a document through
+// their context's @language, so it names no language of the note.
+const UNDETERMINED = "und";
+
+// The language of the first of the note's contents that says one, as a contentMap does.
+function languageOf(note: Note | Question): string | null {
+  const languages = note.contents.flatMap((content) =>
+    content instanceof LanguageString && content.locale.language !== UNDETERMINED ? [content.locale.language] : [],
+  );
+  return languages[0] ?? null;
+}
+
 // null for a note without an id.
 export async function remoteNoteOf(note: Note | Question, reading: NoteReading): Promise<RemoteNote | null> {
   const uri = hrefOf(note.id);
@@ -155,7 +167,6 @@ export async function remoteNoteOf(note: Note | Question, reading: NoteReading):
     return null;
   }
   const { mentionUris, hashtags, emojis } = await tagsOf(note, reading.loader);
-  const localized = note.contents.find((content) => content instanceof LanguageString);
   const html = sanitizeRemoteContent(textOf(note.content));
   const spoilerText = cutJsonString(remotePlainText(textOf(note.summary)), SPOILER_BYTES);
   const sensitive = flagOf(note.sensitive);
@@ -177,7 +188,7 @@ export async function remoteNoteOf(note: Note | Question, reading: NoteReading):
       spoiler_text: spoilerText,
       visibility: visibilityOf(note, reading.followersUri),
       sensitive,
-      language: localized instanceof LanguageString ? localized.locale.language : null,
+      language: languageOf(note),
       tags_json: JSON.stringify(tags),
       emojis_json: JSON.stringify(emojis),
       poll_json: poll === null ? null : JSON.stringify(poll),

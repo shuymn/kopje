@@ -1,13 +1,12 @@
 import { CryptographicKey } from "@fedify/vocab";
 import { env } from "cloudflare:workers";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { instanceLoader } from "../src/federation/loader";
 import { keyOwner } from "../src/federation/remote";
 import type { Account, CredentialAccount, Relationship, Status } from "../src/mastodon/types";
 import { PACKAGE_VERSION } from "../src/platform/package-version";
-import { exportPublicKeyPem, generateRsaKeyPair, wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
+import { exportPublicKeyPem, generateRsaKeyPair } from "../src/security/key-wrap";
 import { returnPath } from "../src/web/session";
 import {
   actorUri,
@@ -22,14 +21,21 @@ import {
   REMOTE,
   type Remote,
 } from "./federation-support";
-import { call, csrfOf, type Jar, ORIGIN, OWNER_EMAIL } from "./support";
-
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "discovery-client";
-
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; uri: string; token: string; jar: Jar };
+import {
+  bearer,
+  bootInstance,
+  type Doc,
+  get,
+  type Member,
+  member,
+  publish,
+  send,
+  store,
+  teardown,
+  tokenFor,
+} from "./harness";
+import { assertStoreInvariants } from "./invariants";
+import { call, csrfOf, ORIGIN } from "./support";
 
 let remote: Remote;
 let alice: Member;
@@ -39,49 +45,7 @@ let erin: Member;
 let bobId: string;
 let carolId: string;
 
-async function tokenFor(accountId: string, scopes: string): Promise<string> {
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: accountId,
-    scopes,
-    created_at: Date.now(),
-  });
-  return token;
-}
-
-async function member(username: string, profile: Record<string, string | number> = {}): Promise<Member> {
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = randomToken();
-  const expires_at = Date.now() + 3_600_000;
-  await store().signIn(email, { token_hash: await sha256Hex(session), expires_at }, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  await store().updateProfile(id, profile);
-  return {
-    id,
-    username,
-    uri: `${ORIGIN}/ap/users/${username}`,
-    token: await tokenFor(id, "read write follow"),
-    jar: new Map([["__Host-kopje_session", session]]),
-  };
-}
-
-const bearer = (who: Member) => ({ authorization: `Bearer ${who.token}` });
 const AP = { accept: "application/activity+json" };
-
-async function get<T>(path: string, who?: Member): Promise<T> {
-  const response = await call(path, who === undefined ? {} : { headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function post<T>(path: string, who: Member, json: unknown = {}): Promise<T> {
-  const response = await call(path, { json, headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
 
 const ap = async (path: string): Promise<Doc> => (await call(path, { headers: AP })).json<Doc>();
 const statusOf = async (path: string, who?: Member) =>
@@ -89,8 +53,6 @@ const statusOf = async (path: string, who?: Member) =>
 const relationship = async (who: Member, id: string) =>
   (await get<Relationship[]>(`/api/v1/accounts/relationships?id[]=${id}`, who))[0];
 const credentials = (who: Member) => get<CredentialAccount>("/api/v1/accounts/verify_credentials", who);
-const publish = (who: Member, status: string, visibility: string, more: Doc = {}) =>
-  post<Status>("/api/v1/statuses", who, { status, visibility, ...more });
 const resolve = (query: string, who: Member) =>
   get<{ accounts: Account[]; statuses: Status[]; hashtags: unknown[] }>(
     `/api/v2/search?resolve=true&q=${encodeURIComponent(query)}`,
@@ -104,32 +66,18 @@ const followActivity = (id: string, follower: string, target: string) => ({
 });
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Discovery Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
+  await bootInstance();
   remote = await installRemote();
   addActor(remote, "bob");
   addActor(remote, "carol", { manuallyApprovesFollowers: true });
   const site = JSON.stringify([{ name: "Site", value: "https://alice.example/", verified_at: null }]);
-  alice = await member("alice", { display_name: "Alice", fields_json: site });
-  lock = await member("locked", { locked: 1, hide_collections: 1 });
-  dana = await member("dana");
-  erin = await member("erin");
+  alice = await member("alice", { exact: true, profile: { display_name: "Alice", fields_json: site } });
+  lock = await member("locked", { exact: true, profile: { locked: 1, hide_collections: 1 } });
+  dana = await member("dana", { exact: true });
+  erin = await member("erin", { exact: true });
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("discovery", () => {
   it("answers WebFinger for a local account's address and URLs", async () => {
@@ -144,9 +92,11 @@ describe("discovery", () => {
       expect(jrd.subject).toBe("acct:alice@kopje.test");
       expect(jrd.links).toEqual(expect.arrayContaining(links));
     }
-    for (const resource of ["acct:nobody@kopje.test", "acct:alice@other.example", `${REMOTE}/@alice`, ""]) {
+    for (const resource of ["acct:nobody@kopje.test", "acct:alice@other.example", `${REMOTE}/@alice`]) {
       expect(await statusOf(`/.well-known/webfinger?resource=${encodeURIComponent(resource)}`)).toBe(404);
     }
+    expect(await statusOf("/.well-known/webfinger?resource=")).toBe(400);
+    expect(await statusOf("/.well-known/webfinger")).toBe(400);
     const instance = await call(`/.well-known/webfinger?resource=${encodeURIComponent("acct:kopje.test@kopje.test")}`);
     expect((await instance.json<{ links: unknown[] }>()).links).toContainEqual({
       rel: "self",
@@ -385,7 +335,7 @@ describe("following a remote account", () => {
   let followUri: string;
 
   it("queues a signed Follow, retries a failing inbox, and refuses a follow of oneself", async () => {
-    expect(await post<Relationship>(`/api/v1/accounts/${bobId}/follow`, alice)).toMatchObject({
+    expect(await send<Relationship>(`/api/v1/accounts/${bobId}/follow`, alice)).toMatchObject({
       id: bobId,
       following: false,
       requested: true,
@@ -420,7 +370,7 @@ describe("following a remote account", () => {
 
     expect((await call(`/api/v1/accounts/${alice.id}/follow`, { json: {}, headers: bearer(alice) })).status).toBe(422);
     expect((await call("/api/v1/accounts/1/follow", { json: {}, headers: bearer(alice) })).status).toBe(404);
-    const readOnly = { authorization: `Bearer ${await tokenFor(alice.id, "read")}` };
+    const readOnly = bearer({ token: await tokenFor(alice.id, "read") });
     expect((await call(`/api/v1/accounts/${bobId}/follow`, { json: {}, headers: readOnly })).status).toBe(403);
     expect(remote.queued).toEqual([]);
   });
@@ -442,18 +392,18 @@ describe("following a remote account", () => {
     const following = await get<Account[]>(`/api/v1/accounts/${alice.id}/following`);
     expect(following.map((account) => account.id)).toEqual([bobId]);
     expect(await ap("/ap/users/alice/following?page=true")).toMatchObject({ orderedItems: [actorUri("bob")] });
-    expect(await post<Relationship>(`/api/v1/accounts/${bobId}/follow`, alice)).toMatchObject({ following: true });
+    expect(await send<Relationship>(`/api/v1/accounts/${bobId}/follow`, alice)).toMatchObject({ following: true });
     expect(remote.queued).toEqual([]);
   });
 
   it("drops a request its target rejects, and sends Undo with the Follow's id when unfollowing", async () => {
-    expect(await post<Relationship>(`/api/v1/accounts/${carolId}/follow`, alice)).toMatchObject({ requested: true });
+    expect(await send<Relationship>(`/api/v1/accounts/${carolId}/follow`, alice)).toMatchObject({ requested: true });
     const requested = remote.queued.splice(0)[0]?.activity ?? {};
     const reject = { id: `${REMOTE}/rejects/1`, type: "Reject", object: requested };
     expect((await deliverSigned(remote, "carol", reject)).status).toBe(202);
     expect(await relationship(alice, carolId)).toMatchObject({ following: false, requested: false });
 
-    expect(await post<Relationship>(`/api/v1/accounts/${bobId}/unfollow`, alice)).toMatchObject({ following: false });
+    expect(await send<Relationship>(`/api/v1/accounts/${bobId}/unfollow`, alice)).toMatchObject({ following: false });
     expect(remote.queued.splice(0)).toMatchObject([
       {
         inboxUrl: `${actorUri("bob")}/inbox`,
@@ -477,8 +427,8 @@ describe("followers-only statuses and the home timeline", () => {
     const idsOf = async (path: string, who: Member) => (await get<Status[]>(path, who)).map((status) => status.id);
 
     expect(await readable(dana, secret.id)).toEqual([404, 404, 404]);
-    expect(await post<Relationship>(`/api/v1/accounts/${alice.id}/follow`, dana)).toMatchObject({ following: true });
-    expect(await post<Relationship>(`/api/v1/accounts/${lock.id}/follow`, dana)).toMatchObject({
+    expect(await send<Relationship>(`/api/v1/accounts/${alice.id}/follow`, dana)).toMatchObject({ following: true });
+    expect(await send<Relationship>(`/api/v1/accounts/${lock.id}/follow`, dana)).toMatchObject({
       following: false,
       requested: true,
     });
@@ -500,7 +450,7 @@ describe("followers-only statuses and the home timeline", () => {
     expect((await credentials(lock)).source.follow_requests_count).toBe(1);
     const requests = await get<Account[]>("/api/v1/follow_requests", lock);
     expect(requests.map((account) => account.id)).toEqual([dana.id]);
-    expect(await post<Relationship>(`/api/v1/follow_requests/${dana.id}/authorize`, lock)).toMatchObject({
+    expect(await send<Relationship>(`/api/v1/follow_requests/${dana.id}/authorize`, lock)).toMatchObject({
       followed_by: true,
       requested_by: false,
     });
@@ -557,10 +507,10 @@ describe("being followed from another server", () => {
     expect(requests.map((account) => account.id).toSorted()).toEqual([bobId, carolId].toSorted());
     expect(await relationship(lock, bobId)).toMatchObject({ followed_by: false, requested_by: true });
 
-    expect(await post<Relationship>(`/api/v1/follow_requests/${bobId}/authorize`, lock)).toMatchObject({
+    expect(await send<Relationship>(`/api/v1/follow_requests/${bobId}/authorize`, lock)).toMatchObject({
       followed_by: true,
     });
-    expect(await post<Relationship>(`/api/v1/follow_requests/${carolId}/reject`, lock)).toMatchObject({
+    expect(await send<Relationship>(`/api/v1/follow_requests/${carolId}/reject`, lock)).toMatchObject({
       followed_by: false,
       requested_by: false,
     });
@@ -717,6 +667,7 @@ describe("being followed from another server", () => {
 
     const ghost = await deliverSigned(remote, "ghost", remove("ghost"));
     expect(ghost.status).toBe(202);
+    await assertStoreInvariants();
   });
 });
 

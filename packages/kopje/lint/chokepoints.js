@@ -5,13 +5,21 @@ import { packagePath } from "./paths.js";
 
 const SAFE_FETCH_FILE = "src/platform/safe-fetch.ts";
 const LOG_FILE = "src/platform/log.ts";
+const CORE_STORE_FILE = "src/db/core-store.ts";
+const BACKUP_FILE = "src/db/backup.ts";
+const STREAMING_FILE = "src/mastodon/streaming.ts";
 const HTML_DOCTYPE_FILE = "src/web/components/html.tsx";
 const HTML_RICH_FILE = "src/web/components/basics.tsx";
 
 const DB_BANNED_PROPS = new Set(["acceptWebSocket", "getWebSockets", "setWebSocketAutoResponse"]);
-const STREAM_BANNED_PROPS = new Set(["sql", "transactionSync", "transaction"]);
-const DO_NAMESPACE_PROPS = new Set(["STORE", "USER_STREAM"]);
-const DO_FORBIDDEN_PREFIXES = ["src/web/", "src/core/", "src/platform/", "src/security/", "src/stream/"];
+const STREAM_BANNED_PROPS = new Set(["storage", "sql", "transactionSync", "transaction"]);
+const DO_ALARM_PROPS = new Set(["setAlarm", "getAlarm", "deleteAlarm"]);
+const DO_KV_PROPS = new Set(["get", "put", "delete", "list", "deleteAll", "sync"]);
+
+const DB_SYNC_MESSAGE =
+  "async/await is forbidden in CoreStore (src/db/). Desirable state: keep all CoreStore SQLite reads and transactionSync mutations 100% synchronous so Durable Object execution never yields or interleaves across await; perform async I/O, hashing, and stream work in the Worker before calling CoreStore.";
+const DO_ALARM_MESSAGE =
+  "Durable Object Alarms are forbidden. Desirable state: keep CoreStore and UserStream passive and offload all asynchronous retries to Cloudflare Queues (env.QUEUE) and periodic maintenance to the Worker scheduled() Cron handler.";
 
 const GUARDED_RULES =
   /\b(?:max-lines|max-lines-per-function|max-dependencies|complexity|max-depth|kopje\/layering|kopje\/chokepoints)\b/;
@@ -27,6 +35,51 @@ function propName(node) {
   return null;
 }
 
+function keyName(node) {
+  if (!node.computed && node.key.type === "Identifier") {
+    return node.key.name;
+  }
+  if (node.key.type === "Literal" && typeof node.key.value === "string") {
+    return node.key.value;
+  }
+  return null;
+}
+
+function isStorageObject(node) {
+  return (
+    (node?.type === "Identifier" && node.name === "storage") ||
+    (node?.type === "MemberExpression" && propName(node) === "storage")
+  );
+}
+
+// importBackup drains its RPC ReadableStream before entering transactionSync; every other src/db/ function stays sync.
+function isAllowedDbAsync(file, node) {
+  if (file === BACKUP_FILE && node.type === "FunctionDeclaration" && node.id?.name === "readDump") {
+    return true;
+  }
+  return (
+    file === CORE_STORE_FILE &&
+    node.type === "FunctionExpression" &&
+    node.parent?.type === "MethodDefinition" &&
+    keyName(node.parent) === "importBackup"
+  );
+}
+
+function enclosingFunction(node) {
+  let cur = node.parent;
+  while (cur) {
+    if (
+      cur.type === "FunctionDeclaration" ||
+      cur.type === "FunctionExpression" ||
+      cur.type === "ArrowFunctionExpression"
+    ) {
+      return cur;
+    }
+    cur = cur.parent;
+  }
+  return null;
+}
+
 export const chokepoints = {
   create(context) {
     const file = packagePath(context.filename);
@@ -36,7 +89,11 @@ export const chokepoints = {
     const inDb = file.startsWith("src/db/");
     const inStream = file.startsWith("src/stream/");
     const inClient = file.startsWith("src/client/");
-    const forbidDoBindings = DO_FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix));
+    const checkDbFn = (node) => {
+      if (inDb && node.async && !isAllowedDbAsync(file, node)) {
+        context.report({ node, message: DB_SYNC_MESSAGE });
+      }
+    };
 
     return {
       Program(node) {
@@ -90,18 +147,53 @@ export const chokepoints = {
           });
         }
       },
+      FunctionDeclaration: checkDbFn,
+      FunctionExpression: checkDbFn,
+      ArrowFunctionExpression: checkDbFn,
+      AwaitExpression(node) {
+        if (inDb && enclosingFunction(node) === null) {
+          context.report({ node, message: DB_SYNC_MESSAGE });
+        }
+      },
+      ForOfStatement(node) {
+        if (inDb && node.await) {
+          context.report({ node, message: DB_SYNC_MESSAGE });
+        }
+      },
+      MethodDefinition(node) {
+        if ((inDb || inStream) && keyName(node) === "alarm") {
+          context.report({ node, message: DO_ALARM_MESSAGE });
+        }
+      },
       ObjectPattern(node) {
+        const fromStorage = inDb && node.parent?.type === "VariableDeclarator" && isStorageObject(node.parent.init);
         for (const prop of node.properties) {
-          if (
-            prop.type === "Property" &&
-            !prop.computed &&
-            prop.key.type === "Identifier" &&
-            prop.key.name === "waitUntil"
-          ) {
+          if (prop.type !== "Property") {
+            continue;
+          }
+          const name = keyName(prop);
+          if (name === "waitUntil") {
             context.report({
               node: prop,
               message:
                 "destructuring waitUntil from ExecutionContext loses its receiver (`Illegal invocation` in workerd). Desirable state: keep `ctx` intact and call `ctx.waitUntil(promise)` directly.",
+            });
+          } else if (name === "STORE" && file !== CORE_STORE_FILE) {
+            context.report({
+              node: prop,
+              message: `accessing Durable Object binding STORE is confined to ${CORE_STORE_FILE}. Desirable state: obtain the single CoreStore instance exclusively through coreStore(env) so every request shares the fixed "store" instance without split-brain.`,
+            });
+          } else if (name === "USER_STREAM" && file !== STREAMING_FILE) {
+            context.report({
+              node: prop,
+              message: `accessing Durable Object binding USER_STREAM is confined to ${STREAMING_FILE}. Desirable state: route all per-account WebSocket upgrades and live broadcasts through ${STREAMING_FILE}.`,
+            });
+          } else if (fromStorage && (DO_KV_PROPS.has(name) || name === "transaction" || DO_ALARM_PROPS.has(name))) {
+            context.report({
+              node: prop,
+              message: DO_ALARM_PROPS.has(name)
+                ? DO_ALARM_MESSAGE
+                : `Durable Object storage.${name} is forbidden in CoreStore (src/db/). Desirable state: persist all state in STRICT SQLite tables (migrations/*.sql) via storage.sql and storage.transactionSync so schema constraints and logical backups stay complete.`,
             });
           }
         }
@@ -129,13 +221,31 @@ export const chokepoints = {
         if (inStream && STREAM_BANNED_PROPS.has(name)) {
           context.report({
             node,
-            message: `UserStream (src/stream/) must not access SQLite storage .${name}. Desirable state: keep UserStream 100% stateless in RAM and perform authentication/SQLite reads in the Worker before upgrading or broadcasting.`,
+            message: `UserStream (src/stream/) must not access Durable Object storage .${name}. Desirable state: keep UserStream 100% stateless in RAM and perform authentication/SQLite reads in the Worker before upgrading or broadcasting.`,
           });
         }
-        if (forbidDoBindings && DO_NAMESPACE_PROPS.has(name)) {
+        if (!inClient && DO_ALARM_PROPS.has(name)) {
+          context.report({ node, message: DO_ALARM_MESSAGE });
+        }
+        if (inDb && isStorageObject(node.object) && (DO_KV_PROPS.has(name) || name === "transaction")) {
           context.report({
             node,
-            message: `accessing Durable Object binding .${name} is forbidden in ${file}. Desirable state: obtain CoreStore/UserStream stubs only in src/db/ or Worker controllers (src/worker.ts, src/app/, src/mastodon/, src/federation/), never via wrappers in platform/web/core.`,
+            message:
+              name === "transaction"
+                ? "async storage.transaction() is forbidden in CoreStore (src/db/). Desirable state: use storage.transactionSync(...) so SQLite mutations commit atomically without async interleaving."
+                : `schemaless Durable Object KV storage.${name}() is forbidden in CoreStore (src/db/). Desirable state: persist all state in STRICT SQLite tables (migrations/*.sql) via storage.sql so schema types, foreign keys, GC, and logical backups apply uniformly.`,
+          });
+        }
+        if (name === "STORE" && file !== CORE_STORE_FILE) {
+          context.report({
+            node,
+            message: `accessing Durable Object binding .STORE is confined to ${CORE_STORE_FILE}. Desirable state: obtain the single CoreStore instance exclusively through coreStore(env) so every request shares the fixed "store" instance without split-brain.`,
+          });
+        }
+        if (name === "USER_STREAM" && file !== STREAMING_FILE) {
+          context.report({
+            node,
+            message: `accessing Durable Object binding .USER_STREAM is confined to ${STREAMING_FILE}. Desirable state: route all per-account WebSocket upgrades and live broadcasts through ${STREAMING_FILE}.`,
           });
         }
       },
@@ -160,13 +270,7 @@ export const chokepoints = {
         }
       },
       Property(node) {
-        const key =
-          !node.computed && node.key.type === "Identifier"
-            ? node.key.name
-            : node.key.type === "Literal"
-              ? node.key.value
-              : null;
-        if (key === "dangerouslySetInnerHTML" && file !== HTML_RICH_FILE) {
+        if (keyName(node) === "dangerouslySetInnerHTML" && file !== HTML_RICH_FILE) {
           context.report({
             node,
             message: `dangerouslySetInnerHTML is confined to <Rich> in ${HTML_RICH_FILE}. Desirable state: pass sanitized content through SafeHtml helpers (src/web/safe-html.ts) and render with <Rich>.`,

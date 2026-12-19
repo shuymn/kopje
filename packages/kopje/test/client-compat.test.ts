@@ -1,4 +1,4 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -9,83 +9,22 @@ import type {
   Relationship,
   Status,
 } from "../src/mastodon/types";
-import { wrappedKey } from "../src/security/key-wrap";
-import { randomToken, sha256Hex } from "../src/security/tokens";
 import worker from "../src/worker";
 import { actorUri, addActor, deliverSigned, installRemote, type Remote } from "./federation-support";
-import { call, ORIGIN, OWNER_EMAIL } from "./support";
+import { act, AS, bearer, bootInstance, get, type Member, member, publish, send, teardown, upload } from "./harness";
+import { call, ORIGIN } from "./support";
 
-const store = () => env.STORE.getByName("store");
-const KEK = "test-user-kek";
-const CLIENT_ID = "compat-client";
-const AS = "https://www.w3.org/ns/activitystreams";
 const ELK = { origin: "https://elk.zone" };
 const QUEUE_BATCH_LIMIT_BYTES = 256 * 1024;
-
-type Doc = Record<string, unknown>;
-type Member = { id: string; username: string; uri: string; token: string };
 
 let remote: Remote;
 let alice: Member;
 let ben: Member;
 let cara: Member;
 
-const PNG = Uint8Array.from(
-  atob(
-    "iVBORw0KGgoAAAANSUhEUgAAAAYAAAAECAIAAAAiZtkUAAAAN0lEQVR4nAXBgQAAMAzEwOAU4iGK8ziDKESwdgc4uFh8KEKcuLHxRSPUqVtbX7XCOeeePd/p+QG+ICSRjfsSsAAAAABJRU5ErkJggg==",
-  ),
-  (char) => char.charCodeAt(0),
-);
-
-async function member(name: string): Promise<Member> {
-  const username = `local_${name}`;
-  const email = `${username}@kopje.test`;
-  await store().invitations({ add: { email, username } });
-  const session = { token_hash: await sha256Hex(randomToken()), expires_at: Date.now() + 3_600_000 };
-  await store().signIn(email, session, await wrappedKey(KEK));
-  const id = (await store().account("username", username))?.id ?? "";
-  const token = randomToken();
-  await store().createToken({
-    token_hash: await sha256Hex(token),
-    client_id: CLIENT_ID,
-    account_id: id,
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
-  return { id, username, uri: `${ORIGIN}/ap/users/${username}`, token };
-}
-
-const bearer = (who: Member) => ({ authorization: `Bearer ${who.token}` });
-
-async function get<T>(path: string, who: Member): Promise<T> {
-  const response = await call(path, { headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
-async function send<T>(path: string, who: Member, json: unknown = {}, method = "POST"): Promise<T> {
-  const response = await call(path, { json, method, headers: bearer(who) });
-  expect(response.status, path).toBe(200);
-  return response.json<T>();
-}
-
 const codeOf = async (path: string, who: Member, method = "GET") =>
   (await call(path, { method, headers: bearer(who) })).status;
 
-async function upload(who: Member, description = ""): Promise<MediaAttachment> {
-  const body = new FormData();
-  body.append("file", new File([PNG], "a.png", { type: "image/png" }));
-  body.append("description", description);
-  const request = new Request(`${ORIGIN}/api/v2/media`, { method: "POST", headers: bearer(who), body });
-  const response = await exports.default.fetch(request);
-  expect(response.status).toBe(200);
-  return response.json<MediaAttachment>();
-}
-
-const publish = (who: Member, status: string, more: Doc = {}) =>
-  send<Status>("/api/v1/statuses", who, { status, ...more });
-const act = (who: Member, status: { id: string }, action: string) =>
-  send<Status>(`/api/v1/statuses/${status.id}/${action}`, who);
 const follow = (who: Member, target: Member) => send<Relationship>(`/api/v1/accounts/${target.id}/follow`, who);
 
 const r2Key = (media: MediaAttachment) => `files/${new URL(media.url ?? "").pathname.split("/")[2] ?? ""}/full`;
@@ -94,28 +33,14 @@ const isStored = async (media: MediaAttachment) => (await env.MEDIA.head(r2Key(m
 const allowedOrigin = (response: Response) => response.headers.get("access-control-allow-origin");
 
 beforeAll(async () => {
-  if ((await store().instance()).config.admin_account_id === null) {
-    await store().bootstrap("kopje.test", {}, { ...(await wrappedKey(KEK)), username: "owner", email: OWNER_EMAIL });
-  }
-  await store().createApp({
-    client_id: CLIENT_ID,
-    client_secret_hash: "unused",
-    name: "Compat Client",
-    website: null,
-    redirect_uris_json: "[]",
-    scopes: "read write follow",
-    created_at: Date.now(),
-  });
+  await bootInstance();
   remote = await installRemote();
   alice = await member("alice");
   ben = await member("ben");
   cara = await member("cara");
 });
 
-afterAll(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+afterAll(teardown);
 
 describe("a client served from another origin", () => {
   it("is answered its preflight without a token", async () => {
@@ -469,7 +394,7 @@ describe("the fan-out of a large activity", () => {
     expect([...description]).toHaveLength(1500);
     const media = [];
     for (let index = 0; index < 4; index++) {
-      media.push(await upload(author, description));
+      media.push(await upload(author, { description }));
     }
 
     const sendBatch = vi.spyOn(env.QUEUE, "sendBatch");
