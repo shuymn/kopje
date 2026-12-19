@@ -8,6 +8,26 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.11.0-rc.2] - 2026-12-19
+
+A second release candidate of 0.11.0, published under the npm dist-tag `next`.
+
+### Instance changes
+
+- No `CoreStore` SQLite schema migration or `wrangler.jsonc` change from `0.11.0-rc.1` (for `0.10.x` instances, the
+  `0.11.0-rc.1` migration notes below still apply).
+
+### Fixed
+
+- Serve `POST /inbox` alongside `POST /ap/inbox` so remote servers that cached a local actor's `0.10.x` `sharedInbox`
+  URL continue delivering activities without a `404`.
+- Send `User-Agent: Kopje/<version>` by default from `safeFetch` on all outbound requests (including ActivityPub actor
+  fetches and inbox deliveries) instead of `Cloudflare-Workers`, allow up to 30 seconds for asynchronous Queue inbox
+  deliveries, and include the error message on `kopje.deliver.failed` warnings.
+- Reject `kopje-ndjson` backups where a non-boost status has `url: null` or a boost has a non-null `url`, and clarify
+  `status.url` construction, the `kopje_state` `name` column, and 30-day remote cache pruning in
+  [docs/migration-guide.md](docs/migration-guide.md).
+
 ## [0.11.0-rc.1] - 2026-12-18
 
 A first release candidate of 0.11.0, published under the npm dist-tag `next`.

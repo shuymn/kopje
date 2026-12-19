@@ -187,6 +187,8 @@ describe("a client served from another origin", () => {
       "/login",
       "/setup",
       "/admin/export",
+      "/inbox",
+      "/ap/inbox",
       `/@${alice.username}`,
       `/ap/users/${alice.username}/outbox`,
     ];

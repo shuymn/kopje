@@ -296,6 +296,16 @@ function sameCounts(told: Record<string, number>, counted: BackupCounts): boolea
   return [...kinds].every((kind) => (told[kind] ?? 0) === ((counted as Record<string, number>)[kind] ?? 0));
 }
 
+function recordProblem(record: BackupLine, line: number): string | null {
+  if (record.kind === "account" && (record.data.is_local === 1) !== (record.local !== null)) {
+    return `Line ${line} is not a valid record: a local account, and no other, has local credentials`;
+  }
+  if (record.kind === "status" && (record.data.reblog_of_id === null) !== (record.data.url !== null)) {
+    return `Line ${line} is not a valid record: every status that is not a boost, and no boost, has a url`;
+  }
+  return null;
+}
+
 export function backupReader() {
   let started = false;
   let ended = false;
@@ -329,8 +339,9 @@ export function backupReader() {
       if ("refused" in record) {
         return record;
       }
-      if (record.kind === "account" && (record.data.is_local === 1) !== (record.local !== null)) {
-        return { refused: `Line ${read} is not a valid record: a local account, and no other, has local credentials` };
+      const problem = recordProblem(record, read);
+      if (problem !== null) {
+        return { refused: problem };
       }
       if (started === (record.kind === "header")) {
         return { refused: `Line ${read} is out of place: a dump starts with exactly one header` };
