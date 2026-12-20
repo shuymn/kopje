@@ -28,7 +28,7 @@ catalog:
   "@axe-core/playwright": 4.14.1
   "@playwright/test": 1.66.0
   "@vitest/coverage-v8": 5.1.2
-  fast-check: 4.11.0
+  fast-check: 4.11.1
   vite: 8.4.4
   vitest: 5.1.2
 
