@@ -13,8 +13,8 @@ catalogs:
       specifier: 1.12.1
       version: 1.12.1
     '@cloudflare/workers-types':
-      specifier: 5.20261214.1
-      version: 5.20261214.1
+      specifier: 5.20261216.1
+      version: 5.20261216.1
     '@fedify/fedify':
       specifier: 2.4.6
       version: 2.4.6
@@ -133,7 +133,7 @@ importers:
         version: 1.12.1(@types/node@26.6.12)(vitest@5.1.2)
       '@cloudflare/workers-types':
         specifier: 'catalog:'
-        version: 5.20261214.1
+        version: 5.20261216.1
       '@fedify/fedify':
         specifier: 'catalog:'
         version: 2.4.6
@@ -275,8 +275,8 @@ packages:
   '@cloudflare/workers-types@5.20261210.1':
     resolution: {integrity: sha512-Vd0mQBI15mjxeXNt8Md6pALkdVQmVoMzN96TEFQscaku8O//kbYFBQI9KDLMPFNZs2sEFutGhwWgYiS0sfgsGg==}
 
-  '@cloudflare/workers-types@5.20261214.1':
-    resolution: {integrity: sha512-31ZwUWHenjsDI5VVOqv3BGbgHbxw6GKOLrE9udoIhUAIOFbC9dbnt+zFc+nqtDGWd7hDV8xGu0ZJTCc05GEpSA==}
+  '@cloudflare/workers-types@5.20261216.1':
+    resolution: {integrity: sha512-/mL94z0tfDmCqzcRegW8hJ/O8R8qMXXcTISmmmbWWVg7+t3m9O7s4h9o+NeIES5ZQH1i7C/rx6jg4Z4W5AgATw==}
 
   '@cloudflare/workers-utils@0.66.0':
     resolution: {integrity: sha512-2klezv/NMCoPS1wwHNhBFigKkp/ChoYrUIYZZrcZl4nvfTYIBmlkzTWuCeKYjgpdhJ9+Rc9S93Zk1ikqN2BRwg==}
@@ -2476,7 +2476,7 @@ snapshots:
 
   '@cloudflare/workers-types@5.20261210.1': {}
 
-  '@cloudflare/workers-types@5.20261214.1': {}
+  '@cloudflare/workers-types@5.20261216.1': {}
 
   '@cloudflare/workers-utils@0.66.0(vitest@5.1.2)':
     dependencies:
