@@ -12,7 +12,7 @@ catalog:
   htmlparser2: 12.0.0
   jose: 6.3.1
   linkify-it: 6.1.2
-  sanitize-html: 2.18.2
+  sanitize-html: 2.19.0
   valibot: 1.6.0
 
   # Fedify ActivityPub framework.
@@ -58,4 +58,4 @@ blockExoticSubdeps: true
 trustPolicy: no-downgrade
 
 overrides:
-  "@opentelemetry/sdk-metrics@2.7.1": 2.12.1
+  "@opentelemetry/sdk-metrics@2.7.1": 2.12.2
