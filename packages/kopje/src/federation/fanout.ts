@@ -1,6 +1,6 @@
 import type { Audience, InteractionOutcome, StatusRecord, StoredAccount } from "../core/model";
 import { pollOf } from "../core/poll";
-import { mentionedIds } from "../core/stored";
+import { addressedIds } from "../core/stored";
 import { isDistributable } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import type { DeliveryMessage } from "./delivery";
@@ -26,10 +26,17 @@ const MAX_BATCH_BYTES = 200_000;
 
 const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
-async function fanOut(env: Env, senderAccountId: string, activity: Json, audience: Audience): Promise<void> {
+async function fanOut(
+  env: Env,
+  senderAccountId: string,
+  activity: Json,
+  audience: Audience,
+  delaySeconds?: number,
+): Promise<void> {
   const inboxes = await coreStore(env).deliveryInboxes(audience);
   const activityBytes = jsonBytes(activity);
-  let batch: { body: DeliveryMessage }[] = [];
+  const delay = delaySeconds === undefined ? {} : { delaySeconds };
+  let batch: MessageSendRequest<DeliveryMessage>[] = [];
   let batchBytes = 0;
   for (const inboxUrl of inboxes) {
     const bytes = activityBytes + jsonBytes({ kind: "ap-deliver", senderAccountId, inboxUrl });
@@ -38,7 +45,7 @@ async function fanOut(env: Env, senderAccountId: string, activity: Json, audienc
       batch = [];
       batchBytes = 0;
     }
-    batch.push({ body: { kind: "ap-deliver", senderAccountId, inboxUrl, activity } });
+    batch.push({ body: { kind: "ap-deliver", senderAccountId, inboxUrl, activity }, ...delay });
     batchBytes += bytes;
   }
   if (batch.length > 0) {
@@ -46,17 +53,18 @@ async function fanOut(env: Env, senderAccountId: string, activity: Json, audienc
   }
 }
 
-// A direct status goes to the accounts it mentions alone, each at its own inbox: a shared inbox would hand it to a
-// whole server. Any other goes to the author's followers, the mentioned, the author it replies to, and the accounts
-// that voted in its poll.
+// A direct status goes to the accounts it addressed alone, each at its own inbox: a shared inbox would hand it to a
+// whole server. Any other goes to the author's followers, the addressed, the author it replies to, and the accounts
+// that voted in its poll. An account an edit no longer names stays addressed, so it is told of every later edit and
+// of the deletion.
 function statusAudience(record: StatusRecord): Audience {
-  const mentioned = mentionedIds(record.mentions_json);
+  const addressed = addressedIds(record.mentions_json);
   if (record.visibility === "direct") {
-    return { followersOf: null, shared: [], personal: mentioned };
+    return { followersOf: null, shared: [], personal: addressed };
   }
   const parentAuthor = record.in_reply_to_account_id === null ? [] : [record.in_reply_to_account_id];
   const voters = Object.keys(pollOf(record)?.votes ?? {});
-  return { followersOf: record.account_id, shared: [...mentioned, ...parentAuthor, ...voters], personal: [] };
+  return { followersOf: record.account_id, shared: [...addressed, ...parentAuthor, ...voters], personal: [] };
 }
 
 // A public or unlisted boost is announced to the booster's followers and to the boosted status's author.
@@ -73,11 +81,16 @@ async function federateBoost(
   }
 }
 
+// Mastodon reads a QuoteRequest only once the Create of the status it asks for attached that status's quote, and takes
+// the two from its shared and personal inboxes at the same moment; a request that comes first is dropped unanswered.
+const QUOTE_REQUEST_DELAY_SECONDS = 3;
+
 async function requestQuote(env: Env, quoting: StatusRecord): Promise<void> {
   const { quoted } = quoting;
   if (quoting.quote_state === "pending" && quoting.quote_request_uri !== null && quoted !== null) {
     const request = quoteRequestActivity(quoting, quoted);
-    await fanOut(env, quoting.account_id, request, { followersOf: null, shared: [], personal: [quoted.account_id] });
+    const author: Audience = { followersOf: null, shared: [], personal: [quoted.account_id] };
+    await fanOut(env, quoting.account_id, request, author, QUOTE_REQUEST_DELAY_SECONDS);
   }
 }
 

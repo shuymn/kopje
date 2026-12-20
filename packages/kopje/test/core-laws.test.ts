@@ -15,6 +15,15 @@ import {
   quoteDenial,
 } from "../src/core/quotes";
 import { type FollowEvent, type FollowSnapshot, reduceFollow } from "../src/core/reducers/follow";
+import { type LifecycleEvent, type LifecycleState, reduceLifecycle } from "../src/core/reducers/lifecycle";
+import {
+  addressedIds,
+  addressedMentions,
+  currentMentions,
+  mentionsAfterEdit,
+  newlyMentionedIds,
+  type StoredMention,
+} from "../src/core/stored";
 import {
   API_VISIBILITIES,
   boostVisibility,
@@ -22,6 +31,7 @@ import {
   isDistributable,
   isPubliclyReadable,
   profileVisibilities,
+  quoteVisibility,
   type Visibility,
 } from "../src/core/visibility";
 import {
@@ -144,6 +154,82 @@ describe("every state the follow reducer can reach", () => {
         });
       }
     }
+  });
+});
+
+describe("the versions of a status another server tells of", () => {
+  const ACTOR = "https://remote.example/users/mona";
+  const NOTE = `${ACTOR}/statuses/1`;
+  type Held = LifecycleState<string>;
+  type Told = LifecycleEvent<string>;
+  // Mastodon tells its times in whole seconds, so a first edit may carry the very second its status was written in.
+  const second = fc.integer({ min: 1, max: 20 }).map((count) => count * 1000);
+  const version = fc.option(second, { nil: null });
+  const telling = fc.constantFrom("create" as const, "update" as const);
+  const wording = (updatedAt: number | null) => (updatedAt === null ? "as written" : `edited at ${updatedAt}`);
+  const held = (updatedAt: number | null): Held => ({
+    kind: "live",
+    actorUri: ACTOR,
+    updatedAt,
+    data: wording(updatedAt),
+  });
+  const told = (updatedAt: number | null, kind: Told["kind"] = "update"): Told =>
+    kind === "delete"
+      ? { kind, targetUri: NOTE, actorUri: ACTOR, at: 100_000, ttlMs: 1000 }
+      : { kind, targetUri: NOTE, actorUri: ACTOR, at: 100_000, updatedAt, data: wording(updatedAt) };
+
+  it("takes the first edit of a status nobody edited, also one told in the second the status was written in", () => {
+    fc.assert(
+      fc.property(second, telling, (writtenAt, kind) => {
+        expect(reduceLifecycle(held(null), told(writtenAt, kind))).toEqual({
+          next: held(writtenAt),
+          changed: true,
+          effects: [],
+        });
+      }),
+    );
+  });
+
+  it("changes nothing when told again the version it holds, as a poll's new tally tells it", () => {
+    fc.assert(
+      fc.property(version, telling, (heldAt, kind) => {
+        const unchanged = { next: held(heldAt), changed: false, effects: [] };
+        expect(reduceLifecycle(held(heldAt), told(null, kind))).toEqual(unchanged);
+        expect(reduceLifecycle(held(heldAt), told(heldAt, kind))).toEqual(unchanged);
+      }),
+    );
+  });
+
+  it("ends at the latest edit whichever order the versions arrive in, and never goes back to an older one", () => {
+    const age = (state: Held) => (state.kind === "live" ? (state.updatedAt ?? 0) : Number.NaN);
+    fc.assert(
+      fc.property(fc.array(fc.tuple(version, telling), { maxLength: 8 }), (versions) => {
+        let state = held(null);
+        for (const [updatedAt, kind] of versions) {
+          const step = reduceLifecycle(state, told(updatedAt, kind));
+          expect(age(step.next)).toBeGreaterThanOrEqual(age(state));
+          expect(step.changed).toBe(age(step.next) > age(state));
+          state = step.next;
+        }
+        const edits = versions.flatMap(([updatedAt]) => updatedAt ?? []);
+        expect(state).toEqual(held(edits.length === 0 ? null : Math.max(...edits)));
+      }),
+      { numRuns: 500 },
+    );
+  });
+
+  it("lets no version bring back a status its author deleted", () => {
+    fc.assert(
+      fc.property(version, version, telling, (heldAt, toldAt, kind) => {
+        const tombstone = reduceLifecycle(held(heldAt), told(null, "delete")).next;
+        expect(tombstone.kind).toBe("tombstone");
+        expect(reduceLifecycle(tombstone, told(toldAt, kind))).toEqual({
+          next: tombstone,
+          changed: false,
+          effects: [],
+        });
+      }),
+    );
   });
 });
 
@@ -332,6 +418,21 @@ describe("who may read a status", () => {
     }
   });
 
+  it("gives a quote of a followers-only status no wider an audience than it, and any other the one asked for", () => {
+    for (const [quoted, wanted] of product(API_VISIBILITIES, API_VISIBILITIES)) {
+      const quote = quoteVisibility(quoted, wanted);
+      const label = `${quoted} quoted as ${wanted}`;
+      expect(audienceOf(quote), label).toBeLessThanOrEqual(audienceOf(wanted));
+      expect(quoteVisibility(quoted, quote), label).toBe(quote);
+      if (quoted === "private") {
+        expect(isDistributable(quote), label).toBe(false);
+        expect(quote, label).toBe(isDistributable(wanted) ? "private" : wanted);
+      } else {
+        expect(quote, label).toBe(wanted);
+      }
+    }
+  });
+
   it("lists on a profile what the viewer may read of it, but for the direct statuses", () => {
     for (const [viewerId, follows] of product([null, VIEWER, AUTHOR], BOOLEANS)) {
       if (viewerId === null && follows) {
@@ -344,6 +445,94 @@ describe("who may read a status", () => {
         expect(listed.includes(visibility), `${visibility} to ${viewerId}, following: ${follows}`).toBe(readable);
       }
     }
+  });
+});
+
+describe("whom a status addresses across its edits", () => {
+  const AUTHOR = "1";
+  const ACCOUNTS = ["2", "3", "4", "5", "6"] as const;
+  const mentionOf = (id: string): StoredMention => ({
+    id,
+    username: `user${id}`,
+    url: `https://kopje.test/@user${id}`,
+    acct: `user${id}`,
+    uri: `https://kopje.test/ap/users/user${id}`,
+  });
+  const textNaming = (ids: readonly string[]) => JSON.stringify(ids.map(mentionOf));
+  const named = fc.uniqueArray(fc.constantFrom(...ACCOUNTS));
+  // A status as it was created or imported, with the accounts it reached without naming them, then each edit's text.
+  const life = fc.record({ created: named, unnamed: named, edits: fc.array(named, { maxLength: 8 }) }).map((drawn) => {
+    const silent = drawn.unnamed.filter((id) => !drawn.created.includes(id));
+    const first = JSON.stringify([
+      ...drawn.created.map(mentionOf),
+      ...silent.map((id) => ({ ...mentionOf(id), silent: true })),
+    ]);
+    const stored = [first];
+    for (const text of drawn.edits) {
+      stored.push(mentionsAfterEdit(stored.at(-1) ?? first, textNaming(text)));
+    }
+    return { ...drawn, silent, texts: [drawn.created, ...drawn.edits], stored };
+  });
+  const direct = (mentions_json: string) => ({ visibility: "direct" as const, account_id: AUTHOR, mentions_json });
+
+  it("names after every edit exactly the accounts the latest text names, as the text wrote them", () => {
+    fc.assert(
+      fc.property(life, ({ texts, stored }) => {
+        for (const [version, json] of stored.entries()) {
+          expect(currentMentions(json)).toEqual((texts[version] ?? []).map(mentionOf));
+        }
+      }),
+    );
+  });
+
+  it("never takes an account out of the addressed, so no edit revokes a direct status from a reader", () => {
+    fc.assert(
+      fc.property(life, ({ texts, silent, stored }) => {
+        const reached = new Set<string>(silent);
+        for (const [version, json] of stored.entries()) {
+          for (const id of texts[version] ?? []) {
+            reached.add(id);
+          }
+          expect(addressedIds(json).toSorted()).toEqual([...reached].toSorted());
+          for (const viewer of ACCOUNTS) {
+            expect(canView(direct(json), viewer), `${viewer} reading version ${version}`).toBe(reached.has(viewer));
+          }
+        }
+      }),
+    );
+  });
+
+  it("lists each addressed account once, and names one again that an edit had taken out", () => {
+    fc.assert(
+      fc.property(life, named, ({ stored }, again) => {
+        const last = stored.at(-1) ?? "[]";
+        const restored = mentionsAfterEdit(last, textNaming(again));
+        for (const json of [...stored, restored]) {
+          const ids = addressedIds(json);
+          expect(ids).toEqual([...new Set(ids)]);
+        }
+        expect(currentMentions(restored)).toEqual(again.map(mentionOf));
+        expect(addressedIds(restored).toSorted()).toEqual([...new Set([...addressedIds(last), ...again])].toSorted());
+        expect(mentionsAfterEdit(restored, textNaming(again))).toBe(restored);
+      }),
+    );
+  });
+
+  it("tells an account of a mention once, when a text first names it, unless the status had reached it before", () => {
+    fc.assert(
+      fc.property(life, ({ texts, silent, stored }) => {
+        const told = stored.flatMap((json, version) => newlyMentionedIds(stored[version - 1] ?? "[]", json));
+        expect(told).toEqual([...new Set(told)]);
+        const namedAnew = [...new Set(texts.flat())].filter((id) => !silent.includes(id));
+        expect(told.toSorted()).toEqual(namedAnew.toSorted());
+      }),
+    );
+  });
+
+  it("reads a row written before any account was silent as naming every account it lists", () => {
+    const legacy = textNaming(["2", "3"]);
+    expect(currentMentions(legacy)).toEqual(addressedMentions(legacy));
+    expect(addressedIds('[{"id":"2"}]')).toEqual(["2"]);
   });
 });
 

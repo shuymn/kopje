@@ -18,6 +18,7 @@ import { notify, unnotify } from "./notify";
 import { votePoll } from "./polls";
 import { one } from "./sql";
 import { canRead, countStatus, readStatus, removeStatus, rowOf, visibleRow } from "./statuses";
+import { shutsOut } from "./viewer";
 
 // Favourites and boosts, a local account's and another server's alike, and a local account's marks on a status
 // (db/flags.ts) and votes in its poll (db/polls.ts). A counter moves only with the row that stands for it, so
@@ -157,8 +158,11 @@ function act(
   return { likeUri: null, boost: added.made ? added.row : null, answerId: added.row?.id ?? target.id };
 }
 
+const REACHES_AUTHOR: readonly InteractionAction["kind"][] = ["favourite", "reblog", "vote"];
+
 // "missing" also when the account may not read the status, and for a vote on a status without a poll; "forbidden"
-// for a boost of a direct status, or of another account's followers-only one.
+// for a boost of a direct status, or of another account's followers-only one, and for a favourite, a boost or a vote
+// the account's blocks rule out. Taking one back and the account's own marks stay open to it.
 export function interactStatus(
   sql: SqlStorage,
   nextId: () => string,
@@ -170,6 +174,9 @@ export function interactStatus(
     named === null || named.reblog_of_id === null ? named : visibleRow(sql, named.reblog_of_id, action.accountId);
   if (actor === null || actor.is_local !== 1 || target === null) {
     return "missing";
+  }
+  if (REACHES_AUTHOR.includes(action.kind) && shutsOut(sql, actor.id, target.account_id)) {
+    return "forbidden";
   }
   const acted = act(sql, nextId, actor, target, action);
   if (typeof acted === "string") {
@@ -185,7 +192,8 @@ export function interactStatus(
 type Inbound<Kind> = InboundActivity & { kind: Kind };
 
 // Another server's Like of a status its actor may read, or its Announce of a public or unlisted one: of a local
-// status, or by an account somebody here follows. Nothing for a status CoreStore does not hold.
+// status, or by an account somebody here follows. Nothing for a status CoreStore does not hold, and nothing from an
+// actor the status's author shuts out.
 export function commitRemoteInteraction(
   sql: SqlStorage,
   nextId: () => string,
@@ -196,6 +204,9 @@ export function commitRemoteInteraction(
   if (actor === null || actor.is_local === 1 || target === null || target.reblog_of_id !== null) {
     return;
   }
+  if (shutsOut(sql, target.account_id, actor.id)) {
+    return;
+  }
   if (activity.kind === "like") {
     if (canRead(sql, target, actor.id)) {
       addFavourite(sql, nextId, actor, target, activity.id);
@@ -203,6 +214,19 @@ export function commitRemoteInteraction(
   } else if (isDistributable(target.visibility) && (target.is_local === 1 || isFollowedHere(sql, actor.id))) {
     addBoost(sql, nextId, actor, target, { uri: activity.id, visibility: activity.visibility });
   }
+}
+
+// Another server's vote for one choice of a local poll, counted for an actor that may read the poll and that the
+// poll's author does not shut out. Whether it was counted.
+export function commitRemoteVote(
+  sql: SqlStorage,
+  voterId: string,
+  poll: StatusRow,
+  choice: number,
+  at: number,
+): boolean {
+  const admitted = canRead(sql, poll, voterId) && !shutsOut(sql, poll.account_id, voterId);
+  return admitted && votePoll(sql, voterId, poll, [choice], at) === null;
 }
 
 // An Undo names what it takes back by its id: the actor's own Like, or else its own Announce.

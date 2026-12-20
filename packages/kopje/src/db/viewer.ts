@@ -31,6 +31,12 @@ export function hiddenIds(sql: SqlStorage, viewerId: string, mutes: boolean): Se
   return new Set(all<{ id: string }>(sql, ids, ...args).map((row) => row.id));
 }
 
+// Whether `accountId` reads nothing of `otherId`: one of the two blocks the other, or `accountId` blocks the other's
+// domain. That rules out what either would do to the other: a follow, a favourite, a boost, a vote, a quote.
+export function shutsOut(sql: SqlStorage, accountId: string, otherId: string): boolean {
+  return hiddenIds(sql, accountId, false).has(otherId);
+}
+
 export function isBlocking(sql: SqlStorage, accountId: string, targetId: string): boolean {
   const block = "SELECT blocking FROM account_relations WHERE account_id = ? AND target_id = ? AND blocking = 1";
   return one(sql, block, accountId, targetId) !== null;
@@ -74,7 +80,7 @@ export function isThreadMuted(sql: SqlStorage, accountId: string, statusId: stri
 // other, the account blocks the actor's domain or mutes the actor's notifications, or `statusId` is in a thread the
 // account muted.
 export function silences(sql: SqlStorage, accountId: string, actorId: string, statusId: string | null): boolean {
-  if (hiddenIds(sql, accountId, false).has(actorId)) {
+  if (shutsOut(sql, accountId, actorId)) {
     return true;
   }
   const muted = one(

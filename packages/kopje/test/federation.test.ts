@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { DeliveryMessage } from "../src/federation/delivery";
-import type { Account, Notification, Relationship, Status, StatusEdit } from "../src/mastodon/types";
+import type { Account, Conversation, Notification, Relationship, Status, StatusEdit } from "../src/mastodon/types";
 import {
   actorUri,
   addActor,
@@ -415,6 +415,91 @@ describe("notes from another server", () => {
   });
 });
 
+describe("a direct status edited to name fewer accounts", () => {
+  const personal = (name: string) => `${actorUri(name)}/inbox`;
+  const mention = (uri: string, name: string) => ({ type: "Mention", href: uri, name });
+  // What `who` was told about one status, newest first.
+  const toldOf = async (who: Member, id: string) =>
+    (await notificationsOf(who)).filter((entry) => entry.status?.id === id).map((entry) => entry.type);
+  const latestOf = async (who: Member, id: string) =>
+    (await get<Conversation[]>("/api/v1/conversations", who)).find(
+      (conversation) => conversation.last_status?.id === id,
+    )?.last_status;
+
+  it("keeps reaching the accounts a local edit took out of its text, and names them nowhere", async () => {
+    const direct = await publish(alice, "@ben @rita@remote.example @sam@remote.example among us", "direct");
+    const recipients = [personal("rita"), personal("sam")];
+    expect(inboxesOf(sent())).toEqual(recipients);
+    const path = `/api/v1/statuses/${direct.id}`;
+
+    const edited = await send<Status>(path, alice, { status: "@sam@remote.example among fewer" }, "PUT");
+    expect(edited.mentions).toMatchObject([{ id: samId, acct: "sam@remote.example" }]);
+    const updates = sent();
+    expect(inboxesOf(updates)).toEqual(recipients);
+    const named = { to: [actorUri("sam")], cc: [] };
+    for (const { activity } of updates) {
+      expect(activity).toMatchObject({
+        type: "Update",
+        ...named,
+        object: { id: direct.uri, ...named, tag: [mention(actorUri("sam"), "@sam@remote.example")] },
+      });
+    }
+    expect(await statusOf(direct.id, ben)).toMatchObject({ content: edited.content, mentions: [{ id: samId }] });
+    expect(await latestOf(ben, direct.id)).toMatchObject({ content: edited.content });
+    expect(await codeOf(path, lock)).toBe(404);
+    expect(await toldOf(ben, direct.id)).toEqual(["update", "mention"]);
+
+    const again = await send<Status>(path, alice, { status: "@ben @sam@remote.example among us again" }, "PUT");
+    expect(again.mentions.map((mentioned) => mentioned.id).toSorted()).toEqual([ben.id, samId].toSorted());
+    expect(inboxesOf(sent())).toEqual(recipients);
+    expect(await toldOf(ben, direct.id)).toEqual(["update", "update", "mention"]);
+
+    expect(await codeOf(path, alice, "DELETE")).toBe(200);
+    const deletes = sent();
+    expect(inboxesOf(deletes)).toEqual(recipients);
+    for (const { activity } of deletes) {
+      expect(activity).toMatchObject({ type: "Delete", object: { id: direct.uri, type: "Tombstone" } });
+      expect((activity.to as string[]).toSorted()).toEqual([actorUri("rita"), actorUri("sam")]);
+    }
+  });
+
+  it("keeps another server's note with the accounts its Update no longer names", async () => {
+    const among = (more: Doc) => note("rita", "among", { cc: [], ...more });
+    const everyone = [
+      mention(alice.uri, "@alice@kopje.test"),
+      mention(ben.uri, "@ben@kopje.test"),
+      mention(actorUri("sam"), "@sam@remote.example"),
+    ];
+    await create("rita", among({ to: [alice.uri, ben.uri, actorUri("sam")], tag: everyone }));
+    const id = (await store().status(noteUri("rita", "among"), ben.id, "uri"))?.id ?? "";
+    expect((await statusOf(id, ben)).mentions.map((mentioned) => mentioned.id).toSorted()).toEqual(
+      [alice.id, ben.id, samId].toSorted(),
+    );
+
+    const fewer = { content: "<p>Among fewer</p>", updated: "2026-12-11T00:00:00Z" };
+    await act("rita", "Update", "update-among", among({ ...fewer, to: [alice.uri], tag: everyone.slice(0, 1) }));
+    const revised = { content: fewer.content, visibility: "direct", mentions: [{ id: alice.id }] };
+    expect(await statusOf(id, alice)).toMatchObject(revised);
+    expect(await statusOf(id, ben)).toMatchObject(revised);
+    expect(await latestOf(ben, id)).toMatchObject({ content: fewer.content });
+    expect(await codeOf(`/api/v1/statuses/${id}`, lock)).toBe(404);
+    expect(await toldOf(ben, id)).toEqual(["update", "mention"]);
+
+    const back = { content: "<p>Among us again</p>", updated: "2026-12-12T00:00:00Z" };
+    await act(
+      "rita",
+      "Update",
+      "update-among-back",
+      among({ ...back, to: [alice.uri, ben.uri], tag: everyone.slice(0, 2) }),
+    );
+    expect((await statusOf(id, ben)).mentions.map((mentioned) => mentioned.id).toSorted()).toEqual(
+      [alice.id, ben.id].toSorted(),
+    );
+    expect(await toldOf(ben, id)).toEqual(["update", "update", "mention"]);
+    sent();
+  });
+});
+
 describe("favourites", () => {
   let local: Status;
   let far: Status;
@@ -619,9 +704,9 @@ describe("boosts", () => {
     const guarded = await publish(alice, "For my followers", "private");
     const direct = await publish(alice, "@ben between us", "direct");
     sent();
-    expect(await codeOf(`/api/v1/statuses/${guarded.id}/reblog`, ben, "POST")).toBe(422);
-    expect(await codeOf(`/api/v1/statuses/${direct.id}/reblog`, ben, "POST")).toBe(422);
-    expect(await codeOf(`/api/v1/statuses/${direct.id}/reblog`, alice, "POST")).toBe(422);
+    expect(await codeOf(`/api/v1/statuses/${guarded.id}/reblog`, ben, "POST")).toBe(403);
+    expect(await codeOf(`/api/v1/statuses/${direct.id}/reblog`, ben, "POST")).toBe(403);
+    expect(await codeOf(`/api/v1/statuses/${direct.id}/reblog`, alice, "POST")).toBe(403);
     expect(await codeOf(`/api/v1/statuses/${guarded.id}/reblog`, lock, "POST")).toBe(404);
     expect(await codeOf(`/api/v1/statuses/${guarded.id}/reblogged_by`)).toBe(404);
 

@@ -365,6 +365,7 @@ async function seedStatuses(): Promise<void> {
   await post(alice, "alice-reply-private", "private", { replyTo: root });
   await post(alice, "alice-reply-direct", "direct", { replyTo: root, mentions: named });
   await post(ben, "ben-reply", "public", { replyTo: root });
+  // Asked for as public, a quote of a followers-only status is followers-only (core/visibility.ts quoteVisibility).
   await post(alice, "alice-quote-of-private", "public", { quoteOf: guarded });
   await post(ben, "ben-quote", "public", { quoteOf: root });
   for (const pinned of [root, unlisted]) {
@@ -377,7 +378,7 @@ async function seedStatuses(): Promise<void> {
   await boost(alice, "alice-boost-private", guarded);
   const refusedOf = async (who: Member) =>
     (await call(`/api/v1/statuses/${guarded.id}/reblog`, { json: {}, headers: bearer(who) })).status;
-  expect([await refusedOf(ben), await refusedOf(follower)]).toEqual([404, 422]);
+  expect([await refusedOf(ben), await refusedOf(follower)]).toEqual([404, 403]);
 
   const far = await ritaPosts("rita-public", "public", { media: true, reader: follower });
   await ritaPosts("rita-unlisted", "unlisted", { reader: follower });
@@ -457,8 +458,8 @@ describe("the matrix as it was seeded", () => {
       names(
         entries.filter((entry) => entry.authorId === authorId && mayRead(role === null ? null : cast[role], entry)),
       );
-    const open = ["alice-public", "alice-quote-of-private", "alice-reply-public", "alice-unlisted"];
-    const guarded = ["alice-boost-private", "alice-private", "alice-reply-private"];
+    const open = ["alice-public", "alice-reply-public", "alice-unlisted"];
+    const guarded = ["alice-boost-private", "alice-private", "alice-quote-of-private", "alice-reply-private"];
     const direct = ["alice-direct", "alice-reply-direct"];
     const roles: [Role | null, string[]][] = [
       ["alice", [...open, ...guarded, ...direct]],
@@ -618,6 +619,7 @@ describe("the timelines", () => {
     const lost = (role: Role) => names((marks.get(cast[role].id) ?? []).filter((entry) => !mayRead(cast[role], entry)));
     expect(lost("formerFollower")).toEqual([
       "alice-private",
+      "alice-quote-of-private",
       "alice-reply-private",
       "rita-private",
       "rita-reply-private",

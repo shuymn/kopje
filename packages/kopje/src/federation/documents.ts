@@ -1,6 +1,6 @@
 import type { FollowOutcome, MediaRow, StatusRecord, StatusRow, StoredAccount } from "../core/model";
 import { isExpired, pollOf, type StoredPoll } from "../core/poll";
-import type { StoredEmoji, StoredMention } from "../core/stored";
+import { addressedMentions, currentMentions, type StoredEmoji } from "../core/stored";
 import { isDistributable } from "../core/visibility";
 import { mediaUrl, typeOfStoredKey } from "../platform/media-files";
 import { profileFieldHtml } from "../security/html";
@@ -222,7 +222,7 @@ function quoteProperties(record: StatusRecord): Json {
 }
 
 export function noteObject(record: StatusRecord): Json {
-  const mentions = JSON.parse(record.mentions_json) as StoredMention[];
+  const mentions = currentMentions(record.mentions_json);
   const tags = JSON.parse(record.tags_json) as StoredTag[];
   const emojis = JSON.parse(record.emojis_json) as StoredEmoji[];
   const domain = new URL(record.account.uri).host;
@@ -236,6 +236,7 @@ export function noteObject(record: StatusRecord): Json {
     type: poll === null ? "Note" : "Question",
     attributedTo: record.account.uri,
     content: record.content_html,
+    ...(record.language === null ? {} : { contentMap: { [record.language]: record.content_html } }),
     summary: record.spoiler_text === "" ? null : record.spoiler_text,
     sensitive: record.sensitive === 1,
     published: isoOf(record.created_at),
@@ -287,10 +288,11 @@ export function voteActivity(voter: StoredAccount, poll: StatusRecord, choice: n
   return { "@context": AS_CONTEXT, id: `${id}/activity`, type: "Create", actor: voter.uri, to, object: note };
 }
 
-// Addressed to everyone, since any server may hold a copy; a direct status's only to the remote actors it mentioned.
+// Addressed to everyone, since any server may hold a copy; a direct status's only to the remote actors it addressed,
+// those an edit no longer names among them.
 export function deleteActivity(record: StatusRecord): Json {
-  const mentions = JSON.parse(record.mentions_json) as StoredMention[];
-  const mentioned = mentions.filter((mention) => mention.acct.includes("@")).map((mention) => mention.uri);
+  const remote = addressedMentions(record.mentions_json).filter((mention) => mention.acct.includes("@"));
+  const mentioned = remote.map((mention) => mention.uri);
   return {
     "@context": AS_CONTEXT,
     id: `${record.uri}#delete`,

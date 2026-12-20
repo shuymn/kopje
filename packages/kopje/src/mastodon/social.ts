@@ -6,7 +6,18 @@ import { coreStore } from "../db/core-store";
 import { deliverFollow } from "../federation/delivery";
 import { resolveRemote } from "../federation/remote";
 import { WEB_URL_LIMIT } from "../platform/http-url";
-import { accountFor, type Api, flag, hostOf, limitOf, linkHeader, notFoundJson, pageBounds, viewerFor } from "./http";
+import {
+  accountFor,
+  type Api,
+  flag,
+  forbiddenJson,
+  hostOf,
+  limitOf,
+  linkHeader,
+  notFoundJson,
+  pageBounds,
+  viewerFor,
+} from "./http";
 import { presentAccount, presentRelationship, presentStatus, presentTag } from "./presenters";
 import { normalizeTag } from "./text";
 import type { Account } from "./types";
@@ -80,7 +91,7 @@ async function follow(c: Context<Api>, kind: FollowAction["kind"]) {
   const store = coreStore(c.env);
   const outcome = await store.commitFollow({ kind, ...pair });
   if (outcome === "forbidden") {
-    return c.json({ error: "This action is not allowed" }, 403);
+    return forbiddenJson(c);
   }
   if (outcome === null || (answering && !outcome.changed)) {
     return notFoundJson(c);

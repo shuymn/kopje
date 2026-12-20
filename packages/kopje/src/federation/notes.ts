@@ -171,7 +171,8 @@ export async function remoteNoteOf(note: Note | Question, reading: NoteReading):
   const spoilerText = cutJsonString(remotePlainText(textOf(note.summary)), SPOILER_BYTES);
   const sensitive = flagOf(note.sensitive);
   const createdAt = note.published?.epochMilliseconds ?? reading.at;
-  const editedAt = note.updated?.epochMilliseconds ?? null;
+  const updatedAt = note.updated?.epochMilliseconds ?? null;
+  const editedAt = updatedAt !== null && updatedAt >= createdAt ? updatedAt : null;
   const tags = hashtags.map((name) => ({
     name,
     url: `https://${reading.domain}/tags/${encodeURIComponent(name)}`,

@@ -12,7 +12,7 @@ import { type FollowEvent, type FollowState, reduceFollow } from "../core/reduce
 import { accountPage, findAccount } from "./accounts";
 import { notifyFollow } from "./notify";
 import { all, insert, one, update } from "./sql";
-import { hiddenIds, relationListing } from "./viewer";
+import { relationListing, shutsOut } from "./viewer";
 
 // The follows table with the two counters it moves, and the lists table, whose members are accounts their owner
 // follows. Each mutation runs inside one CoreStore transaction.
@@ -203,7 +203,7 @@ export function commitFollow(
     const { kind } = action;
     return apply(sql, nextId, follower, target, (at) => ({ kind, at }));
   }
-  if (hiddenIds(sql, follower.id, false).has(target.id)) {
+  if (shutsOut(sql, follower.id, target.id)) {
     return "forbidden";
   }
   const followUri = `${follower.uri}#follows/${nextId()}`;
@@ -233,7 +233,7 @@ function commitRemoteFollow(sql: SqlStorage, nextId: () => string, activity: Inb
   }
   const followUri = activity.id;
   // A follow the target's blocks rule out is answered with a Reject and never stored.
-  if (hiddenIds(sql, target.id, false).has(follower.id)) {
+  if (shutsOut(sql, target.id, follower.id)) {
     return { follower, target, state: null, changed: false, sends: [{ activity: "Reject", followUri }] };
   }
   const targetLocked = target.locked === 1;

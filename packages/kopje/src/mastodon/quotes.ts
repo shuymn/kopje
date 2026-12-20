@@ -6,7 +6,16 @@ import { coreStore } from "../db/core-store";
 import { federateState } from "../federation/fanout";
 import { federateRevocation } from "../federation/quotes";
 import type { DraftQuote } from "./compose";
-import { accountFor, type Api, domainOf, formFields, invalidJson, notFoundJson, viewerFor } from "./http";
+import {
+  accountFor,
+  type Api,
+  domainOf,
+  forbiddenJson,
+  formFields,
+  invalidJson,
+  notFoundJson,
+  viewerFor,
+} from "./http";
 import { presentStatus } from "./presenters";
 import { linkHtml } from "./text";
 import { timeline } from "./timelines";
@@ -14,8 +23,6 @@ import { timeline } from "./timelines";
 const STATUS = "/api/v1/statuses/:id{[0-9]+}";
 const QUOTE_INLINE = /<p class="quote-inline">(?:(?!<\/p>).)*<\/p>$/s;
 const UNLISTED_POLICY = "Quote approval policy is not included in the list";
-
-const forbiddenJson = (c: Context<Api>) => c.json({ error: "This action is not allowed" }, 403);
 
 export function quoteRefusalJson(c: Context<Api>, refused: QuoteRefusal) {
   return refused === "unquotable" ? invalidJson(c, "Quoted status cannot be quoted") : forbiddenJson(c);

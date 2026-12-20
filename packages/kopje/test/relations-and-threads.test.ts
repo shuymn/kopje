@@ -545,6 +545,134 @@ describe("blocks", () => {
   });
 });
 
+describe("what a block rules out, whichever side set it", () => {
+  const CUTS = ["none", "blocks", "domain-blocks", "blocked-by"] as const;
+  type Cut = (typeof CUTS)[number];
+  type Scene = { me: Member; name: string; them: Account; liked: Status; asked: Status; mine: Status };
+  type Codes = Record<Cut, number>;
+
+  const choice = (name: string) => ({ type: "Note", name, replies: { type: "Collection", totalItems: 0 } });
+  const poll = { options: ["Tea", "Coffee"], expires_in: 600 };
+  const everywhere = (code: number): Codes => ({ none: code, blocks: code, "domain-blocks": code, "blocked-by": code });
+  // What the account's own block refuses is forbidden; what a block against it hides from it is missing.
+  const REFUSED: Codes = { none: 200, blocks: 403, "domain-blocks": 403, "blocked-by": 404 };
+
+  // Each write of the local account that reaches the other one, and the code it answers under each cut.
+  const REACHING: { action: string; codes: Codes; request: (scene: Scene) => [path: string, json?: Doc] }[] = [
+    {
+      action: "follow",
+      codes: { ...REFUSED, "blocked-by": 403 },
+      request: ({ them }) => [`/api/v1/accounts/${them.id}/follow`],
+    },
+    { action: "favourite", codes: REFUSED, request: ({ asked }) => [`/api/v1/statuses/${asked.id}/favourite`] },
+    { action: "reblog", codes: REFUSED, request: ({ asked }) => [`/api/v1/statuses/${asked.id}/reblog`] },
+    { action: "vote", codes: REFUSED, request: ({ asked }) => [`/api/v1/polls/${asked.id}/votes`, { choices: ["0"] }] },
+    {
+      action: "quote",
+      codes: REFUSED,
+      request: ({ asked }) => ["/api/v1/statuses", { status: "Quoted", quoted_status_id: asked.id }],
+    },
+  ];
+
+  // What takes a write back, marks a status for the account alone or lifts the cut stays open to the account, on
+  // every status it may still read.
+  const READABLE: Codes = { ...everywhere(200), "blocked-by": 404 };
+  const OPEN: { action: string; codes: Codes; request: (scene: Scene) => string }[] = [
+    { action: "unfavourite", codes: READABLE, request: ({ liked }) => `/api/v1/statuses/${liked.id}/unfavourite` },
+    { action: "unreblog", codes: READABLE, request: ({ liked }) => `/api/v1/statuses/${liked.id}/unreblog` },
+    { action: "bookmark", codes: READABLE, request: ({ liked }) => `/api/v1/statuses/${liked.id}/bookmark` },
+    { action: "unblock", codes: everywhere(200), request: ({ them }) => `/api/v1/accounts/${them.id}/unblock` },
+  ];
+
+  const mentionedIn = (status: Status) => status.mentions.map((mention) => mention.id);
+  // The inboxes the queued activities of a type go to; the Queue is left empty.
+  const inboxesOf = (type: string) =>
+    sent()
+      .filter((message) => message.activity.type === type)
+      .map((message) => message.inboxUrl);
+
+  async function heldBy(who: Member, uri: string): Promise<Status> {
+    const path = `/api/v2/search?type=statuses&q=${encodeURIComponent(uri)}`;
+    const [status] = (await get<{ statuses: Status[] }>(path, who)).statuses;
+    expect(status?.uri, uri).toBe(uri);
+    return status as Status;
+  }
+
+  async function sceneOf(cut: Cut, index: number): Promise<Scene> {
+    const name = `foe${index}`;
+    const me = await member(`wary${index}`);
+    const them = await remoteAccount(name, me);
+    const likedNote = note(name, "liked", mentioning(me));
+    const askedNote = note(name, "asked", {
+      type: "Question",
+      oneOf: [choice("Tea"), choice("Coffee")],
+      endTime: "2099-01-01T00:00:00Z",
+      interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } },
+      ...mentioning(me),
+    });
+    await create(name, likedNote);
+    await create(name, askedNote);
+    const liked = await heldBy(me, likedNote.id);
+    const asked = await heldBy(me, askedNote.id);
+    await onStatus(liked, "favourite", me);
+    await onStatus(liked, "reblog", me);
+    const mine = await publish(me, "Tea or coffee?", { poll });
+    if (cut === "blocks") {
+      await onAccount(them, "block", me);
+    } else if (cut === "domain-blocks") {
+      await send("/api/v1/domain_blocks", me, { domain: "remote.example" });
+    } else if (cut === "blocked-by") {
+      await act(name, "Block", `block-${name}`, me.uri);
+    }
+    sent();
+    return { me, name, them, liked, asked, mine };
+  }
+
+  it.each(CUTS.map((cut, index) => [cut, index] as const))(
+    "refuses or leaves out each under %s",
+    async (cut, index) => {
+      const scene = await sceneOf(cut, index);
+      const { me, name, them, mine } = scene;
+      const open = cut === "none";
+
+      for (const { action, codes, request } of REACHING) {
+        const [path, json] = request(scene);
+        expect(await codeOf(path, me, json), action).toBe(codes[cut]);
+      }
+
+      sent();
+      // A block against the account stays untold: its mention stands, as Mastodon's does.
+      const named = cut === "none" || cut === "blocked-by" ? [them.id] : [];
+      const reached = named.length === 0 ? [] : [`${REMOTE}/inbox`];
+      const mentioned = await publish(me, `Tea, @${handle(name)}?`, "public");
+      expect(mentionedIn(mentioned), "mention").toEqual(named);
+      expect(inboxesOf("Create"), "mention").toEqual(reached);
+      const edit = { status: `Coffee, @${handle(name)}?` };
+      const edited = await send<Status>(`/api/v1/statuses/${mentioned.id}`, me, edit, "PUT");
+      expect(mentionedIn(edited), "mention in an edit").toEqual(named);
+      expect(inboxesOf("Update"), "mention in an edit").toEqual(reached);
+
+      await act(name, "Follow", `follow-${name}`, me.uri);
+      expect(typesOf(sent()), "inbound Follow").toEqual([open ? "Accept" : "Reject"]);
+      expect((await relationOf(me, them))?.followed_by, "inbound Follow").toBe(open);
+      await act(name, "Like", `like-${name}`, mine.uri);
+      await act(name, "Announce", `announce-${name}`, mine.uri, { to: [PUBLIC], cc: [me.uri] });
+      const vote = { type: "Note", name: "Tea", attributedTo: actorUri(name), inReplyTo: mine.uri, to: [me.uri] };
+      await create(name, { id: `${REMOTE}/users/${name}/votes/1`, ...vote });
+      const counted = open ? 1 : 0;
+      expect(await statusOf(mine.id, me), "inbound Like, Announce and vote").toMatchObject({
+        favourites_count: counted,
+        reblogs_count: counted,
+        poll: { votes_count: counted },
+      });
+
+      for (const { action, codes, request } of OPEN) {
+        expect(await codeOf(request(scene), me), action).toBe(codes[cut]);
+      }
+    },
+  );
+});
+
 describe("timed mutes", () => {
   it("hides a muted account's statuses and notifications until the mute is lifted", async () => {
     const [mia, noa, poster] = [await member("mia"), await member("noa"), await member("poster")];

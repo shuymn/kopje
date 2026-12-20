@@ -8,6 +8,29 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Fixed
+
+- Answer every rule in `GET /api/v1/instance` and `GET /api/v2/instance` with `translations: {}`, whether or not the
+  stored rule carries one, so an instance restored from a backup or converted from `0.10.x` answers the `InstanceRule`
+  clients decode.
+- Keep an account a `direct` status addressed reading it after an edit takes its mention out of the text: the status
+  stays readable to it, stays the `last_status` of its conversation, and its `Update` and `Delete` still reach the
+  account's server. `Status.mentions` and the `Note`'s `to`, `cc` and `Mention` tags name only the accounts the
+  current text mentions, and an account mentioned again is not notified twice.
+- Write a status's `contentMap` on its `Note` or `Question`, so other servers read the language the status names.
+- Apply another server's first edit of a status when its `updated` is the second the status was published in, as
+  Mastodon tells an edit made within that second. An `Update` that names no later edit still brings a poll's tallies
+  and a quote's approval, and adds no version to the status's history.
+- Send a `QuoteRequest` a few seconds after the `Create` of the quoting status, so a server that reads the two at once
+  does not drop the request before it knows the quote.
+- Keep a quote of the author's own followers-only status followers-only, whatever visibility the request asks for.
+- Refuse a favourite, a boost, a poll vote and a quote between two accounts when one blocks the other or blocks the
+  other's domain, with `403` for the account's own request, and count no `Like`, `Announce` or vote another server
+  sends from an account the status's author blocks. A boost that is refused answers `403` instead of `422`. Taking a
+  favourite or a boost back, bookmarks and unblocking stay open.
+- Leave an account the author blocks, or whose domain the author blocks, out of the mentions of a status the author
+  writes or edits: its handle stays text, and the status is neither addressed nor delivered to it.
+
 ## [0.11.0-rc.3] - 2026-12-19
 
 A third release candidate of 0.11.0, published under the npm dist-tag `next`.

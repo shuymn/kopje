@@ -411,8 +411,8 @@ const ELEMENTS: Record<PageName, Child> = {
       contact={alice}
       software={{ version: "1.0.0", repository: "https://github.com/shuymn/kopje" }}
       rules={[
-        { id: "1", text: "Be kind.", hint: "", translations: {} },
-        { id: "2", text: "No spam.", hint: "Advertising included.", translations: {} },
+        { id: "1", text: "Be kind.", hint: "" },
+        { id: "2", text: "No spam.", hint: "Advertising included." },
       ]}
       // Inline content directly in the body, not in a <p>: text, a link and text share one line box.
       extendedDescription={

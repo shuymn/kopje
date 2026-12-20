@@ -12,6 +12,7 @@ import {
   delivered,
   deliverSigned,
   drain,
+  getSigned,
   installRemote,
   PUBLIC,
   REMOTE,
@@ -55,6 +56,7 @@ const EMOJI = {
   category: null,
   visible_in_picker: true,
 };
+const RULE = { id: "1", text: "Be kind", hint: "" };
 const CARD: PreviewCard = {
   url: "https://example.com/story",
   title: "A story",
@@ -168,6 +170,7 @@ const pemOf = async (path: string) =>
 
 async function views(): Promise<Record<string, unknown>> {
   const paths: [string, Member | undefined][] = [
+    ["/api/v1/instance", undefined],
     ["/api/v2/instance", undefined],
     ["/api/v1/custom_emojis", undefined],
     ["/api/v1/accounts/verify_credentials", alice],
@@ -211,7 +214,7 @@ beforeAll(async () => {
     ...ACCESS,
     title: "Kopje Archive",
     short_description: "A backed up instance",
-    rules_json: JSON.stringify([{ id: "1", text: "Be kind", hint: "", translations: {} }]),
+    rules_json: JSON.stringify([RULE]),
     custom_emojis_json: JSON.stringify([EMOJI]),
   });
   outbound = await installOutbound();
@@ -392,6 +395,11 @@ describe("the logical backup", () => {
     alice.token = await tokenFor(alice.id);
     ben.token = await tokenFor(ben.id);
     expect(await views()).toEqual(before);
+    expect(before["/api/v1/instance "]).toMatchObject({ rules: [{ ...RULE, translations: {} }] });
+    expect(before["/api/v2/instance "]).toMatchObject({ rules: [{ ...RULE, translations: {} }] });
+    expect((await exported()).lines.find((line) => line.kind === "instance")?.data.rules_json).toBe(
+      JSON.stringify([RULE]),
+    );
     expect((await importing(dump.text)).status).toBe(409);
     await assertStoreInvariants();
   });
@@ -545,32 +553,83 @@ describe("the daily garbage collection", () => {
 });
 
 describe("a dump converted from Kopje 0.10", () => {
-  const AVATAR_KEY = `${"B".repeat(24)}/full.png`;
-  const AVATAR_PREVIEW_KEY = `${"B".repeat(24)}/small.png`;
-  const ORPHAN_KEY = `${"C".repeat(24)}/full.png`;
+  const key = (letter: string, file: string) => `${letter.repeat(24)}/${file}`;
+  const AVATAR_KEY = key("B", "full.png");
+  const AVATAR_PREVIEW_KEY = key("B", "small.png");
+  const ORPHAN_KEY = key("C", "full.png");
+  const SHOWN_KEY = key("D", "full.png");
+  const SHOWN_PREVIEW_KEY = key("D", "small.png");
+  const DETACHED_KEY = key("E", "full.png");
+  const VIDEO_KEY = key("F", "full.mp4");
+  const THUMBNAIL_KEY = key("G", "small.png");
+  const STORED_KEYS = [
+    AVATAR_KEY,
+    AVATAR_PREVIEW_KEY,
+    ORPHAN_KEY,
+    SHOWN_KEY,
+    SHOWN_PREVIEW_KEY,
+    DETACHED_KEY,
+    VIDEO_KEY,
+    THUMBNAIL_KEY,
+    EMOJI.storage_key,
+  ];
   const LIMITED_ID = "109000000000000002";
   const LIMITED_URI = `${ORIGIN}/ap/o/7c9e6679-7425-40de-944b-e07fc1f90ae7`;
   const PUBLIC_ID = "109000000000000003";
   const PUBLIC_URI = `${ORIGIN}/ap/o/3d6f0a2e-5b1c-4f7a-9e8d-2c4b6a8e0f13`;
+  const EDITED_ID = "109000000000000004";
+  const EDITED_URI = `${ORIGIN}/ap/o/9b2d7f4c-1a3e-4c5b-8d6f-0e1a2b3c4d5e`;
+  const FILM_ID = "109000000000000005";
+  const FILM_URI = `${ORIGIN}/ap/o/5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b`;
+  const SHOWN_MEDIA_ID = "109000000000000014";
+  const DETACHED_MEDIA_ID = "109000000000000015";
+  const VIDEO_MEDIA_ID = "109000000000000016";
+  const NORA_ID = "109000000000000021";
+  const NORA_URI = `${REMOTE}/users/nora`;
   const STAMP_HEX = "fedcba9876543210fedcba9876543210";
   const WRITTEN_AT = 1_700_000_000_000;
-  const r2 = (storedKey: string) => env.MEDIA.head(`files/${storedKey.replace(/\.png$/, "")}`);
+  const EDITED_AT = WRITTEN_AT + 60_000;
+  const BLURHASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+  const PICTURE_META = {
+    original: { width: 6, height: 4, size: "6x4", aspect: 1.5 },
+    small: { width: 6, height: 4, size: "6x4", aspect: 1.5 },
+    focus: { x: 0.5, y: -0.25 },
+  };
+  const FILM_META = {
+    original: { width: 1280, height: 720, size: "1280x720", aspect: 1280 / 720 },
+    small: { width: 400, height: 225, size: "400x225", aspect: 400 / 225 },
+  };
+  const objectKey = (storedKey: string) => `files/${storedKey.replace(/\.[a-z0-9]+$/, "")}`;
+  const r2 = (storedKey: string) => env.MEDIA.head(objectKey(storedKey));
   const statusCode = async (path: string, who?: Member) =>
     (await call(path, who === undefined ? {} : { headers: bearer(who) })).status;
+  const mediaIds = (status: { media_attachments: MediaAttachment[] }) =>
+    status.media_attachments.map((media) => media.id);
 
-  it("keeps its avatar through a collection, its limited post between its recipients, and its URIs", async () => {
-    const cara = await member("cara");
+  let cara: Member;
+  let dana: Member;
+
+  it("imports with the counters the converter recounted from the records it kept", async () => {
+    cara = await member("cara");
+    dana = await member("dana");
     await send<Relationship>(`/api/v1/accounts/${alice.id}/follow`, cara);
     const quoted = await publish(alice, "Quoted in Kopje 0.10");
     const { lines } = await exported();
-    for (const storedKey of [AVATAR_KEY, AVATAR_PREVIEW_KEY, ORPHAN_KEY, EMOJI.storage_key]) {
-      await env.MEDIA.put(`files/${storedKey.replace(/\.png$/, "")}`, PNG, {
-        httpMetadata: { contentType: "image/png" },
-      });
+    for (const storedKey of STORED_KEYS) {
+      await env.MEDIA.put(objectKey(storedKey), PNG, { httpMetadata: { contentType: "image/png" } });
     }
 
+    const versionOf = (html: string, at: number, media: Doc[] = []) => ({
+      content: html,
+      spoiler_text: "",
+      sensitive: false,
+      created_at: new Date(at).toISOString(),
+      poll: null,
+      media_attachments: media,
+      emojis: [],
+    });
     const template = lines.find((line) => line.kind === "status" && line.data.id === quoted.id);
-    const statusLine = (id: string, uri: string, html: string, more: Doc): Line => ({
+    const statusLine = (id: string, uri: string, html: string, more: Doc = {}): Line => ({
       kind: "status",
       data: {
         ...template?.data,
@@ -579,22 +638,12 @@ describe("a dump converted from Kopje 0.10", () => {
         url: `${ORIGIN}/@${alice.username}/${id}`,
         content_raw: "",
         content_html: html,
-        edits_json: JSON.stringify([
-          {
-            content: html,
-            spoiler_text: "",
-            sensitive: false,
-            created_at: new Date(WRITTEN_AT).toISOString(),
-            poll: null,
-            media_attachments: [],
-            emojis: [],
-          },
-        ]),
+        edits_json: JSON.stringify([versionOf(html, WRITTEN_AT)]),
         created_at: WRITTEN_AT,
         ...more,
       },
     });
-    const mediaLine = (id: string, storageKey: string, previewKey: string | null): Line => ({
+    const mediaLine = (id: string, storageKey: string, previewKey: string | null, more: Doc = {}): Line => ({
       kind: "media",
       data: {
         id,
@@ -612,22 +661,50 @@ describe("a dump converted from Kopje 0.10", () => {
         blurhash: null,
         meta_json: "{}",
         created_at: WRITTEN_AT,
+        ...more,
       },
     });
-    const benMention = {
-      id: ben.id,
-      username: ben.username,
-      url: `${ORIGIN}/@${ben.username}`,
-      acct: ben.username,
-      uri: ben.uri,
+    // A version keeps each attachment as the row it was while the status showed it.
+    const shownBy = (statusId: string, media: Line) => ({ ...media.data, status_id: statusId, position: 0 });
+    const accountLine = (uri: string) => lines.find((line) => line.kind === "account" && line.data.uri === uri);
+    const mentionOf = (uri: string) => {
+      const { id, username, domain, url } = accountLine(uri)?.data ?? {};
+      const acct = typeof domain === "string" ? `${String(username)}@${domain}` : username;
+      return { id, username, url, acct, uri };
     };
+    const rita = accountLine(actorUri("rita"));
+    const nora: Line = {
+      kind: "account",
+      data: { ...rita?.data, id: NORA_ID, username: "nora", uri: NORA_URI, url: NORA_URI, public_key_id: null },
+      local: null,
+    };
+    const shown = mediaLine(SHOWN_MEDIA_ID, SHOWN_KEY, SHOWN_PREVIEW_KEY, {
+      status_id: EDITED_ID,
+      meta_json: JSON.stringify(PICTURE_META),
+    });
+    const detached = mediaLine(DETACHED_MEDIA_ID, DETACHED_KEY, null, { meta_json: JSON.stringify(PICTURE_META) });
+    const video = mediaLine(VIDEO_MEDIA_ID, VIDEO_KEY, THUMBNAIL_KEY, {
+      status_id: FILM_ID,
+      type: "video",
+      mime_type: "video/mp4",
+      blurhash: BLURHASH,
+      meta_json: JSON.stringify(FILM_META),
+    });
     const added = [
+      nora,
       mediaLine("109000000000000011", AVATAR_KEY, AVATAR_PREVIEW_KEY),
       mediaLine("109000000000000012", ORPHAN_KEY, null),
       mediaLine("109000000000000013", EMOJI.storage_key, null),
-      statusLine(LIMITED_ID, LIMITED_URI, "<p>For Ben alone</p>", {
+      shown,
+      detached,
+      video,
+      statusLine(LIMITED_ID, LIMITED_URI, "<p>For Ben, Cara and Rita</p>", {
         visibility: "direct",
-        mentions_json: JSON.stringify([benMention]),
+        mentions_json: JSON.stringify([
+          mentionOf(ben.uri),
+          { ...mentionOf(cara.uri), silent: true },
+          { ...mentionOf(actorUri("rita")), silent: true },
+        ]),
       }),
       statusLine(PUBLIC_ID, PUBLIC_URI, "<p>A quote from Kopje 0.10</p>", {
         quote_id: quoted.id,
@@ -635,11 +712,21 @@ describe("a dump converted from Kopje 0.10", () => {
         quote_state: "accepted",
         quote_approval_uri: `${alice.uri}/quote_authorizations/${STAMP_HEX}`,
       }),
+      statusLine(EDITED_ID, EDITED_URI, "<p>Edited in Kopje 0.10</p>", {
+        edited_at: EDITED_AT,
+        edits_json: JSON.stringify([
+          versionOf("<p>Written in Kopje 0.10</p>", WRITTEN_AT, [shownBy(EDITED_ID, detached)]),
+          versionOf("<p>Edited in Kopje 0.10</p>", EDITED_AT, [shownBy(EDITED_ID, shown)]),
+        ]),
+      }),
+      statusLine(FILM_ID, FILM_URI, "<p>A film from Kopje 0.10</p>", {
+        edits_json: JSON.stringify([versionOf("<p>A film from Kopje 0.10</p>", WRITTEN_AT, [shownBy(FILM_ID, video)])]),
+      }),
     ];
-    // The converter counts what it adds: the public status in its author's statuses, and the quote in its target's.
+    // The converter recounts from what it keeps: three public statuses of their author, and one accepted quote.
     const converted = lines.slice(0, -1).map((line) => {
       if (line.kind === "account" && line.data.id === alice.id) {
-        const statuses_count = Number(line.data.statuses_count) + 1;
+        const statuses_count = Number(line.data.statuses_count) + 3;
         return { ...line, data: { ...line.data, avatar_key: AVATAR_KEY, statuses_count } };
       }
       if (line.kind === "status" && line.data.id === quoted.id) {
@@ -648,33 +735,40 @@ describe("a dump converted from Kopje 0.10", () => {
       return line;
     });
     const counts = { ...lines.at(-1)?.counts };
-    counts.media = (counts.media ?? 0) + 3;
-    counts.status = (counts.status ?? 0) + 2;
+    counts.account = (counts.account ?? 0) + 1;
+    counts.media = (counts.media ?? 0) + 6;
+    counts.status = (counts.status ?? 0) + 4;
 
     await setUpAfresh();
     const imported = await importing(dumpOf([...converted, ...added, { kind: "trailer", counts } as Line]));
     expect(imported).toEqual({ status: 200, body: { ok: true, counts } });
     await assertStoreInvariants();
-    for (const who of [alice, ben, cara]) {
+    for (const who of [alice, ben, cara, dana]) {
       who.token = await tokenFor(who.id);
     }
+  });
 
+  it("presents its rules, its custom emoji and an account without a profile page as the wire contracts read them", async () => {
+    const rules = [{ ...RULE, translations: {} }];
+    expect(await get("/api/v1/instance")).toMatchObject({ rules });
+    expect(await get("/api/v2/instance")).toMatchObject({ rules });
+
+    const url = `${ORIGIN}/media/${EMOJI.storage_key}`;
+    const emoji = { shortcode: EMOJI.shortcode, url, static_url: url, visible_in_picker: true };
+    expect(await get("/api/v1/custom_emojis")).toEqual([emoji]);
+    expect((await publish(alice, "Still :kopje: after the move")).emojis).toEqual([emoji]);
+
+    expect(await get<Account>(`/api/v1/accounts/${NORA_ID}`, alice)).toMatchObject({
+      acct: "nora@remote.example",
+      uri: NORA_URI,
+      url: NORA_URI,
+    });
+  });
+
+  it("keeps its avatar, its URIs and its quote authorization", async () => {
     const avatarUrl = `${ORIGIN}/media/${AVATAR_KEY}`;
     expect((await get<Account>("/api/v1/accounts/verify_credentials", alice)).avatar).toBe(avatarUrl);
     expect(await statusCode(`/media/${AVATAR_KEY}`)).toBe(200);
-
-    const limited = await get<Status>(`/api/v1/statuses/${LIMITED_ID}`, ben);
-    expect(limited).toMatchObject({ uri: LIMITED_URI, visibility: "direct", mentions: [{ id: ben.id }] });
-    expect(await statusCode(`/api/v1/statuses/${LIMITED_ID}`, alice)).toBe(200);
-    expect(await statusCode(`/api/v1/statuses/${LIMITED_ID}`, cara)).toBe(404);
-    expect(await statusCode(`/api/v1/statuses/${LIMITED_ID}`)).toBe(404);
-    expect((await call(new URL(LIMITED_URI).pathname, { headers: AP_JSON })).status).toBe(404);
-    const listed = [
-      ...(await get<Status[]>("/api/v1/timelines/home?limit=40", cara)),
-      ...(await get<Status[]>(`/api/v1/accounts/${alice.id}/statuses?limit=40`, cara)),
-    ];
-    expect(listed.map((status) => status.id)).toContain(PUBLIC_ID);
-    expect(listed.map((status) => status.id)).not.toContain(LIMITED_ID);
 
     const note = await call(new URL(PUBLIC_URI).pathname, { headers: AP_JSON });
     expect(note.status).toBe(200);
@@ -682,7 +776,80 @@ describe("a dump converted from Kopje 0.10", () => {
     const stamp = await call(`/ap/users/${alice.username}/quote_authorizations/${STAMP_HEX}`, { headers: AP_JSON });
     expect(stamp.status).toBe(200);
     expect(await stamp.json()).toMatchObject({ type: "QuoteAuthorization", interactingObject: PUBLIC_URI });
+  });
 
+  it("keeps a limited post between the accounts it addressed, and names only the one its text mentions", async () => {
+    const path = `/api/v1/statuses/${LIMITED_ID}`;
+    for (const reader of [alice, ben, cara]) {
+      expect(await get<Status>(path, reader), reader.username).toMatchObject({
+        uri: LIMITED_URI,
+        visibility: "direct",
+        mentions: [{ id: ben.id, acct: ben.username }],
+      });
+    }
+    expect(await statusCode(path, dana)).toBe(404);
+    expect(await statusCode(path)).toBe(404);
+    expect((await call(new URL(LIMITED_URI).pathname, { headers: AP_JSON })).status).toBe(404);
+
+    const note = await getSigned(remote, "rita", new URL(LIMITED_URI).pathname);
+    expect(note.status).toBe(200);
+    const mention = { type: "Mention", href: ben.uri, name: `@${ben.username}` };
+    expect(await note.json()).toMatchObject({ id: LIMITED_URI, to: [ben.uri], cc: [], tag: [mention] });
+    expect((await getSigned(remote, "sam", new URL(LIMITED_URI).pathname)).status).toBe(404);
+
+    const listed = [
+      ...(await get<Status[]>("/api/v1/timelines/home?limit=40", cara)),
+      ...(await get<Status[]>(`/api/v1/accounts/${alice.id}/statuses?limit=40`, cara)),
+    ];
+    expect(listed.map((status) => status.id)).toContain(PUBLIC_ID);
+    expect(listed.map((status) => status.id)).not.toContain(LIMITED_ID);
+  });
+
+  it("shows an edited post with the image it has now, and its first version with the one it had", async () => {
+    const picture = { id: SHOWN_MEDIA_ID, url: `${ORIGIN}/media/${SHOWN_KEY}`, meta: PICTURE_META };
+    const edited = await get<Status>(`/api/v1/statuses/${EDITED_ID}`, ben);
+    expect(edited).toMatchObject({ edited_at: new Date(EDITED_AT).toISOString(), media_attachments: [picture] });
+    expect(edited.media_attachments[0]?.preview_url).toBe(`${ORIGIN}/media/${SHOWN_PREVIEW_KEY}`);
+
+    const note = await call(new URL(EDITED_URI).pathname, { headers: AP_JSON });
+    expect(await note.json()).toMatchObject({
+      id: EDITED_URI,
+      attachment: [{ url: picture.url, width: 6, height: 4, focalPoint: [0.5, -0.25] }],
+    });
+    const withMedia = await get<Status[]>(`/api/v1/accounts/${alice.id}/statuses?only_media=true&limit=40`, ben);
+    expect(withMedia.find((status) => status.id === EDITED_ID)?.media_attachments).toMatchObject([picture]);
+    expect(withMedia.flatMap(mediaIds)).not.toContain(DETACHED_MEDIA_ID);
+
+    const history = await get<StatusEdit[]>(`/api/v1/statuses/${EDITED_ID}/history`, ben);
+    expect(history.map((version) => version.content)).toEqual([
+      "<p>Written in Kopje 0.10</p>",
+      "<p>Edited in Kopje 0.10</p>",
+    ]);
+    expect(history.map(mediaIds)).toEqual([[DETACHED_MEDIA_ID], [SHOWN_MEDIA_ID]]);
+    expect(history[0]?.media_attachments[0]).toMatchObject({
+      url: `${ORIGIN}/media/${DETACHED_KEY}`,
+      meta: PICTURE_META,
+    });
+  });
+
+  it("shows a video with the thumbnail its author uploaded for it", async () => {
+    expect((await get<Status>(`/api/v1/statuses/${FILM_ID}`, ben)).media_attachments).toEqual([
+      {
+        id: VIDEO_MEDIA_ID,
+        type: "video",
+        url: `${ORIGIN}/media/${VIDEO_KEY}`,
+        preview_url: `${ORIGIN}/media/${THUMBNAIL_KEY}`,
+        remote_url: null,
+        preview_remote_url: null,
+        text_url: null,
+        meta: FILM_META,
+        description: null,
+        blurhash: BLURHASH,
+      },
+    ]);
+  });
+
+  it("keeps through a collection every file a status, a version, an account or an emoji still shows", async () => {
     const lastCollection = (await store().instance()).config.last_gc_at ?? Date.now();
     travel(lastCollection - Date.now() + 31 * DAY);
     const now = Date.now();
@@ -690,12 +857,22 @@ describe("a dump converted from Kopje 0.10", () => {
     expect((await store().instance()).config.last_gc_at).toBe(now);
     expect(await r2(ORPHAN_KEY)).toBeNull();
     expect(await count("SELECT count(*) AS n FROM media_attachments WHERE storage_key = ?", ORPHAN_KEY)).toBe(0);
-    expect(await r2(AVATAR_KEY)).not.toBeNull();
-    expect(await r2(AVATAR_PREVIEW_KEY)).not.toBeNull();
-    expect(await r2(EMOJI.storage_key)).not.toBeNull();
-    expect(await count("SELECT count(*) AS n FROM media_attachments WHERE storage_key = ?", AVATAR_KEY)).toBe(1);
+    const kept = STORED_KEYS.filter((storedKey) => storedKey !== ORPHAN_KEY);
+    for (const storedKey of kept) {
+      expect(await r2(storedKey), storedKey).not.toBeNull();
+    }
+    for (const storageKey of [AVATAR_KEY, DETACHED_KEY, SHOWN_KEY, VIDEO_KEY]) {
+      const rows = await count("SELECT count(*) AS n FROM media_attachments WHERE storage_key = ?", storageKey);
+      expect(rows, storageKey).toBe(1);
+    }
     expect(await statusCode(`/media/${AVATAR_KEY}`)).toBe(200);
-    expect((await get<Account>("/api/v1/accounts/verify_credentials", alice)).avatar).toBe(avatarUrl);
+    expect(await statusCode(`/media/${DETACHED_KEY}`)).toBe(200);
+    expect((await get<Account>("/api/v1/accounts/verify_credentials", alice)).avatar).toBe(
+      `${ORIGIN}/media/${AVATAR_KEY}`,
+    );
+    const history = await get<StatusEdit[]>(`/api/v1/statuses/${EDITED_ID}/history`, ben);
+    expect(history.map(mediaIds)).toEqual([[DETACHED_MEDIA_ID], [SHOWN_MEDIA_ID]]);
+    expect(mediaIds(await get<Status>(`/api/v1/statuses/${EDITED_ID}`, ben))).toEqual([SHOWN_MEDIA_ID]);
     await assertStoreInvariants();
   });
 });
