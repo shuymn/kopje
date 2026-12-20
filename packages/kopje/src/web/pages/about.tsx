@@ -1,6 +1,7 @@
 import type { FC } from "hono/jsx";
 
-import type { Account, InstanceRule } from "../../mastodon/types";
+import type { StoredRule } from "../../core/stored";
+import type { Account } from "../../mastodon/types";
 import { Card, LinkTo, Rich } from "../components/basics";
 import { Layout } from "../components/layout";
 import { sanitizedDocument } from "../safe-html";
@@ -15,7 +16,7 @@ export type AboutView = {
   description: string;
   contactEmail: string;
   contact: Account | null;
-  rules: InstanceRule[];
+  rules: StoredRule[];
   software: { version: string; repository: string };
   extendedDescription: string | null;
 };

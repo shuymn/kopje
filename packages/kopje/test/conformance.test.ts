@@ -1,8 +1,19 @@
+import { type DocumentLoader, preloadedContexts } from "@fedify/fedify/runtime";
+import { Note, Question } from "@fedify/vocab";
 import { runInDurableObject } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { MediaRow, StatusRecord } from "../src/core/model";
+import { pollOf } from "../src/core/poll";
+import { clampedQuotePolicy } from "../src/core/quotes";
+import { currentMentions, type StoredEmoji } from "../src/core/stored";
+import { API_VISIBILITIES } from "../src/core/visibility";
 import type { DeliveryMessage } from "../src/federation/delivery";
+import { noteDocument } from "../src/federation/documents";
+import { remoteNoteOf } from "../src/federation/notes";
 import type { Account, Notification, Relationship, Status, StatusEdit } from "../src/mastodon/types";
+import { mediaUrl } from "../src/platform/media-files";
+import { sanitizeRemoteContent } from "../src/security/html";
 import {
   actorUri,
   addActor,
@@ -13,7 +24,19 @@ import {
   REMOTE,
   type Remote,
 } from "./federation-support";
-import { AS, bootInstance, type Doc, get, type Member, member, publish, send, store, teardown } from "./harness";
+import {
+  AS,
+  bootInstance,
+  type Doc,
+  get,
+  type Member,
+  member,
+  publish,
+  send,
+  store,
+  teardown,
+  upload,
+} from "./harness";
 import { call, ORIGIN } from "./support";
 
 // The conformance suite. First the payloads other implementations really send, with the terms and contexts they
@@ -335,6 +358,45 @@ describe("what Mastodon sends", () => {
     });
     const history = await get<StatusEdit[]>(`/api/v1/statuses/${status.id}/history`);
     expect(history.map((version) => version.content)).toEqual(["<p>First wording</p>", "<p>Second wording</p>"]);
+  });
+
+  it("applies a first edit told in the second the note was written in, and takes a new tally of it as no edit", async () => {
+    const historyOf = async (status: Status) =>
+      (await get<StatusEdit[]>(`/api/v1/statuses/${status.id}/history`)).map((version) => version.content);
+    const note = noteOf("mona", "quick-edit", { content: "<p>A tpyo</p>" });
+    await create("mona", note);
+    expect((await kept(note.id)).edited_at).toBeNull();
+    const revised = { ...note, content: "<p>A typo</p>", updated: note.published };
+    await inbox("mona", { id: `${note.id}#updates/1`, type: "Update", object: revised });
+    const edited = await kept(note.id);
+    expect(edited).toMatchObject({
+      content: "<p>A typo</p>",
+      created_at: "2026-12-10T00:00:00.000Z",
+      edited_at: "2026-12-10T00:00:00.000Z",
+    });
+    await inbox("mona", { id: `${note.id}#updates/2`, type: "Update", object: revised });
+    await inbox("mona", { id: `${note.id}#updates/3`, type: "Update", object: note });
+    expect(await historyOf(edited)).toEqual(["<p>A tpyo</p>", "<p>A typo</p>"]);
+    expect((await kept(note.id)).content).toBe("<p>A typo</p>");
+
+    const asked = (content: string, tea: number, more: Doc = {}) => ({
+      ...noteOf("mona", "quick-poll", { type: "Question", content, endTime: "2099-01-01T00:00:00Z", ...more }),
+      oneOf: [choice("Tea", tea), choice("Coffee", 0)],
+      votersCount: tea,
+    });
+    const poll = asked("<p>Tee?</p>", 0);
+    await create("mona", poll);
+    const reworded = asked("<p>Tea?</p>", 1, { updated: note.published });
+    await inbox("mona", { id: `${poll.id}#updates/1`, type: "Update", object: reworded });
+    const retallied = asked("<p>Tea?</p>", 5, { updated: note.published });
+    await inbox("mona", { id: `${poll.id}#updates/2`, type: "Update", object: retallied });
+    const status = await kept(poll.id);
+    expect(status).toMatchObject({
+      content: "<p>Tea?</p>",
+      edited_at: "2026-12-10T00:00:00.000Z",
+      poll: { votes_count: 5, voters_count: 5 },
+    });
+    expect(await historyOf(status)).toEqual(["<p>Tee?</p>", "<p>Tea?</p>"]);
   });
 
   it("answers a QuoteRequest with a stamp it serves, whatever id the request has", async () => {
@@ -758,5 +820,161 @@ describe("the URLs other servers and clients keep", () => {
     await inbox("olga", { id: `${REMOTE}/activities/like-legacy`, type: "Like", object: LEGACY_URI });
     expect(await kept(reply.id)).toMatchObject({ in_reply_to_id: legacy.id, in_reply_to_account_id: alice.id });
     expect(await get<Status>(`/api/v1/statuses/${legacy.id}`)).toMatchObject({ replies_count: 1, favourites_count: 1 });
+  });
+});
+
+describe("a note as Kopje writes it, read back as another server's", () => {
+  const BLURHASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+  const EDITED_AFTER_MS = 90_250;
+  // The contexts @fedify/vocab ships, and nothing from any network.
+  const loader: DocumentLoader = (url) => {
+    const context = preloadedContexts[url];
+    return context === undefined
+      ? Promise.reject(new Error(`${url} is no preloaded context`))
+      : Promise.resolve({ contextUrl: null, document: context, documentUrl: url });
+  };
+  let records: { name: string; record: StatusRecord }[];
+
+  const recordOf = async (status: Status): Promise<StatusRecord> => {
+    const record = await store().status(status.id, alice.id);
+    expect(record, status.id).not.toBeNull();
+    return record as StatusRecord;
+  };
+
+  async function readBack(record: StatusRecord) {
+    const document = JSON.parse(JSON.stringify(noteDocument(record))) as Doc;
+    const options = { documentLoader: loader, contextLoader: loader };
+    const note =
+      document.type === "Question"
+        ? await Question.fromJsonLd(document, options)
+        : await Note.fromJsonLd(document, options);
+    const followersUri = `${record.account.uri}/followers`;
+    return remoteNoteOf(note, { loader, domain: "kopje.test", followersUri, at: 0, source: document });
+  }
+
+  function mediaAsRead(media: MediaRow) {
+    const { original, focus } = JSON.parse(media.meta_json) as {
+      original: { width: number; height: number };
+      focus: { x: number; y: number };
+    };
+    const { width, height } = original;
+    return {
+      type: media.type,
+      mime_type: media.mime_type,
+      remote_url: mediaUrl("kopje.test", media.storage_key),
+      description: media.description,
+      blurhash: media.blurhash,
+      meta_json: JSON.stringify({
+        original: { width, height, size: `${width}x${height}`, aspect: width / height },
+        focus,
+      }),
+    };
+  }
+
+  // What a poll tells another server: its choices with their counts, its end, and how many voted.
+  function tallyOf(pollJson: string | null | undefined) {
+    const poll = pollOf({ poll_json: pollJson ?? null });
+    const { options, expires_at, multiple, voters_count } = poll ?? {};
+    return poll === null ? null : { options, expires_at, multiple, voters_count };
+  }
+
+  const emojisOf = (emojisJson: string | undefined) =>
+    (JSON.parse(emojisJson ?? "[]") as StoredEmoji[]).map(({ shortcode, url }) => ({ shortcode, url }));
+
+  function approversOf(record: StatusRecord) {
+    const actor = record.account.uri;
+    const named = { public: PUBLIC, followers: `${actor}/followers`, nobody: actor }[record.quote_policy] ?? actor;
+    return named === PUBLIC ? { everyone: true, collections: [] } : { everyone: false, collections: [named] };
+  }
+
+  beforeAll(async () => {
+    const media = await upload(alice, { description: "A cat on a wall", focus: "0.5,-0.25" });
+    const written = await publish(alice, "こんにちは @ben #Kopje <3", {
+      language: "ja",
+      spoiler_text: "挨拶 & more",
+      media_ids: [media.id],
+      quote_approval_policy: "followers",
+    });
+    const reply = await publish(alice, "A reply without a language", { in_reply_to_id: written.id });
+    const poll = { options: ["Tea", "Coffee"], expires_in: 3600, multiple: true };
+    const asked = await publish(alice, "Tea or coffee?", { poll });
+    const quoting = await publish(alice, "Quoting my own", { quoted_status_id: written.id });
+    sent();
+
+    const base = await recordOf(written);
+    const emoji = mediaUrl("kopje.test", base.media[0]?.storage_key ?? null) ?? "";
+    const silent = {
+      id: "0",
+      username: "gone",
+      url: `${REMOTE}/@gone`,
+      acct: "gone@remote.example",
+      uri: actorUri("gone"),
+    };
+    const dressed: StatusRecord = {
+      ...base,
+      edited_at: base.created_at + EDITED_AFTER_MS,
+      mentions_json: JSON.stringify([...currentMentions(base.mentions_json), { ...silent, silent: true }]),
+      emojis_json: JSON.stringify([{ shortcode: "kopje", url: emoji, static_url: emoji, visible_in_picker: true }]),
+      media: base.media.map((row) => ({ ...row, blurhash: BLURHASH })),
+    };
+    records = [
+      ...API_VISIBILITIES.map((visibility) => ({
+        name: visibility,
+        record: { ...dressed, visibility, quote_policy: clampedQuotePolicy(dressed.quote_policy, visibility) },
+      })),
+      { name: "a reply that names no language", record: { ...(await recordOf(reply)), language: null } },
+      { name: "a poll", record: await recordOf(asked) },
+      { name: "a quote", record: await recordOf(quoting) },
+    ];
+  });
+
+  it("covers a language and none, every visibility, an edit, media, mentions, tags, emojis, a poll and a quote", () => {
+    const [dressed] = records.map(({ record }) => record);
+    expect(dressed).toMatchObject({ language: "ja", sensitive: 1, spoiler_text: "挨拶 & more" });
+    expect(dressed?.edited_at).toBe((dressed?.created_at ?? 0) + EDITED_AFTER_MS);
+    expect(JSON.parse(dressed?.mentions_json ?? "[]")).toMatchObject([{ id: ben.id }, { silent: true }]);
+    expect(JSON.parse(dressed?.tags_json ?? "[]")).toMatchObject([{ name: "kopje" }]);
+    expect(dressed?.media).toMatchObject([{ description: "A cat on a wall", blurhash: BLURHASH }]);
+    expect(JSON.parse(dressed?.media[0]?.meta_json ?? "{}")).toMatchObject({ focus: { x: 0.5, y: -0.25 } });
+    const byName = Object.fromEntries(records.map(({ name, record }) => [name, record]));
+    expect(byName["a reply that names no language"]).toMatchObject({ language: null, in_reply_to_uri: dressed?.uri });
+    expect(pollOf(byName["a poll"] as StatusRecord)).toMatchObject({ multiple: true });
+    expect(byName["a quote"]).toMatchObject({ quote_uri: dressed?.uri, quote_state: "accepted" });
+    expect(byName["a quote"]?.quote_approval_uri).not.toBeNull();
+    expect(emojisOf(dressed?.emojis_json)).toHaveLength(1);
+    const html = dressed?.content_html;
+    expect(noteDocument(dressed as StatusRecord)).toMatchObject({ content: html, contentMap: { ja: html } });
+    expect(noteDocument(byName["a reply that names no language"] as StatusRecord)).not.toHaveProperty("contentMap");
+  });
+
+  it("loses nothing of the status between the document and the note read from it", async () => {
+    for (const { name, record } of records) {
+      const read = await readBack(record);
+      const { emojis_json: emojis, poll_json: poll, ...status } = read?.status ?? {};
+      expect(status, name).toEqual({
+        uri: record.uri,
+        url: record.url,
+        in_reply_to_uri: record.in_reply_to_uri,
+        replies_uri: record.replies_uri,
+        content_html: sanitizeRemoteContent(record.content_html),
+        spoiler_text: record.spoiler_text,
+        visibility: record.visibility,
+        sensitive: record.sensitive,
+        language: record.language,
+        tags_json: record.tags_json,
+        created_at: record.created_at,
+        edited_at: record.edited_at,
+      });
+      expect(emojisOf(emojis), name).toEqual(emojisOf(record.emojis_json));
+      expect(tallyOf(poll), name).toEqual(tallyOf(record.poll_json));
+      expect(read?.tags, name).toEqual((JSON.parse(record.tags_json) as { name: string }[]).map((tag) => tag.name));
+      expect(read?.mentionUris, name).toEqual(currentMentions(record.mentions_json).map((mention) => mention.uri));
+      expect(read?.media, name).toEqual(record.media.map(mediaAsRead));
+      expect(read?.quote, name).toEqual({
+        uri: record.quote_uri,
+        stampUri: record.quote_approval_uri,
+        approvers: approversOf(record),
+      });
+    }
   });
 });

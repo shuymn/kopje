@@ -4,13 +4,13 @@ import { sameOrigin } from "../platform/http-url";
 import { isFollowing } from "./follows";
 import { notify } from "./notify";
 import { all, one, update } from "./sql";
-import { isBlocking } from "./viewer";
+import { shutsOut } from "./viewer";
 
 type QuoteLink = Pick<StatusRow, "quote_id" | "quote_uri" | "quote_state" | "quote_approval_uri" | "quote_request_uri">;
 
 export function quoteDenialFor(sql: SqlStorage, target: StatusRow, quoterId: string): QuoteRefusal | null {
   return quoteDenial(target, quoterId, () => ({
-    blocked: isBlocking(sql, target.account_id, quoterId) || isBlocking(sql, quoterId, target.account_id),
+    blocked: shutsOut(sql, quoterId, target.account_id) || shutsOut(sql, target.account_id, quoterId),
     quoterFollowsAuthor: isFollowing(sql, quoterId, target.account_id),
     authorFollowsQuoter: isFollowing(sql, target.account_id, quoterId),
   }));

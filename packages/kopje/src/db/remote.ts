@@ -13,18 +13,18 @@ import type {
 } from "../core/model";
 import { approversPolicy, clampedQuotePolicy, type QuoteAnswer, type QuoteClaim } from "../core/quotes";
 import { type LifecycleState, reduceLifecycle } from "../core/reducers/lifecycle";
-import type { StoredMention } from "../core/stored";
+import { mentionsAfterEdit, type StoredMention } from "../core/stored";
 import { findAccount } from "./accounts";
 import { commitFollow, commitInboundFollow, isFollowedHere, removeRemoteAccount } from "./follows";
-import { commitRemoteInteraction, undoRemoteInteraction } from "./interactions";
+import { commitRemoteInteraction, commitRemoteVote, undoRemoteInteraction } from "./interactions";
 import { replaceRemoteMedia, versionWithMedia } from "./media";
 import { notifyEdit, notifyMentions, tellOfStatus } from "./notify";
-import { ballotOf, retallied, votePoll } from "./polls";
+import { ballotOf, retallied } from "./polls";
 import { answerQuoteRequest, receiveQuoteAnswer } from "./quote-approvals";
 import { linkRemoteQuote, notifyQuotedEdit, revokeStamp } from "./quotes";
 import { commitRemoteBlock, undoRemoteBlock } from "./relations";
 import { all, insert, one, update } from "./sql";
-import { canRead, countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
+import { countReply, indexTags, readStatus, removeStatus, rowOf } from "./statuses";
 
 // Cached remote accounts and statuses, and the tombstones their owners' deletions leave. A local row is never
 // written here: every statement names is_local = 0.
@@ -33,11 +33,11 @@ const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEDUP_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 type Tombstone = { actor_uri: string; deleted_at: number; expires_at: number };
-type Live = { id: string; actor_uri: string; updated_at: number };
+type Live = { id: string; actor_uri: string; updated_at: number | null };
 
 const LIVE_ACCOUNT = "SELECT id, uri AS actor_uri, updated_at FROM accounts WHERE uri = ? AND is_local = 0";
 const LIVE_STATUS = `
-  SELECT s.id, a.uri AS actor_uri, COALESCE(s.edited_at, s.created_at) AS updated_at
+  SELECT s.id, a.uri AS actor_uri, s.edited_at AS updated_at
   FROM statuses s JOIN accounts a ON a.id = s.account_id WHERE s.uri = ? AND s.is_local = 0`;
 
 function lifecycleOf(sql: SqlStorage, uri: string): { state: LifecycleState<null>; id: string | null } {
@@ -124,8 +124,7 @@ function linkQuote(sql: SqlStorage, author: StoredAccount, statusId: string, not
 function refresh(sql: SqlStorage, author: StoredAccount, statusId: string | null, note: RemoteNote): void {
   const { status } = note;
   const held = statusId === null ? null : rowOf(sql, statusId);
-  const versionOf = (row: { created_at: number; edited_at: number | null }) => row.edited_at ?? row.created_at;
-  if (held === null || held.account_id !== author.id || versionOf(held) !== versionOf(status)) {
+  if (held === null || held.account_id !== author.id || held.edited_at !== status.edited_at) {
     return;
   }
   if (status.poll_json !== null) {
@@ -134,16 +133,18 @@ function refresh(sql: SqlStorage, author: StoredAccount, statusId: string | null
   linkQuote(sql, author, held.id, note);
 }
 
-type NoteEdit = { mentions_json: string; updatedAt: number; at: number };
+// `tagged_json` lists the accounts the edited note's Mention tags name.
+type NoteEdit = { tagged_json: string; updatedAt: number; at: number };
 
 function editRemoteNote(
   sql: SqlStorage,
   nextId: () => string,
   previous: StatusRow,
   note: RemoteNote,
-  { mentions_json, updatedAt, at }: NoteEdit,
+  { tagged_json, updatedAt, at }: NoteEdit,
 ): void {
   const { created_at: _created, visibility: _visibility, in_reply_to_uri: _parent, ...content } = note.status;
+  const mentions_json = mentionsAfterEdit(previous.mentions_json, tagged_json);
   const poll_json = retallied(previous, note.status.poll_json);
   const cardless = previous.content_html !== content.content_html || note.media.length > 0 || poll_json !== null;
   const edited = { ...content, mentions_json, poll_json, edited_at: updatedAt, fetched_at: at };
@@ -171,8 +172,8 @@ type Arrival = { kind: "create" | "update"; asked: boolean; at: number };
 // The status's id once the note is stored or was already; null for a tombstoned note, an Update of a note CoreStore
 // does not hold, and a note nobody here has a use for: a direct one that mentions no account here, or any other
 // that was not asked for, mentions none and neither answers nor quotes a status held here. A note already held
-// changes only when this version is newer than the stored one, and keeps its visibility and its place in its thread;
-// the same version still tells its poll's tallies and its quote.
+// changes only when this version is an edit newer than the stored one, and keeps its visibility and its place in its
+// thread; the same version still tells its poll's tallies and its quote.
 function storeRemoteNote(
   sql: SqlStorage,
   nextId: () => string,
@@ -182,8 +183,7 @@ function storeRemoteNote(
 ): string | null {
   const { status } = note;
   const { state, id } = lifecycleOf(sql, status.uri);
-  const updatedAt = status.edited_at ?? status.created_at;
-  const event = { kind, targetUri: status.uri, actorUri: author.uri, at, updatedAt, data: null };
+  const event = { kind, targetUri: status.uri, actorUri: author.uri, at, updatedAt: status.edited_at, data: null };
   const step = reduceLifecycle(state, event);
   if (step.next.kind !== "live" || !step.changed) {
     refresh(sql, author, id, note);
@@ -194,7 +194,7 @@ function storeRemoteNote(
   const mentions_json = JSON.stringify(mentioned.map(mentionOf));
   const previous = id === null ? null : rowOf(sql, id);
   if (previous !== null) {
-    editRemoteNote(sql, nextId, previous, note, { mentions_json, updatedAt, at });
+    editRemoteNote(sql, nextId, previous, note, { tagged_json: mentions_json, updatedAt: status.edited_at ?? at, at });
     linkQuote(sql, author, previous.id, note);
     return previous.id;
   }
@@ -262,7 +262,7 @@ type Inbound<Kind> = InboundActivity & { kind: Kind };
 
 // A note by the activity's own actor, which the edge gate checked the note names as its author. A new note that
 // answers a local poll with one of its choices is a vote and makes no status: the poll is answered when the vote was
-// counted, which takes an actor that may read the poll.
+// counted (db/interactions.ts).
 type NoteOutcome = { tallied: StatusRecord | null; stored: StatusRecord | null };
 
 function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"note">, at: number): NoteOutcome {
@@ -279,7 +279,7 @@ function commitNote(sql: SqlStorage, nextId: () => string, activity: Inbound<"no
     return { tallied: null, stored: id === null ? null : readStatus(sql, id, author.id) };
   }
   const { status, choice } = ballot;
-  const counted = canRead(sql, status, author.id) && votePoll(sql, author.id, status, [choice], at) === null;
+  const counted = commitRemoteVote(sql, author.id, status, choice, at);
   return { tallied: counted ? readStatus(sql, status.id, status.account_id) : null, stored: null };
 }
 

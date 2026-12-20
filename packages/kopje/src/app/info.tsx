@@ -2,9 +2,9 @@ import type { Hono } from "hono";
 import type { FC } from "hono/jsx";
 
 import type { InstanceRow } from "../core/model";
+import { storedRules } from "../core/stored";
 import { coreStore } from "../db/core-store";
 import { presentAccount } from "../mastodon/presenters";
-import type { InstanceRule } from "../mastodon/types";
 import { PACKAGE_VERSION, SOFTWARE_REPOSITORY } from "../platform/package-version";
 import { errorPage } from "../web/error-pages";
 import { PUBLIC_HEADERS } from "../web/headers";
@@ -57,7 +57,7 @@ export function registerInfoPages(app: Hono<Web>): void {
         description={config.short_description}
         contactEmail={config.contact_email}
         contact={admin === null ? null : presentAccount(admin, site.domain)}
-        rules={JSON.parse(config.rules_json) as InstanceRule[]}
+        rules={storedRules(config)}
         software={{ version: PACKAGE_VERSION, repository: SOFTWARE_REPOSITORY }}
         extendedDescription={config.extended_description === "" ? null : config.extended_description}
       />,

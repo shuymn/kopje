@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 
 import type { InstanceState } from "../core/model";
+import { type StoredRule, storedRules } from "../core/stored";
 import { coreStore } from "../db/core-store";
 import { DEFAULT_THUMBNAIL, DEFAULT_THUMBNAIL_DESCRIPTION, INSTANCE_ICONS } from "../platform/brand-assets";
 import { VARIANT_TYPES } from "../platform/media-files";
@@ -33,6 +34,11 @@ const CONFIGURATION = {
   polls: POLL_LIMITS,
 };
 
+// Kopje stores no translation of a rule, and Mastodon's InstanceRule always carries the map.
+function presentRule({ id, text, hint }: StoredRule): InstanceRule {
+  return { id, text, hint, translations: {} };
+}
+
 // What both instance versions say, read once; an install not set up yet answers for the request's host.
 function instanceFacts({ config, admin, members, statuses }: InstanceState, requestUrl: string) {
   const host = config.domain ?? new URL(requestUrl).host;
@@ -42,7 +48,7 @@ function instanceFacts({ config, admin, members, statuses }: InstanceState, requ
     users: members.length,
     statuses,
     contact: admin === null ? null : presentAccount(admin, host),
-    rules: JSON.parse(config.rules_json) as InstanceRule[],
+    rules: storedRules(config).map(presentRule),
     thumbnail: `https://${host}${DEFAULT_THUMBNAIL}`,
   };
 }

@@ -123,6 +123,10 @@ export function notFoundJson(c: Context<Api>) {
   return c.json({ error: "Record not found" }, 404);
 }
 
+export function forbiddenJson(c: Context<Api>) {
+  return c.json({ error: "This action is not allowed" }, 403);
+}
+
 const CURSORS = ["max_id", "since_id", "min_id"];
 
 export function limitOf(value: string | undefined, fallback: number, max: number): number {

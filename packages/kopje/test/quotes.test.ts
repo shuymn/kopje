@@ -1,4 +1,4 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeliveryMessage } from "../src/federation/delivery";
@@ -24,6 +24,7 @@ import {
   type Doc,
   type Frame,
   get,
+  idsOf,
   listen,
   type Member,
   member,
@@ -338,6 +339,31 @@ describe("who may quote a status", () => {
     await send(`/api/v1/accounts/${alice.id}/unblock`, cara);
   });
 
+  it("keeps a quote of the author's own followers-only status followers-only, whatever it asks for", async () => {
+    const guarded = await publish(alice, "For my followers", "private");
+    const before = (await get<{ statuses_count: number }>(`/api/v1/accounts/${alice.id}`)).statuses_count;
+    for (const visibility of ["public", "unlisted"]) {
+      remote.queued.splice(0);
+      const quoting = await quoteBy(alice, guarded, `Quoted as ${visibility}`, { visibility });
+      expect(quoting, visibility).toMatchObject({ visibility: "private", quote: { state: "accepted" } });
+      expect(quoting.quote_approval, visibility).toMatchObject({ automatic: [], manual: [] });
+      expect(await idsOf("/api/v1/timelines/public?local=true"), visibility).not.toContain(quoting.id);
+      expect(await idsOf(`/api/v1/accounts/${alice.id}/statuses`, cara), visibility).not.toContain(quoting.id);
+      expect((await call(`/api/v1/statuses/${quoting.id}`, authOf(cara))).status, visibility).toBe(404);
+      expect(
+        sentOf("Create").map(({ activity }) => activity),
+        visibility,
+      ).toMatchObject([
+        { to: [`${alice.uri}/followers`], cc: [], object: { id: quoting.uri, to: [`${alice.uri}/followers`], cc: [] } },
+      ]);
+    }
+    expect((await get<{ statuses_count: number }>(`/api/v1/accounts/${alice.id}`)).statuses_count).toBe(before + 2);
+    expect(await quoteBy(alice, guarded, "Quoted for followers", { visibility: "private" })).toMatchObject({
+      visibility: "private",
+    });
+    expect((await read(alice, guarded.id)).quotes_count).toBe(0);
+  });
+
   it("changes a status's policy through interaction_policy and tells other servers", async () => {
     const target = await publish(alice, "Policy under change");
     remote.queued.splice(0);
@@ -447,11 +473,13 @@ describe("the quotes of a status", () => {
   });
 
   it("presents an accepted quote of a status the viewer may not read as unauthorized", async () => {
-    const hidden = await publish(alice, "For followers", { visibility: "private" });
-    const quoting = await quoteBy(alice, hidden, "A public quote of it");
-    expect(quoteOf(await read(alice, quoting.id))?.quoted_status?.id).toBe(hidden.id);
-    expect((await read(cara, quoting.id)).quote).toEqual({ state: "unauthorized", quoted_status: null });
-    const outer = await quoteBy(cara, quoting, "Two hops from the hidden one");
+    const dana = await member("dana");
+    const hidden = await publish(alice, "Not for dana");
+    const quoting = await quoteBy(ben, hidden, "A quote dana may read");
+    await send(`/api/v1/accounts/${dana.id}/block`, alice);
+    expect(quoteOf(await read(ben, quoting.id))?.quoted_status?.id).toBe(hidden.id);
+    expect((await read(dana, quoting.id)).quote).toEqual({ state: "unauthorized", quoted_status: null });
+    const outer = await quoteBy(dana, quoting, "Two hops from the hidden one");
     expect(quoteOf(outer)?.quoted_status?.quote).toEqual({ state: "unauthorized", quoted_status_id: null });
   });
 });
@@ -521,6 +549,27 @@ describe("quoting a status of another server", () => {
     });
     expect((await read(alice, quoting.id)).quote).toEqual({ state: "revoked", quoted_status: null });
     expect((await read(alice, target.id)).quotes_count).toBe(0);
+  });
+
+  it("holds the QuoteRequest back until the Create it follows was read, and sends the Create at once", async () => {
+    const target = await delivering("rita", "q-delayed", canQuote(PUBLIC));
+    const sendBatch = vi.spyOn(env.QUEUE, "sendBatch");
+    const from = sendBatch.mock.calls.length;
+    const quoting = await quoteBy(alice, target, "Asked after it was told");
+    const sends = sendBatch.mock.calls
+      .slice(from)
+      .flatMap(([messages]) => [...messages] as MessageSendRequest<DeliveryMessage>[])
+      .filter((message) => message.body.kind === "ap-deliver");
+    const sendsOf = (type: string) => sends.filter((message) => message.body.activity.type === type);
+
+    expect(sendsOf("QuoteRequest")).toMatchObject([
+      { body: { inboxUrl: `${actorUri("rita")}/inbox`, activity: { id: `${quoting.uri}#quote-request` } } },
+    ]);
+    expect(sendsOf("QuoteRequest").map((message) => message.delaySeconds)).toEqual([3]);
+    expect(sendsOf("Create")).toMatchObject([{ body: { activity: { object: { id: quoting.uri } } } }]);
+    for (const message of sendsOf("Create")) {
+      expect(message).not.toHaveProperty("delaySeconds");
+    }
   });
 
   it("leaves the quote rejected after a Reject, unauthorized after a stamp that vouches for another quote", async () => {

@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 
 import { coreStore } from "../db/core-store";
 import { federateVote } from "../federation/fanout";
-import { accountFor, type Api, formFields, invalidJson, listOf, notFoundJson, viewerFor } from "./http";
+import { accountFor, type Api, forbiddenJson, formFields, invalidJson, listOf, notFoundJson, viewerFor } from "./http";
 import { REFUSALS } from "./interactions";
 import { presentPoll } from "./presenters";
 
@@ -34,6 +34,9 @@ export function registerPollRoutes(api: Hono<Api>): void {
     const outcome = await coreStore(c.env).interactStatus({ kind: "vote", accountId: account.id, statusId, choices });
     if (outcome === "missing") {
       return notFoundJson(c);
+    }
+    if (outcome === "forbidden") {
+      return forbiddenJson(c);
     }
     if (typeof outcome === "string") {
       return invalidJson(c, REFUSALS[outcome]);

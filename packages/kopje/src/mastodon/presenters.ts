@@ -4,7 +4,7 @@ import type { AccountState } from "../core/account-state";
 import type { ConversationRecord, MediaRow, NotificationRecord, StatusRecord, StoredAccount } from "../core/model";
 import { isExpired, pollOf } from "../core/poll";
 import type { RelationLink } from "../core/relations";
-import { normalizeTag, type StoredMention } from "../core/stored";
+import { currentMentions, normalizeTag } from "../core/stored";
 import { isDistributable } from "../core/visibility";
 import { DEFAULT_AVATAR, DEFAULT_HEADER, VIDEO_POSTER } from "../platform/brand-assets";
 import { mediaUrl } from "../platform/media-files";
@@ -192,8 +192,7 @@ export function presentMedia(row: MediaRow, domain: string): MediaAttachment {
 }
 
 function presentMentions(mentionsJson: string): Mention[] {
-  const stored = JSON.parse(mentionsJson) as StoredMention[];
-  return stored.map(({ id, username, url, acct }) => ({ id, username, url, acct }));
+  return currentMentions(mentionsJson).map(({ id, username, url, acct }) => ({ id, username, url, acct }));
 }
 
 // A status's poll, whose id is the status's; null for a status without one. A poll that hides its totals shows each

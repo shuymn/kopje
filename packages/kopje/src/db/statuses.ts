@@ -13,7 +13,8 @@ import type {
 } from "../core/model";
 import { pollOf, savedPoll, type StoredPoll } from "../core/poll";
 import { clampedQuotePolicy, QUOTE_REQUEST_FRAGMENT, type QuoteRefusal } from "../core/quotes";
-import { canView, countsAsPost, isDistributable } from "../core/visibility";
+import { mentionsAfterEdit } from "../core/stored";
+import { canView, countsAsPost, isDistributable, quoteVisibility, type Visibility } from "../core/visibility";
 import { findAccount } from "./accounts";
 import { isFollowing } from "./follows";
 import { attachMedia, canAttach, mediaOf, mediaRow, versionWithMedia } from "./media";
@@ -197,7 +198,8 @@ function repeatedStatus(sql: SqlStorage, input: NewStatus): { status_id: string 
       );
 }
 
-type Placement = { author: StoredAccount; parent: StatusRow | null; quoted: StatusRow | null };
+// `visibility` is the one the status takes, which a quote of a followers-only status narrows.
+type Placement = { author: StoredAccount; parent: StatusRow | null; quoted: StatusRow | null; visibility: Visibility };
 
 function placementOf(sql: SqlStorage, input: NewStatus): Placement | MediaRefusal | QuoteRefusal | null {
   const { accountId } = input;
@@ -210,11 +212,15 @@ function placementOf(sql: SqlStorage, input: NewStatus): Placement | MediaRefusa
   if (typeof quoted === "string") {
     return quoted;
   }
-  return canAttach(sql, accountId, input.mediaIds, null) ? { author, parent, quoted } : "media";
+  if (!canAttach(sql, accountId, input.mediaIds, null)) {
+    return "media";
+  }
+  const visibility = quoted === null ? input.visibility : quoteVisibility(quoted.visibility, input.visibility);
+  return { author, parent, quoted, visibility };
 }
 
-function insertStatus(sql: SqlStorage, id: string, input: NewStatus, { author, parent }: Placement): void {
-  const { visibility, at } = input;
+function insertStatus(sql: SqlStorage, id: string, input: NewStatus, { author, parent, visibility }: Placement): void {
+  const { at } = input;
   const uri = `${author.uri}/statuses/${id}`;
   insert(sql, "statuses", {
     ...input.content,
@@ -242,7 +248,7 @@ export function createStatus(
   nextId: () => string,
   input: NewStatus,
 ): StatusRecord | MediaRefusal | QuoteRefusal | null {
-  const { accountId, visibility, at } = input;
+  const { accountId, at } = input;
   const repeated = repeatedStatus(sql, input);
   if (repeated !== null) {
     return readStatus(sql, repeated.status_id, accountId);
@@ -251,7 +257,7 @@ export function createStatus(
   if (placed === null || typeof placed === "string") {
     return placed;
   }
-  const { parent, quoted } = placed;
+  const { parent, quoted, visibility } = placed;
   const id = nextId();
   insertStatus(sql, id, input, placed);
   attachMedia(sql, id, input.mediaIds);
@@ -319,7 +325,9 @@ export function editStatus(
   const kept = { quote_policy: clampedQuotePolicy(policy, row.visibility) };
   if (changed) {
     const card = losesCard(row, draft, poll) ? { card_json: null } : {};
-    const edited = { ...content, ...card, ...kept, poll_json: pollJson(poll), edited_at: draft.at };
+    const mentions_json = mentionsAfterEdit(row.mentions_json, content.mentions_json);
+    const text = { ...content, mentions_json };
+    const edited = { ...text, ...card, ...kept, poll_json: pollJson(poll), edited_at: draft.at };
     update(sql, "statuses", edited, "id = ?", id);
     attachMedia(sql, id, draft.mediaIds);
     sql.exec(
@@ -328,7 +336,7 @@ export function editStatus(
       id,
     );
     indexTags(sql, id, draft.tags);
-    notifyMentions(sql, nextId, { ...row, mentions_json: content.mentions_json }, row.mentions_json);
+    notifyMentions(sql, nextId, { ...row, mentions_json }, row.mentions_json);
     notifyEdit(sql, nextId, row, draft.at);
     notifyQuotedEdit(sql, nextId, row, draft.at);
   } else {

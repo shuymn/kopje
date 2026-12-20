@@ -1,6 +1,6 @@
 import type { NotificationType, StatusRow } from "../core/model";
 import type { FollowState } from "../core/reducers/follow";
-import { mentionedIds } from "../core/stored";
+import { addressedIds, newlyMentionedIds } from "../core/stored";
 import { all } from "./sql";
 import { silences } from "./viewer";
 
@@ -42,17 +42,14 @@ export function unnotify(sql: SqlStorage, event: Event): void {
 
 type Mentioning = Pick<StatusRow, "id" | "account_id" | "mentions_json">;
 
-// Tells the accounts a status mentions, leaving out those `before` (its text until an edit) already did.
+// Tells the accounts a status's text names, leaving out those it addressed `before` (its mentions_json until an edit).
 export function notifyMentions(sql: SqlStorage, nextId: () => string, status: Mentioning, before = "[]"): void {
-  const told = new Set(mentionedIds(before));
-  for (const accountId of mentionedIds(status.mentions_json)) {
-    if (!told.has(accountId)) {
-      notify(sql, nextId, { accountId, type: "mention", actorId: status.account_id, statusId: status.id });
-    }
+  for (const accountId of newlyMentionedIds(before, status.mentions_json)) {
+    notify(sql, nextId, { accountId, type: "mention", actorId: status.account_id, statusId: status.id });
   }
 }
 
-// Tells the accounts that favourited or boosted a status, or that it mentioned before, of its edit at `editedAt`.
+// Tells the accounts that favourited or boosted a status, or that it addressed before, of its edit at `editedAt`.
 export function notifyEdit(sql: SqlStorage, nextId: () => string, status: Mentioning, editedAt: number): void {
   const interested = all<{ id: string }>(
     sql,
@@ -92,7 +89,7 @@ export function notifyFollow(
 // Moves a direct status to the top of each local participant's conversation with the others, unread for all of
 // them but its author. A participant that silenced the author keeps its conversations as they were.
 function trackConversation(sql: SqlStorage, nextId: () => string, status: Mentioning): void {
-  const participants = [...new Set([status.account_id, ...mentionedIds(status.mentions_json)])];
+  const participants = [...new Set([status.account_id, ...addressedIds(status.mentions_json)])];
   const locals = all<{ id: string }>(
     sql,
     "SELECT id FROM accounts WHERE is_local = 1 AND id IN (SELECT value FROM json_each(?))",

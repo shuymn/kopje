@@ -5,7 +5,17 @@ import { API_VISIBILITIES, type Visibility } from "../core/visibility";
 import { coreStore } from "../db/core-store";
 import { federateInteraction } from "../federation/fanout";
 import type { Scope } from "../security/scopes";
-import { accountFor, type Api, domainOf, formFields, notFoundJson, pageBounds, viewerFor } from "./http";
+import {
+  accountFor,
+  type Api,
+  domainOf,
+  forbiddenJson,
+  formFields,
+  invalidJson,
+  notFoundJson,
+  pageBounds,
+  viewerFor,
+} from "./http";
 import { presentStatus } from "./presenters";
 import { ACCOUNT_LIMITS, accountsJson } from "./social";
 
@@ -31,7 +41,6 @@ const SCOPE_OF: Record<Kind, Scope> = {
 };
 
 export const REFUSALS = {
-  forbidden: "This status cannot be boosted",
   unpinnable: "Only your own public or unlisted post can be pinned",
   "pin-limit": "You have already pinned the maximum number of posts",
   expired: "The poll has already ended",
@@ -58,8 +67,11 @@ async function interact(c: Context<Api>, kind: Kind) {
   if (outcome === "missing") {
     return notFoundJson(c);
   }
+  if (outcome === "forbidden") {
+    return forbiddenJson(c);
+  }
   if (typeof outcome === "string") {
-    return c.json({ error: `Validation failed: ${REFUSALS[outcome]}` }, 422);
+    return invalidJson(c, REFUSALS[outcome]);
   }
   await federateInteraction(c.env, account, outcome, kind.startsWith("un"));
   return c.json(presentStatus(outcome.status, domainOf(account), account.id));

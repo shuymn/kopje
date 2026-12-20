@@ -1,12 +1,13 @@
 import { type ReducerStep, transitioned, unchanged } from "./types";
 
+// `updatedAt` is the time of the version's edit, null for a version nobody edited: a status as it was written.
 export type LifecycleState<T> =
   | { kind: "missing" }
-  | { kind: "live"; actorUri: string; updatedAt: number; data: T }
+  | { kind: "live"; actorUri: string; updatedAt: number | null; data: T }
   | { kind: "tombstone"; actorUri: string; deletedAt: number; expiresAt: number };
 
 export type LifecycleEvent<T> =
-  | { kind: "create" | "update"; targetUri: string; actorUri: string; at: number; updatedAt: number; data: T }
+  | { kind: "create" | "update"; targetUri: string; actorUri: string; at: number; updatedAt: number | null; data: T }
   | { kind: "delete"; targetUri: string; actorUri: string; at: number; ttlMs: number };
 
 function originOf(uri: string): string | null {
@@ -23,6 +24,12 @@ function owns<T>(state: LifecycleState<T>, event: LifecycleEvent<T>): boolean {
   }
   const origin = originOf(event.actorUri);
   return origin !== null && origin === originOf(event.targetUri);
+}
+
+// An edit replaces a version nobody edited, also one written in the same second, and any version an earlier edit
+// made. A version nobody edited replaces none: it tells again what is held, as a poll's new tally does.
+function isNewerVersion(heldAt: number | null, toldAt: number | null): boolean {
+  return toldAt !== null && (heldAt === null || toldAt > heldAt);
 }
 
 export function reduceLifecycle<T>(
@@ -46,5 +53,5 @@ export function reduceLifecycle<T>(
   if (current.kind === "missing") {
     return event.kind === "create" ? transitioned(live) : unchanged(state);
   }
-  return event.updatedAt > current.updatedAt ? transitioned(live) : unchanged(state);
+  return isNewerVersion(current.updatedAt, event.updatedAt) ? transitioned(live) : unchanged(state);
 }

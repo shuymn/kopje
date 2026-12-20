@@ -9,7 +9,17 @@ import { queueCrawls } from "../federation/crawl";
 import { federateState, federateStatus } from "../federation/fanout";
 import { sha256Hex } from "../security/tokens";
 import { composed, draftOf } from "./compose";
-import { type Api, domainOf, formFields, hostOf, invalidJson, notFoundJson, userFor, viewerFor } from "./http";
+import {
+  type Api,
+  domainOf,
+  forbiddenJson,
+  formFields,
+  hostOf,
+  invalidJson,
+  notFoundJson,
+  userFor,
+  viewerFor,
+} from "./http";
 import { presentHistory, presentStatus } from "./presenters";
 import { editedQuote, quoteFields, quoteRefusalJson } from "./quotes";
 import { scheduleStatus } from "./scheduled";
@@ -30,7 +40,7 @@ function refusal(c: Context<Api>, refused: StatusRefusal | MediaRefusal | QuoteR
   if (refused === "missing") {
     return notFoundJson(c);
   }
-  return refused === "forbidden" ? c.json({ error: "This action is not allowed" }, 403) : quoteRefusalJson(c, refused);
+  return refused === "forbidden" ? forbiddenJson(c) : quoteRefusalJson(c, refused);
 }
 
 // The status as the request's viewer may read it, with that viewer's id (null when anonymous).
@@ -72,7 +82,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
     const domain = domainOf(account);
     const application: StatusApplication | null = app === null ? null : { name: app.name, website: app.website };
     const key = c.req.header("idempotency-key");
-    const draft = await draftOf(c.env, text, domain, quote);
+    const draft = await draftOf(c.env, account, text, quote);
     const status = {
       ...draft,
       accountId: account.id,
@@ -134,7 +144,7 @@ export function registerStatusRoutes(api: Hono<Api>): void {
       return invalidJson(c, text.error);
     }
     const domain = domainOf(account);
-    const draft = await draftOf(c.env, text, domain, quote);
+    const draft = await draftOf(c.env, account, text, quote);
     const edited = await store.editStatus(id, account.id, draft);
     if (typeof edited === "string") {
       return refusal(c, edited);

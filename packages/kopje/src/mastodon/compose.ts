@@ -4,7 +4,7 @@ import { statusVersion, type StoredMention } from "../core/stored";
 import { coreStore } from "../db/core-store";
 import { resolveRemote } from "../federation/remote";
 import { emojisIn } from "./emojis";
-import { flag, listOf } from "./http";
+import { domainOf, flag, listOf } from "./http";
 import { acctOf } from "./presenters";
 import { handleKey, MAX_STATUS_CHARACTERS, parseStatusText, statusHtml, statusLength } from "./text";
 import { MAX_RAW_LENGTH, POLL_LIMITS, type Tag } from "./types";
@@ -118,15 +118,29 @@ async function mentionedAccounts(env: Env, handles: AccountHandle[], domain: str
   return store.accountsNamed(handles);
 }
 
-// Renders the text for the instance at `domain`, linking each mention of an account CoreStore knows. A mention that
-// names this domain is a local account's. The text and the poll's choices each show the instance's custom emojis
-// they name.
-export async function draftOf(env: Env, composed: Composed, domain: string, quote: DraftQuote = NO_QUOTE) {
+// The accounts among `known` a status of `author` mentions: none the author blocks, nor any on a domain the author
+// blocks, as Mastodon's ProcessMentionsService leaves them out. One that blocks the author stays, so a status's
+// mentions never tell its author of that block.
+async function mentionable(env: Env, author: StoredAccount, known: StoredAccount[]): Promise<StoredAccount[]> {
+  if (known.length === 0) {
+    return known;
+  }
+  const ids = known.map((account) => account.id);
+  const links = await coreStore(env).relationships(author.id, ids);
+  const blocked = new Set(links.flatMap((link) => (link.blocking || link.domainBlocking ? [link.id] : [])));
+  return known.filter((account) => !blocked.has(account.id));
+}
+
+// Renders `author`'s text for its instance, linking each mention of an account CoreStore knows that the author does
+// not block; a mention of any other account stays text. A mention that names the instance's domain is a local
+// account's. The text and the poll's choices each show the instance's custom emojis they name.
+export async function draftOf(env: Env, author: StoredAccount, composed: Composed, quote: DraftQuote = NO_QUOTE) {
   const { text, spoilerText, sensitive, language, mediaIds, poll } = composed;
+  const domain = domainOf(author);
   const parsed = parseStatusText(text);
   const local = (handle: AccountHandle) => (handle.domain === domain ? { ...handle, domain: null } : handle);
   const handles = parsed.mentions.map(local);
-  const known = await mentionedAccounts(env, handles, domain);
+  const known = await mentionable(env, author, await mentionedAccounts(env, handles, domain));
   const accounts = new Map<string, StoredAccount>(known.map((account) => [handleKey(account), account]));
   const written = statusHtml(parsed, { domain, mention: (handle) => accounts.get(handleKey(local(handle))) });
   const html = `${written}${quote.inlineHtml}`;

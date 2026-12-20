@@ -1,3 +1,5 @@
+import { addressedIds } from "./stored";
+
 // Single source of truth for post visibility and audience rules.
 
 export type Visibility = "public" | "unlisted" | "private" | "direct";
@@ -30,10 +32,16 @@ export function boostVisibility(original: Visibility, wanted: Visibility): Visib
   return original === "private" || wanted === "direct" ? "private" : wanted;
 }
 
+// The visibility a quote takes: followers-only when the status it quotes is, otherwise the one asked for.
+export function quoteVisibility(quoted: Visibility, wanted: Visibility): Visibility {
+  return quoted === "private" && isDistributable(wanted) ? "private" : wanted;
+}
+
 type Addressed = { visibility: Visibility; account_id: string; mentions_json: string };
 
 // Who may read a status: anyone a public or unlisted one, its author any of their own, an accepted follower a private
-// one, and the accounts a direct one mentions. `viewerId` is null for an anonymous viewer.
+// one, and every account a direct one addressed, whether or not its text still names it. `viewerId` is null for an
+// anonymous viewer.
 export function canView(
   status: Addressed,
   viewerId: string | null,
@@ -51,8 +59,7 @@ export function canView(
   if (!requiresMention(status.visibility)) {
     return followsAuthor();
   }
-  const mentioned = JSON.parse(status.mentions_json) as { id: string }[];
-  return mentioned.some((mention) => mention.id === viewerId);
+  return addressedIds(status.mentions_json).includes(viewerId);
 }
 
 // The visibilities of an account's statuses its profile lists for a viewer; a direct one is never listed there.
