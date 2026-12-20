@@ -551,25 +551,31 @@ describe("quoting a status of another server", () => {
     expect((await read(alice, target.id)).quotes_count).toBe(0);
   });
 
-  it("holds the QuoteRequest back until the Create it follows was read, and sends the Create at once", async () => {
+  it("delays the QuoteRequest on the Queue while sending the Create at once", async () => {
     const target = await delivering("rita", "q-delayed", canQuote(PUBLIC));
+    const queueSend = vi.spyOn(env.QUEUE, "send");
     const sendBatch = vi.spyOn(env.QUEUE, "sendBatch");
-    const from = sendBatch.mock.calls.length;
+    const sent = queueSend.mock.calls.length;
+    const batched = sendBatch.mock.calls.length;
     const quoting = await quoteBy(alice, target, "Asked after it was told");
-    const sends = sendBatch.mock.calls
-      .slice(from)
-      .flatMap(([messages]) => [...messages] as MessageSendRequest<DeliveryMessage>[])
-      .filter((message) => message.body.kind === "ap-deliver");
-    const sendsOf = (type: string) => sends.filter((message) => message.body.activity.type === type);
+    const isA = (type: string) => (body: unknown) =>
+      (body as DeliveryMessage).kind === "ap-deliver" && (body as DeliveryMessage).activity.type === type;
+    const batchedOf = (type: string) =>
+      sendBatch.mock.calls
+        .slice(batched)
+        .flatMap(([messages]) => [...messages])
+        .filter((message) => isA(type)(message.body));
 
-    expect(sendsOf("QuoteRequest")).toMatchObject([
-      { body: { inboxUrl: `${actorUri("rita")}/inbox`, activity: { id: `${quoting.uri}#quote-request` } } },
-    ]);
-    expect(sendsOf("QuoteRequest").map((message) => message.delaySeconds)).toEqual([3]);
-    expect(sendsOf("Create")).toMatchObject([{ body: { activity: { object: { id: quoting.uri } } } }]);
-    for (const message of sendsOf("Create")) {
+    expect(batchedOf("Create")).toMatchObject([{ body: { activity: { object: { id: quoting.uri } } } }]);
+    for (const message of batchedOf("Create")) {
       expect(message).not.toHaveProperty("delaySeconds");
     }
+    expect(batchedOf("QuoteRequest")).toEqual([]);
+    const requests = queueSend.mock.calls.slice(sent).filter(([body]) => isA("QuoteRequest")(body));
+    expect(requests.map(([body]) => body)).toMatchObject([
+      { inboxUrl: `${actorUri("rita")}/inbox`, activity: { id: `${quoting.uri}#quote-request` } },
+    ]);
+    expect(requests.map(([, options]) => options)).toEqual([{ delaySeconds: 3 }]);
   });
 
   it("leaves the quote rejected after a Reject, unauthorized after a stamp that vouches for another quote", async () => {

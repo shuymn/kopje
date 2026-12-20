@@ -1,4 +1,4 @@
-import type { FollowOutcome } from "../core/model";
+import type { FollowOutcome, StoredAccount } from "../core/model";
 import type { RelationOutcome } from "../core/relations";
 import { logInfo, logWarn } from "../platform/log";
 import { SafeFetchError, safeFetch } from "../platform/safe-fetch";
@@ -27,6 +27,26 @@ export function retryDelaySeconds(attempts: number): number {
   return Math.min(MAX_RETRY_DELAY_S, 30 * 2 ** Math.max(0, attempts - 1));
 }
 
+// Queues a local account's activity for the own inbox of an account on another server; any other pair sends nothing.
+export async function deliverToAccount(
+  env: Env,
+  sender: StoredAccount,
+  recipient: StoredAccount,
+  activity: Json,
+  options?: QueueSendOptions,
+): Promise<void> {
+  const inboxUrl = recipient.inbox_uri;
+  if (sender.is_local !== 1 || recipient.is_local !== 0 || inboxUrl === null) {
+    return;
+  }
+  const message: DeliveryMessage = { kind: "ap-deliver", senderAccountId: sender.id, inboxUrl, activity };
+  if (options === undefined) {
+    await env.QUEUE.send(message);
+  } else {
+    await env.QUEUE.send(message, options);
+  }
+}
+
 // Queues what a follow commit asks to send, for the parties on other servers only.
 export async function deliverFollow(env: Env, outcome: FollowOutcome | null): Promise<void> {
   if (outcome === null) {
@@ -34,11 +54,7 @@ export async function deliverFollow(env: Env, outcome: FollowOutcome | null): Pr
   }
   for (const send of outcome.sends) {
     const { sender, recipient, activity } = followDelivery(outcome, send);
-    const inboxUrl = recipient.inbox_uri;
-    if (sender.is_local === 1 && recipient.is_local === 0 && inboxUrl !== null) {
-      const message: DeliveryMessage = { kind: "ap-deliver", senderAccountId: sender.id, inboxUrl, activity };
-      await env.QUEUE.send(message);
-    }
+    await deliverToAccount(env, sender, recipient, activity);
   }
 }
 
@@ -49,11 +65,8 @@ export async function deliverRelation(env: Env, outcome: RelationOutcome): Promi
     await deliverFollow(env, follow);
   }
   const { account, target, block } = outcome;
-  const inboxUrl = target?.inbox_uri ?? null;
-  if (block !== null && target !== null && target.is_local === 0 && inboxUrl !== null) {
-    const activity = blockActivity(account, target, block);
-    const message: DeliveryMessage = { kind: "ap-deliver", senderAccountId: account.id, inboxUrl, activity };
-    await env.QUEUE.send(message);
+  if (block !== null && target !== null) {
+    await deliverToAccount(env, account, target, blockActivity(account, target, block));
   }
 }
 

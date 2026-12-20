@@ -3,7 +3,7 @@ import { pollOf } from "../core/poll";
 import { addressedIds } from "../core/stored";
 import { isDistributable } from "../core/visibility";
 import { coreStore } from "../db/core-store";
-import type { DeliveryMessage } from "./delivery";
+import { type DeliveryMessage, deliverToAccount } from "./delivery";
 import {
   actorUpdateActivity,
   announceObject,
@@ -26,16 +26,9 @@ const MAX_BATCH_BYTES = 200_000;
 
 const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
-async function fanOut(
-  env: Env,
-  senderAccountId: string,
-  activity: Json,
-  audience: Audience,
-  delaySeconds?: number,
-): Promise<void> {
+async function fanOut(env: Env, senderAccountId: string, activity: Json, audience: Audience): Promise<void> {
   const inboxes = await coreStore(env).deliveryInboxes(audience);
   const activityBytes = jsonBytes(activity);
-  const delay = delaySeconds === undefined ? {} : { delaySeconds };
   let batch: MessageSendRequest<DeliveryMessage>[] = [];
   let batchBytes = 0;
   for (const inboxUrl of inboxes) {
@@ -45,7 +38,7 @@ async function fanOut(
       batch = [];
       batchBytes = 0;
     }
-    batch.push({ body: { kind: "ap-deliver", senderAccountId, inboxUrl, activity }, ...delay });
+    batch.push({ body: { kind: "ap-deliver", senderAccountId, inboxUrl, activity } });
     batchBytes += bytes;
   }
   if (batch.length > 0) {
@@ -81,16 +74,17 @@ async function federateBoost(
   }
 }
 
-// Mastodon reads a QuoteRequest only once the Create of the status it asks for attached that status's quote, and takes
-// the two from its shared and personal inboxes at the same moment; a request that comes first is dropped unanswered.
+// Mastodon commits a Create's status row before it attaches the quote, a second step a QuoteRequest does not wait for:
+// sent at once the request can be dropped unanswered, so the Queue holds it a moment without holding the Create back.
 const QUOTE_REQUEST_DELAY_SECONDS = 3;
 
 async function requestQuote(env: Env, quoting: StatusRecord): Promise<void> {
   const { quoted } = quoting;
   if (quoting.quote_state === "pending" && quoting.quote_request_uri !== null && quoted !== null) {
     const request = quoteRequestActivity(quoting, quoted);
-    const author: Audience = { followersOf: null, shared: [], personal: [quoted.account_id] };
-    await fanOut(env, quoting.account_id, request, author, QUOTE_REQUEST_DELAY_SECONDS);
+    await deliverToAccount(env, quoting.account, quoted.account, request, {
+      delaySeconds: QUOTE_REQUEST_DELAY_SECONDS,
+    });
   }
 }
 
