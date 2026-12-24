@@ -162,12 +162,17 @@ describe("createRelease", () => {
 
   it("rewrites package-relative links in changelog notes to tag blob URLs while preserving external and code links", () => {
     const item = release();
+    const unclosedBackticks = `[${"``".repeat(20_000)}`;
     writeFileSync(
       item.notesFile,
       [
         "- Follow [docs/migration-guide.md](docs/migration-guide.md) and [`setup`](docs/setup.md#instance-details).",
         "- Template [../../deploy/wrangler.jsonc](../../deploy/wrangler.jsonc) and [semver](https://semver.org).",
         "- Keep [section](#fixed), `[raw](docs/upgrade.md)`, and [escape](../../../outside.md) untouched.",
+        "```md",
+        "[fenced](docs/upgrade.md)",
+        "```",
+        unclosedBackticks,
         "",
       ].join("\n"),
     );
@@ -182,6 +187,10 @@ describe("createRelease", () => {
         "- Follow [docs/migration-guide.md](https://github.com/owner/repo/blob/kopje-v1.2.3/packages/kopje/docs/migration-guide.md) and [`setup`](https://github.com/owner/repo/blob/kopje-v1.2.3/packages/kopje/docs/setup.md#instance-details).",
         "- Template [../../deploy/wrangler.jsonc](https://github.com/owner/repo/blob/kopje-v1.2.3/deploy/wrangler.jsonc) and [semver](https://semver.org).",
         "- Keep [section](#fixed), `[raw](docs/upgrade.md)`, and [escape](../../../outside.md) untouched.",
+        "```md",
+        "[fenced](docs/upgrade.md)",
+        "```",
+        unclosedBackticks,
         "",
       ].join("\n"),
     );
