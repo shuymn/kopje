@@ -27,10 +27,12 @@ import {
   type Doc,
   get,
   KEK,
+  legacyPem,
   type Member,
   member,
   PNG,
   publish,
+  RFC7468_PEM,
   runCron,
   send,
   store,
@@ -145,6 +147,20 @@ async function importing(dump: string, bindings: Partial<Env> = {}): Promise<{ s
 
 const dumpOf = (lines: readonly Line[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
+function withSingleLineKeys(line: Line): Line {
+  if (line.kind === "instance") {
+    return { ...line, data: { ...line.data, instance_pubkey_pem: legacyPem(String(line.data.instance_pubkey_pem)) } };
+  }
+  if (line.kind !== "account" || line.local == null) {
+    return line;
+  }
+  return {
+    ...line,
+    data: { ...line.data, public_key_pem: legacyPem(String(line.data.public_key_pem)) },
+    local: { ...line.local, pubkey_pem: legacyPem(String(line.local.pubkey_pem)) },
+  };
+}
+
 function altered(lines: readonly Line[], kind: string, change: (line: Line) => Line): string {
   const at = lines.findIndex((line) => line.kind === kind);
   return dumpOf(lines.map((line, index) => (index === at ? change(structuredClone(line)) : line)));
@@ -167,6 +183,9 @@ async function setUpAfresh(): Promise<void> {
 const pemOf = async (path: string) =>
   (await (await call(path, { headers: AP_JSON })).json<{ publicKey: { publicKeyPem: string } }>()).publicKey
     .publicKeyPem;
+
+const servedKeys = (members: readonly Member[]) =>
+  Promise.all(["/ap/actor", ...members.map((who) => `/ap/users/${who.username}`)].map(pemOf));
 
 async function views(): Promise<Record<string, unknown>> {
   const paths: [string, Member | undefined][] = [
@@ -608,10 +627,12 @@ describe("a dump converted from Kopje 0.10", () => {
 
   let cara: Member;
   let dana: Member;
+  let keys: string[];
 
   it("imports with the counters the converter recounted from the records it kept", async () => {
     cara = await member("cara");
     dana = await member("dana");
+    keys = await servedKeys([alice, ben, cara, dana]);
     await send<Relationship>(`/api/v1/accounts/${alice.id}/follow`, cara);
     const quoted = await publish(alice, "Quoted in Kopje 0.10");
     const { lines } = await exported();
@@ -724,7 +745,8 @@ describe("a dump converted from Kopje 0.10", () => {
       }),
     ];
     // The converter recounts from what it keeps: three public statuses of their author, and one accepted quote.
-    const converted = lines.slice(0, -1).map((line) => {
+    const converted = lines.slice(0, -1).map((original) => {
+      const line = withSingleLineKeys(original);
       if (line.kind === "account" && line.data.id === alice.id) {
         const statuses_count = Number(line.data.statuses_count) + 3;
         return { ...line, data: { ...line.data, avatar_key: AVATAR_KEY, statuses_count } };
@@ -763,6 +785,27 @@ describe("a dump converted from Kopje 0.10", () => {
       uri: NORA_URI,
       url: NORA_URI,
     });
+  });
+
+  it("serves the public keys it kept on a single line wrapped to 64-character lines, and signs with them", async () => {
+    const stored = (await exported()).lines.flatMap((line) => [
+      ...(line.kind === "instance" ? [line.data.instance_pubkey_pem] : []),
+      ...(line.kind === "account" && line.local != null ? [line.data.public_key_pem, line.local.pubkey_pem] : []),
+    ]);
+    for (const pem of stored) {
+      expect(pem).toMatch(/^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=]+\n-----END PUBLIC KEY-----$/);
+    }
+    expect(stored).toEqual(expect.arrayContaining(keys.map(legacyPem)));
+    for (const key of keys) {
+      expect(key).toMatch(RFC7468_PEM);
+    }
+    expect(await servedKeys([alice, ben, cara, dana])).toEqual(keys);
+
+    remote.queued.splice(0);
+    const from = remote.requests.length;
+    await publish(alice, "Signed with a key kept on a single line");
+    await drain(remote);
+    expect(delivered(remote, from).map((sent) => sent.signedBy)).toContain(alice.uri);
   });
 
   it("keeps its avatar, its URIs and its quote authorization", async () => {

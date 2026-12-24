@@ -136,12 +136,13 @@ export async function installRemote(): Promise<Remote> {
 type Signing = { keyId?: string; privateKey?: CryptoKey };
 
 // An activity POSTed to an inbox of this Worker, signed as the remote actor `name` unless `signing` says otherwise.
+// `env` answers through the Worker's module with those bindings instead of the runtime's own.
 export async function deliverSigned(
   remote: Remote,
   name: string,
   activity: Doc,
   path = "/ap/inbox",
-  signing: Signing = {},
+  { env: bindings, ...signing }: Signing & { env?: Env } = {},
 ): Promise<Response> {
   const request = new Request(`${ORIGIN}${path}`, {
     method: "POST",
@@ -149,7 +150,10 @@ export async function deliverSigned(
     body: JSON.stringify({ "@context": AS, actor: actorUri(name), ...activity }),
   });
   const keyId = new URL(signing.keyId ?? `${actorUri(name)}#main-key`);
-  return exports.default.fetch(await signRequest(request, signing.privateKey ?? remote.keys.privateKey, keyId));
+  const signed = await signRequest(request, signing.privateKey ?? remote.keys.privateKey, keyId);
+  return bindings === undefined
+    ? exports.default.fetch(signed)
+    : worker.fetch(signed as Request<unknown, IncomingRequestCfProperties>, bindings, {} as ExecutionContext);
 }
 
 // A GET of one of this Worker's ActivityPub documents, signed as the remote actor `name` unless `signing` says

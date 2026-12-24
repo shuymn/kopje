@@ -1,12 +1,14 @@
 import { CryptographicKey } from "@fedify/vocab";
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { instanceLoader } from "../src/federation/loader";
 import { keyOwner } from "../src/federation/remote";
-import type { Account, CredentialAccount, Relationship, Status } from "../src/mastodon/types";
+import { isPushMessage } from "../src/mastodon/push-delivery";
+import type { Account, CredentialAccount, Notification, Relationship, Status } from "../src/mastodon/types";
 import { PACKAGE_VERSION } from "../src/platform/package-version";
-import { exportPublicKeyPem, generateRsaKeyPair } from "../src/security/key-wrap";
+import { bytesToBase64, exportPublicKeyPem, generateRsaKeyPair } from "../src/security/key-wrap";
 import { returnPath } from "../src/web/session";
 import {
   actorUri,
@@ -26,10 +28,14 @@ import {
   bootInstance,
   type Doc,
   get,
+  legacyPem,
+  listen,
   type Member,
   member,
   publish,
+  RFC7468_PEM,
   send,
+  type Socket,
   store,
   teardown,
   tokenFor,
@@ -48,6 +54,7 @@ let carolId: string;
 const AP = { accept: "application/activity+json" };
 
 const ap = async (path: string): Promise<Doc> => (await call(path, { headers: AP })).json<Doc>();
+const pemAt = async (path: string) => ((await ap(path)).publicKey as { publicKeyPem: string }).publicKeyPem;
 const statusOf = async (path: string, who?: Member) =>
   (await call(path, who === undefined ? {} : { headers: bearer(who) })).status;
 const relationship = async (who: Member, id: string) =>
@@ -141,7 +148,7 @@ describe("ActivityPub documents", () => {
       publicKey: {
         id: `${ORIGIN}/ap/actor#main-key`,
         owner: `${ORIGIN}/ap/actor`,
-        publicKeyPem: expect.stringContaining("BEGIN PUBLIC KEY"),
+        publicKeyPem: expect.stringMatching(RFC7468_PEM),
       },
     });
     const person = {
@@ -158,7 +165,7 @@ describe("ActivityPub documents", () => {
       manuallyApprovesFollowers: false,
       discoverable: true,
       indexable: true,
-      publicKey: { id: `${alice.uri}#main-key`, owner: alice.uri },
+      publicKey: { id: `${alice.uri}#main-key`, owner: alice.uri, publicKeyPem: expect.stringMatching(RFC7468_PEM) },
       attachment: [
         {
           type: "PropertyValue",
@@ -498,6 +505,42 @@ describe("being followed from another server", () => {
     expect((page.orderedItems as string[]).toSorted()).toEqual([dana.uri, actorUri("bob")].toSorted());
   });
 
+  it("serves and sends 64-character public keys from rows that hold them on a single line", async () => {
+    const accountPem = await pemAt("/ap/users/alice");
+    const instancePem = await pemAt("/ap/actor");
+    expect(legacyPem(accountPem)).not.toMatch(RFC7468_PEM);
+    await runInDurableObject(store(), (_, state) => {
+      const { sql } = state.storage;
+      sql.exec("UPDATE accounts SET public_key_pem = ? WHERE id = ?", legacyPem(accountPem), alice.id);
+      sql.exec("UPDATE instance_config SET instance_pubkey_pem = ?", legacyPem(instancePem));
+    });
+    expect((await store().account("username", "alice"))?.public_key_pem).toBe(legacyPem(accountPem));
+    expect((await store().instance()).config.instance_pubkey_pem).toBe(legacyPem(instancePem));
+
+    expect(await pemAt("/ap/users/alice")).toBe(accountPem);
+    expect(await pemAt("/@alice")).toBe(accountPem);
+    expect(await pemAt("/ap/actor")).toBe(instancePem);
+
+    await send<CredentialAccount>("/api/v1/accounts/update_credentials", alice, { note: "Keys as before" }, "PATCH");
+    const csrf = csrfOf(await (await call("/settings", { jar: alice.jar })).text());
+    const saved = await call("/settings/profile", { jar: alice.jar, form: { csrf, display_name: "Alice A" } });
+    expect(saved.status).toBe(303);
+    const update = {
+      type: "Update",
+      actor: alice.uri,
+      object: { id: alice.uri, type: "Person", publicKey: { publicKeyPem: accountPem } },
+    };
+    remote.queued = remote.queued.filter((message) => message.kind === "ap-deliver");
+    expect(remote.queued).toMatchObject([{ activity: update }, { activity: update }]);
+    const mark = remote.requests.length;
+    expect(await drain(remote)).toEqual({ acked: 2, retried: 0 });
+    expect(delivered(remote, mark).map((sent) => sent.signedBy)).toEqual([alice.uri, alice.uri]);
+
+    addActor(remote, "sven");
+    expect((await resolve("@sven@remote.example", alice)).accounts).toHaveLength(1);
+    expect(remote.requests.at(-1)).toMatchObject({ url: actorUri("sven"), signedBy: `${ORIGIN}/ap/actor` });
+  });
+
   it("holds a Follow of a locked account until its owner authorizes or rejects it", async () => {
     expect((await sendFollow("bob", 2, lock)).status).toBe(202);
     expect((await sendFollow("carol", 3, lock)).status).toBe(202);
@@ -668,6 +711,157 @@ describe("being followed from another server", () => {
     const ghost = await deliverSigned(remote, "ghost", remove("ghost"));
     expect(ghost.status).toBe(202);
     await assertStoreInvariants();
+  });
+});
+
+describe("a Follow another server sends again under a new id", () => {
+  const follows = (id: number) => `${REMOTE}/follows/again-${id}`;
+  let pushEnv: Env;
+  let ruthId: string;
+
+  const sendFollow = (id: number, target: Member) =>
+    deliverSigned(remote, "ruth", { id: follows(id), type: "Follow", object: target.uri }, "/ap/inbox", {
+      env: pushEnv,
+    });
+  const sendUndo = (id: number, target: Member) =>
+    deliverSigned(remote, "ruth", {
+      id: `${follows(id)}/undo`,
+      type: "Undo",
+      object: followActivity(follows(id), actorUri("ruth"), target.uri),
+    });
+  const queued = () => {
+    const messages = remote.queued.splice(0);
+    return {
+      sent: messages.filter((message) => !isPushMessage(message)).map((message) => message.activity),
+      pushes: (messages as unknown[]).filter(isPushMessage).map((message) => message.content),
+    };
+  };
+  const toldTo = async (who: Member) =>
+    (await get<Notification[]>("/api/v1/notifications", who)).map(({ id, type, created_at }) => ({
+      id,
+      type,
+      created_at,
+    }));
+  const notificationIn = (frames: { event?: string; payload?: string }[]) =>
+    frames.map((frame) => [frame.event, (JSON.parse(frame.payload ?? "{}") as Notification).id]);
+  const followRow = (target: Member) =>
+    runInDurableObject(store(), (_, state) =>
+      state.storage.sql
+        .exec<{ follow_uri: string; state: string; created_at: number; updated_at: number }>(
+          "SELECT follow_uri, state, created_at, updated_at FROM follows WHERE follower_id = ? AND target_id = ?",
+          ruthId,
+          target.id,
+        )
+        .one(),
+    );
+
+  // A local account with a Web Push subscription and a socket on its notifications.
+  async function watched(name: string, locked: 0 | 1): Promise<{ who: Member; socket: Socket }> {
+    const who = await member(name, { exact: true, scopes: "read write follow push", profile: { locked } });
+    const device = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+      "deriveBits",
+    ])) as CryptoKeyPair;
+    const point = new Uint8Array((await crypto.subtle.exportKey("raw", device.publicKey)) as ArrayBuffer);
+    const keys = { p256dh: bytesToBase64(point), auth: bytesToBase64(crypto.getRandomValues(new Uint8Array(16))) };
+    const json = {
+      subscription: { endpoint: "https://push.example/devices/phone", keys },
+      data: { alerts: { follow: true, follow_request: true } },
+    };
+    const subscribed = await call("/api/v1/push/subscription", { env: pushEnv, headers: bearer(who), json });
+    expect(subscribed.status).toBe(200);
+    return { who, socket: await listen(who, "user:notification") };
+  }
+
+  // Frames reach a socket in order, so the refusal of a stream that does not exist is all it holds only when no
+  // event was sent before it.
+  async function heardNothing(socket: Socket): Promise<void> {
+    socket.ws.send(JSON.stringify({ type: "subscribe", stream: "no-such-stream" }));
+    expect(await socket.take(1)).toEqual([{ error: "Unknown stream type", status: 400 }]);
+  }
+
+  beforeAll(async () => {
+    const vapid = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+    ])) as CryptoKeyPair;
+    const { kty, crv, x, y, d } = (await crypto.subtle.exportKey("jwk", vapid.privateKey)) as JsonWebKey;
+    pushEnv = { ...env, VAPID_JWK: JSON.stringify({ kty, crv, x, y, d }) };
+    addActor(remote, "ruth");
+    ruthId = (await resolve("@ruth@remote.example", alice)).accounts[0]?.id ?? "";
+    expect(ruthId).not.toBe("");
+  });
+
+  it("answers an accepted follower's new Follow, and tells the open account of the follow once", async () => {
+    const { who: fay, socket } = await watched("fay", 0);
+    expect((await sendFollow(1, fay)).status).toBe(202);
+    const first = queued();
+    expect(first.sent).toMatchObject([{ type: "Accept", object: { id: follows(1), type: "Follow" } }]);
+    const told = await toldTo(fay);
+    expect(told).toMatchObject([{ type: "follow" }]);
+    expect(first.pushes).toMatchObject([{ notification_id: told[0]?.id, notification_type: "follow" }]);
+    expect(notificationIn(await socket.take(1))).toEqual([["notification", told[0]?.id]]);
+    const before = await followRow(fay);
+    expect(before).toMatchObject({ follow_uri: follows(1), state: "accepted" });
+
+    expect((await sendFollow(2, fay)).status).toBe(202);
+    expect(queued()).toMatchObject({
+      sent: [{ type: "Accept", actor: fay.uri, object: { id: follows(2), type: "Follow" } }],
+      pushes: [],
+    });
+    await heardNothing(socket);
+    expect(await toldTo(fay)).toEqual(told);
+    expect((await credentials(fay)).followers_count).toBe(1);
+    const after = await followRow(fay);
+    expect(after).toMatchObject({ follow_uri: follows(2), state: "accepted", created_at: before.created_at });
+    expect(after.updated_at).toBeGreaterThan(before.updated_at);
+
+    expect((await sendUndo(1, fay)).status).toBe(202);
+    expect((await credentials(fay)).followers_count).toBe(1);
+    expect(await relationship(fay, ruthId)).toMatchObject({ followed_by: true });
+    expect(await toldTo(fay)).toEqual(told);
+    expect((await sendUndo(2, fay)).status).toBe(202);
+    expect((await credentials(fay)).followers_count).toBe(0);
+    expect(await relationship(fay, ruthId)).toMatchObject({ followed_by: false });
+    expect(await toldTo(fay)).toEqual([]);
+    expect(remote.queued).toEqual([]);
+    socket.ws.close();
+  });
+
+  it("keeps a locked account's request as it was told, and answers the Follow sent last once authorized", async () => {
+    const { who: gus, socket } = await watched("gus", 1);
+    expect((await sendFollow(3, gus)).status).toBe(202);
+    const requested = await toldTo(gus);
+    expect(requested).toMatchObject([{ type: "follow_request" }]);
+    expect(queued()).toMatchObject({
+      sent: [],
+      pushes: [{ notification_id: requested[0]?.id, notification_type: "follow_request" }],
+    });
+    expect(notificationIn(await socket.take(1))).toEqual([["notification", requested[0]?.id]]);
+    const before = await followRow(gus);
+    expect(before).toMatchObject({ follow_uri: follows(3), state: "pending" });
+
+    expect((await sendFollow(4, gus)).status).toBe(202);
+    expect(queued()).toEqual({ sent: [], pushes: [] });
+    await heardNothing(socket);
+    expect(await toldTo(gus)).toEqual(requested);
+    expect((await credentials(gus)).source.follow_requests_count).toBe(1);
+    const after = await followRow(gus);
+    expect(after).toMatchObject({ follow_uri: follows(4), state: "pending", created_at: before.created_at });
+    expect(after.updated_at).toBeGreaterThan(before.updated_at);
+
+    expect(await send<Relationship>(`/api/v1/follow_requests/${ruthId}/authorize`, gus)).toMatchObject({
+      followed_by: true,
+      requested_by: false,
+    });
+    expect(queued()).toMatchObject({
+      sent: [{ type: "Accept", actor: gus.uri, object: { id: follows(4), type: "Follow" } }],
+      pushes: [],
+    });
+    const followed = await toldTo(gus);
+    expect(followed).toMatchObject([{ type: "follow" }]);
+    expect(followed[0]?.id).not.toBe(requested[0]?.id);
+    expect(notificationIn(await socket.take(1))).toEqual([["notification", followed[0]?.id]]);
+    expect((await credentials(gus)).followers_count).toBe(1);
+    socket.ws.close();
   });
 });
 

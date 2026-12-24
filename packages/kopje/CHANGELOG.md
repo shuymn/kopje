@@ -8,6 +8,23 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-25
+
+A patch release, published under the npm dist-tag `latest`.
+
+### Instance changes
+
+- `CoreStore` SQLite schema: no migration (`0001_init`). Rolling back to `0.11.0` is a code-only rollback
+  ([docs/upgrade.md](docs/upgrade.md)). No `wrangler.jsonc` change.
+
+### Fixed
+
+- Serve and generate `publicKeyPem` wrapped to 64-character lines with a trailing newline, as RFC 7468 asks, also when
+  the stored PEM is the single unwrapped line `0.10.x` and `0.11.0` wrote, so strict RFC 7468 parsers accept the key
+  and Mastodon's background refreshes see the same string `0.10.x` served.
+- Keep an account's existing `follow` or `follow_request` notification, and send no second stream event or Web Push,
+  when another server sends `Follow` again under a new activity URI for a relation already in that state.
+
 ## [0.11.0] - 2026-12-24
 
 A minor release, published under the npm dist-tag `latest`. For an instance upgrading from `0.10.3`, `CoreStore`
