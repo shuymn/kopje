@@ -11,7 +11,7 @@
     "kopje": "0.11.0"
   },
   "devDependencies": {
-    "wrangler": "4.176.1"
+    "wrangler": "4.176.2"
   },
   "cloudflare": {
     "bindings": {
