@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, posix, resolve } from "node:path";
 
 const REGISTRY = "https://registry.npmjs.org/";
 
@@ -164,6 +164,157 @@ export const UPGRADE_NOTE =
   "Before merging, read these notes and " +
   "[upgrade.md](https://github.com/shuymn/kopje/blob/main/packages/kopje/docs/upgrade.md).";
 
+/**
+ * @param {string} href
+ * @param {string} repo
+ * @param {string} tag
+ * @returns {string}
+ */
+function resolvePackageHref(href, repo, tag) {
+  if (href === "" || href.startsWith("//") || href.startsWith("#") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) {
+    return href;
+  }
+  let cut = href.length;
+  for (const mark of ["?", "#"]) {
+    const index = href.indexOf(mark);
+    if (index !== -1 && index < cut) {
+      cut = index;
+    }
+  }
+  const rawPath = href.slice(0, cut);
+  const suffix = href.slice(cut);
+  const resolved = rawPath.startsWith("/")
+    ? posix.normalize(rawPath.slice(1))
+    : posix.normalize(posix.join("packages/kopje", rawPath));
+  if (resolved === "." || resolved === ".." || resolved.startsWith("../")) {
+    return href;
+  }
+  return `https://github.com/${repo}/blob/${tag}/${resolved}${suffix}`;
+}
+
+/**
+ * @param {string} text
+ * @param {number} start
+ * @returns {number}
+ */
+function findInlineCodeEnd(text, start) {
+  for (let p = start; p < text.length; p++) {
+    if (text[p] === "\n") {
+      return -1;
+    }
+    if (text[p] === "`") {
+      return p;
+    }
+  }
+  return -1;
+}
+
+/**
+ * @param {string} text
+ * @param {string} repo
+ * @param {string} tag
+ * @returns {string}
+ */
+function rewriteProseLinks(text, repo, tag) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      const close = findInlineCodeEnd(text, i + 1);
+      if (close !== -1) {
+        out += text.slice(i, close + 1);
+        i = close + 1;
+        continue;
+      }
+      out += "`";
+      i++;
+      continue;
+    }
+    if (text[i] !== "[") {
+      out += text[i];
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < text.length && text[j] !== "]" && text[j] !== "[") {
+      if (text[j] === "`") {
+        const close = findInlineCodeEnd(text, j + 1);
+        j = close !== -1 ? close + 1 : j + 1;
+      } else {
+        j++;
+      }
+    }
+    if (j >= text.length) {
+      out += text.slice(i);
+      break;
+    }
+    if (text[j] === "[") {
+      out += text.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (text[j + 1] !== "(") {
+      out += text.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    let k = j + 2;
+    while (
+      k < text.length &&
+      text[k] !== ")" &&
+      text[k] !== "(" &&
+      text[k] !== " " &&
+      text[k] !== "\n" &&
+      text[k] !== "\r" &&
+      text[k] !== "\t"
+    ) {
+      k++;
+    }
+    if (k < text.length && text[k] === ")" && k > j + 2) {
+      const href = text.slice(j + 2, k);
+      out += `${text.slice(i, j + 1)}(${resolvePackageHref(href, repo, tag)})`;
+      i = k + 1;
+      continue;
+    }
+    out += text.slice(i, j + 2);
+    i = j + 2;
+  }
+  return out;
+}
+
+/**
+ * @param {string} notes
+ * @param {string} repo
+ * @param {string} tag
+ * @returns {string}
+ */
+function rewritePackageLinks(notes, repo, tag) {
+  const lines = notes.split("\n");
+  /** @type {string[]} */
+  const out = [];
+  /** @type {string[]} */
+  let prose = [];
+  let inFence = false;
+  for (const line of lines) {
+    if (line.trimStart().startsWith("```")) {
+      if (!inFence && prose.length > 0) {
+        out.push(rewriteProseLinks(prose.join("\n"), repo, tag));
+        prose = [];
+      }
+      inFence = !inFence;
+      out.push(line);
+    } else if (inFence) {
+      out.push(line);
+    } else {
+      prose.push(line);
+    }
+  }
+  if (prose.length > 0) {
+    out.push(rewriteProseLinks(prose.join("\n"), repo, tag));
+  }
+  return out.join("\n");
+}
+
 // Creates the GitHub release for the tag, unless it exists: a rerun after the release was made leaves it as it is.
 // Any answer from `gh release view` other than "found" or "not found" throws without creating anything. The notes are
 // UPGRADE_NOTE followed by the notes file.
@@ -191,8 +342,9 @@ export function createRelease({
   if (!/release not found/i.test(view.stderr)) {
     throw new Error(`gh release view ${tag} failed (exit ${view.code}): ${view.stderr.slice(0, 500)}`);
   }
+  const notes = rewritePackageLinks(readFileSync(notesFile, "utf8"), repo, tag);
   const args = ["release", "create", tag, "--repo", repo, "--verify-tag", "--title", `Kopje ${version}`];
-  args.push("--notes", `${UPGRADE_NOTE}\n\n${readFileSync(notesFile, "utf8")}`);
+  args.push("--notes", `${UPGRADE_NOTE}\n\n${notes}`);
   if (prerelease) {
     args.push("--prerelease");
   }
