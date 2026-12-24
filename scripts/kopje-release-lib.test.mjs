@@ -160,6 +160,33 @@ describe("createRelease", () => {
     assert.equal(args.at(-1), "t.tgz");
   });
 
+  it("rewrites package-relative links in changelog notes to tag blob URLs while preserving external and code links", () => {
+    const item = release();
+    writeFileSync(
+      item.notesFile,
+      [
+        "- Follow [docs/migration-guide.md](docs/migration-guide.md) and [`setup`](docs/setup.md#instance-details).",
+        "- Template [../../deploy/wrangler.jsonc](../../deploy/wrangler.jsonc) and [semver](https://semver.org).",
+        "- Keep [section](#fixed), `[raw](docs/upgrade.md)`, and [escape](../../../outside.md) untouched.",
+        "",
+      ].join("\n"),
+    );
+    const gh = stub({ "release view": { code: 1, stdout: "", stderr: "release not found\n" } });
+    assert.equal(createRelease({ ...item, prerelease: false, gh: gh.command, log: quiet }), "created");
+    const args = /** @type {string[]} */ (gh.calls.find((call) => call[1] === "create"));
+    assert.equal(
+      args[args.indexOf("--notes") + 1],
+      [
+        UPGRADE_NOTE,
+        "",
+        "- Follow [docs/migration-guide.md](https://github.com/owner/repo/blob/kopje-v1.2.3/packages/kopje/docs/migration-guide.md) and [`setup`](https://github.com/owner/repo/blob/kopje-v1.2.3/packages/kopje/docs/setup.md#instance-details).",
+        "- Template [../../deploy/wrangler.jsonc](https://github.com/owner/repo/blob/kopje-v1.2.3/deploy/wrangler.jsonc) and [semver](https://semver.org).",
+        "- Keep [section](#fixed), `[raw](docs/upgrade.md)`, and [escape](../../../outside.md) untouched.",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("creates nothing when gh release view fails for another reason", () => {
     const gh = stub({ "release view": { code: 1, stdout: "", stderr: "HTTP 502" } });
     assert.throws(() => createRelease({ ...release(), prerelease: false, gh: gh.command, log: quiet }));

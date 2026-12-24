@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, posix, resolve } from "node:path";
 
 const REGISTRY = "https://registry.npmjs.org/";
 
@@ -164,6 +164,44 @@ export const UPGRADE_NOTE =
   "Before merging, read these notes and " +
   "[upgrade.md](https://github.com/shuymn/kopje/blob/main/packages/kopje/docs/upgrade.md).";
 
+/**
+ * @param {string} notes
+ * @param {string} repo
+ * @param {string} tag
+ * @returns {string}
+ */
+function rewritePackageLinks(notes, repo, tag) {
+  /**
+   * @param {string} match
+   * @param {string | undefined} code
+   * @param {string | undefined} label
+   * @param {string | undefined} href
+   * @returns {string}
+   */
+  const rewrite = (match, code, label, href) => {
+    if (code !== undefined || label === undefined || href === undefined) {
+      return match;
+    }
+    if (/^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|#)/.test(href)) {
+      return match;
+    }
+    const cut = href.search(/[?#]/);
+    const rawPath = cut === -1 ? href : href.slice(0, cut);
+    const suffix = cut === -1 ? "" : href.slice(cut);
+    const resolved = rawPath.startsWith("/")
+      ? posix.normalize(rawPath.slice(1))
+      : posix.normalize(posix.join("packages/kopje", rawPath));
+    if (resolved === "." || resolved === ".." || resolved.startsWith("../")) {
+      return match;
+    }
+    return `${label}(https://github.com/${repo}/blob/${tag}/${resolved}${suffix})`;
+  };
+  return notes.replace(
+    /(^[ \t]*```[\s\S]*?^[ \t]*```|`[^`\n]+`)|(!?\[(?:[^[\]]|`[^`\n]*`)*\])\(([^()\s]+)\)/gm,
+    rewrite,
+  );
+}
+
 // Creates the GitHub release for the tag, unless it exists: a rerun after the release was made leaves it as it is.
 // Any answer from `gh release view` other than "found" or "not found" throws without creating anything. The notes are
 // UPGRADE_NOTE followed by the notes file.
@@ -191,8 +229,9 @@ export function createRelease({
   if (!/release not found/i.test(view.stderr)) {
     throw new Error(`gh release view ${tag} failed (exit ${view.code}): ${view.stderr.slice(0, 500)}`);
   }
+  const notes = rewritePackageLinks(readFileSync(notesFile, "utf8"), repo, tag);
   const args = ["release", "create", tag, "--repo", repo, "--verify-tag", "--title", `Kopje ${version}`];
-  args.push("--notes", `${UPGRADE_NOTE}\n\n${readFileSync(notesFile, "utf8")}`);
+  args.push("--notes", `${UPGRADE_NOTE}\n\n${notes}`);
   if (prerelease) {
     args.push("--prerelease");
   }
