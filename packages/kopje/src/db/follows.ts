@@ -157,8 +157,9 @@ function apply(
       at,
     );
   }
-  if (step.changed) {
-    notifyFollow(sql, nextId, target.id, follower.id, step.next?.state ?? null);
+  const nextState = step.next?.state ?? null;
+  if ((current?.state ?? null) !== nextState) {
+    notifyFollow(sql, nextId, target.id, follower.id, nextState);
   }
   const sends: FollowOutcome["sends"] = [];
   for (const effect of step.effects) {
@@ -170,7 +171,7 @@ function apply(
       sql.exec("UPDATE accounts SET followers_count = max(0, followers_count + ?) WHERE id = ?", delta, target.id);
     }
   }
-  return { follower, target, state: step.next?.state ?? null, changed: step.changed, sends };
+  return { follower, target, state: nextState, changed: step.changed, sends };
 }
 
 // Ends both follows between two accounts as `actor` cutting `other` off: its own follow as an unfollow, the other's
