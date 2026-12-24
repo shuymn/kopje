@@ -8,7 +8,29 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
+A minor release, published under the npm dist-tag `latest`. For an instance upgrading from `0.10.3`, `CoreStore`
+(synchronous `STRICT` SQLite persistence) and `UserStream` (per-account WebSocket Hibernation streaming) replace
+`Store` and the `MediaProcessor` container. The release adds logical NDJSON backup and restore with
+`kopje-admin export` and `kopje-admin import`, lossless image metadata stripping in the Worker, and daily Cron TTL
+garbage collection, and removes the multi-tenant administration surface. The `0.11.0-rc.1` through `0.11.0-rc.3`
+sections of `CHANGELOG.md` itemize the additions, changes and removals.
+
+### Instance changes
+
+- **From `0.11.0-rc.3`** (and `0.11.0-rc.1` or `0.11.0-rc.2`): no `CoreStore` SQLite schema migration or
+  `wrangler.jsonc` change. Rolling back to `0.11.0-rc.3` is a code-only rollback ([docs/upgrade.md](docs/upgrade.md)).
+- **From `0.10.x` (breaking architecture & storage reset)**: `Store` and `MediaProcessor` are replaced by `CoreStore`
+  (initialized from `migrations/0001_init.sql`) and `UserStream`, and `wrangler.jsonc` removes the `MEDIA_PROCESSOR`
+  binding and adds `USER_STREAM` alongside `STORE` (fresh installs use `deploy/wrangler.jsonc` as shipped). No
+  migration runs in place on the `0.10.x` SQLite schema: export the instance with `kopje-admin dump`, convert it to
+  `kopje-ndjson` version 1, and import it into a freshly set up `0.11.0` instance with `kopje-admin import` by
+  following [docs/migration-guide.md](docs/migration-guide.md).
+
 ### Fixed
+
+Fixes since `0.11.0-rc.3`:
 
 - Answer every rule in `GET /api/v1/instance` and `GET /api/v2/instance` with `translations: {}`, whether or not the
   stored rule carries one, so an instance restored from a backup or converted from `0.10.x` answers the `InstanceRule`
