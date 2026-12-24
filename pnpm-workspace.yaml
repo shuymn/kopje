@@ -29,7 +29,7 @@ catalog:
   "@playwright/test": 1.66.1
   "@vitest/coverage-v8": 5.1.2
   fast-check: 4.11.1
-  vite: 8.4.4
+  vite: 8.4.5
   vitest: 5.1.2
 
   # Lint, format, dead-code scan, and Git hooks.
