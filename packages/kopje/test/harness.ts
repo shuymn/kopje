@@ -33,6 +33,15 @@ export const pngFile = (name = "a.png") => new File([PNG], name, { type: "image/
 
 export type Doc = Record<string, unknown>;
 
+export const RFC7468_PEM =
+  /^-----BEGIN PUBLIC KEY-----\n(?:[A-Za-z0-9+/]{64}\n)*[A-Za-z0-9+/]{1,64}={0,2}\n-----END PUBLIC KEY-----\n$/;
+
+// A public key as Kopje 0.10 and 0.11.0 stored it: its base64 on one line, with no newline after the END line.
+export function legacyPem(pem: string): string {
+  const lines = pem.trim().split("\n");
+  return [lines[0], lines.slice(1, -1).join(""), lines.at(-1)].join("\n");
+}
+
 // A local account with a token of the harness's app and the cookie jar of a signed-in browser.
 export type Member = {
   id: string;

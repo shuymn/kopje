@@ -4,6 +4,7 @@ import { addressedMentions, currentMentions, type StoredEmoji } from "../core/st
 import { isDistributable } from "../core/visibility";
 import { mediaUrl, typeOfStoredKey } from "../platform/media-files";
 import { profileFieldHtml } from "../security/html";
+import { formatPublicKeyPem } from "../security/key-wrap";
 
 // The JSON-LD documents this server serves and sends. Their shapes are fixed, so they are written as plain objects
 // under the contexts below; documents other servers wrote are read through @fedify/vocab (remote.ts, inbox.ts).
@@ -67,7 +68,11 @@ export function instanceActorUri(domain: string): string {
 }
 
 function publicKeyOf(actorUri: string, publicKeyPem: string | null): Json {
-  return { id: `${actorUri}#main-key`, owner: actorUri, publicKeyPem };
+  return {
+    id: `${actorUri}#main-key`,
+    owner: actorUri,
+    publicKeyPem: publicKeyPem === null ? null : formatPublicKeyPem(publicKeyPem),
+  };
 }
 
 // An uploaded avatar or header as the actor's icon or image; none for an account that shows the defaults.

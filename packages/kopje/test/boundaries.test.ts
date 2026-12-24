@@ -19,6 +19,8 @@ import {
   sanitizeRemoteContent,
 } from "../src/security/html";
 import {
+  exportPublicKeyPem,
+  formatPublicKeyPem,
   generateWrappedKey,
   importPrivateKey,
   importPublicKeyPem,
@@ -41,6 +43,7 @@ import { safeCloseArgs } from "../src/stream/user-stream";
 import { buildOf } from "../src/version";
 import { CONSENT_HEADERS, embedHeaders, HANDOFF_HEADERS, scriptedHeaders } from "../src/web/headers";
 import { csrfMatches, csrfToken } from "../src/web/session";
+import { legacyPem, RFC7468_PEM } from "./harness";
 import { call } from "./support";
 
 describe("Worker boundaries and isolated Durable Objects", () => {
@@ -250,6 +253,16 @@ describe("Worker boundaries and isolated Durable Objects", () => {
     const pub = await importPublicKeyPem(wrapped.pubkey);
     expect(priv.type).toBe("private");
     expect(pub.type).toBe("public");
+    expect(wrapped.pubkey).toMatch(RFC7468_PEM);
+    const singleLine = legacyPem(wrapped.pubkey);
+    expect(singleLine).not.toMatch(RFC7468_PEM);
+    for (const pem of [singleLine, ` ${singleLine}\r\n`, wrapped.pubkey, wrapped.pubkey.replaceAll("\n", "\r\n")]) {
+      expect(formatPublicKeyPem(pem)).toBe(wrapped.pubkey);
+      expect(await exportPublicKeyPem(await importPublicKeyPem(pem))).toBe(wrapped.pubkey);
+    }
+    for (const other of ["", "not a key", "-----BEGIN RSA PUBLIC KEY-----\nAAAA\n-----END RSA PUBLIC KEY-----\n"]) {
+      expect(formatPublicKeyPem(other)).toBe(other);
+    }
 
     const missingJwt = await verifyAccessJwt(
       undefined,

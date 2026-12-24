@@ -2,7 +2,7 @@
 // bytes without re-wrapping:
 //   wrapping key : PBKDF2 (SHA-256, 10000 iterations) of the UTF-8 KEK with a 16-byte random salt -> AES-256-GCM
 //   privkey      : AES-GCM of the PKCS#8 DER, IV = the same 16-byte salt, no additional data, 128-bit tag appended
-//   pubkey       : SPKI DER as a single base64 line between "-----BEGIN PUBLIC KEY-----" and the END line
+//   pubkey       : SPKI DER in 64-character base64 lines (RFC 7468) between "-----BEGIN PUBLIC KEY-----" and END
 // Keys are RSASSA-PKCS1-v1_5 with SHA-256 and a 2048-bit modulus, as Mastodon makes them.
 
 export type WrappedKey = { privkey: Uint8Array; salt: Uint8Array };
@@ -66,14 +66,26 @@ export function importPrivateKey(pkcs8: Uint8Array): Promise<CryptoKey> {
   return crypto.subtle.importKey("pkcs8", pkcs8, RSA_ALGORITHM, true, ["sign"]);
 }
 
+function pemBody(pem: string): string {
+  return pem.trim().slice(PEM_HEADER.length, -PEM_FOOTER.length).replace(/\s+/g, "");
+}
+
+function pemOf(base64: string): string {
+  return [PEM_HEADER, ...(base64.match(/.{1,64}/g) ?? []), PEM_FOOTER, ""].join("\n");
+}
+
+export function formatPublicKeyPem(pem: string): string {
+  const trimmed = pem.trim();
+  return trimmed.startsWith(PEM_HEADER) && trimmed.endsWith(PEM_FOOTER) ? pemOf(pemBody(trimmed)) : pem;
+}
+
 export function importPublicKeyPem(pem: string): Promise<CryptoKey> {
-  const body = pem.trim().slice(PEM_HEADER.length, -PEM_FOOTER.length).replace(/\s+/g, "");
-  return crypto.subtle.importKey("spki", base64ToBytes(body), RSA_ALGORITHM, true, ["verify"]);
+  return crypto.subtle.importKey("spki", base64ToBytes(pemBody(pem)), RSA_ALGORITHM, true, ["verify"]);
 }
 
 export async function exportPublicKeyPem(publicKey: CryptoKey): Promise<string> {
   const spki = new Uint8Array((await crypto.subtle.exportKey("spki", publicKey)) as ArrayBuffer);
-  return `${PEM_HEADER}\n${bytesToBase64(spki)}\n${PEM_FOOTER}`;
+  return pemOf(bytesToBase64(spki));
 }
 
 export async function generateWrappedKey(

@@ -1,4 +1,5 @@
 import { CryptographicKey } from "@fedify/vocab";
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -26,9 +27,11 @@ import {
   bootInstance,
   type Doc,
   get,
+  legacyPem,
   type Member,
   member,
   publish,
+  RFC7468_PEM,
   send,
   store,
   teardown,
@@ -48,6 +51,7 @@ let carolId: string;
 const AP = { accept: "application/activity+json" };
 
 const ap = async (path: string): Promise<Doc> => (await call(path, { headers: AP })).json<Doc>();
+const pemAt = async (path: string) => ((await ap(path)).publicKey as { publicKeyPem: string }).publicKeyPem;
 const statusOf = async (path: string, who?: Member) =>
   (await call(path, who === undefined ? {} : { headers: bearer(who) })).status;
 const relationship = async (who: Member, id: string) =>
@@ -141,7 +145,7 @@ describe("ActivityPub documents", () => {
       publicKey: {
         id: `${ORIGIN}/ap/actor#main-key`,
         owner: `${ORIGIN}/ap/actor`,
-        publicKeyPem: expect.stringContaining("BEGIN PUBLIC KEY"),
+        publicKeyPem: expect.stringMatching(RFC7468_PEM),
       },
     });
     const person = {
@@ -158,7 +162,7 @@ describe("ActivityPub documents", () => {
       manuallyApprovesFollowers: false,
       discoverable: true,
       indexable: true,
-      publicKey: { id: `${alice.uri}#main-key`, owner: alice.uri },
+      publicKey: { id: `${alice.uri}#main-key`, owner: alice.uri, publicKeyPem: expect.stringMatching(RFC7468_PEM) },
       attachment: [
         {
           type: "PropertyValue",
@@ -496,6 +500,42 @@ describe("being followed from another server", () => {
     expect(followers.map((account) => account.acct).toSorted()).toEqual(["bob@remote.example", "dana"]);
     const page = await ap("/ap/users/alice/followers?page=true");
     expect((page.orderedItems as string[]).toSorted()).toEqual([dana.uri, actorUri("bob")].toSorted());
+  });
+
+  it("serves and sends 64-character public keys from rows that hold them on a single line", async () => {
+    const accountPem = await pemAt("/ap/users/alice");
+    const instancePem = await pemAt("/ap/actor");
+    expect(legacyPem(accountPem)).not.toMatch(RFC7468_PEM);
+    await runInDurableObject(store(), (_, state) => {
+      const { sql } = state.storage;
+      sql.exec("UPDATE accounts SET public_key_pem = ? WHERE id = ?", legacyPem(accountPem), alice.id);
+      sql.exec("UPDATE instance_config SET instance_pubkey_pem = ?", legacyPem(instancePem));
+    });
+    expect((await store().account("username", "alice"))?.public_key_pem).toBe(legacyPem(accountPem));
+    expect((await store().instance()).config.instance_pubkey_pem).toBe(legacyPem(instancePem));
+
+    expect(await pemAt("/ap/users/alice")).toBe(accountPem);
+    expect(await pemAt("/@alice")).toBe(accountPem);
+    expect(await pemAt("/ap/actor")).toBe(instancePem);
+
+    await send<CredentialAccount>("/api/v1/accounts/update_credentials", alice, { note: "Keys as before" }, "PATCH");
+    const csrf = csrfOf(await (await call("/settings", { jar: alice.jar })).text());
+    const saved = await call("/settings/profile", { jar: alice.jar, form: { csrf, display_name: "Alice A" } });
+    expect(saved.status).toBe(303);
+    const update = {
+      type: "Update",
+      actor: alice.uri,
+      object: { id: alice.uri, type: "Person", publicKey: { publicKeyPem: accountPem } },
+    };
+    remote.queued = remote.queued.filter((message) => message.kind === "ap-deliver");
+    expect(remote.queued).toMatchObject([{ activity: update }, { activity: update }]);
+    const mark = remote.requests.length;
+    expect(await drain(remote)).toEqual({ acked: 2, retried: 0 });
+    expect(delivered(remote, mark).map((sent) => sent.signedBy)).toEqual([alice.uri, alice.uri]);
+
+    addActor(remote, "sven");
+    expect((await resolve("@sven@remote.example", alice)).accounts).toHaveLength(1);
+    expect(remote.requests.at(-1)).toMatchObject({ url: actorUri("sven"), signedBy: `${ORIGIN}/ap/actor` });
   });
 
   it("holds a Follow of a locked account until its owner authorizes or rejects it", async () => {
