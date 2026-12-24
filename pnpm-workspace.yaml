@@ -16,8 +16,8 @@ catalog:
   valibot: 1.6.0
 
   # Fedify ActivityPub framework.
-  "@fedify/fedify": 2.4.6
-  "@fedify/vocab": 2.4.6
+  "@fedify/fedify": 2.4.7
+  "@fedify/vocab": 2.4.7
 
   # Cloudflare Workers bundler, runtime types, and workerd Vitest plugin.
   "@cloudflare/vitest-plugin": 1.13.0
@@ -33,7 +33,7 @@ catalog:
   vitest: 5.1.2
 
   # Lint, format, dead-code scan, and Git hooks.
-  knip: 6.56.2
+  knip: 6.57.0
   lefthook: 2.3.3
   oxfmt: 0.79.0
   oxlint: 1.94.0
