@@ -20,9 +20,9 @@ catalog:
   "@fedify/vocab": 2.4.7
 
   # Cloudflare Workers bundler, runtime types, and workerd Vitest plugin.
-  "@cloudflare/vitest-plugin": 1.13.1
+  "@cloudflare/vitest-plugin": 1.13.2
   "@cloudflare/workers-types": 5.20261217.1
-  wrangler: 4.176.1
+  wrangler: 4.176.2
 
   # Test runners, property testing, and browser accessibility testing.
   "@axe-core/playwright": 4.14.1
