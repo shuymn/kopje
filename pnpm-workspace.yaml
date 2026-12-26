@@ -22,7 +22,7 @@ catalog:
   # Cloudflare Workers bundler, runtime types, and workerd Vitest plugin.
   "@cloudflare/vitest-plugin": 1.13.2
   "@cloudflare/workers-types": 5.20261217.1
-  wrangler: 4.176.2
+  wrangler: 4.177.0
 
   # Test runners, property testing, and browser accessibility testing.
   "@axe-core/playwright": 4.14.1
