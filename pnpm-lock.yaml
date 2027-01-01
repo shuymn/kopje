@@ -61,8 +61,8 @@ catalogs:
       specifier: 2.3.3
       version: 2.3.3
     linkify-it:
-      specifier: 6.1.2
-      version: 6.1.2
+      specifier: 6.1.3
+      version: 6.1.3
     oxfmt:
       specifier: 0.83.0
       version: 0.83.0
@@ -172,7 +172,7 @@ importers:
         version: 6.3.1
       linkify-it:
         specifier: 'catalog:'
-        version: 6.1.2
+        version: 6.1.3
       sanitize-html:
         specifier: 'catalog:'
         version: 2.19.0
@@ -1875,8 +1875,8 @@ packages:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
 
-  linkify-it@6.1.2:
-    resolution: {integrity: sha512-cSnsAHdN6l53Dnq8OWZhivjOtShE/c39QDt891RYmA8KLN9Wt8szHE63V8Z7b2tTADnFnp5/i/Y07DHRzEUnTQ==}
+  linkify-it@6.1.3:
+    resolution: {integrity: sha512-yHcxDqYLKH1zUtGzqWti7aIGCwT5urnngD8wAiVsy8MV/xNobpxs9hHORUta9rG8+H9XZzszA8hs9rOlGNGeCA==}
 
   lru-cache@6.0.0:
     resolution: {integrity: sha512-Jo6dJ04CmSjuznwJSS3pUeWmd/H0ffTlkXXgwZi+eq1UCmqQwCh+eLsYOYCwY991i2Fah4h1BEMCx4qThGbsiA==}
@@ -3429,7 +3429,7 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
-  linkify-it@6.1.2:
+  linkify-it@6.1.3:
     dependencies:
       uc.micro: 3.0.0
 
