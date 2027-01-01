@@ -15,4 +15,4 @@ jobs:
   security:
     permissions:
       contents: read
-    uses: shuymn/github-actions/.github/workflows/security.yml@7a0ad300b2e9c4a1af04d758a3130e8a845ccda2 # main
+    uses: shuymn/github-actions/.github/workflows/security.yml@92e2f2743c2e78b8ca54e09ab45584108c27a55e # main
