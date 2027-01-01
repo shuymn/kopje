@@ -11,7 +11,7 @@ catalog:
   hono: 4.13.28
   htmlparser2: 12.0.0
   jose: 6.3.1
-  linkify-it: 6.1.2
+  linkify-it: 6.1.3
   sanitize-html: 2.19.0
   valibot: 1.6.0
 
